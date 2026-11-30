@@ -1,0 +1,216 @@
+package workspace
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"iris/internal/gitcli"
+)
+
+func TestWorktreeTaskLifecycleAndExternalDiscovery(t *testing.T) {
+	ctx := context.Background()
+	tmpData := t.TempDir()
+
+	mgr, err := NewManager(tmpData)
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+
+	// 1. Create sample repo
+	repo, err := mgr.CreateDemoRepo(ctx)
+	if err != nil {
+		t.Fatalf("CreateDemoRepo failed: %v", err)
+	}
+	if repo.DefaultBranch != "main" {
+		t.Fatalf("expected default branch main, got %s", repo.DefaultBranch)
+	}
+
+	// 2. Verify files and WikiLink resolution
+	files, err := mgr.ListFiles(repo.Path)
+	if err != nil || len(files) == 0 {
+		t.Fatalf("ListFiles failed: %v, len=%d", err, len(files))
+	}
+	resolved, err := mgr.ResolveWikiLink(repo.Path, "产品路线图")
+	if err != nil || resolved != "项目规划/产品路线图.md" {
+		t.Fatalf("ResolveWikiLink failed: got %q, err=%v", resolved, err)
+	}
+
+	// 3. Create a user Task -> isolated worktree outside repo
+	task, err := mgr.CreateTask(ctx, repo.Path, "更新路线图")
+	if err != nil {
+		t.Fatalf("CreateTask failed: %v", err)
+	}
+	if strings.HasPrefix(task.WorktreePath, repo.Path) {
+		t.Fatalf("worktree must live outside repo root: wt=%s repo=%s", task.WorktreePath, repo.Path)
+	}
+
+	// 4. Write edit inside worktree; verify main repo stays untouched
+	origMain, _ := mgr.ReadFile(repo.Path, "README.md")
+	edited := origMain + "\n\n## 新增测试段落\n"
+	if err := mgr.WriteFile(task.WorktreePath, "README.md", edited); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+	stillOrig, _ := mgr.ReadFile(repo.Path, "README.md")
+	if stillOrig != origMain {
+		t.Fatalf("main repo was mutated while editing task worktree!")
+	}
+
+	// 5. Simulate an external Agent creating its own parallel worktree
+	extDir := filepath.Join(t.TempDir(), "claude-agent-wt")
+	if err := gitcli.CreateWorktree(ctx, repo.Path, extDir, "agent/parallel-edit", "main"); err != nil {
+		t.Fatalf("external CreateWorktree failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(extDir, "agent-note.md"), []byte("# From Agent\n"), 0o644); err != nil {
+		t.Fatalf("write external file failed: %v", err)
+	}
+
+	// 6. ListTasks should discover BOTH user Task and external Agent worktree
+	tasks, err := mgr.ListTasks(ctx, repo.Path)
+	if err != nil {
+		t.Fatalf("ListTasks failed: %v", err)
+	}
+	if len(tasks) != 2 {
+		t.Fatalf("expected 2 worktrees (1 user + 1 external), got %d", len(tasks))
+	}
+	if tasks[0].Owner != "user" || len(tasks[0].ChangedFiles) != 1 {
+		t.Fatalf("unexpected user task: %+v", tasks[0])
+	}
+	if tasks[1].Owner != "external" || tasks[1].Branch != "agent/parallel-edit" {
+		t.Fatalf("unexpected external worktree: %+v", tasks[1])
+	}
+
+	// 7. Submit user task -> commit + generate merge prompt
+	sub, err := mgr.SubmitTask(ctx, repo.Path, task.ID, "更新首页说明", "补充测试段落")
+	if err != nil {
+		t.Fatalf("SubmitTask failed: %v", err)
+	}
+	if !sub.Committed {
+		t.Fatalf("expected committed=true")
+	}
+	if !strings.Contains(sub.Prompt, task.Branch) || !strings.Contains(sub.Prompt, "语义冲突") {
+		t.Fatalf("prompt missing expected instructions: %s", sub.Prompt)
+	}
+
+	// 8. Discard user task -> cleans up worktree & branch, refuses to delete external worktree
+	if err := mgr.DiscardTask(ctx, repo.Path, tasks[1].ID); err == nil {
+		t.Fatalf("expected safety refusal when discarding external agent worktree")
+	}
+	if err := mgr.DiscardTask(ctx, repo.Path, task.ID); err != nil {
+		t.Fatalf("DiscardTask failed: %v", err)
+	}
+	if _, err := os.Stat(task.WorktreePath); !os.IsNotExist(err) {
+		t.Fatalf("expected worktree directory to be removed")
+	}
+}
+
+func TestOpenPlainFolderThenInitGitAndCreateTask(t *testing.T) {
+	ctx := context.Background()
+	tmpData := t.TempDir()
+	mgr, err := NewManager(tmpData)
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+
+	// 1. Create a plain (non-git) folder with sample Markdown files
+	plainDir := filepath.Join(t.TempDir(), "my-plain-notes")
+	if err := os.MkdirAll(plainDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(plainDir, "README.md"), []byte("# Plain Notes\n\nSee [[ideas]]\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile README failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(plainDir, "ideas.md"), []byte("# Ideas\n"), 0o644); err != nil {
+		t.Fatalf("WriteFile ideas failed: %v", err)
+	}
+
+	// 2. OpenRepo should succeed without requiring .git
+	info, err := mgr.OpenRepo(ctx, plainDir)
+	if err != nil {
+		t.Fatalf("OpenRepo on plain folder failed: %v", err)
+	}
+	if info.IsGitRepo {
+		t.Fatalf("expected IsGitRepo=false for plain folder")
+	}
+	if info.Name != "my-plain-notes" {
+		t.Fatalf("unexpected repo name: %q", info.Name)
+	}
+
+	// 3. Reading, file listing, wikilinks, ListTasks, and SyncRepo should all work cleanly
+	files, err := mgr.ListFiles(info.Path)
+	if err != nil || len(files) != 2 {
+		t.Fatalf("ListFiles failed: err=%v, len=%d", err, len(files))
+	}
+	if resolved, err := mgr.ResolveWikiLink(info.Path, "ideas"); err != nil || resolved != "ideas.md" {
+		t.Fatalf("ResolveWikiLink failed: %q, err=%v", resolved, err)
+	}
+	tasks, err := mgr.ListTasks(ctx, info.Path)
+	if err != nil || len(tasks) != 0 {
+		t.Fatalf("expected empty tasks on plain folder, got len=%d err=%v", len(tasks), err)
+	}
+	synced, err := mgr.SyncRepo(ctx, info.Path)
+	if err != nil || synced.IsGitRepo {
+		t.Fatalf("SyncRepo on plain folder failed: synced=%+v err=%v", synced, err)
+	}
+
+	// 4. CreateTask before InitRepo should fail with a helpful message
+	if _, err := mgr.CreateTask(ctx, info.Path, "should fail"); err == nil {
+		t.Fatalf("expected CreateTask to fail before git init")
+	}
+
+	// 5. InitRepo initializes git on branch main + baseline commit
+	inited, err := mgr.InitRepo(ctx, info.Path)
+	if err != nil {
+		t.Fatalf("InitRepo failed: %v", err)
+	}
+	if !inited.IsGitRepo || inited.DefaultBranch != "main" {
+		t.Fatalf("expected IsGitRepo=true and DefaultBranch=main, got %+v", inited)
+	}
+
+	// 6. Immediately creating a Task worktree and editing should succeed
+	task, err := mgr.CreateTask(ctx, inited.Path, "首次编辑")
+	if err != nil {
+		t.Fatalf("CreateTask after InitRepo failed: %v", err)
+	}
+	if err := mgr.WriteFile(task.WorktreePath, "README.md", "# Plain Notes\n\nUpdated in task\n"); err != nil {
+		t.Fatalf("WriteFile in task failed: %v", err)
+	}
+	orig, _ := mgr.ReadFile(inited.Path, "README.md")
+	if strings.Contains(orig, "Updated in task") {
+		t.Fatalf("main folder was mutated by task edit")
+	}
+	if err := mgr.DiscardTask(ctx, inited.Path, task.ID); err != nil {
+		t.Fatalf("DiscardTask failed: %v", err)
+	}
+}
+
+func TestInitRepoOnEmptyFolder(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+
+	emptyDir := filepath.Join(t.TempDir(), "empty-folder")
+	if err := os.MkdirAll(emptyDir, 0o755); err != nil {
+		t.Fatalf("MkdirAll failed: %v", err)
+	}
+
+	inited, err := mgr.InitRepo(ctx, emptyDir)
+	if err != nil {
+		t.Fatalf("InitRepo on empty folder failed: %v", err)
+	}
+	if !inited.IsGitRepo || inited.DefaultBranch != "main" {
+		t.Fatalf("unexpected RepoInfo: %+v", inited)
+	}
+
+	task, err := mgr.CreateTask(ctx, inited.Path, "空白库首篇")
+	if err != nil {
+		t.Fatalf("CreateTask on empty initialized repo failed: %v", err)
+	}
+	if err := mgr.DiscardTask(ctx, inited.Path, task.ID); err != nil {
+		t.Fatalf("DiscardTask failed: %v", err)
+	}
+}

@@ -1,0 +1,206 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Compartment, EditorState } from "@codemirror/state";
+import {
+  EditorView,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  keymap,
+  lineNumbers,
+} from "@codemirror/view";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import {
+  HighlightStyle,
+  LanguageDescription,
+  bracketMatching,
+  foldGutter,
+  foldKeymap,
+  syntaxHighlighting,
+} from "@codemirror/language";
+import { languages } from "@codemirror/language-data";
+import { searchKeymap } from "@codemirror/search";
+import { tags } from "@lezer/highlight";
+import { Check, Code2, Copy, WrapText } from "lucide-react";
+
+interface CodeViewerProps {
+  value: string;
+  filePath: string;
+  fileKey: string;
+  readOnly: boolean;
+  onChange?: (next: string) => void;
+  onSaveNow?: () => void;
+  onCopy?: (text: string) => void;
+  extraToolbar?: React.ReactNode;
+}
+
+const codeHighlightStyle = HighlightStyle.define([
+  { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword, tags.definitionKeyword], color: "var(--syn-keyword)", fontWeight: "500" },
+  { tag: [tags.string, tags.special(tags.string), tags.attributeValue], color: "var(--syn-string)" },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "var(--syn-number)" },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment], color: "var(--syn-comment)", fontStyle: "italic" },
+  { tag: [tags.typeName, tags.className, tags.namespace, tags.tagName], color: "var(--syn-type)" },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "var(--syn-func)" },
+  { tag: [tags.propertyName, tags.attributeName], color: "var(--syn-prop)" },
+  { tag: [tags.operator, tags.punctuation], color: "var(--text-secondary)" },
+]);
+
+function detectLanguageLabel(filePath: string): string {
+  const matched = LanguageDescription.matchFilename(languages, filePath);
+  if (matched) return matched.name;
+  const ext = filePath.split(".").pop()?.toUpperCase();
+  return ext && ext !== filePath.toUpperCase() ? ext : "Plain Text";
+}
+
+export function CodeViewer({
+  value,
+  filePath,
+  fileKey,
+  readOnly,
+  onChange,
+  onSaveNow,
+  onCopy,
+  extraToolbar,
+}: CodeViewerProps) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const langCompRef = useRef(new Compartment());
+  const wrapCompRef = useRef(new Compartment());
+
+  const [wordWrap, setWordWrap] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const onChangeRef = useRef(onChange);
+  const onSaveRef = useRef(onSaveNow);
+  onChangeRef.current = onChange;
+  onSaveRef.current = onSaveNow;
+
+  const langLabel = useMemo(() => detectLanguageLabel(filePath), [filePath]);
+  const lineCount = useMemo(() => (value ? value.split("\n").length : 1), [value]);
+
+  useEffect(() => {
+    const parent = hostRef.current;
+    if (!parent) return;
+
+    const langComp = langCompRef.current;
+    const wrapComp = wrapCompRef.current;
+
+    const saveKeymap = keymap.of([
+      {
+        key: "Mod-s",
+        run: () => {
+          onSaveRef.current?.();
+          return true;
+        },
+      },
+    ]);
+
+    const extensions = [
+      lineNumbers(),
+      foldGutter(),
+      bracketMatching(),
+      highlightActiveLine(),
+      highlightActiveLineGutter(),
+      syntaxHighlighting(codeHighlightStyle),
+      langComp.of([]),
+      wrapComp.of(wordWrap ? EditorView.lineWrapping : []),
+      keymap.of([...defaultKeymap, ...searchKeymap, ...foldKeymap]),
+    ];
+
+    if (readOnly) {
+      extensions.push(EditorState.readOnly.of(true), EditorView.editable.of(false));
+    } else {
+      extensions.push(
+        history(),
+        saveKeymap,
+        keymap.of([...historyKeymap, indentWithTab]),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged) {
+            onChangeRef.current?.(update.state.doc.toString());
+          }
+        })
+      );
+    }
+
+    const view = new EditorView({
+      state: EditorState.create({ doc: value, extensions }),
+      parent,
+    });
+    viewRef.current = view;
+
+    // Dynamically load matching language support from @codemirror/language-data
+    let cancelled = false;
+    const desc = LanguageDescription.matchFilename(languages, filePath);
+    if (desc) {
+      void desc.load().then((support) => {
+        if (!cancelled && viewRef.current === view) {
+          view.dispatch({ effects: langComp.reconfigure(support) });
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      view.destroy();
+      viewRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileKey, readOnly]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: wrapCompRef.current.reconfigure(wordWrap ? EditorView.lineWrapping : []),
+    });
+  }, [wordWrap]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const cur = view.state.doc.toString();
+    if (cur !== value) {
+      view.dispatch({ changes: { from: 0, to: cur.length, insert: value } });
+    }
+  }, [value]);
+
+  const handleCopy = () => {
+    if (onCopy) {
+      onCopy(value);
+    } else {
+      void navigator.clipboard?.writeText(value);
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1800);
+  };
+
+  return (
+    <div className="rich-viewer-shell doc-enter">
+      <div className="viewer-toolbar">
+        <div className="viewer-toolbar-left">
+          <span className="viewer-pill">
+            <Code2 size={12} />
+            {langLabel}
+          </span>
+          <span className="viewer-meta">{lineCount} 行</span>
+          {readOnly ? <span className="viewer-meta">只读源码</span> : <span className="viewer-meta">可编辑</span>}
+        </div>
+        <div className="viewer-toolbar-right">
+          {extraToolbar}
+          <button
+            type="button"
+            className={`btn btn-sm ${wordWrap ? "btn-soft-active" : "btn-ghost"}`}
+            onClick={() => setWordWrap((v) => !v)}
+            title="切换自动换行"
+          >
+            <WrapText size={13} />
+            换行
+          </button>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={handleCopy}>
+            {copied ? <Check size={13} /> : <Copy size={13} />}
+            {copied ? "已复制" : "复制"}
+          </button>
+        </div>
+      </div>
+      <div ref={hostRef} className="code-cm-host scroller" />
+    </div>
+  );
+}

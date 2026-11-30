@@ -1,0 +1,568 @@
+import type {
+  EnvStatus,
+  FileNode,
+  FileStat,
+  LogEvent,
+  RecentRepo,
+  RepoInfo,
+  SearchHit,
+  SubmitResult,
+  TaskInfo,
+} from "./mygo";
+
+function classifyPreviewFile(name: string): { kind: string; ext: string } {
+  const lower = name.toLowerCase();
+  const idx = lower.lastIndexOf(".");
+  const ext = idx >= 0 ? lower.slice(idx) : "";
+  if ([".md", ".markdown", ".mdx"].includes(ext)) return { kind: "markdown", ext };
+  if ([".html", ".htm"].includes(ext)) return { kind: "html", ext };
+  if (ext === ".pdf") return { kind: "pdf", ext };
+  if ([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"].includes(ext)) return { kind: "image", ext };
+  if ([".mp4", ".mov", ".webm", ".mp3", ".wav"].includes(ext)) return { kind: "media", ext };
+  if ([".csv", ".tsv"].includes(ext)) return { kind: "table", ext };
+  return { kind: "code", ext };
+}
+
+// Minimal valid 1-page PDF for browser QA preview
+const SAMPLE_PDF_BYTES = `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj
+4 0 obj << /Length 74 >> stream
+BT /F1 22 Tf 72 700 Td (Iris PDF Preview Demo) Tj /F1 13 Tf 0 -36 Td (Rendered natively inside WKWebView / Browser PDF Viewer.) Tj ET
+endstream endobj
+5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000365 00000 n 
+trailer << /Size 6 /Root 1 0 R >>
+startxref
+435
+%%EOF`;
+
+/**
+ * Dev-only browser preview mock for `globalThis.mygo`.
+ * Allows full visual & interactive QA of Iris in a normal web browser via `bun run dev:web`
+ * without affecting the native MyGo desktop build (tree-shaken when `import.meta.env.DEV` is false).
+ */
+export function installBrowserPreviewMock() {
+  if ("mygo" in globalThis) return;
+
+  const listeners = new Map<string, Set<(payload: unknown) => void>>();
+  const emit = (event: string, payload: unknown) => {
+    listeners.get(event)?.forEach((fn) => fn(payload));
+  };
+
+  const samplePdfUrl = URL.createObjectURL(new Blob([SAMPLE_PDF_BYTES], { type: "application/pdf" }));
+
+  const mainRoot = "/demo-vault";
+  const plainRoot = "/local-notes";
+  const task1Root = "/.iris/worktrees/demo/task-roadmap";
+  const extRoot = "/tmp/claude-agent-wt";
+
+  const filesByRoot: Record<string, Record<string, string>> = {
+    [mainRoot]: {
+      "README.md": `# 欢迎来到 Iris 知识库
+
+这是一个无需懂 Git 也能与 **AI Agents 并行协作**的多格式文档空间。
+
+## 核心工作方式
+
+1. **默认只读正式版**：你现在看到的是干净、实时同步的正式版内容。
+2. **多格式原生渲染**：支持 Markdown Live Preview、源码语法高亮、HTML 网页预览、PDF 文档、SVG/图片与 CSV 表格。
+3. **非阻塞提交审核与 AI 合并**：写完后在右侧栏直接提交审核，并调起本机 \`agy\` 协助检查格式、处理冲突并合并。
+
+## 快速跳转
+
+- 查看 [[产品路线图]]
+- 查看 [[人机协作规范]]
+- 查看 [[每周同步纪要]]
+`,
+      "项目规划/产品路线图.md": `# 产品路线图
+
+> 本文档演示 **Live Preview** 实时排版与双链跳转，返回 [[README]]。
+
+## Phase 1：最小可用闭环
+
+- [x] 只读主视图自动同步主干
+- [x] 点击编辑自动创建独立草稿副本
+- [x] 侧边栏并行展示个人草稿与外部 AI 进展
+- [x] 支持 Code 语法高亮、HTML 网页渲染、PDF 与 CSV 表格
+
+## Phase 2：深度人机协作
+
+- [ ] 富文本级文档修订对比
+- [ ] 粘贴图片自动归档至相对路径
+`,
+      "项目规划/里程碑排期.csv": `阶段,功能模块,负责人,状态,目标日期
+Phase 1,Worktree 自动草稿沙盒,Core,已完成,2026-11-30
+Phase 1,CodeMirror 6 源码与 Markdown 渲染,UI,已完成,2026-11-30
+Phase 1,HTML / PDF / 图像 / CSV 多格式渲染,UI,进行中,2026-12-02
+Phase 2,富文本级差异对比视图,UX,计划中,2026-12-10
+Phase 2,截图粘贴自动归档,Editor,计划中,2026-12-15`,
+      "代码演示/worktree.ts": `export interface TaskSandbox {
+  id: string;
+  branch: string;
+  worktreePath: string;
+  owner: "user" | "external";
+}
+
+/**
+ * 为非工程师自动创建隔离的 Git Worktree 草稿沙盒
+ */
+export async function createIsolatedDraft(repoPath: string, title: string): Promise<TaskSandbox> {
+  const stamp = new Date().toISOString().slice(5, 16).replace(/[-:T]/g, "");
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "draft";
+  const branch = \`task/\${stamp}-\${slug}\`;
+
+  return {
+    id: \`task-\${stamp}\`,
+    branch,
+    worktreePath: \`~/.iris/worktrees/\${slug}\`,
+    owner: "user",
+  };
+}
+`,
+      "展示页/产品概览.html": `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    body { margin: 0; padding: 36px; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; background: #faf8fc; color: #1e1a28; }
+    .card { max-width: 580px; margin: 0 auto; background: #fff; border: 1px solid #e7e0f0; border-radius: 14px; padding: 28px; box-shadow: 0 12px 32px rgba(124, 92, 191, 0.10); }
+    h1 { margin: 0 0 8px; font-size: 22px; color: #5b3da3; }
+    p { margin: 0 0 18px; color: #584f6b; line-height: 1.65; font-size: 14px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .pill { padding: 12px; border-radius: 10px; background: #f3eff8; font-size: 13px; text-align: center; font-weight: 600; color: #4f3982; }
+    button { margin-top: 18px; padding: 8px 14px; border: none; border-radius: 8px; background: #7c5cbf; color: #fff; font-weight: 600; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>HTML 实时网页渲染演示</h1>
+    <p>这是直接运行在沙盒 iframe 里的 HTML 页面，你可以随时点击右上角切换到「源码」修改并实时刷新预览。</p>
+    <div class="grid">
+      <div class="pill">Code 高亮</div>
+      <div class="pill">HTML 预览</div>
+      <div class="pill">PDF 原生阅读</div>
+    </div>
+    <button onclick="this.textContent = '交互脚本正常运行 ✓'">点击测试页面交互</button>
+  </div>
+</body>
+</html>`,
+      "设计稿/架构示意图.svg": `<svg xmlns="http://www.w3.org/2000/svg" width="520" height="220" viewBox="0 0 520 220">
+  <rect width="520" height="220" rx="16" fill="#f3eff8"/>
+  <rect x="28" y="76" width="124" height="68" rx="12" fill="#ffffff" stroke="#7c5cbf" stroke-width="2"/>
+  <text x="90" y="106" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="600" fill="#1e1a28">只读正式版</text>
+  <text x="90" y="126" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#584f6b">origin/main</text>
+  <line x1="152" y1="110" x2="196" y2="110" stroke="#7c5cbf" stroke-width="2"/>
+  <rect x="198" y="76" width="124" height="68" rx="12" fill="#7c5cbf"/>
+  <text x="260" y="106" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="600" fill="#ffffff">独立草稿</text>
+  <text x="260" y="126" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#ece5f6">Git Worktree</text>
+  <line x1="322" y1="110" x2="366" y2="110" stroke="#7c5cbf" stroke-width="2"/>
+  <rect x="368" y="76" width="124" height="68" rx="12" fill="#ffffff" stroke="#257359" stroke-width="2"/>
+  <text x="430" y="106" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="600" fill="#1e1a28">AI 合并回主干</text>
+  <text x="430" y="126" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#257359">agy / PR</text>
+</svg>`,
+      "文档归档/发布说明.pdf": "",
+      "团队笔记/人机协作规范.md": `# 人机协作规范
+
+当人类和多个 AI Agent 同时编辑同一个知识库时，遵循以下三条约定：
+
+1. **永远不直接改正式版**：每个独立主题使用一份独立草稿，互不干扰。
+2. **语义冲突交给人类拍板**：排版、空行、不同段落由 AI 自动合并；同一句话或数据指标冲突时，AI 必须暂停并给出中文对比。
+3. **保持双链有效**：文档之间优先使用 \`[[文档名]]\` 互链，例如回到 [[产品路线图]]。
+`,
+      "团队笔记/每周同步纪要.md": `# 每周同步纪要
+
+## 2026-11-30
+
+### 进展
+- 完成 Iris 淡紫雾感视觉体系与沉浸式标题栏
+- 上线多格式文件渲染：Code、HTML、PDF、图片、CSV 表格
+`,
+    },
+    [task1Root]: {},
+    [extRoot]: {},
+    [plainRoot]: {
+      "README.md": `# 本地灵感笔记
+
+这是一个尚未初始化 Git 的普通本地文件夹，可以直接在 Iris 中阅读、检索与大纲跳转。
+
+## 为什么可以直接打开？
+
+- **零门槛阅读**：选中任意本地文件夹即可预览 Markdown、代码、HTML、PDF 与表格。
+- **按需初始化 Git**：当你想使用「独立草稿」或「AI 修改」时，点击右上角 **初始化 Git** 即可一键启用。
+
+## 关联文档
+
+- 查看 [[读书摘录]]
+`,
+      "读书摘录.md": `# 读书摘录
+
+> 记录日常阅读与思考，返回 [[README]]。
+
+## 关键观点
+
+1. 好的工具应该让常见操作零门槛，把复杂度留到真正需要的时候。
+2. 写作与 AI 协作最好在隔离副本中进行，避免意外覆盖原文。
+`,
+    },
+  };
+
+  const baseFiles = filesByRoot[mainRoot] ?? {};
+  filesByRoot[task1Root] = {
+    ...baseFiles,
+    "项目规划/产品路线图.md":
+      (baseFiles["项目规划/产品路线图.md"] ?? "") +
+      "\n#### 补充：多格式渲染验收\n- 已支持 Code、HTML 网页预览、PDF、SVG 图像与 CSV 表格。\n",
+  };
+  filesByRoot[extRoot] = {
+    ...baseFiles,
+    "团队笔记/每周同步纪要.md":
+      (baseFiles["团队笔记/每周同步纪要.md"] ?? "") +
+      "\n- [x] 外部 AI 正在同步整理本周竞品动态\n",
+  };
+
+  let tasks: TaskInfo[] = [
+    {
+      id: "task-roadmap",
+      title: "补充 Q4 产品路线图",
+      note: "新增多格式渲染验收小节",
+      owner: "user",
+      branch: "task/1130-roadmap",
+      baseBranch: "main",
+      worktreePath: task1Root,
+      status: "draft",
+      createdAt: "2026-11-30T16:10:00+08:00",
+      updatedAt: "2026-11-30T17:20:00+08:00",
+      changedFiles: [{ path: "项目规划/产品路线图.md", status: "modified", committed: false }],
+    },
+    {
+      id: "wt-ext-1",
+      title: "agent/weekly-summary",
+      note: "",
+      owner: "external",
+      branch: "agent/weekly-summary",
+      baseBranch: "main",
+      worktreePath: extRoot,
+      status: "external",
+      createdAt: "2026-11-30T17:05:00+08:00",
+      updatedAt: "2026-11-30T17:05:00+08:00",
+      changedFiles: [{ path: "团队笔记/每周同步纪要.md", status: "modified", committed: false }],
+    },
+  ];
+
+  const repoInfo: RepoInfo = {
+    path: mainRoot,
+    name: "团队产品知识库",
+    repoHash: "demo1234",
+    isGitRepo: true,
+    defaultBranch: "main",
+    remoteUrl: "https://github.com/example/team-knowledge.git",
+    hasRemote: true,
+    mainDirty: false,
+    lastSync: {
+      fetched: true,
+      updated: false,
+      mainDirty: false,
+      message: "已是最新版本",
+      syncedAt: new Date().toISOString(),
+    },
+  };
+
+  let plainRepoInfo: RepoInfo = {
+    path: plainRoot,
+    name: "本地灵感笔记",
+    repoHash: "plain5678",
+    isGitRepo: false,
+    defaultBranch: "",
+    remoteUrl: "",
+    hasRemote: false,
+    mainDirty: false,
+    lastSync: {
+      fetched: false,
+      updated: false,
+      mainDirty: false,
+      message: "普通文件夹模式（未初始化 Git）",
+      syncedAt: new Date().toISOString(),
+    },
+  };
+
+  let plainTasks: TaskInfo[] = [];
+
+  const envStatus: EnvStatus = {
+    git: { available: true, path: "/usr/bin/git", version: "git 2.54.0" },
+    gh: { available: true, path: "/opt/homebrew/bin/gh", version: "gh 2.67.0" },
+    ghAuth: true,
+    ghUser: "ming",
+    agy: { available: true, path: "/Users/ming/.local/bin/agy", version: "agy 2.0" },
+    claude: { available: true, path: "/Users/ming/.bun/bin/claude", version: "claude 1.0" },
+    codex: { available: true, path: "/usr/local/bin/codex", version: "codex 0.5" },
+    gemini: { available: false, path: "", version: "" },
+  };
+
+  const buildTree = (rootDir: string): FileNode[] => {
+    const map = filesByRoot[rootDir] ?? filesByRoot[mainRoot] ?? {};
+    const rootDirs = new Map<string, FileNode>();
+    const topFiles: FileNode[] = [];
+
+    for (const rel of Object.keys(map).sort()) {
+      const parts = rel.split("/");
+      const name = parts[parts.length - 1] ?? rel;
+      const { kind, ext } = classifyPreviewFile(name);
+      if (parts.length === 1) {
+        topFiles.push({ name: rel, path: rel, isDir: false, isMd: kind === "markdown", ext, kind });
+      } else {
+        const dir = parts[0]!;
+        const fileName = parts.slice(1).join("/");
+        let folder = rootDirs.get(dir);
+        if (!folder) {
+          folder = { name: dir, path: dir, isDir: true, isMd: false, children: [] };
+          rootDirs.set(dir, folder);
+        }
+        folder.children!.push({
+          name: fileName,
+          path: rel,
+          isDir: false,
+          isMd: kind === "markdown",
+          ext,
+          kind,
+        });
+      }
+    }
+    return [...rootDirs.values(), ...topFiles];
+  };
+
+  const handlers: Record<string, (...args: any[]) => any> = {
+    "AppService.CheckEnv": () => envStatus,
+    "AppService.GetRecentRepos": (): RecentRepo[] => [
+      { path: mainRoot, name: "团队产品知识库", openedAt: new Date().toISOString() },
+      { path: plainRoot, name: "本地灵感笔记", openedAt: new Date().toISOString() },
+    ],
+    "AppService.PickRepoFolder": () => plainRoot,
+    "AppService.OpenRepo": (dir: string) => (dir === plainRoot ? { ...plainRepoInfo } : repoInfo),
+    "AppService.InitRepo": (dir: string): RepoInfo => {
+      if (dir === plainRoot) {
+        plainRepoInfo = {
+          ...plainRepoInfo,
+          isGitRepo: true,
+          defaultBranch: "main",
+          lastSync: {
+            fetched: false,
+            updated: false,
+            mainDirty: false,
+            message: "本地知识库已打开",
+            syncedAt: new Date().toISOString(),
+          },
+        };
+        return { ...plainRepoInfo };
+      }
+      return repoInfo;
+    },
+    "AppService.SyncRepo": (dir: string) => (dir === plainRoot ? { ...plainRepoInfo } : repoInfo),
+    "AppService.CreateDemoRepo": () => repoInfo,
+    "AppService.ListTasks": (repoPath: string) =>
+      repoPath === plainRoot ? (plainRepoInfo.isGitRepo ? plainTasks : []) : tasks,
+    "AppService.ReconcileTasks": (repoPath: string) =>
+      repoPath === plainRoot ? (plainRepoInfo.isGitRepo ? plainTasks : []) : tasks,
+    "AppService.ListFiles": (rootDir: string) => buildTree(rootDir),
+    "AppService.StatFile": (rootDir: string, relPath: string): FileStat => {
+      const map = filesByRoot[rootDir] ?? {};
+      if (!(relPath in map)) throw new Error("文件不存在");
+      const name = relPath.split("/").pop() ?? relPath;
+      const { kind, ext } = classifyPreviewFile(name);
+      const text = map[relPath] ?? "";
+      return {
+        path: relPath,
+        name,
+        ext,
+        kind,
+        size: kind === "pdf" ? SAMPLE_PDF_BYTES.length : new Blob([text]).size,
+        isBinary: kind === "pdf" || (kind === "image" && ext !== ".svg") || kind === "media",
+      };
+    },
+    "AppService.GetFileURL": (rootDir: string, relPath: string): string => {
+      const map = filesByRoot[rootDir] ?? {};
+      const { kind, ext } = classifyPreviewFile(relPath);
+      if (kind === "pdf") return samplePdfUrl;
+      if (ext === ".svg") {
+        return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(map[relPath] ?? "")}`;
+      }
+      return "";
+    },
+    "AppService.OpenFileExternal": () => {},
+    "AppService.ReadFile": (rootDir: string, relPath: string) => {
+      const map = filesByRoot[rootDir] ?? {};
+      if (!(relPath in map)) throw new Error("文件不存在");
+      return map[relPath];
+    },
+    "AppService.WriteFile": (wtPath: string, relPath: string, content: string) => {
+      if (!filesByRoot[wtPath]) filesByRoot[wtPath] = { ...baseFiles };
+      filesByRoot[wtPath][relPath] = content;
+    },
+    "AppService.CreateFile": (wtPath: string, relPath: string) => {
+      const norm = relPath.includes(".") ? relPath : relPath + ".md";
+      if (!filesByRoot[wtPath]) filesByRoot[wtPath] = { ...baseFiles };
+      filesByRoot[wtPath][norm] = `# ${norm.replace(/\.md$/, "")}\n\n`;
+      return norm;
+    },
+    "AppService.SearchFiles": (rootDir: string, query: string): SearchHit[] => {
+      const map = filesByRoot[rootDir] ?? baseFiles;
+      const q = query.trim().toLowerCase();
+      return Object.entries(map)
+        .filter(([p, txt]) => !q || p.toLowerCase().includes(q) || txt.toLowerCase().includes(q))
+        .map(([p, txt]) => ({
+          path: p,
+          name: p.split("/").pop() ?? p,
+          line: 1,
+          snippet: txt.split("\n")[0] ?? "",
+        }));
+    },
+    "AppService.ResolveWikiLink": (rootDir: string, target: string) => {
+      const map = filesByRoot[rootDir] ?? baseFiles;
+      const t = target.toLowerCase();
+      const found = Object.keys(map).find(
+        (p) => p.toLowerCase().includes(t) || p.toLowerCase().endsWith(t + ".md")
+      );
+      if (!found) throw new Error("未找到文档");
+      return found;
+    },
+    "AppService.CreateTask": (repoPath: string, title: string): TaskInfo => {
+      if (repoPath === plainRoot && !plainRepoInfo.isGitRepo) {
+        throw new Error("当前目录尚未初始化 Git，请先点击「初始化 Git」后再开启独立草稿");
+      }
+      const id = "task-" + Date.now();
+      const wt = `/.iris/worktrees/${repoPath === plainRoot ? "plain" : "demo"}/${id}`;
+      filesByRoot[wt] = { ...(filesByRoot[repoPath] ?? baseFiles) };
+      const next: TaskInfo = {
+        id,
+        title,
+        note: "",
+        owner: "user",
+        branch: `task/${id.slice(-6)}`,
+        baseBranch: "main",
+        worktreePath: wt,
+        status: "draft",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        changedFiles: [],
+      };
+      if (repoPath === plainRoot) {
+        plainTasks = [next, ...plainTasks];
+      } else {
+        tasks = [next, ...tasks];
+      }
+      return next;
+    },
+    "AppService.GetTaskDiff": () =>
+      `diff --git a/项目规划/产品路线图.md b/项目规划/产品路线图.md\n@@ -14,3 +14,6 @@\n - [ ] 粘贴图片自动归档至相对路径\n+\n+#### 补充：多格式渲染验收\n+- 已支持 Code、HTML 网页预览、PDF、SVG 图像与 CSV 表格。`,
+    "AppService.SubmitTask": (_repoPath: string, taskId: string, title: string, note: string): SubmitResult => {
+      const found = tasks.find((t) => t.id === taskId) ?? tasks[0]!;
+      found.title = title || found.title;
+      found.note = note;
+      found.status = "submitted";
+      found.pr = {
+        number: 42,
+        url: "https://github.com/example/team-knowledge/pull/42",
+        title: found.title,
+        state: "OPEN",
+        mergeable: "MERGEABLE",
+      };
+      return {
+        task: { ...found },
+        committed: true,
+        pushed: true,
+        pr: found.pr,
+        hasRemotePr: true,
+        prompt: `你正在协助合并知识库审核请求 #42（${found.title}）。请检查格式、双链并安全合并。`,
+      };
+    },
+    "AppService.GenerateMergePrompt": (_repoPath: string, taskId: string) =>
+      `你正在协助合并任务 ${taskId}。请检查格式与双链，无语义冲突后 Squash Merge。`,
+    "AppService.DiscardTask": (repoPath: string, taskId: string) => {
+      if (repoPath === plainRoot) {
+        plainTasks = plainTasks.filter((t) => t.id !== taskId);
+      } else {
+        tasks = tasks.filter((t) => t.id !== taskId);
+      }
+    },
+    "AppService.RunEditAgent": (taskId: string, runner: string) => {
+      const send = (status: string, chunk: string) =>
+        emit("agent:log", {
+          taskId,
+          mode: "edit",
+          runner,
+          status,
+          chunk,
+          timestamp: new Date().toISOString(),
+        } satisfies LogEvent);
+      send("running", `已启动本机 ${runner} Agent，正在修改文件...\n`);
+      window.setTimeout(() => send("done", "\nAgent 修改已完成，已自动刷新内容。\n"), 900);
+    },
+    "AppService.RunMergeAgent": (taskId: string, runner: string) => {
+      const send = (status: string, chunk: string) =>
+        emit("agent:log", {
+          taskId,
+          mode: "merge",
+          runner,
+          status,
+          chunk,
+          timestamp: new Date().toISOString(),
+        } satisfies LogEvent);
+      send("running", `已启动本机 ${runner} Agent，正在检查合并冲突...\n`);
+      window.setTimeout(() => send("done", "无语义冲突，已完成合并准备。\n"), 900);
+    },
+    "AppService.StopMergeAgent": () => true,
+    "AppService.CopyText": (text: string) => {
+      void navigator.clipboard?.writeText(text);
+    },
+    "AppService.OpenExternalURL": () => {},
+    "AppService.RevealInFinder": () => {},
+  };
+
+  (globalThis as any).mygo = {
+    platform: "darwin",
+    windowId: 1,
+    version: "0.10.0-preview",
+    locale: "zh-CN",
+    dir: "ltr",
+    windowActive: true,
+    preferences: { accent: null, reduceMotion: false, reduceTransparency: false, highContrast: false, textScale: 1 },
+    call: (method: string, ...args: unknown[]) => {
+      const fn = handlers[method];
+      if (!fn) return Promise.reject(new Error(`Mock missing: ${method}`));
+      try {
+        return Promise.resolve(fn(...args));
+      } catch (e) {
+        return Promise.reject(e);
+      }
+    },
+    callWith: (method: string, args: unknown[]) => {
+      const fn = handlers[method];
+      if (!fn) return Promise.reject(new Error(`Mock missing: ${method}`));
+      try {
+        return Promise.resolve(fn(...args));
+      } catch (e) {
+        return Promise.reject(e);
+      }
+    },
+    on: (event: string, listener: (payload: unknown) => void) => {
+      if (!listeners.has(event)) listeners.set(event, new Set());
+      listeners.get(event)!.add(listener);
+      return () => listeners.get(event)?.delete(listener);
+    },
+    once: (event: string, listener: (payload: unknown) => void) => {
+      const off = (globalThis as any).mygo.on(event, (p: unknown) => {
+        off();
+        listener(p);
+      });
+      return off;
+    },
+  };
+}

@@ -1,0 +1,372 @@
+import React, { useEffect, useImperativeHandle, useRef } from "react";
+import { EditorState, Range } from "@codemirror/state";
+import {
+  Decoration,
+  DecorationSet,
+  EditorView,
+  ViewPlugin,
+  ViewUpdate,
+  WidgetType,
+  keymap,
+} from "@codemirror/view";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { languages } from "@codemirror/language-data";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { tags } from "@lezer/highlight";
+import { searchKeymap } from "@codemirror/search";
+import type { DocumentScrollHandle, OutlineHeading } from "./MarkdownReader";
+
+// Custom editorial highlight style without CodeMirror's default heading underlines
+const editorialHighlight = HighlightStyle.define([
+  { tag: tags.heading, textDecoration: "none", fontWeight: "700" },
+  { tag: tags.link, color: "var(--accent)", textDecoration: "underline" },
+  { tag: tags.url, color: "var(--text-muted)" },
+  { tag: tags.quote, color: "var(--text-secondary)" },
+  { tag: tags.monospace, fontFamily: "var(--font-mono)" },
+  { tag: tags.keyword, color: "var(--accent)" },
+  { tag: tags.string, color: "var(--success)" },
+  { tag: tags.comment, color: "var(--text-muted)", fontStyle: "italic" },
+  { tag: tags.number, color: "var(--agent)" },
+]);
+
+interface MarkdownEditorProps {
+  value: string;
+  fileKey: string;
+  onChange: (next: string) => void;
+  onSaveNow: () => void;
+  onWikiLink: (target: string) => void;
+}
+
+class CheckboxWidget extends WidgetType {
+  constructor(
+    readonly checked: boolean,
+    readonly pos: number
+  ) {
+    super();
+  }
+
+  eq(other: CheckboxWidget) {
+    return other.checked === this.checked && other.pos === this.pos;
+  }
+
+  toDOM(view: EditorView) {
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = this.checked;
+    input.className = "cm-lp-checkbox";
+    input.setAttribute("aria-label", this.checked ? "已完成待办" : "未完成待办");
+    input.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      const next = this.checked ? "[ ]" : "[x]";
+      view.dispatch({
+        changes: { from: this.pos, to: this.pos + 3, insert: next },
+      });
+    });
+    return input;
+  }
+}
+
+/**
+ * Obsidian-style Live Preview plugin for CodeMirror 6:
+ * - On lines WITHOUT the cursor/selection: hides Markdown syntax markers (#..####, **, *, `, ~~, [ ])
+ *   while applying rich visual typography and interactive checkboxes.
+ * - On the active cursor line: reveals the raw Markdown tokens cleanly for exact editing.
+ */
+function buildLivePreviewDecorations(view: EditorView): DecorationSet {
+  const ranges: Range<Decoration>[] = [];
+  const doc = view.state.doc;
+
+  const activeLines = new Set<number>();
+  for (const sel of view.state.selection.ranges) {
+    const startLine = doc.lineAt(sel.from).number;
+    const endLine = doc.lineAt(sel.to).number;
+    for (let ln = startLine; ln <= endLine; ln++) {
+      activeLines.add(ln);
+    }
+  }
+
+  let inFence = false;
+
+  for (const { from, to } of view.visibleRanges) {
+    const firstLine = doc.lineAt(from).number;
+    const lastLine = doc.lineAt(to).number;
+
+    inFence = false;
+    for (let ln = 1; ln < firstLine; ln++) {
+      const t = doc.line(ln).text.trimStart();
+      if (t.startsWith("```") || t.startsWith("~~~")) inFence = !inFence;
+    }
+
+    for (let ln = firstLine; ln <= lastLine; ln++) {
+      const line = doc.line(ln);
+      const text = line.text;
+      const trimmed = text.trimStart();
+
+      if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+        inFence = !inFence;
+        ranges.push(Decoration.mark({ class: "cm-lp-marker" }).range(line.from, line.to));
+        continue;
+      }
+      if (inFence) {
+        ranges.push(Decoration.line({ class: "cm-lp-codeblock" }).range(line.from));
+        continue;
+      }
+
+      const isActive = activeLines.has(ln);
+
+      // 1. Headings (# .. ####)
+      const hMatch = /^(#{1,4})\s+/.exec(text);
+      if (hMatch && hMatch[1]) {
+        const level = hMatch[1].length;
+        const cls =
+          level === 1
+            ? "cm-lp-h1"
+            : level === 2
+            ? "cm-lp-h2"
+            : level === 3
+            ? "cm-lp-h3"
+            : "cm-lp-h4";
+        if (!isActive) {
+          ranges.push(Decoration.replace({}).range(line.from, line.from + hMatch[0].length));
+        } else {
+          ranges.push(
+            Decoration.mark({ class: "cm-lp-marker" }).range(
+              line.from,
+              line.from + hMatch[0].length
+            )
+          );
+        }
+        if (line.from + hMatch[0].length < line.to) {
+          ranges.push(
+            Decoration.mark({ class: cls }).range(line.from + hMatch[0].length, line.to)
+          );
+        }
+      }
+
+      // 2. Blockquotes
+      const qMatch = /^>\s?/.exec(text);
+      if (qMatch) {
+        ranges.push(Decoration.line({ class: "cm-lp-quote" }).range(line.from));
+        if (!isActive) {
+          ranges.push(Decoration.replace({}).range(line.from, line.from + qMatch[0].length));
+        }
+      }
+
+      // 3. Task checkboxes (- [ ] / - [x])
+      const cbMatch = /^(\s*[-*+]\s+)(\[[ xX]\])/.exec(text);
+      if (cbMatch && cbMatch[1] && cbMatch[2] && !isActive) {
+        const boxStart = line.from + cbMatch[1].length;
+        const checked = cbMatch[2].toLowerCase() === "[x]";
+        ranges.push(
+          Decoration.replace({
+            widget: new CheckboxWidget(checked, boxStart),
+          }).range(line.from, boxStart + 3)
+        );
+      }
+
+      // 4. Inline patterns: **bold**, *italic*, `code`, ~~strike~~, [[WikiLink]]
+      const boldRe = /\*\*([^*]+)\*\*/g;
+      let m: RegExpExecArray | null;
+      while ((m = boldRe.exec(text)) !== null) {
+        const start = line.from + m.index;
+        const end = start + m[0].length;
+        if (!isActive) {
+          ranges.push(Decoration.replace({}).range(start, start + 2));
+          ranges.push(Decoration.mark({ class: "cm-lp-strong" }).range(start + 2, end - 2));
+          ranges.push(Decoration.replace({}).range(end - 2, end));
+        } else {
+          ranges.push(Decoration.mark({ class: "cm-lp-strong" }).range(start, end));
+        }
+      }
+
+      const italicRe = /(?<!\*)\*(?!\*)([^*\n]+)(?<!\*)\*(?!\*)/g;
+      while ((m = italicRe.exec(text)) !== null) {
+        const start = line.from + m.index;
+        const end = start + m[0].length;
+        if (!isActive) {
+          ranges.push(Decoration.replace({}).range(start, start + 1));
+          ranges.push(Decoration.mark({ class: "cm-lp-em" }).range(start + 1, end - 1));
+          ranges.push(Decoration.replace({}).range(end - 1, end));
+        } else {
+          ranges.push(Decoration.mark({ class: "cm-lp-em" }).range(start, end));
+        }
+      }
+
+      const codeRe = /`([^`]+)`/g;
+      while ((m = codeRe.exec(text)) !== null) {
+        const start = line.from + m.index;
+        const end = start + m[0].length;
+        if (!isActive) {
+          ranges.push(Decoration.replace({}).range(start, start + 1));
+          ranges.push(Decoration.mark({ class: "cm-lp-code" }).range(start + 1, end - 1));
+          ranges.push(Decoration.replace({}).range(end - 1, end));
+        } else {
+          ranges.push(Decoration.mark({ class: "cm-lp-code" }).range(start, end));
+        }
+      }
+
+      const strikeRe = /~~([^~]+)~~/g;
+      while ((m = strikeRe.exec(text)) !== null) {
+        const start = line.from + m.index;
+        const end = start + m[0].length;
+        if (!isActive) {
+          ranges.push(Decoration.replace({}).range(start, start + 2));
+          ranges.push(Decoration.mark({ class: "cm-lp-strike" }).range(start + 2, end - 2));
+          ranges.push(Decoration.replace({}).range(end - 2, end));
+        } else {
+          ranges.push(Decoration.mark({ class: "cm-lp-strike" }).range(start, end));
+        }
+      }
+
+      const wikiRe = /\[\[([^[\]]+)\]\]/g;
+      while ((m = wikiRe.exec(text)) !== null) {
+        const start = line.from + m.index;
+        const end = start + m[0].length;
+        const target = (m[1] ?? "").split("|")[0]?.trim() ?? "";
+        if (!isActive) {
+          ranges.push(Decoration.replace({}).range(start, start + 2));
+          ranges.push(
+            Decoration.mark({
+              class: "cm-lp-wikilink",
+              attributes: { "data-wikilink": target, title: `按住 Cmd/Ctrl 点击跳转 [[${target}]]` },
+            }).range(start + 2, end - 2)
+          );
+          ranges.push(Decoration.replace({}).range(end - 2, end));
+        } else {
+          ranges.push(
+            Decoration.mark({
+              class: "cm-lp-wikilink",
+              attributes: { "data-wikilink": target },
+            }).range(start, end)
+          );
+        }
+      }
+    }
+  }
+
+  return Decoration.set(ranges, true);
+}
+
+const livePreviewPlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = buildLivePreviewDecorations(view);
+    }
+    update(update: ViewUpdate) {
+      if (update.docChanged || update.selectionSet || update.viewportChanged) {
+        this.decorations = buildLivePreviewDecorations(update.view);
+      }
+    }
+  },
+  {
+    decorations: (v) => v.decorations,
+  }
+);
+
+export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEditorProps>(
+  function MarkdownEditor({ value, fileKey, onChange, onSaveNow, onWikiLink }, ref) {
+    const hostRef = useRef<HTMLDivElement>(null);
+    const viewRef = useRef<EditorView | null>(null);
+    const onChangeRef = useRef(onChange);
+    const onSaveRef = useRef(onSaveNow);
+    const onWikiLinkRef = useRef(onWikiLink);
+
+    onChangeRef.current = onChange;
+    onSaveRef.current = onSaveNow;
+    onWikiLinkRef.current = onWikiLink;
+
+    useImperativeHandle(ref, () => ({
+      scrollToHeading(heading: OutlineHeading) {
+        const view = viewRef.current;
+        if (!view) return;
+        const clamped = Math.max(1, Math.min(heading.lineNumber, view.state.doc.lines));
+        const pos = view.state.doc.line(clamped).from;
+        view.dispatch({
+          selection: { anchor: pos },
+          effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: 32 }),
+        });
+        view.focus();
+      },
+      getScrollRatio() {
+        const el = hostRef.current;
+        if (!el || el.scrollHeight <= el.clientHeight) return 0;
+        return el.scrollTop / (el.scrollHeight - el.clientHeight);
+      },
+      setScrollRatio(ratio: number) {
+        const el = hostRef.current;
+        if (!el || el.scrollHeight <= el.clientHeight) return;
+        el.scrollTop = Math.max(0, Math.min(1, ratio)) * (el.scrollHeight - el.clientHeight);
+      },
+    }));
+
+    useEffect(() => {
+      const parent = hostRef.current;
+      if (!parent) return;
+
+      const saveKeymap = keymap.of([
+        {
+          key: "Mod-s",
+          run: () => {
+            onSaveRef.current();
+            return true;
+          },
+        },
+      ]);
+
+      const wikiClickHandler = EditorView.domEventHandlers({
+        mousedown: (e) => {
+          const el = (e.target as HTMLElement).closest<HTMLElement>("[data-wikilink]");
+          if (el?.dataset.wikilink && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            onWikiLinkRef.current(el.dataset.wikilink);
+            return true;
+          }
+          return false;
+        },
+      });
+
+      const state = EditorState.create({
+        doc: value,
+        extensions: [
+          history(),
+          saveKeymap,
+          keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+          markdown({ base: markdownLanguage, codeLanguages: languages }),
+          syntaxHighlighting(editorialHighlight),
+          EditorView.lineWrapping,
+          livePreviewPlugin,
+          wikiClickHandler,
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) {
+              onChangeRef.current(update.state.doc.toString());
+            }
+          }),
+        ],
+      });
+
+      const view = new EditorView({ state, parent });
+      viewRef.current = view;
+
+      return () => {
+        view.destroy();
+        viewRef.current = null;
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [fileKey]);
+
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      const cur = view.state.doc.toString();
+      if (cur !== value) {
+        view.dispatch({
+          changes: { from: 0, to: cur.length, insert: value },
+        });
+      }
+    }, [value]);
+
+    return <div ref={hostRef} className="cm-editor-host scroller doc-enter" />;
+  }
+);

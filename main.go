@@ -1,0 +1,339 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"iris/internal/agent"
+	"iris/internal/assetserver"
+	"iris/internal/gitcli"
+	"iris/internal/workspace"
+	"github.com/egoist/mygo"
+)
+
+// AgentLog streams stdout/stderr chunks and lifecycle status from a local Agent CLI merge run.
+var AgentLog = mygo.NewEvent[agent.LogEvent]("agent:log")
+
+// AppService exposes repository, worktree task, file, and Agent merge operations to the frontend.
+type AppService struct {
+	wm     *workspace.Manager
+	runner *agent.Runner
+
+	assetMu sync.RWMutex
+	assets  *assetserver.Server
+
+	winMu sync.RWMutex
+	win   *mygo.Window
+}
+
+func newAppService() (*AppService, error) {
+	wm, err := workspace.NewManager("")
+	if err != nil {
+		return nil, err
+	}
+	return &AppService{
+		wm:     wm,
+		runner: agent.NewRunner(),
+	}, nil
+}
+
+func (s *AppService) setWindow(w *mygo.Window) {
+	s.winMu.Lock()
+	s.win = w
+	s.winMu.Unlock()
+}
+
+func (s *AppService) getWindow() *mygo.Window {
+	s.winMu.RLock()
+	defer s.winMu.RUnlock()
+	return s.win
+}
+
+func (s *AppService) ensureAssetServer() (*assetserver.Server, error) {
+	s.assetMu.RLock()
+	srv := s.assets
+	s.assetMu.RUnlock()
+	if srv != nil {
+		return srv, nil
+	}
+	s.assetMu.Lock()
+	defer s.assetMu.Unlock()
+	if s.assets != nil {
+		return s.assets, nil
+	}
+	started, err := assetserver.Start()
+	if err != nil {
+		return nil, err
+	}
+	s.assets = started
+	return started, nil
+}
+
+// CheckEnv inspects local git, gh, and AI coding CLI availability.
+func (s *AppService) CheckEnv() gitcli.EnvStatus {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	return gitcli.CheckEnv(ctx)
+}
+
+// PickRepoFolder opens a native directory picker dialog and returns the selected path (or empty string if cancelled).
+func (s *AppService) PickRepoFolder() (string, error) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent:      s.getWindow(),
+		Title:       "选择知识库文件夹",
+		ButtonLabel: "打开文件夹",
+		Directory:   true,
+	})
+	if err != nil || len(paths) == 0 {
+		return "", err
+	}
+	return paths[0], nil
+}
+
+// OpenRepo opens any local folder (Git repository or plain directory).
+func (s *AppService) OpenRepo(dir string) (workspace.RepoInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return s.wm.OpenRepo(ctx, dir)
+}
+
+// InitRepo initializes a Git repository (branch main + initial baseline commit) inside dir.
+func (s *AppService) InitRepo(dir string) (workspace.RepoInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return s.wm.InitRepo(ctx, dir)
+}
+
+// SyncRepo refreshes remote changes for the main read-only view.
+func (s *AppService) SyncRepo(repoPath string) (workspace.RepoInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return s.wm.SyncRepo(ctx, repoPath)
+}
+
+// GetRecentRepos lists recently opened repositories.
+func (s *AppService) GetRecentRepos() []workspace.RecentRepo {
+	return s.wm.GetRecentRepos()
+}
+
+// CreateDemoRepo initializes or opens the built-in sample Git knowledge base.
+func (s *AppService) CreateDemoRepo() (workspace.RepoInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return s.wm.CreateDemoRepo(ctx)
+}
+
+// ListFiles returns the file tree for rootDir (either main repo or an active worktree).
+func (s *AppService) ListFiles(rootDir string) ([]workspace.FileNode, error) {
+	return s.wm.ListFiles(rootDir)
+}
+
+// ReadFile reads a text/markdown file inside rootDir.
+func (s *AppService) ReadFile(rootDir, relPath string) (string, error) {
+	return s.wm.ReadFile(rootDir, relPath)
+}
+
+// StatFile inspects file extension, size, binary flag, and renderer kind inside rootDir.
+func (s *AppService) StatFile(rootDir, relPath string) (workspace.FileStat, error) {
+	return s.wm.StatFile(rootDir, relPath)
+}
+
+// GetFileURL returns a local loopback URL for natively rendering PDF, HTML (with relative assets), images, and media.
+func (s *AppService) GetFileURL(rootDir, relPath string) (string, error) {
+	srv, err := s.ensureAssetServer()
+	if err != nil {
+		return "", err
+	}
+	return srv.URLFor(rootDir, relPath)
+}
+
+// OpenFileExternal opens a file inside rootDir with the system default application.
+func (s *AppService) OpenFileExternal(rootDir, relPath string) error {
+	full, err := s.wm.ResolveFullPath(rootDir, relPath)
+	if err != nil {
+		return err
+	}
+	return mygo.Shell.OpenPath(full)
+}
+
+// WriteFile saves changes to relPath inside an active task worktree.
+func (s *AppService) WriteFile(worktreePath, relPath, content string) error {
+	return s.wm.WriteFile(worktreePath, relPath, content)
+}
+
+// CreateFile creates a new Markdown note inside an active task worktree.
+func (s *AppService) CreateFile(worktreePath, relPath, initialContent string) (string, error) {
+	return s.wm.CreateFile(worktreePath, relPath, initialContent)
+}
+
+// SearchFiles searches filenames and Markdown contents inside rootDir.
+func (s *AppService) SearchFiles(rootDir, query string) ([]workspace.SearchHit, error) {
+	return s.wm.SearchFiles(rootDir, query)
+}
+
+// ResolveWikiLink resolves [[Target]] links to a file path inside rootDir.
+func (s *AppService) ResolveWikiLink(rootDir, target string) (string, error) {
+	return s.wm.ResolveWikiLink(rootDir, target)
+}
+
+// ListTasks returns all user Tasks and external Agent worktrees for repoPath.
+func (s *AppService) ListTasks(repoPath string) ([]workspace.TaskInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return s.wm.ListTasks(ctx, repoPath)
+}
+
+// CreateTask spawns a fresh isolated Git worktree abstracted as a Task.
+func (s *AppService) CreateTask(repoPath, title string) (workspace.TaskInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return s.wm.CreateTask(ctx, repoPath, title)
+}
+
+// GetTaskDiff returns a unified diff for a file (or all files when relPath is empty) in a worktree.
+func (s *AppService) GetTaskDiff(worktreePath, baseBranch, relPath string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return gitcli.WorktreeDiff(ctx, worktreePath, baseBranch, relPath)
+}
+
+// SubmitTask commits worktree changes, pushes & creates a GitHub PR (if remote exists), and builds the Agent Merge Prompt.
+func (s *AppService) SubmitTask(repoPath, taskID, title, note string) (workspace.SubmitResult, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	return s.wm.SubmitTask(ctx, repoPath, taskID, title, note)
+}
+
+// GenerateMergePrompt returns an up-to-date structured Merge Prompt for taskID.
+func (s *AppService) GenerateMergePrompt(repoPath, taskID string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return s.wm.GenerateMergePrompt(ctx, repoPath, taskID)
+}
+
+// DiscardTask deletes a user-managed worktree and its local branch.
+func (s *AppService) DiscardTask(repoPath, taskID string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return s.wm.DiscardTask(ctx, repoPath, taskID)
+}
+
+// ReconcileTasks refreshes GitHub PR statuses for submitted tasks.
+func (s *AppService) ReconcileTasks(repoPath string) ([]workspace.TaskInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return s.wm.ReconcileTasks(ctx, repoPath)
+}
+
+// RunMergeAgent launches a local AI Agent CLI (agy, claude, codex, gemini) to execute the merge prompt.
+func (s *AppService) RunMergeAgent(taskID, runnerName, workDir, prompt string) error {
+	if workDir == "" || prompt == "" {
+		return errors.New("缺少任务目录或合并 Prompt")
+	}
+	return s.runner.Start(taskID, "merge", runnerName, workDir, prompt, func(ev agent.LogEvent) {
+		if win := s.getWindow(); win != nil {
+			_ = AgentLog.Emit(win, ev)
+		}
+	})
+}
+
+// RunEditAgent launches a local AI Agent CLI (e.g. agy, claude, codex) to edit files inside a Task worktree.
+func (s *AppService) RunEditAgent(taskID, runnerName, workDir, taskTitle, activeFile, instruction string) error {
+	if workDir == "" {
+		return errors.New("缺少草稿沙盒目录")
+	}
+	if instruction == "" {
+		return errors.New("请输入修改指令")
+	}
+	prompt := agent.BuildEditPrompt(agent.EditPromptInput{
+		WorktreePath: workDir,
+		TaskTitle:    taskTitle,
+		ActiveFile:   activeFile,
+		Instruction:  instruction,
+	})
+	return s.runner.Start(taskID, "edit", runnerName, workDir, prompt, func(ev agent.LogEvent) {
+		if win := s.getWindow(); win != nil {
+			_ = AgentLog.Emit(win, ev)
+		}
+	})
+}
+
+// StopMergeAgent cancels an active Agent CLI run for taskID (mode: "merge", "edit", or "" for both).
+func (s *AppService) StopMergeAgent(taskID, mode string) bool {
+	return s.runner.Stop(taskID, mode)
+}
+
+// CopyText copies text to the native system clipboard.
+func (s *AppService) CopyText(text string) {
+	mygo.Clipboard.WriteText(text)
+}
+
+// OpenExternalURL opens a URL (e.g. a GitHub PR) in the default browser.
+func (s *AppService) OpenExternalURL(url string) error {
+	return mygo.Shell.OpenExternal(url)
+}
+
+// RevealInFinder reveals a file or worktree directory in Finder / file explorer.
+func (s *AppService) RevealInFinder(path string) {
+	mygo.Shell.ShowItemInFolder(path)
+}
+
+func main() {
+	svc, err := newAppService()
+	if err != nil {
+		log.Fatal(err)
+	}
+	mygo.Bind(svc)
+
+	var quitting atomic.Bool
+
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		quitting.Store(true)
+	})
+	mygo.App.OnQuitCanceled(func() {
+		quitting.Store(false)
+	})
+	if runtime.GOOS == "darwin" {
+		// Keep the macOS app alive in the Dock when all windows are closed; only Cmd+Q quits.
+		mygo.App.OnWindowAllClosed(func() {})
+	}
+
+	mygo.App.WhenReady(func() {
+		win := mygo.NewWindow(mygo.WindowOptions{
+			Title:                "Iris",
+			Width:                1280,
+			Height:               820,
+			MinWidth:             820,
+			MinHeight:            540,
+			BackgroundColor:      "light-dark(#faf8fc, #14121a)",
+			TitleBarStyle:        mygo.TitleBarHiddenInset,
+			TrafficLightPosition: &mygo.Point{X: 16, Y: 16},
+			StateKey:             "main",
+			URL:                  "/",
+		})
+		svc.setWindow(win)
+
+		if runtime.GOOS == "darwin" {
+			win.OnClose(func(e *mygo.CloseEvent) {
+				if !quitting.Load() {
+					e.PreventDefault()
+					win.Hide()
+				}
+			})
+			mygo.App.OnActivate(func(hasVisibleWindows bool) {
+				if !hasVisibleWindows {
+					win.Show()
+				}
+			})
+		}
+	})
+
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}

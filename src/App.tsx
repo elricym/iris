@@ -1,0 +1,1633 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { currentWindow, isMyGo } from "mygo-runtime";
+import {
+  BookOpen,
+  Bot,
+  CheckCircle2,
+  Edit3,
+  FileDiff,
+  FilePlus2,
+  FolderOpen,
+  GitBranch,
+  GitPullRequest,
+  ListTree,
+  Monitor,
+  Moon,
+  PanelLeft,
+  Plus,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Sun,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  AppService,
+  type EnvStatus,
+  type FileNode,
+  type FileStat,
+  type RecentRepo,
+  type RepoInfo,
+  type SubmitResult,
+  type TaskInfo,
+} from "./mygo";
+import { FileTree } from "./components/FileTree";
+import { IrisLogo } from "./components/IrisLogo";
+import { MarkdownEditor } from "./components/MarkdownEditor";
+import { CodeViewer } from "./components/CodeViewer";
+import { RichFileViewer } from "./components/RichFileViewer";
+import {
+  MarkdownReader,
+  extractOutline,
+  type DocumentScrollHandle,
+  type OutlineHeading,
+} from "./components/MarkdownReader";
+import { RightPanel, type RightPanelTab } from "./components/RightPanel";
+import { DiffModal } from "./components/DiffModal";
+import { SearchModal } from "./components/SearchModal";
+import { NativeDialog } from "./components/NativeDialog";
+
+type ActiveContext =
+  | { kind: "main" }
+  | { kind: "task"; taskId: string };
+
+function findFirstMarkdown(nodes: FileNode[]): string {
+  for (const n of nodes) {
+    if (!n.isDir && n.name.toLowerCase() === "readme.md") return n.path;
+  }
+  for (const n of nodes) {
+    if (!n.isDir && n.isMd) return n.path;
+  }
+  for (const n of nodes) {
+    if (n.isDir && n.children) {
+      const inner = findFirstMarkdown(n.children);
+      if (inner) return inner;
+    }
+  }
+  return "";
+}
+
+function fileBaseName(relPath: string): string {
+  const seg = relPath.split("/").pop() ?? relPath;
+  return seg.replace(/\.(md|markdown|mdx)$/i, "");
+}
+
+export function App() {
+  const [env, setEnv] = useState<EnvStatus | null>(null);
+  const [recentRepos, setRecentRepos] = useState<RecentRepo[]>([]);
+  const [repo, setRepo] = useState<RepoInfo | null>(null);
+  const [tasks, setTasks] = useState<TaskInfo[]>([]);
+  const [activeCtx, setActiveCtx] = useState<ActiveContext>({ kind: "main" });
+
+  const [files, setFiles] = useState<FileNode[]>([]);
+  const [activeFile, setActiveFile] = useState<string>("");
+  const [fileStat, setFileStat] = useState<FileStat | null>(null);
+  const [fileUrl, setFileUrl] = useState<string>("");
+  const [content, setContent] = useState<string>("");
+  const [saveState, setSaveState] = useState<"saved" | "saving" | "dirty">("saved");
+
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>("outline");
+  const [runningTaskIds, setRunningTaskIds] = useState<string[]>([]);
+  const [theme, setTheme] = useState<"auto" | "light" | "dark">("auto");
+  const [syncing, setSyncing] = useState(false);
+  const [openingTarget, setOpeningTarget] = useState<string | null>(null);
+  const [creatingTask, setCreatingTask] = useState(false);
+  const [initGitOpen, setInitGitOpen] = useState(false);
+  const [initializingGit, setInitializingGit] = useState(false);
+
+  // Auxiliary modals
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [newTaskOpen, setNewTaskOpen] = useState(false);
+  const [newTaskTitle, setNewTaskTitle] = useState("");
+  const [newFileOpen, setNewFileOpen] = useState(false);
+  const [newFileName, setNewFileName] = useState("");
+  const [discardTarget, setDiscardTarget] = useState<TaskInfo | null>(null);
+  const [cleanupTarget, setCleanupTarget] = useState<TaskInfo | null>(null);
+
+  const [toast, setToast] = useState<string>("");
+  const toastTimerRef = useRef<number | null>(null);
+  const toastHoverRef = useRef(false);
+  const saveTimerRef = useRef<number | null>(null);
+  const latestContentRef = useRef<string>("");
+  const docScrollRef = useRef<DocumentScrollHandle | null>(null);
+  const pendingScrollRatioRef = useRef<number | null>(null);
+
+  const scheduleToastClear = useCallback(() => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      if (!toastHoverRef.current) setToast("");
+    }, 3600);
+  }, []);
+
+  const notify = useCallback(
+    (msg: string) => {
+      setToast(msg);
+      scheduleToastClear();
+    },
+    [scheduleToastClear]
+  );
+
+  // Theme application
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === "auto") {
+      root.removeAttribute("data-theme");
+    } else {
+      root.setAttribute("data-theme", theme);
+    }
+  }, [theme]);
+
+  // Initial environment & recent repos check
+  useEffect(() => {
+    AppService.checkEnv().then(setEnv).catch(() => {});
+    AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
+  }, []);
+
+  const activeTask = useMemo(() => {
+    if (activeCtx.kind !== "task") return null;
+    return tasks.find((t) => t.id === activeCtx.taskId) ?? null;
+  }, [activeCtx, tasks]);
+
+  const activeRootDir = useMemo(() => {
+    if (activeTask) return activeTask.worktreePath;
+    return repo?.path ?? "";
+  }, [activeTask, repo]);
+
+  const isGitRepo = Boolean(repo?.isGitRepo);
+  const isEditableTask = Boolean(activeTask && activeTask.owner === "user");
+  const isExternalAgent = Boolean(activeTask && activeTask.owner === "external");
+  const runningSet = useMemo(() => new Set(runningTaskIds), [runningTaskIds]);
+
+  const changedFileSet = useMemo(() => {
+    const set = new Set<string>();
+    if (activeTask) {
+      for (const f of activeTask.changedFiles) set.add(f.path);
+    }
+    return set;
+  }, [activeTask]);
+
+  const userTasks = useMemo(() => tasks.filter((t) => t.owner === "user"), [tasks]);
+  const externalTasks = useMemo(() => tasks.filter((t) => t.owner === "external"), [tasks]);
+
+  const outline = useMemo(
+    () => (!fileStat || fileStat.kind === "markdown" ? extractOutline(content) : []),
+    [content, fileStat]
+  );
+
+  // Refresh tasks list
+  const refreshTasks = useCallback(async (repoPath: string) => {
+    try {
+      const list = await AppService.listTasks(repoPath);
+      setTasks(list ?? []);
+      return list ?? [];
+    } catch {
+      return [];
+    }
+  }, []);
+
+  // Load file tree when active root changes
+  const refreshTree = useCallback(
+    async (rootDir: string, preferredFile?: string) => {
+      if (!rootDir) return;
+      try {
+        const tree = await AppService.listFiles(rootDir);
+        setFiles(tree ?? []);
+        setActiveFile((prev) => {
+          const cand = preferredFile ?? prev;
+          if (cand) return cand;
+          return findFirstMarkdown(tree ?? []);
+        });
+      } catch (err) {
+        notify(`读取目录失败：${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [notify]
+  );
+
+  // Load active file metadata, local asset URL (for PDF/HTML/Image/Media), and text content
+  const loadFileContent = useCallback(async (rootDir: string, relPath: string) => {
+    if (!rootDir || !relPath) {
+      setFileStat(null);
+      setFileUrl("");
+      setContent("");
+      latestContentRef.current = "";
+      return;
+    }
+    try {
+      const stat = await AppService.statFile(rootDir, relPath);
+      setFileStat(stat);
+
+      const needsUrl =
+        stat.kind === "pdf" ||
+        stat.kind === "image" ||
+        stat.kind === "media" ||
+        stat.kind === "html";
+
+      if (needsUrl) {
+        const url = await AppService.getFileURL(rootDir, relPath).catch(() => "");
+        setFileUrl(url);
+      } else {
+        setFileUrl("");
+      }
+
+      const readableText = !stat.isBinary || stat.ext === ".svg";
+      if (readableText && stat.size <= 3 * 1024 * 1024) {
+        const text = await AppService.readFile(rootDir, relPath);
+        setContent(text);
+        latestContentRef.current = text;
+      } else {
+        setContent("");
+        latestContentRef.current = "";
+      }
+      setSaveState("saved");
+
+      if (pendingScrollRatioRef.current !== null) {
+        const ratio = pendingScrollRatioRef.current;
+        pendingScrollRatioRef.current = null;
+        requestAnimationFrame(() => {
+          docScrollRef.current?.setScrollRatio(ratio);
+        });
+      }
+    } catch {
+      const tree = await AppService.listFiles(rootDir);
+      setFiles(tree ?? []);
+      const fallback = findFirstMarkdown(tree ?? []);
+      if (fallback && fallback !== relPath) {
+        setActiveFile(fallback);
+      } else {
+        setFileStat(null);
+        setFileUrl("");
+        setContent("");
+        latestContentRef.current = "";
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!activeRootDir) return;
+    refreshTree(activeRootDir);
+  }, [activeRootDir, refreshTree]);
+
+  useEffect(() => {
+    if (!activeRootDir || !activeFile) return;
+    loadFileContent(activeRootDir, activeFile);
+  }, [activeRootDir, activeFile, loadFileContent]);
+
+  // Auto-save inside active user Task worktree
+  const flushSave = useCallback(
+    async (textToSave?: string) => {
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (!activeTask || activeTask.owner !== "user" || !activeFile || !repo) return;
+      const body = textToSave ?? latestContentRef.current;
+      setSaveState("saving");
+      try {
+        await AppService.writeFile(activeTask.worktreePath, activeFile, body);
+        setSaveState("saved");
+        await refreshTasks(repo.path);
+      } catch (err) {
+        setSaveState("dirty");
+        notify(`保存失败：${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [activeFile, activeTask, notify, refreshTasks, repo]
+  );
+
+  // Safe context & file switchers: always flush pending debounced edits before switching
+  const switchContext = useCallback(
+    async (next: ActiveContext, preserveScroll = false) => {
+      if (saveTimerRef.current || saveState === "dirty") {
+        await flushSave();
+      }
+      if (preserveScroll) {
+        pendingScrollRatioRef.current = docScrollRef.current?.getScrollRatio() ?? 0;
+      } else {
+        pendingScrollRatioRef.current = null;
+      }
+      setActiveCtx(next);
+    },
+    [flushSave, saveState]
+  );
+
+  const switchFile = useCallback(
+    async (relPath: string) => {
+      if (relPath === activeFile) return;
+      if (saveTimerRef.current || saveState === "dirty") {
+        await flushSave();
+      }
+      pendingScrollRatioRef.current = null;
+      setActiveFile(relPath);
+    },
+    [activeFile, flushSave, saveState]
+  );
+
+  // Flush unsaved debounced edits before window unload
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      if (saveTimerRef.current) {
+        void flushSave();
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [flushSave]);
+
+  // Global keyboard shortcuts (Cmd+K search, Cmd+\ sidebar, Cmd+I AI Edit panel, Cmd+W hide window on macOS)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (repo) setSearchOpen(true);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
+        e.preventDefault();
+        setSidebarOpen((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        if (repo) {
+          setRightPanelTab("ai");
+          setRightPanelOpen(true);
+        }
+      } else if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "w" && isMyGo()) {
+        e.preventDefault();
+        void flushSave().finally(() => {
+          void currentWindow.close();
+        });
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [flushSave, repo]);
+
+  const openRightTab = (tab: RightPanelTab) => {
+    if (rightPanelOpen && rightPanelTab === tab) {
+      setRightPanelOpen(false);
+    } else {
+      setRightPanelTab(tab);
+      setRightPanelOpen(true);
+      if (tab !== "outline" && window.innerWidth < 1080) {
+        setSidebarOpen(false);
+      }
+    }
+  };
+
+  const handleJumpHeading = useCallback((heading: OutlineHeading) => {
+    docScrollRef.current?.scrollToHeading(heading);
+  }, []);
+
+  // Background remote sync (non-blocking after instant local open)
+  const runBackgroundSync = useCallback(
+    async (repoPath: string, silent = false) => {
+      setSyncing(true);
+      try {
+        const synced = await AppService.syncRepo(repoPath);
+        setRepo((cur) => (cur && cur.path === synced.path ? synced : cur));
+        const updatedTasks = await AppService.reconcileTasks(repoPath);
+        setTasks(updatedTasks ?? []);
+        if (synced.lastSync.updated) {
+          await refreshTree(synced.path);
+          notify(`已同步云端最新改动 · ${synced.lastSync.message}`);
+        } else if (!silent) {
+          notify(synced.lastSync.message || "已是最新版本");
+        }
+      } catch (err) {
+        if (!silent) {
+          notify(`同步失败：${err instanceof Error ? err.message : String(err)}`);
+        }
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [notify, refreshTree]
+  );
+
+  // Open any local folder immediately (Git repository or plain directory; remote sync runs in background)
+  const handleOpenRepoPath = useCallback(
+    async (dir: string, sourceKey?: string) => {
+      if (!dir) return;
+      setOpeningTarget(sourceKey ?? dir);
+      try {
+        const info = await AppService.openRepo(dir);
+        setRepo(info);
+        setActiveCtx({ kind: "main" });
+        setActiveFile("");
+        setOpeningTarget(null);
+
+        void AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
+
+        if (info.isGitRepo) {
+          void refreshTasks(info.path);
+          if (info.hasRemote) {
+            void runBackgroundSync(info.path, true);
+          } else {
+            notify(`已打开知识库「${info.name}」`);
+          }
+        } else {
+          setTasks([]);
+          notify(`已打开文件夹「${info.name}」（未初始化 Git，可随时点击「初始化 Git」开启草稿与 AI 协作）`);
+        }
+      } catch (err) {
+        setOpeningTarget(null);
+        notify(`无法打开文件夹：${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [notify, refreshTasks, runBackgroundSync]
+  );
+
+  const handleInitGitConfirm = async () => {
+    if (!repo || initializingGit) return;
+    setInitializingGit(true);
+    try {
+      const initialized = await AppService.initRepo(repo.path);
+      setRepo(initialized);
+      setInitGitOpen(false);
+      await refreshTasks(initialized.path);
+      void AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
+      notify(`已初始化 Git 仓库「${initialized.name}」，现在可以开始编辑或使用 AI 修改`);
+    } catch (err) {
+      notify(`初始化 Git 失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setInitializingGit(false);
+    }
+  };
+
+  const handlePickRepo = async () => {
+    if (openingTarget) return;
+    setOpeningTarget("__pick__");
+    try {
+      const dir = await AppService.pickRepoFolder();
+      if (dir) {
+        await handleOpenRepoPath(dir, "__pick__");
+      } else {
+        setOpeningTarget(null);
+      }
+    } catch (err) {
+      setOpeningTarget(null);
+      notify(`选择目录失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleOpenDemo = async () => {
+    if (openingTarget) return;
+    setOpeningTarget("__demo__");
+    try {
+      const info = await AppService.createDemoRepo();
+      setRepo(info);
+      setActiveCtx({ kind: "main" });
+      setActiveFile("");
+      setOpeningTarget(null);
+      void refreshTasks(info.path);
+      void AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
+      notify("已打开示例知识库，试试点击右上角「开始编辑」或「AI 修改」");
+    } catch (err) {
+      setOpeningTarget(null);
+      notify(`创建示例库失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleSyncRepo = async () => {
+    if (!repo || syncing) return;
+    if (!repo.isGitRepo) {
+      if (activeRootDir) {
+        await refreshTree(activeRootDir);
+        if (activeFile) {
+          await loadFileContent(activeRootDir, activeFile);
+        }
+      }
+      notify("已刷新本地文件夹目录");
+      return;
+    }
+    await runBackgroundSync(repo.path, false);
+    if (activeRootDir) {
+      await refreshTree(activeRootDir);
+      if (activeFile && !isEditableTask) {
+        await loadFileContent(activeRootDir, activeFile);
+      }
+    }
+  };
+
+  // Seamless 1-click "Start Editing" from Read-Only Main View -> preserves scroll position
+  const handleQuickStartEdit = async () => {
+    if (!repo || creatingTask) return;
+    if (!repo.isGitRepo) {
+      setInitGitOpen(true);
+      return;
+    }
+    setCreatingTask(true);
+    try {
+      const ratio = docScrollRef.current?.getScrollRatio() ?? 0;
+      const suggested = activeFile ? `编辑 ${fileBaseName(activeFile)}` : "新建草稿";
+      const created = await AppService.createTask(repo.path, suggested);
+      await refreshTasks(repo.path);
+      pendingScrollRatioRef.current = ratio;
+      setActiveCtx({ kind: "task", taskId: created.id });
+      notify(`已为你新建独立草稿「${created.title}」，所有修改与正式版隔离`);
+    } catch (err) {
+      notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setCreatingTask(false);
+    }
+  };
+
+  // Auto-create isolated Task when user launches AI Edit from Read-Only view
+  const handleEnsureTaskForAI = useCallback(async (): Promise<TaskInfo | null> => {
+    if (!repo) return null;
+    if (!repo.isGitRepo) {
+      setInitGitOpen(true);
+      return null;
+    }
+    if (activeTask && activeTask.owner === "user") return activeTask;
+    try {
+      const ratio = docScrollRef.current?.getScrollRatio() ?? 0;
+      const suggested = activeFile ? `AI 修改 ${fileBaseName(activeFile)}` : "AI 协作草稿";
+      const created = await AppService.createTask(repo.path, suggested);
+      await refreshTasks(repo.path);
+      pendingScrollRatioRef.current = ratio;
+      setActiveCtx({ kind: "task", taskId: created.id });
+      notify(`已自动新建独立草稿「${created.title}」，正在调起 AI 修改`);
+      return created;
+    } catch (err) {
+      notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  }, [activeFile, activeTask, notify, refreshTasks, repo]);
+
+  const handleCreateNamedTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!repo || !newTaskTitle.trim()) return;
+    setCreatingTask(true);
+    try {
+      const created = await AppService.createTask(repo.path, newTaskTitle.trim());
+      setNewTaskOpen(false);
+      setNewTaskTitle("");
+      await refreshTasks(repo.path);
+      await switchContext({ kind: "task", taskId: created.id });
+      notify(`已创建独立草稿「${created.title}」`);
+    } catch (err) {
+      notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setCreatingTask(false);
+    }
+  };
+
+  const handleEditorChange = useCallback(
+    (next: string) => {
+      setContent(next);
+      latestContentRef.current = next;
+      setSaveState("dirty");
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => {
+        void flushSave(next);
+      }, 450);
+    },
+    [flushSave]
+  );
+
+  // Reload document, tree, and changed files automatically when AI finishes editing
+  const handleAgentEditFinished = useCallback(
+    async (taskId: string) => {
+      if (!repo) return;
+      const latestTasks = await refreshTasks(repo.path);
+      const t = latestTasks.find((item) => item.id === taskId);
+      if (t && activeCtx.kind === "task" && activeCtx.taskId === taskId) {
+        await refreshTree(t.worktreePath);
+        if (activeFile) {
+          await loadFileContent(t.worktreePath, activeFile);
+        }
+      }
+      notify("AI 修改已完成，已自动刷新文档内容");
+    },
+    [activeCtx, activeFile, loadFileContent, notify, refreshTasks, refreshTree, repo]
+  );
+
+  const handleCreateNewNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeTask || activeTask.owner !== "user" || !newFileName.trim() || !repo) return;
+    try {
+      const createdPath = await AppService.createFile(activeTask.worktreePath, newFileName.trim(), "");
+      setNewFileOpen(false);
+      setNewFileName("");
+      await refreshTree(activeTask.worktreePath, createdPath);
+      setActiveFile(createdPath);
+      await refreshTasks(repo.path);
+      notify(`已在当前草稿中新建「${createdPath}」`);
+    } catch (err) {
+      notify(`新建文档失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleWikiLink = useCallback(
+    async (target: string) => {
+      if (!activeRootDir) return;
+      try {
+        const resolved = await AppService.resolveWikiLink(activeRootDir, target);
+        await switchFile(resolved);
+      } catch {
+        notify(`未找到双链文档 [[${target}]]`);
+      }
+    },
+    [activeRootDir, notify, switchFile]
+  );
+
+  const handleSubmitted = async (_res: SubmitResult) => {
+    if (!repo) return;
+    await refreshTasks(repo.path);
+  };
+
+  const handleDiscardConfirm = async () => {
+    if (!repo || !discardTarget) return;
+    try {
+      await AppService.discardTask(repo.path, discardTarget.id);
+      if (activeCtx.kind === "task" && activeCtx.taskId === discardTarget.id) {
+        setActiveCtx({ kind: "main" });
+      }
+      setDiscardTarget(null);
+      await refreshTasks(repo.path);
+      notify("已删除草稿并清理临时副本");
+    } catch (err) {
+      notify(`清理失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleCleanupConfirm = async () => {
+    if (!repo || !cleanupTarget) return;
+    try {
+      await AppService.discardTask(repo.path, cleanupTarget.id);
+      setCleanupTarget(null);
+      setActiveCtx({ kind: "main" });
+      const info = await AppService.syncRepo(repo.path);
+      setRepo(info);
+      await refreshTasks(repo.path);
+      await refreshTree(info.path);
+      if (activeFile) {
+        await loadFileContent(info.path, activeFile);
+      }
+      notify("已归档草稿并同步最新正式版");
+    } catch (err) {
+      notify(`归档清理失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const cycleTheme = () => {
+    setTheme((prev) => (prev === "auto" ? "light" : prev === "light" ? "dark" : "auto"));
+  };
+
+  const ThemeIcon = theme === "auto" ? Monitor : theme === "dark" ? Moon : Sun;
+  const themeLabel = theme === "auto" ? "跟随系统" : theme === "light" ? "浅色" : "深色";
+
+  const searchScopeLabel = activeTask
+    ? activeTask.owner === "user"
+      ? `草稿「${activeTask.title}」`
+      : `并行 Agent「${activeTask.title}」`
+    : isGitRepo
+    ? "知识库正式版"
+    : "当前文件夹";
+
+  // --- Welcome Screen ---
+  if (!repo) {
+    const readyAgents = [
+      env?.agy.available ? "agy" : null,
+      env?.claude.available ? "Claude" : null,
+      env?.codex.available ? "Codex" : null,
+    ].filter(Boolean);
+
+    return (
+      <div className="welcome-screen">
+        <div className="welcome-drag-strip" aria-hidden="true" />
+        {openingTarget ? <div className="top-loading-bar" role="progressbar" aria-label="正在打开知识库" /> : null}
+        <div className="welcome-panel">
+          <div>
+            <div className="welcome-brand">
+              <IrisLogo size={42} className="welcome-logo" />
+              <h1 className="welcome-title">Iris</h1>
+            </div>
+            <p className="welcome-sub">
+              安静、零心智负担的团队文档空间。阅读时永远保持最新正式版；点击编辑自动隔离为独立草稿，支持在右侧直接让
+              AI 协助润色修改，并无冲突合并回正式版。
+            </p>
+          </div>
+
+          <div className="welcome-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handlePickRepo}
+              disabled={Boolean(openingTarget)}
+            >
+              {openingTarget === "__pick__" ? (
+                <>
+                  <RefreshCw size={15} className="icon-spin" />
+                  正在打开文件夹…
+                </>
+              ) : (
+                <>
+                  <FolderOpen size={15} />
+                  打开本地文件夹
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={handleOpenDemo}
+              disabled={Boolean(openingTarget)}
+            >
+              {openingTarget === "__demo__" ? (
+                <>
+                  <RefreshCw size={15} className="icon-spin" />
+                  正在准备示例库…
+                </>
+              ) : (
+                <>
+                  <Sparkles size={15} />
+                  打开示例知识库体验
+                </>
+              )}
+            </button>
+          </div>
+
+          {recentRepos.length > 0 ? (
+            <div className="recent-list">
+              <div className="nav-section-header" style={{ paddingLeft: 0 }}>
+                最近打开的知识库
+              </div>
+              {recentRepos.map((r) => {
+                const isOpeningThis = openingTarget === r.path;
+                return (
+                  <button
+                    key={r.path}
+                    type="button"
+                    className={`recent-row ${isOpeningThis ? "selected" : ""}`}
+                    disabled={Boolean(openingTarget)}
+                    onClick={() => void handleOpenRepoPath(r.path)}
+                  >
+                    <span style={{ fontWeight: 500, display: "inline-flex", alignItems: "center", gap: 7 }}>
+                      {isOpeningThis ? <RefreshCw size={13} className="icon-spin" style={{ color: "var(--accent)" }} /> : null}
+                      {r.name}
+                    </span>
+                    <span className="recent-path">
+                      {isOpeningThis ? "正在打开…" : r.path}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {env ? (
+            <details className="env-summary">
+              <summary>
+                <CheckCircle2 size={13} style={{ color: env.git.available ? "var(--success)" : "var(--danger)" }} />
+                <span>
+                  本机协作环境：{env.git.available ? "已就绪" : "缺少 Git"}
+                  {readyAgents.length > 0 ? ` · 可用 AI：${readyAgents.join(" / ")}` : ""}
+                </span>
+              </summary>
+              <div className="env-row">
+                <span className={`env-pill ${env.git.available ? "ok" : ""}`}>
+                  <CheckCircle2 size={12} /> Git {env.git.available ? "就绪" : "未安装"}
+                </span>
+                <span className={`env-pill ${env.ghAuth ? "ok" : ""}`}>
+                  <GitPullRequest size={12} /> GitHub CLI{" "}
+                  {env.ghAuth ? `已登录 ${env.ghUser || ""}` : env.gh.available ? "未登录" : "未安装"}
+                </span>
+                <span className={`env-pill ${env.agy.available ? "ok" : ""}`}>
+                  <Sparkles size={12} /> agy {env.agy.available ? "就绪" : "未检测"}
+                </span>
+                <span className={`env-pill ${env.claude.available ? "ok" : ""}`}>
+                  <Bot size={12} /> Claude {env.claude.available ? "可用" : "未检测"}
+                </span>
+                <span className={`env-pill ${env.codex.available ? "ok" : ""}`}>
+                  <Bot size={12} /> Codex {env.codex.available ? "可用" : "未检测"}
+                </span>
+              </div>
+            </details>
+          ) : null}
+        </div>
+        {toast ? (
+          <div
+            className="toast"
+            role="status"
+            onMouseEnter={() => {
+              toastHoverRef.current = true;
+            }}
+            onMouseLeave={() => {
+              toastHoverRef.current = false;
+              scheduleToastClear();
+            }}
+          >
+            <span>{toast}</span>
+            <button type="button" className="toast-close" aria-label="关闭提示" onClick={() => setToast("")}>
+              <X size={13} />
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  const bodyGridClass = !rightPanelOpen
+    ? "document-body"
+    : rightPanelTab === "outline"
+    ? "document-body with-right-compact"
+    : "document-body with-right-wide";
+
+  const hasAnyRunningAgent = runningTaskIds.length > 0;
+
+  // --- Main App Shell ---
+  return (
+    <div className={`app-shell ${sidebarOpen ? "" : "sidebar-collapsed"}`}>
+      {openingTarget || syncing ? (
+        <div
+          className="top-loading-bar"
+          role="progressbar"
+          aria-label={openingTarget ? "正在打开知识库" : "正在后台同步云端"}
+        />
+      ) : null}
+      {/* Left Sidebar */}
+      <aside className="sidebar" aria-label="知识库导航与并行草稿" aria-hidden={!sidebarOpen}>
+        <div className="sidebar-inner">
+          {/* Integrated macOS traffic-light strip */}
+          <div className="sidebar-titlebar drag-region">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setSidebarOpen(false)}
+              aria-label="收起侧边栏"
+              title="收起侧边栏 (⌘\)"
+            >
+              <PanelLeft size={15} />
+            </button>
+            <div className="sidebar-actions">
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={handleSyncRepo}
+                disabled={syncing}
+                title={isGitRepo ? "同步最新正式版并刷新审核状态" : "刷新本地文件夹目录"}
+                aria-label={isGitRepo ? "同步最新正式版" : "刷新本地文件夹目录"}
+              >
+                <RefreshCw size={14} className={syncing ? "icon-spin" : ""} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={cycleTheme}
+                title={`切换主题（当前：${themeLabel}）`}
+                aria-label={`切换主题，当前为${themeLabel}`}
+              >
+                <ThemeIcon size={14} />
+              </button>
+            </div>
+          </div>
+
+          <div className="sidebar-top">
+            <div className="repo-bar">
+              <button
+                type="button"
+                className="repo-switcher"
+                onClick={handlePickRepo}
+                title={`当前知识库：${repo.path}\n点击切换其他文件夹`}
+              >
+                <BookOpen size={15} style={{ flexShrink: 0, color: "var(--accent)" }} />
+                <span className="repo-name">{repo.name}</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className="search-trigger"
+              onClick={() => setSearchOpen(true)}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                <Search size={13} />
+                搜索文档…
+              </span>
+              <span className="kbd-hint">⌘K</span>
+            </button>
+          </div>
+
+          <div className="sidebar-scroll scroller">
+            {/* Primary Library View */}
+            <div className="nav-section">
+              <div className="nav-section-header">
+                <span>{isGitRepo ? "正式版" : "本地目录"}</span>
+                <span style={{ fontFamily: isGitRepo ? "var(--font-mono)" : undefined, fontWeight: 400 }}>
+                  {isGitRepo ? repo.defaultBranch : "未初始化"}
+                </span>
+              </div>
+              <button
+                type="button"
+                className={`nav-item ${activeCtx.kind === "main" ? "active" : ""}`}
+                onClick={() => void switchContext({ kind: "main" }, true)}
+              >
+                <span className={`status-dot ${isGitRepo ? "main" : "plain"}`} />
+                <span className="nav-item-label">{isGitRepo ? "知识库正式版" : "文件夹浏览"}</span>
+                <span className={`count-pill ${isGitRepo ? "success" : ""}`}>只读</span>
+              </button>
+            </div>
+
+            {/* User Draft Tasks (Worktrees) */}
+            <div className="nav-section">
+              <div className="nav-section-header">
+                <span>我的草稿</span>
+                {isGitRepo ? (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 22, height: 22 }}
+                    onClick={() => setNewTaskOpen(true)}
+                    title="新建独立草稿副本"
+                    aria-label="新建草稿"
+                  >
+                    <Plus size={13} />
+                  </button>
+                ) : null}
+              </div>
+
+              {!isGitRepo ? (
+                <div className="sidebar-init-card">
+                  <p>初始化 Git 后可开启独立草稿与 AI 协助修改</p>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setInitGitOpen(true)}
+                    disabled={initializingGit}
+                  >
+                    <GitBranch size={12} />
+                    {initializingGit ? "正在初始化…" : "初始化 Git"}
+                  </button>
+                </div>
+              ) : userTasks.length === 0 ? (
+                <div style={{ padding: "4px 8px", fontSize: "12px", color: "var(--text-muted)" }}>
+                  点右上角「开始编辑」自动新建
+                </div>
+              ) : (
+                userTasks.map((t) => {
+                  const isSelected = activeCtx.kind === "task" && activeCtx.taskId === t.id;
+                  const isRunning = runningSet.has(t.id);
+                  const dotClass =
+                    t.status === "merged" ? "merged" : t.status === "submitted" ? "submitted" : "draft";
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`nav-item ${isSelected ? "active" : ""}`}
+                      onClick={() => void switchContext({ kind: "task", taskId: t.id }, true)}
+                      title={`分支：${t.branch}\n路径：${t.worktreePath}`}
+                    >
+                      <span className={`status-dot ${dotClass} ${isRunning ? "is-pulsing" : ""}`} />
+                      <span className="nav-item-label">{t.title}</span>
+                      {isRunning ? (
+                        <span className="count-pill accent">AI 中</span>
+                      ) : t.pr ? (
+                        <span className="count-pill accent">#{t.pr.number}</span>
+                      ) : t.changedFiles.length > 0 ? (
+                        <span className="count-pill accent">{t.changedFiles.length}</span>
+                      ) : null}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Parallel External Agent Worktrees */}
+            {externalTasks.length > 0 ? (
+              <div className="nav-section">
+                <div className="nav-section-header">
+                  <span>并行中的外部 AI</span>
+                  <span className="count-pill agent">{externalTasks.length}</span>
+                </div>
+                {externalTasks.map((t) => {
+                  const isSelected = activeCtx.kind === "task" && activeCtx.taskId === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`nav-item ${isSelected ? "active" : ""}`}
+                      onClick={() => void switchContext({ kind: "task", taskId: t.id })}
+                      title={`外部并行目录：${t.worktreePath}`}
+                    >
+                      <span className="status-dot external" />
+                      <span className="nav-item-label">{t.title}</span>
+                      {t.changedFiles.length > 0 ? (
+                        <span className="count-pill agent">{t.changedFiles.length}</span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            {/* File Tree */}
+            <div className="nav-section" style={{ flex: 1 }}>
+              <div className="nav-section-header">
+                <span>文档目录</span>
+                {isEditableTask ? (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 22, height: 22 }}
+                    onClick={() => setNewFileOpen(true)}
+                    title="在当前草稿中新建 Markdown 文档"
+                    aria-label="新建文档"
+                  >
+                    <FilePlus2 size={13} />
+                  </button>
+                ) : null}
+              </div>
+              <FileTree
+                nodes={files}
+                activePath={activeFile}
+                changedPaths={changedFileSet}
+                onSelect={(p) => void switchFile(p)}
+              />
+            </div>
+          </div>
+
+          <div className="sidebar-footer">
+            <span
+              title={repo.lastSync.message}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 5,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {syncing ? (
+                <>
+                  <RefreshCw size={11} className="icon-spin" style={{ color: "var(--accent)", flexShrink: 0 }} />
+                  正在同步云端…
+                </>
+              ) : !isGitRepo ? (
+                "未初始化 Git"
+              ) : repo.hasRemote ? (
+                "云端已同步"
+              ) : (
+                "本地知识库"
+              )}
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: "2px 6px" }}
+              onClick={() => setRepo(null)}
+            >
+              切换库
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <main className="workspace-main">
+        {/* Top Bar (integrated draggable window titlebar strip) */}
+        <header className="topbar drag-region">
+          <div className="topbar-left">
+            {!sidebarOpen ? (
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setSidebarOpen(true)}
+                aria-label="展开侧边栏"
+                title="展开侧边栏 (⌘\)"
+              >
+                <PanelLeft size={16} />
+              </button>
+            ) : null}
+
+            <span
+              className={`mode-badge ${
+                isEditableTask ? "task" : isExternalAgent ? "external" : isGitRepo ? "main" : "plain"
+              }`}
+            >
+              {isEditableTask
+                ? "独立草稿"
+                : isExternalAgent
+                ? "外部 AI 预览"
+                : isGitRepo
+                ? "正式版"
+                : "本地文件夹"}
+            </span>
+
+            <div className="breadcrumb" title={activeFile}>
+              <strong>{activeFile ? fileBaseName(activeFile) : "未选择文档"}</strong>
+              {activeFile.includes("/") ? (
+                <span style={{ marginLeft: 8, color: "var(--text-muted)", fontSize: "12px" }}>
+                  {activeFile}
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="topbar-right">
+            {isEditableTask ? (
+              <span style={{ fontSize: "12px", color: "var(--text-muted)", marginRight: 2 }}>
+                {saveState === "saving"
+                  ? "保存中…"
+                  : saveState === "dirty"
+                  ? "待保存…"
+                  : "已自动保存"}
+              </span>
+            ) : null}
+
+            {/* Direct AI Edit Sidebar Launcher — uses soft active style so only 1 solid btn-primary exists */}
+            <button
+              type="button"
+              className={`btn ${rightPanelOpen && rightPanelTab === "ai" ? "btn-soft-active" : ""}`}
+              onClick={() => openRightTab("ai")}
+              title="打开右侧 AI 修改栏，调起 agy / Claude / Codex 协助编辑 (⌘I)"
+            >
+              {hasAnyRunningAgent ? <span className="pulse-dot" /> : <Sparkles size={14} />}
+              AI 修改{env?.agy.available ? " · agy" : ""}
+            </button>
+
+            {activeCtx.kind === "main" && !isGitRepo ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setInitGitOpen(true)}
+                disabled={initializingGit}
+              >
+                {initializingGit ? (
+                  <>
+                    <RefreshCw size={14} className="icon-spin" />
+                    正在初始化…
+                  </>
+                ) : (
+                  <>
+                    <GitBranch size={14} />
+                    初始化 Git
+                  </>
+                )}
+              </button>
+            ) : activeCtx.kind === "main" ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={handleQuickStartEdit}
+                disabled={creatingTask}
+              >
+                <Edit3 size={14} />
+                {creatingTask ? "正在新建草稿…" : "开始编辑"}
+              </button>
+            ) : isEditableTask && activeTask ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={async () => {
+                  await flushSave();
+                  setRightPanelTab("submit");
+                  setRightPanelOpen(true);
+                  if (window.innerWidth < 1080) setSidebarOpen(false);
+                }}
+              >
+                <GitPullRequest size={14} />
+                {activeTask.status === "submitted" || activeTask.pr
+                  ? "查看合并进展"
+                  : "提交审核"}
+              </button>
+            ) : isExternalAgent && activeTask ? (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setDiffOpen(true)}
+              >
+                <FileDiff size={14} />
+                查看改动
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
+              onClick={() => openRightTab("outline")}
+              title="切换右侧大纲"
+              aria-label="切换右侧大纲"
+            >
+              <ListTree size={16} />
+            </button>
+          </div>
+        </header>
+
+        {/* Smooth Grid-Animated Task / External Agent Context Banner */}
+        <div className={`context-banner-wrap ${activeTask ? "open" : ""}`}>
+          <div className="context-banner-inner">
+            {activeTask ? (
+              <div className={`context-banner ${isEditableTask ? "task" : "external"}`}>
+                <div className="context-banner-info">
+                  <GitBranch size={14} />
+                  <strong>{activeTask.title}</strong>
+                  <span style={{ color: "var(--text-secondary)" }}>
+                    已改 {activeTask.changedFiles.length} 篇
+                  </span>
+                  {activeTask.branch ? (
+                    <span className="context-branch" title={`隔离目录：${activeTask.worktreePath}`}>
+                      {activeTask.branch}
+                    </span>
+                  ) : null}
+                  {activeTask.pr ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => activeTask.pr && AppService.openExternalURL(activeTask.pr.url)}
+                    >
+                      审核 #{activeTask.pr.number} ({activeTask.pr.state})
+                    </button>
+                  ) : null}
+                </div>
+
+                <div className="context-banner-actions">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setDiffOpen(true)}
+                  >
+                    <FileDiff size={13} />
+                    对比改动
+                  </button>
+                  {isEditableTask ? (
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      onClick={() => setDiscardTarget(activeTask)}
+                      title="放弃并删除本独立草稿"
+                    >
+                      <Trash2 size={13} />
+                      放弃草稿
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => AppService.revealInFinder(activeTask.worktreePath)}
+                    >
+                      在 Finder 查看
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Document Body + Non-Blocking Right Panel */}
+        <div className={bodyGridClass}>
+          {!activeFile ? (
+            <div className="document-scroll scroller" style={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <div style={{ textAlign: "center", color: "var(--text-muted)" }}>
+                <p>从左侧目录选择一个文件开始阅读</p>
+                {isEditableTask ? (
+                  <button type="button" className="btn btn-primary" onClick={() => setNewFileOpen(true)}>
+                    <FilePlus2 size={14} />
+                    新建第一篇文档
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : !fileStat || fileStat.kind === "markdown" ? (
+            isEditableTask ? (
+              <MarkdownEditor
+                ref={docScrollRef}
+                value={content}
+                fileKey={`${activeRootDir}::${activeFile}`}
+                onChange={handleEditorChange}
+                onSaveNow={() => void flushSave()}
+                onWikiLink={handleWikiLink}
+              />
+            ) : (
+              <MarkdownReader
+                ref={docScrollRef}
+                content={content}
+                onWikiLink={handleWikiLink}
+              />
+            )
+          ) : fileStat.kind === "code" ? (
+            <CodeViewer
+              value={content}
+              filePath={activeFile}
+              fileKey={`${activeRootDir}::${activeFile}`}
+              readOnly={!isEditableTask}
+              onChange={handleEditorChange}
+              onSaveNow={() => void flushSave()}
+              onCopy={(text) => {
+                void AppService.copyText(text);
+                notify("已复制源码到剪贴板");
+              }}
+            />
+          ) : (
+            <RichFileViewer
+              stat={fileStat}
+              content={content}
+              fileUrl={fileUrl}
+              fileKey={`${activeRootDir}::${activeFile}`}
+              readOnly={!isEditableTask}
+              onChange={handleEditorChange}
+              onSaveNow={() => void flushSave()}
+              onCopy={(text) => {
+                void AppService.copyText(text);
+                notify("已复制到剪贴板");
+              }}
+              onOpenExternal={() => {
+                void AppService.openFileExternal(activeRootDir, activeFile).catch((err) =>
+                  notify(`打开失败：${err instanceof Error ? err.message : String(err)}`)
+                );
+              }}
+              onRevealInFinder={() => {
+                void AppService.revealInFinder(`${activeRootDir}/${activeFile}`);
+              }}
+            />
+          )}
+
+          <RightPanel
+            open={rightPanelOpen}
+            tab={rightPanelTab}
+            onTabChange={setRightPanelTab}
+            onClose={() => setRightPanelOpen(false)}
+            repoPath={repo.path}
+            isGitRepo={isGitRepo}
+            onRequestInitGit={() => setInitGitOpen(true)}
+            activeTask={activeTask}
+            userTasks={userTasks}
+            activeFile={activeFile}
+            outline={outline}
+            env={env}
+            onSelectTask={(taskId) => void switchContext({ kind: "task", taskId }, true)}
+            onSelectFile={(p) => void switchFile(p)}
+            onJumpHeading={handleJumpHeading}
+            onEnsureTaskForAI={handleEnsureTaskForAI}
+            onFlushSave={() => flushSave()}
+            onSubmitted={handleSubmitted}
+            onRequestCleanup={setCleanupTarget}
+            onAgentEditFinished={handleAgentEditFinished}
+            onRunningTasksChange={setRunningTaskIds}
+            onOpenDiff={() => setDiffOpen(true)}
+            onNotify={notify}
+          />
+        </div>
+      </main>
+
+      {/* Auxiliary Light-Dismiss Modals */}
+      <DiffModal
+        open={diffOpen}
+        onClose={() => setDiffOpen(false)}
+        task={activeTask}
+      />
+
+      <SearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        rootDir={activeRootDir}
+        scopeLabel={searchScopeLabel}
+        onSelectFile={(p) => void switchFile(p)}
+      />
+
+      {/* Init Git Repository Confirmation Dialog */}
+      <NativeDialog
+        open={initGitOpen}
+        onClose={() => !initializingGit && setInitGitOpen(false)}
+        lightDismiss={!initializingGit}
+        title={
+          <>
+            <GitBranch size={16} />
+            初始化 Git 版本管理
+          </>
+        }
+        subtitle={repo.path}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setInitGitOpen(false)}
+              disabled={initializingGit}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void handleInitGitConfirm()}
+              disabled={initializingGit || (env !== null && !env.git.available)}
+              data-autofocus=""
+              autoFocus
+            >
+              {initializingGit ? (
+                <>
+                  <RefreshCw size={14} className="icon-spin" />
+                  正在初始化…
+                </>
+              ) : (
+                <>
+                  <GitBranch size={14} />
+                  立即初始化 Git
+                </>
+              )}
+            </button>
+          </>
+        }
+      >
+        {env && !env.git.available ? (
+          <div className="notice-banner warn">
+            本机未检测到 <code>git</code> 命令，请先安装 Git（例如运行 <code>xcode-select --install</code>）后再初始化。
+          </div>
+        ) : null}
+        <div className="notice-banner">
+          将在当前文件夹中创建本地 Git 仓库（默认分支 <code>main</code>），并把现有文件记录为初始正式版快照。
+        </div>
+        <p style={{ margin: 0, lineHeight: 1.65, color: "var(--text-secondary)", fontSize: "13px" }}>
+          此操作<strong>不会修改或删除</strong>任何已有文件，也不会自动上传到网络。完成后即可开启「开始编辑」独立草稿、「AI 修改」沙盒与改动对比功能。
+        </p>
+      </NativeDialog>
+
+      {/* Create Named Draft Dialog */}
+      <NativeDialog
+        open={newTaskOpen}
+        onClose={() => setNewTaskOpen(false)}
+        lightDismiss
+        title={
+          <>
+            <GitBranch size={16} />
+            新建独立草稿
+          </>
+        }
+        footer={
+          <>
+            <button type="button" className="btn" onClick={() => setNewTaskOpen(false)}>
+              取消
+            </button>
+            <button
+              type="submit"
+              form="new-task-form"
+              className="btn btn-primary"
+              disabled={creatingTask || !newTaskTitle.trim()}
+            >
+              {creatingTask ? "正在新建…" : "创建并开始写作"}
+            </button>
+          </>
+        }
+      >
+        <form id="new-task-form" onSubmit={handleCreateNamedTask}>
+          <div className="notice-banner">
+            基于最新正式版创建独立副本，你和并行协作的 AI 互不干扰；写完后再一键提交合并。
+          </div>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label htmlFor="new-task-title">草稿主题</label>
+            <input
+              id="new-task-title"
+              className="input"
+              value={newTaskTitle}
+              onChange={(e) => setNewTaskTitle(e.target.value)}
+              placeholder="例如：重写产品介绍 / 整理本周会议纪要"
+              required
+              data-autofocus=""
+              autoFocus
+            />
+          </div>
+        </form>
+      </NativeDialog>
+
+      {/* New Markdown Note Dialog */}
+      <NativeDialog
+        open={newFileOpen}
+        onClose={() => setNewFileOpen(false)}
+        lightDismiss
+        title={
+          <>
+            <FilePlus2 size={16} />
+            在当前草稿中新建文档
+          </>
+        }
+        footer={
+          <>
+            <button type="button" className="btn" onClick={() => setNewFileOpen(false)}>
+              取消
+            </button>
+            <button
+              type="submit"
+              form="new-file-form"
+              className="btn btn-primary"
+              disabled={!newFileName.trim()}
+            >
+              创建文档
+            </button>
+          </>
+        }
+      >
+        <form id="new-file-form" onSubmit={handleCreateNewNote}>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label htmlFor="new-file-name">相对路径（自动补全 .md 后缀）</label>
+            <input
+              id="new-file-name"
+              className="input"
+              value={newFileName}
+              onChange={(e) => setNewFileName(e.target.value)}
+              placeholder="例如：团队笔记/新想法.md"
+              required
+              data-autofocus=""
+              autoFocus
+            />
+          </div>
+        </form>
+      </NativeDialog>
+
+      {/* Discard Draft Confirmation Dialog */}
+      <NativeDialog
+        open={Boolean(discardTarget)}
+        onClose={() => setDiscardTarget(null)}
+        title={
+          <>
+            <Trash2 size={16} style={{ color: "var(--danger)" }} />
+            放弃并删除草稿？
+          </>
+        }
+        footer={
+          <>
+            <button type="button" className="btn btn-danger" onClick={handleDiscardConfirm}>
+              确认删除草稿
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setDiscardTarget(null)}
+              data-autofocus=""
+              autoFocus
+            >
+              保留草稿
+            </button>
+          </>
+        }
+      >
+        <p style={{ margin: 0, lineHeight: 1.65 }}>
+          将永久删除草稿 <strong>「{discardTarget?.title}」</strong> 及其本地临时副本。知识库正式版不会受任何影响。
+        </p>
+      </NativeDialog>
+
+      {/* Post-Merge Cleanup Confirmation Dialog (P0 Error Prevention!) */}
+      <NativeDialog
+        open={Boolean(cleanupTarget)}
+        onClose={() => setCleanupTarget(null)}
+        title={
+          <>
+            <Trash2 size={16} style={{ color: "var(--danger)" }} />
+            确认归档并清理本草稿？
+          </>
+        }
+        footer={
+          <>
+            <button type="button" className="btn btn-danger" onClick={handleCleanupConfirm}>
+              确认清理并同步正式版
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setCleanupTarget(null)}
+              data-autofocus=""
+              autoFocus
+            >
+              先保留
+            </button>
+          </>
+        }
+      >
+        {cleanupTarget?.pr && cleanupTarget.pr.state !== "MERGED" ? (
+          <div className="notice-banner warn">
+            注意：审核请求 <strong>#{cleanupTarget.pr.number}</strong> 当前状态为{" "}
+            <strong>{cleanupTarget.pr.state}</strong>（尚未合入正式版）。现在清理会永久删除本地草稿副本，请确认已在
+            GitHub 或通过 AI 完成合并后再继续。
+          </div>
+        ) : null}
+        <p style={{ margin: 0, lineHeight: 1.65 }}>
+          清理后将删除本地草稿 <strong>「{cleanupTarget?.title}」</strong>，并自动拉取最新知识库正式版。
+        </p>
+      </NativeDialog>
+
+      {toast ? (
+        <div
+          className="toast"
+          role="status"
+          onMouseEnter={() => {
+            toastHoverRef.current = true;
+          }}
+          onMouseLeave={() => {
+            toastHoverRef.current = false;
+            scheduleToastClear();
+          }}
+        >
+          <span>{toast}</span>
+          <button type="button" className="toast-close" aria-label="关闭提示" onClick={() => setToast("")}>
+            <X size={13} />
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}

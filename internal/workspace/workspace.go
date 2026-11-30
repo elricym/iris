@@ -1,0 +1,1201 @@
+package workspace
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"iris/internal/agent"
+	"iris/internal/gitcli"
+)
+
+// RepoInfo summarizes an opened local knowledge-base folder or Git repository.
+type RepoInfo struct {
+	Path          string            `json:"path"`
+	Name          string            `json:"name"`
+	RepoHash      string            `json:"repoHash"`
+	IsGitRepo     bool              `json:"isGitRepo"`
+	DefaultBranch string            `json:"defaultBranch"`
+	RemoteURL     string            `json:"remoteUrl"`
+	HasRemote     bool              `json:"hasRemote"`
+	MainDirty     bool              `json:"mainDirty"`
+	LastSync      gitcli.SyncResult `json:"lastSync"`
+}
+
+// RecentRepo records recently opened repositories.
+type RecentRepo struct {
+	Path     string `json:"path"`
+	Name     string `json:"name"`
+	OpenedAt string `json:"openedAt"`
+}
+
+// FileNode represents a file or directory in the knowledge base tree.
+type FileNode struct {
+	Name     string     `json:"name"`
+	Path     string     `json:"path"` // forward-slash relative path
+	IsDir    bool       `json:"isDir"`
+	IsMd     bool       `json:"isMd"`
+	Ext      string     `json:"ext,omitempty"`
+	Kind     string     `json:"kind,omitempty"` // markdown, code, html, pdf, image, media, table, binary
+	Children []FileNode `json:"children,omitempty"`
+}
+
+// FileStat summarizes file metadata so the UI can pick the right renderer safely.
+type FileStat struct {
+	Path     string `json:"path"`
+	Name     string `json:"name"`
+	Ext      string `json:"ext"`
+	Kind     string `json:"kind"` // markdown, code, html, pdf, image, media, table, binary
+	Size     int64  `json:"size"`
+	IsBinary bool   `json:"isBinary"`
+}
+
+// SearchHit represents a match from filename or content search.
+type SearchHit struct {
+	Path    string `json:"path"`
+	Name    string `json:"name"`
+	Line    int    `json:"line"`
+	Snippet string `json:"snippet"`
+}
+
+// TaskMeta is persisted locally in ~/.iris/state.json.
+type TaskMeta struct {
+	ID           string         `json:"id"`
+	RepoHash     string         `json:"repoHash"`
+	Title        string         `json:"title"`
+	Note         string         `json:"note"`
+	Branch       string         `json:"branch"`
+	BaseBranch   string         `json:"baseBranch"`
+	WorktreePath string         `json:"worktreePath"`
+	Status       string         `json:"status"` // draft, submitted, merged, closed
+	CreatedAt    string         `json:"createdAt"`
+	UpdatedAt    string         `json:"updatedAt"`
+	PR           *gitcli.PRInfo `json:"pr,omitempty"`
+}
+
+// TaskInfo is the enriched view sent to the frontend for both user Tasks and external Agent worktrees.
+type TaskInfo struct {
+	ID           string               `json:"id"`
+	Title        string               `json:"title"`
+	Note         string               `json:"note"`
+	Owner        string               `json:"owner"` // "user" or "external"
+	Branch       string               `json:"branch"`
+	BaseBranch   string               `json:"baseBranch"`
+	WorktreePath string               `json:"worktreePath"`
+	Status       string               `json:"status"` // draft, submitted, merged, closed, external
+	CreatedAt    string               `json:"createdAt"`
+	UpdatedAt    string               `json:"updatedAt"`
+	ChangedFiles []gitcli.ChangedFile `json:"changedFiles"`
+	PR           *gitcli.PRInfo       `json:"pr,omitempty"`
+}
+
+// SubmitResult is returned when a user finishes and submits a Task.
+type SubmitResult struct {
+	Task        TaskInfo       `json:"task"`
+	Committed   bool           `json:"committed"`
+	Pushed      bool           `json:"pushed"`
+	PR          *gitcli.PRInfo `json:"pr,omitempty"`
+	Prompt      string         `json:"prompt"`
+	Warning     string         `json:"warning,omitempty"`
+	HasRemotePR bool           `json:"hasRemotePr"`
+}
+
+type persistedState struct {
+	RecentRepos []RecentRepo        `json:"recentRepos"`
+	Tasks       map[string]TaskMeta `json:"tasks"` // keyed by task ID
+}
+
+// Manager coordinates repositories, worktree tasks, files, and persisted metadata.
+type Manager struct {
+	mu      sync.RWMutex
+	dataDir string
+	state   persistedState
+}
+
+// NewManager creates a workspace Manager backed by baseDir (defaults to ~/.iris).
+func NewManager(baseDir string) (*Manager, error) {
+	if baseDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		baseDir = filepath.Join(home, ".iris")
+	}
+	m := &Manager{
+		dataDir: baseDir,
+		state: persistedState{
+			RecentRepos: []RecentRepo{},
+			Tasks:       make(map[string]TaskMeta),
+		},
+	}
+	_ = m.loadState()
+	return m, nil
+}
+
+func (m *Manager) statePath() string {
+	return filepath.Join(m.dataDir, "state.json")
+}
+
+func (m *Manager) worktreesRoot(repoHash string) string {
+	return filepath.Join(m.dataDir, "worktrees", repoHash)
+}
+
+func (m *Manager) loadState() error {
+	data, err := os.ReadFile(m.statePath())
+	if err != nil {
+		return err
+	}
+	var st persistedState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return err
+	}
+	if st.Tasks == nil {
+		st.Tasks = make(map[string]TaskMeta)
+	}
+	m.state = st
+	return nil
+}
+
+func (m *Manager) saveStateLocked() error {
+	if err := os.MkdirAll(m.dataDir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(m.state, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(m.statePath(), data, 0o644)
+}
+
+func hashRepoPath(repoPath string) string {
+	sum := sha256.Sum256([]byte(repoPath))
+	return hex.EncodeToString(sum[:6])
+}
+
+func normalizeDir(dir string) (string, error) {
+	if strings.TrimSpace(dir) == "" {
+		return "", errors.New("目录路径不能为空")
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	st, err := os.Stat(absDir)
+	if err != nil {
+		return "", fmt.Errorf("无法访问所选目录: %w", err)
+	}
+	if !st.IsDir() {
+		return "", errors.New("所选路径不是有效文件夹")
+	}
+	if resolved, err := filepath.EvalSymlinks(absDir); err == nil {
+		return resolved, nil
+	}
+	return absDir, nil
+}
+
+// OpenRepo opens any local folder (Git repository or plain directory) immediately
+// without blocking on network fetch, and records it in recents.
+// Call SyncRepo asynchronously after opening to fetch remote updates when IsGitRepo is true.
+func (m *Manager) OpenRepo(ctx context.Context, dir string) (RepoInfo, error) {
+	normDir, err := normalizeDir(dir)
+	if err != nil {
+		return RepoInfo{}, err
+	}
+
+	root := normDir
+	isGitRepo := false
+	defBranch := ""
+	remote := ""
+	mainDirty := false
+	syncMsg := "普通文件夹模式（未初始化 Git）"
+
+	if gitRoot, gitErr := gitcli.RepoRoot(ctx, normDir); gitErr == nil {
+		root = gitRoot
+		isGitRepo = true
+		defBranch = gitcli.DefaultBranch(ctx, root)
+		remote = gitcli.RemoteURL(ctx, root)
+		mainDirty = gitcli.IsDirty(ctx, root)
+		if remote != "" {
+			syncMsg = "正在后台同步云端…"
+		} else {
+			syncMsg = "本地知识库已打开"
+		}
+	}
+
+	name := filepath.Base(root)
+	repoHash := hashRepoPath(root)
+
+	info := RepoInfo{
+		Path:          root,
+		Name:          name,
+		RepoHash:      repoHash,
+		IsGitRepo:     isGitRepo,
+		DefaultBranch: defBranch,
+		RemoteURL:     remote,
+		HasRemote:     remote != "",
+		MainDirty:     mainDirty,
+		LastSync: gitcli.SyncResult{
+			MainDirty: mainDirty,
+			Message:   syncMsg,
+			SyncedAt:  time.Now().Format(time.RFC3339),
+		},
+	}
+
+	m.mu.Lock()
+	var next []RecentRepo
+	next = append(next, RecentRepo{Path: root, Name: name, OpenedAt: time.Now().Format(time.RFC3339)})
+	for _, r := range m.state.RecentRepos {
+		if r.Path != root {
+			next = append(next, r)
+		}
+		if len(next) >= 8 {
+			break
+		}
+	}
+	m.state.RecentRepos = next
+	_ = m.saveStateLocked()
+	m.mu.Unlock()
+
+	return info, nil
+}
+
+// InitRepo initializes Git version control (branch main + initial baseline commit) inside an opened folder.
+func (m *Manager) InitRepo(ctx context.Context, dir string) (RepoInfo, error) {
+	normDir, err := normalizeDir(dir)
+	if err != nil {
+		return RepoInfo{}, err
+	}
+
+	root := normDir
+	if gitRoot, gitErr := gitcli.RepoRoot(ctx, normDir); gitErr == nil {
+		root = gitRoot
+	} else {
+		if err := gitcli.InitRepo(ctx, normDir); err != nil {
+			return RepoInfo{}, err
+		}
+		if gitRoot2, err2 := gitcli.RepoRoot(ctx, normDir); err2 == nil {
+			root = gitRoot2
+		}
+	}
+
+	if err := gitcli.EnsureInitialCommit(ctx, root, "chore: 初始化 Iris 知识库"); err != nil {
+		return RepoInfo{}, err
+	}
+
+	return m.OpenRepo(ctx, root)
+}
+
+// GetRecentRepos returns recently opened repositories that still exist on disk.
+func (m *Manager) GetRecentRepos() []RecentRepo {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]RecentRepo, 0, len(m.state.RecentRepos))
+	for _, r := range m.state.RecentRepos {
+		if st, err := os.Stat(r.Path); err == nil && st.IsDir() {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// SyncRepo runs a safe read-only fetch/fast-forward on the main repo.
+func (m *Manager) SyncRepo(ctx context.Context, repoPath string) (RepoInfo, error) {
+	info, err := m.OpenRepo(ctx, repoPath)
+	if err != nil {
+		return RepoInfo{}, err
+	}
+	if !info.IsGitRepo {
+		info.LastSync = gitcli.SyncResult{
+			Message:  "普通文件夹模式（未初始化 Git，已刷新本地目录）",
+			SyncedAt: time.Now().Format(time.RFC3339),
+		}
+		return info, nil
+	}
+	syncRes := gitcli.SyncReadOnlyView(ctx, info.Path, info.DefaultBranch)
+	info.MainDirty = syncRes.MainDirty
+	info.LastSync = syncRes
+	return info, nil
+}
+
+// CreateDemoRepo creates a ready-to-explore sample Git knowledge base inside ~/.iris/demo-vault.
+func (m *Manager) CreateDemoRepo(ctx context.Context) (RepoInfo, error) {
+	demoDir := filepath.Join(m.dataDir, "demo-vault")
+	if _, err := os.Stat(filepath.Join(demoDir, ".git")); err == nil {
+		return m.OpenRepo(ctx, demoDir)
+	}
+	if err := os.MkdirAll(filepath.Join(demoDir, "项目规划"), 0o755); err != nil {
+		return RepoInfo{}, err
+	}
+	if err := os.MkdirAll(filepath.Join(demoDir, "团队笔记"), 0o755); err != nil {
+		return RepoInfo{}, err
+	}
+
+	files := map[string]string{
+		"README.md": `# 欢迎来到 Iris 知识库
+
+这是一个无需懂 Git 也能与 **AI Agents 并行协作**的文档空间。
+
+## 核心工作方式
+
+1. **默认只读主视图**：你现在看到的是干净、实时同步的正式版内容。
+2. **点编辑 = 自动开启 Task**：点击右上角 **「开始编辑」**，应用会在后台自动创建一个隔离的 Git Worktree 草稿沙盒，完全不会和正在干活的 AI Agent 互相覆盖。
+3. **完成任务 = 提交 PR + AI 合并**：写完后点击 **「完成并提交」**，一键生成 PR 与结构化 Merge Prompt，或直接唤起本机 Claude / Codex 帮你检查格式并合并。
+
+## 快速跳转
+
+- 查看 [[产品路线图]]
+- 查看 [[人机协作规范]]
+- 查看 [[每周同步纪要]]
+`,
+		"项目规划/产品路线图.md": `# 产品路线图
+
+> 本文档演示 **Live Preview** 实时排版与双链跳转，返回 [[README]]。
+
+## Phase 1：最小可用闭环
+
+- [x] 只读主视图自动同步主干
+- [x] 点击编辑自动创建 Worktree Task 沙盒
+- [x] 侧边栏并行展示个人 Tasks 与外部 Agent Worktrees
+- [x] 提交 PR + 一键复制 Merge Prompt / 唤起本地 Agent CLI
+
+## Phase 2：深度人机协作
+
+- [ ] 富文本级文档 Diff 对比
+- [ ] 自动清理已合并的 Worktree
+- [ ] 粘贴图片自动归档至相对路径
+
+` + "```mermaid\n" + `flowchart LR
+  Read[只读正式版] --> Task[Worktree 草稿任务]
+  Task --> PR[自动提交 PR]
+  PR --> Agent[Agent 智能合并]
+  Agent --> Read
+` + "```\n",
+		"团队笔记/人机协作规范.md": `# 人机协作规范
+
+当人类和多个 AI Agent 同时编辑同一个知识库时，遵循以下三条约定：
+
+1. **永远不直接改主工作区**：每个独立主题开一个 Task，互不干扰。
+2. **语义冲突交给人类拍板**：排版、空行、不同段落由 Agent 自动合并；同一句话或数据指标冲突时，Agent 必须暂停并给出中文对比。
+3. **保持双链有效**：文档之间优先使用 ` + "`[[文档名]]`" + ` 互链，例如回到 [[产品路线图]]。
+`,
+		"团队笔记/每周同步纪要.md": `# 每周同步纪要
+
+## 2026-11-30
+
+### 进展
+- 完成 Iris 核心 Worktree 抽象设计
+- 确定使用 MyGo + CodeMirror 6 构建轻量桌面端
+
+### 待办
+- 试着点击右上角 **「开始编辑」**，修改本段内容并体验完整的 Task 提交流程！
+`,
+	}
+
+	for rel, content := range files {
+		full := filepath.Join(demoDir, filepath.FromSlash(rel))
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			return RepoInfo{}, err
+		}
+	}
+
+	if _, err := gitcli.RunGit(ctx, demoDir, "init", "-b", "main"); err != nil {
+		// Fallback for older git init without -b
+		if _, err2 := gitcli.RunGit(ctx, demoDir, "init"); err2 != nil {
+			return RepoInfo{}, err2
+		}
+		_, _ = gitcli.RunGit(ctx, demoDir, "checkout", "-b", "main")
+	}
+	_, _ = gitcli.RunGit(ctx, demoDir, "config", "user.name", "Iris User")
+	_, _ = gitcli.RunGit(ctx, demoDir, "config", "user.email", "user@iris.local")
+	if _, err := gitcli.RunGit(ctx, demoDir, "add", "-A"); err != nil {
+		return RepoInfo{}, err
+	}
+	if _, err := gitcli.RunGit(ctx, demoDir, "commit", "-m", "chore: 初始化示例知识库"); err != nil {
+		return RepoInfo{}, err
+	}
+
+	return m.OpenRepo(ctx, demoDir)
+}
+
+var slugRe = regexp.MustCompile(`[^a-zA-Z0-9]+`)
+
+func makeSlug(title string) string {
+	s := strings.ToLower(slugRe.ReplaceAllString(title, "-"))
+	s = strings.Trim(s, "-")
+	if len(s) > 24 {
+		s = strings.TrimRight(s[:24], "-")
+	}
+	if s == "" {
+		s = "note"
+	}
+	return s
+}
+
+// CreateTask creates a new isolated git worktree under ~/.iris/worktrees/<repoHash>/<taskId>.
+func (m *Manager) CreateTask(ctx context.Context, repoPath, title string) (TaskInfo, error) {
+	root, err := gitcli.RepoRoot(ctx, repoPath)
+	if err != nil {
+		return TaskInfo{}, errors.New("当前目录尚未初始化 Git，请先点击「初始化 Git」后再开启独立草稿")
+	}
+	if err := gitcli.EnsureInitialCommit(ctx, root, "chore: 初始化基线快照"); err != nil {
+		return TaskInfo{}, err
+	}
+	repoHash := hashRepoPath(root)
+	defBranch := gitcli.DefaultBranch(ctx, root)
+
+	// Silently fetch origin so the new worktree starts from the freshest main when possible
+	if gitcli.RemoteURL(ctx, root) != "" {
+		tctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		_, _ = gitcli.RunGit(tctx, root, "fetch", "--prune", "origin")
+		cancel()
+	}
+
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = "草稿任务 " + time.Now().Format("01-02 15:04")
+	}
+
+	now := time.Now()
+	stamp := now.Format("0102-150405")
+	slug := makeSlug(title)
+	taskID := fmt.Sprintf("task-%s-%s", stamp, slug)
+	branchName := fmt.Sprintf("task/%s-%s", stamp, slug)
+	wtPath := filepath.Join(m.worktreesRoot(repoHash), taskID)
+	startPoint := gitcli.ResolveStartPoint(ctx, root, defBranch)
+
+	if err := gitcli.CreateWorktree(ctx, root, wtPath, branchName, startPoint); err != nil {
+		return TaskInfo{}, err
+	}
+
+	if resolved, err := filepath.EvalSymlinks(wtPath); err == nil {
+		wtPath = resolved
+	}
+
+	meta := TaskMeta{
+		ID:           taskID,
+		RepoHash:     repoHash,
+		Title:        title,
+		Branch:       branchName,
+		BaseBranch:   defBranch,
+		WorktreePath: wtPath,
+		Status:       "draft",
+		CreatedAt:    now.Format(time.RFC3339),
+		UpdatedAt:    now.Format(time.RFC3339),
+	}
+
+	m.mu.Lock()
+	m.state.Tasks[taskID] = meta
+	_ = m.saveStateLocked()
+	m.mu.Unlock()
+
+	return TaskInfo{
+		ID:           meta.ID,
+		Title:        meta.Title,
+		Owner:        "user",
+		Branch:       meta.Branch,
+		BaseBranch:   meta.BaseBranch,
+		WorktreePath: meta.WorktreePath,
+		Status:       meta.Status,
+		CreatedAt:    meta.CreatedAt,
+		UpdatedAt:    meta.UpdatedAt,
+		ChangedFiles: []gitcli.ChangedFile{},
+	}, nil
+}
+
+// ListTasks discovers all active worktrees for repoPath: both app-managed user Tasks
+// and external Agent worktrees created outside Iris.
+func (m *Manager) ListTasks(ctx context.Context, repoPath string) ([]TaskInfo, error) {
+	root, err := gitcli.RepoRoot(ctx, repoPath)
+	if err != nil {
+		return []TaskInfo{}, nil
+	}
+	repoHash := hashRepoPath(root)
+	defBranch := gitcli.DefaultBranch(ctx, root)
+	wtRootPrefix := m.worktreesRoot(repoHash)
+	if resolved, err := filepath.EvalSymlinks(wtRootPrefix); err == nil {
+		wtRootPrefix = resolved
+	}
+
+	raws, err := gitcli.ListWorktrees(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+
+	m.mu.RLock()
+	metaByPath := make(map[string]TaskMeta)
+	for _, tm := range m.state.Tasks {
+		if tm.RepoHash == repoHash {
+			metaByPath[tm.WorktreePath] = tm
+		}
+	}
+	m.mu.RUnlock()
+
+	var tasks []TaskInfo
+	for _, rw := range raws {
+		// Skip the main repository checkout itself
+		if rw.Path == root || rw.IsBare {
+			continue
+		}
+		if rw.IsPrunable {
+			continue
+		}
+
+		changed, _ := gitcli.WorktreeChangedFiles(ctx, rw.Path, defBranch)
+		if changed == nil {
+			changed = []gitcli.ChangedFile{}
+		}
+
+		if meta, ok := metaByPath[rw.Path]; ok {
+			tasks = append(tasks, TaskInfo{
+				ID:           meta.ID,
+				Title:        meta.Title,
+				Note:         meta.Note,
+				Owner:        "user",
+				Branch:       firstNonEmpty(rw.Branch, meta.Branch),
+				BaseBranch:   firstNonEmpty(meta.BaseBranch, defBranch),
+				WorktreePath: rw.Path,
+				Status:       meta.Status,
+				CreatedAt:    meta.CreatedAt,
+				UpdatedAt:    meta.UpdatedAt,
+				ChangedFiles: changed,
+				PR:           meta.PR,
+			})
+			continue
+		}
+
+		// Determine if inside our managed directory or an external Agent worktree
+		isManaged := strings.HasPrefix(rw.Path, wtRootPrefix)
+		owner := "external"
+		status := "external"
+		title := rw.Branch
+		if title == "" {
+			title = filepath.Base(rw.Path)
+		}
+		if isManaged {
+			owner = "user"
+			status = "draft"
+		}
+
+		tasks = append(tasks, TaskInfo{
+			ID:           "wt-" + hashRepoPath(rw.Path),
+			Title:        title,
+			Owner:        owner,
+			Branch:       rw.Branch,
+			BaseBranch:   defBranch,
+			WorktreePath: rw.Path,
+			Status:       status,
+			ChangedFiles: changed,
+		})
+	}
+
+	// Sort: user tasks first (newest first), then external worktrees
+	sort.Slice(tasks, func(i, j int) bool {
+		if tasks[i].Owner != tasks[j].Owner {
+			return tasks[i].Owner == "user"
+		}
+		return tasks[i].CreatedAt > tasks[j].CreatedAt
+	})
+
+	return tasks, nil
+}
+
+// SubmitTask commits all worktree changes, pushes + opens GitHub PR if possible,
+// and generates a structured Agent Merge Prompt.
+func (m *Manager) SubmitTask(ctx context.Context, repoPath, taskID, title, note string) (SubmitResult, error) {
+	root, err := gitcli.RepoRoot(ctx, repoPath)
+	if err != nil {
+		return SubmitResult{}, err
+	}
+	repoName := filepath.Base(root)
+	defBranch := gitcli.DefaultBranch(ctx, root)
+
+	tasks, err := m.ListTasks(ctx, root)
+	if err != nil {
+		return SubmitResult{}, err
+	}
+	var target *TaskInfo
+	for i := range tasks {
+		if tasks[i].ID == taskID {
+			target = &tasks[i]
+			break
+		}
+	}
+	if target == nil {
+		return SubmitResult{}, errors.New("未找到指定的草稿任务")
+	}
+
+	if strings.TrimSpace(title) != "" {
+		target.Title = strings.TrimSpace(title)
+	}
+	target.Note = strings.TrimSpace(note)
+
+	commitMsg := fmt.Sprintf("docs: %s", target.Title)
+	if target.Note != "" {
+		commitMsg = commitMsg + "\n\n" + target.Note
+	}
+
+	committed, err := gitcli.CommitAll(ctx, target.WorktreePath, commitMsg)
+	if err != nil {
+		return SubmitResult{}, err
+	}
+
+	changed, _ := gitcli.WorktreeChangedFiles(ctx, target.WorktreePath, target.BaseBranch)
+	filePaths := make([]string, 0, len(changed))
+	for _, f := range changed {
+		filePaths = append(filePaths, f.Path)
+	}
+
+	res := SubmitResult{
+		Committed: committed,
+	}
+
+	hasRemote := gitcli.RemoteURL(ctx, root) != ""
+	if hasRemote {
+		if pushErr := gitcli.PushBranch(ctx, target.WorktreePath, target.Branch); pushErr != nil {
+			res.Warning = fmt.Sprintf("本地已提交，但推送远端失败（仍可使用本地 Agent 合并）: %v", pushErr)
+		} else {
+			res.Pushed = true
+			prBody := buildPRBody(target.Title, target.Note, filePaths)
+			pr, prErr := gitcli.CreateOrGetPR(ctx, target.WorktreePath, firstNonEmpty(target.BaseBranch, defBranch), target.Branch, target.Title, prBody)
+			if prErr != nil {
+				res.Warning = fmt.Sprintf("分支已推送到远端，但自动创建 PR 失败（请检查 `gh auth status`）: %v", prErr)
+			} else if pr != nil {
+				res.PR = pr
+				res.HasRemotePR = true
+				target.PR = pr
+			}
+		}
+	} else {
+		res.Warning = "当前为纯本地 Git 仓库（未配置 GitHub 远端），已为你提交到独立任务分支并生成本地 Agent 合并 Prompt。"
+	}
+
+	target.Status = "submitted"
+	target.UpdatedAt = time.Now().Format(time.RFC3339)
+	target.ChangedFiles = changed
+
+	m.mu.Lock()
+	if meta, ok := m.state.Tasks[taskID]; ok {
+		meta.Title = target.Title
+		meta.Note = target.Note
+		meta.Status = "submitted"
+		meta.UpdatedAt = target.UpdatedAt
+		meta.PR = target.PR
+		m.state.Tasks[taskID] = meta
+		_ = m.saveStateLocked()
+	}
+	m.mu.Unlock()
+
+	promptIn := agent.PromptInput{
+		RepoPath:     root,
+		RepoName:     repoName,
+		WorktreePath: target.WorktreePath,
+		BranchName:   target.Branch,
+		BaseBranch:   firstNonEmpty(target.BaseBranch, defBranch),
+		TaskTitle:    target.Title,
+		UserNote:     target.Note,
+		ChangedFiles: filePaths,
+		HasRemotePR:  res.HasRemotePR,
+	}
+	if res.PR != nil {
+		promptIn.PRNumber = res.PR.Number
+		promptIn.PRURL = res.PR.URL
+	}
+	res.Prompt = agent.BuildMergePrompt(promptIn)
+	res.Task = *target
+
+	return res, nil
+}
+
+// GenerateMergePrompt builds a fresh Agent Merge Prompt for any task (even before or after submit).
+func (m *Manager) GenerateMergePrompt(ctx context.Context, repoPath, taskID string) (string, error) {
+	root, err := gitcli.RepoRoot(ctx, repoPath)
+	if err != nil {
+		return "", err
+	}
+	tasks, err := m.ListTasks(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	for _, t := range tasks {
+		if t.ID == taskID {
+			files := make([]string, 0, len(t.ChangedFiles))
+			for _, f := range t.ChangedFiles {
+				files = append(files, f.Path)
+			}
+			in := agent.PromptInput{
+				RepoPath:     root,
+				RepoName:     filepath.Base(root),
+				WorktreePath: t.WorktreePath,
+				BranchName:   t.Branch,
+				BaseBranch:   t.BaseBranch,
+				TaskTitle:    t.Title,
+				UserNote:     t.Note,
+				ChangedFiles: files,
+				HasRemotePR:  t.PR != nil && t.PR.Number > 0,
+			}
+			if t.PR != nil {
+				in.PRNumber = t.PR.Number
+				in.PRURL = t.PR.URL
+			}
+			return agent.BuildMergePrompt(in), nil
+		}
+	}
+	return "", errors.New("未找到任务")
+}
+
+// DiscardTask deletes a worktree and its branch and removes its metadata.
+func (m *Manager) DiscardTask(ctx context.Context, repoPath, taskID string) error {
+	root, err := gitcli.RepoRoot(ctx, repoPath)
+	if err != nil {
+		return err
+	}
+	tasks, err := m.ListTasks(ctx, root)
+	if err != nil {
+		return err
+	}
+	var target *TaskInfo
+	for i := range tasks {
+		if tasks[i].ID == taskID {
+			target = &tasks[i]
+			break
+		}
+	}
+	if target == nil {
+		return errors.New("任务不存在或已清理")
+	}
+	if target.Owner != "user" {
+		return errors.New("安全保护：不能直接删除外部 Agent 创建的 Worktree")
+	}
+
+	if err := gitcli.RemoveWorktree(ctx, root, target.WorktreePath, target.Branch, true); err != nil {
+		return err
+	}
+
+	m.mu.Lock()
+	delete(m.state.Tasks, taskID)
+	_ = m.saveStateLocked()
+	m.mu.Unlock()
+
+	return nil
+}
+
+// ReconcileTasks refreshes GitHub PR status for submitted tasks and marks merged/closed tasks.
+func (m *Manager) ReconcileTasks(ctx context.Context, repoPath string) ([]TaskInfo, error) {
+	root, err := gitcli.RepoRoot(ctx, repoPath)
+	if err != nil {
+		return []TaskInfo{}, nil
+	}
+	tasks, err := m.ListTasks(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	hasRemote := gitcli.RemoteURL(ctx, root) != ""
+	if hasRemote {
+		m.mu.Lock()
+		changed := false
+		for _, t := range tasks {
+			if t.Owner == "user" && t.Branch != "" && (t.Status == "submitted" || t.PR != nil) {
+				if pr, err := gitcli.GetPRStatus(ctx, root, t.Branch); err == nil && pr != nil {
+					if meta, ok := m.state.Tasks[t.ID]; ok {
+						meta.PR = pr
+						switch pr.State {
+						case "MERGED":
+							meta.Status = "merged"
+						case "CLOSED":
+							meta.Status = "closed"
+						}
+						meta.UpdatedAt = time.Now().Format(time.RFC3339)
+						m.state.Tasks[t.ID] = meta
+						changed = true
+					}
+				}
+			}
+		}
+		if changed {
+			_ = m.saveStateLocked()
+		}
+		m.mu.Unlock()
+	}
+	return m.ListTasks(ctx, root)
+}
+
+func buildPRBody(title, note string, files []string) string {
+	var b strings.Builder
+	b.WriteString("## 变更说明\n\n")
+	if note != "" {
+		b.WriteString(note + "\n\n")
+	} else {
+		b.WriteString(title + "\n\n")
+	}
+	if len(files) > 0 {
+		b.WriteString("## 涉及文件\n\n")
+		for _, f := range files {
+			fmt.Fprintf(&b, "- `%s`\n", f)
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("_由 Iris 独立草稿自动创建_\n")
+	return b.String()
+}
+
+// --- File Operations ---
+
+var ignoredDirs = map[string]bool{
+	".git":         true,
+	"node_modules": true,
+	".obsidian":    true,
+	".DS_Store":    true,
+	"dist":         true,
+	"build":        true,
+	".next":        true,
+	".mygo":        true,
+}
+
+// ListFiles builds a sorted file tree rooted at rootDir.
+func (m *Manager) ListFiles(rootDir string) ([]FileNode, error) {
+	return buildTree(rootDir, "")
+}
+
+func buildTree(baseDir, relDir string) ([]FileNode, error) {
+	fullDir := baseDir
+	if relDir != "" {
+		fullDir = filepath.Join(baseDir, filepath.FromSlash(relDir))
+	}
+	entries, err := os.ReadDir(fullDir)
+	if err != nil {
+		return nil, err
+	}
+
+	var dirs, files []FileNode
+	for _, e := range entries {
+		name := e.Name()
+		if ignoredDirs[name] || strings.HasPrefix(name, ".") {
+			continue
+		}
+		relPath := name
+		if relDir != "" {
+			relPath = relDir + "/" + name
+		}
+		if e.IsDir() {
+			children, err := buildTree(baseDir, relPath)
+			if err != nil {
+				continue
+			}
+			dirs = append(dirs, FileNode{
+				Name:     name,
+				Path:     relPath,
+				IsDir:    true,
+				Children: children,
+			})
+		} else {
+			kind, ext := ClassifyFile(name)
+			files = append(files, FileNode{
+				Name:  name,
+				Path:  relPath,
+				IsDir: false,
+				IsMd:  kind == "markdown",
+				Ext:   ext,
+				Kind:  kind,
+			})
+		}
+	}
+
+	sort.Slice(dirs, func(i, j int) bool { return strings.ToLower(dirs[i].Name) < strings.ToLower(dirs[j].Name) })
+	sort.Slice(files, func(i, j int) bool { return strings.ToLower(files[i].Name) < strings.ToLower(files[j].Name) })
+
+	return append(dirs, files...), nil
+}
+
+func safeJoin(rootDir, relPath string) (string, error) {
+	cleaned := filepath.Clean(filepath.FromSlash(relPath))
+	if filepath.IsAbs(cleaned) || strings.HasPrefix(cleaned, "..") {
+		return "", errors.New("非法文件路径")
+	}
+	full := filepath.Join(rootDir, cleaned)
+	absRoot, err := filepath.Abs(rootDir)
+	if err != nil {
+		return "", err
+	}
+	absFull, err := filepath.Abs(full)
+	if err != nil {
+		return "", err
+	}
+	if absFull != absRoot && !strings.HasPrefix(absFull, absRoot+string(os.PathSeparator)) {
+		return "", errors.New("路径超出仓库边界")
+	}
+	return absFull, nil
+}
+
+// ClassifyFile determines the renderer kind and normalized extension for a filename.
+func ClassifyFile(name string) (kind string, ext string) {
+	lowerName := strings.ToLower(filepath.Base(name))
+	ext = strings.ToLower(filepath.Ext(lowerName))
+
+	switch ext {
+	case ".md", ".markdown", ".mdx":
+		return "markdown", ext
+	case ".html", ".htm":
+		return "html", ext
+	case ".pdf":
+		return "pdf", ext
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico", ".bmp":
+		return "image", ext
+	case ".mp4", ".mov", ".webm", ".m4v", ".mp3", ".wav", ".m4a", ".ogg", ".flac":
+		return "media", ext
+	case ".csv", ".tsv":
+		return "table", ext
+	case ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
+		".py", ".rs", ".java", ".kt", ".kts", ".swift", ".m", ".mm",
+		".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".cs",
+		".rb", ".php", ".lua", ".pl", ".r", ".dart", ".zig", ".ex", ".exs", ".erl", ".hs", ".scala",
+		".sh", ".bash", ".zsh", ".fish", ".ps1",
+		".sql", ".graphql", ".gql", ".proto",
+		".json", ".jsonc", ".yaml", ".yml", ".toml", ".xml", ".plist",
+		".css", ".scss", ".sass", ".less", ".vue", ".svelte", ".astro",
+		".tf", ".hcl", ".ini", ".cfg", ".conf", ".env", ".properties",
+		".txt", ".log", ".diff", ".patch", ".dockerfile", ".makefile", ".cmake", ".nix":
+		return "code", ext
+	}
+
+	switch lowerName {
+	case "makefile", "dockerfile", "jenkinsfile", "vagrantfile", "procfile",
+		"gemfile", "rakefile", "podfile", "license", "readme", "changelog",
+		".gitignore", ".gitattributes", ".editorconfig", ".npmrc", ".prettierrc", ".eslintrc":
+		return "code", ext
+	}
+
+	return "binary", ext
+}
+
+// StatFile inspects a file inside rootDir, checking extension and sniffing binary bytes.
+func (m *Manager) StatFile(rootDir, relPath string) (FileStat, error) {
+	full, err := safeJoin(rootDir, relPath)
+	if err != nil {
+		return FileStat{}, err
+	}
+	info, err := os.Stat(full)
+	if err != nil {
+		return FileStat{}, err
+	}
+	kind, ext := ClassifyFile(info.Name())
+	isBin := kind == "pdf" || kind == "image" || kind == "media" || kind == "binary"
+
+	// Sniff unknown files: if small and UTF-8 text without NUL bytes, allow viewing as code/text.
+	if kind == "binary" && info.Size() > 0 && info.Size() <= 2*1024*1024 {
+		if f, openErr := os.Open(full); openErr == nil {
+			buf := make([]byte, 4096)
+			n, _ := f.Read(buf)
+			_ = f.Close()
+			if n > 0 && !bytesContainsZero(buf[:n]) {
+				kind = "code"
+				isBin = false
+			}
+		}
+	}
+
+	return FileStat{
+		Path:     filepath.ToSlash(filepath.Clean(filepath.FromSlash(relPath))),
+		Name:     info.Name(),
+		Ext:      ext,
+		Kind:     kind,
+		Size:     info.Size(),
+		IsBinary: isBin,
+	}, nil
+}
+
+func bytesContainsZero(b []byte) bool {
+	for _, c := range b {
+		if c == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// ResolveFullPath returns the validated absolute path for relPath inside rootDir.
+func (m *Manager) ResolveFullPath(rootDir, relPath string) (string, error) {
+	return safeJoin(rootDir, relPath)
+}
+
+// ReadFile reads a text file safely inside rootDir.
+func (m *Manager) ReadFile(rootDir, relPath string) (string, error) {
+	full, err := safeJoin(rootDir, relPath)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+// WriteFile writes content to relPath inside an active task worktree.
+func (m *Manager) WriteFile(worktreePath, relPath, content string) error {
+	full, err := safeJoin(worktreePath, relPath)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(full, []byte(content), 0o644)
+}
+
+// CreateFile creates a new Markdown document inside worktreePath.
+func (m *Manager) CreateFile(worktreePath, relPath, initialContent string) (string, error) {
+	relPath = strings.TrimSpace(relPath)
+	if relPath == "" {
+		return "", errors.New("文件名不能为空")
+	}
+	if !strings.Contains(filepath.Base(relPath), ".") {
+		relPath += ".md"
+	}
+	full, err := safeJoin(worktreePath, relPath)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(full); err == nil {
+		return "", errors.New("同名文件已存在")
+	}
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		return "", err
+	}
+	if initialContent == "" {
+		base := strings.TrimSuffix(filepath.Base(relPath), filepath.Ext(relPath))
+		initialContent = "# " + base + "\n\n"
+	}
+	if err := os.WriteFile(full, []byte(initialContent), 0o644); err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(filepath.Clean(filepath.FromSlash(relPath))), nil
+}
+
+// SearchFiles searches filenames and markdown file lines for query.
+func (m *Manager) SearchFiles(rootDir, query string) ([]SearchHit, error) {
+	q := strings.ToLower(strings.TrimSpace(query))
+	var hits []SearchHit
+
+	err := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if path != rootDir && (ignoredDirs[name] || strings.HasPrefix(name, ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasPrefix(name, ".") {
+			return nil
+		}
+		kind, _ := ClassifyFile(name)
+		searchable := kind == "markdown" || kind == "code" || kind == "html" || kind == "table"
+		rel, _ := filepath.Rel(rootDir, path)
+		rel = filepath.ToSlash(rel)
+
+		if q == "" {
+			hits = append(hits, SearchHit{Path: rel, Name: name})
+			if len(hits) >= 40 {
+				return filepath.SkipAll
+			}
+			return nil
+		}
+
+		if strings.Contains(strings.ToLower(rel), q) {
+			hits = append(hits, SearchHit{Path: rel, Name: name, Line: 0, Snippet: rel})
+		} else if searchable {
+			if data, readErr := os.ReadFile(path); readErr == nil && len(data) < 512*1024 {
+				lines := strings.Split(string(data), "\n")
+				for idx, l := range lines {
+					if strings.Contains(strings.ToLower(l), q) {
+						snippet := strings.TrimSpace(l)
+						if len(snippet) > 120 {
+							snippet = snippet[:120] + "…"
+						}
+						hits = append(hits, SearchHit{
+							Path:    rel,
+							Name:    name,
+							Line:    idx + 1,
+							Snippet: snippet,
+						})
+						break
+					}
+				}
+			}
+		}
+		if len(hits) >= 40 {
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return hits, err
+}
+
+// ResolveWikiLink resolves an Obsidian-style [[Target]] link to a relative path inside rootDir.
+func (m *Manager) ResolveWikiLink(rootDir, target string) (string, error) {
+	target = strings.TrimSpace(target)
+	if idx := strings.Index(target, "|"); idx >= 0 {
+		target = strings.TrimSpace(target[:idx])
+	}
+	if idx := strings.Index(target, "#"); idx >= 0 {
+		target = strings.TrimSpace(target[:idx])
+	}
+	if target == "" {
+		return "", errors.New("空链接")
+	}
+
+	targetLower := strings.ToLower(target)
+	targetWithExt := targetLower
+	if !strings.HasSuffix(targetWithExt, ".md") {
+		targetWithExt += ".md"
+	}
+
+	var matched string
+	_ = filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if path != rootDir && (ignoredDirs[d.Name()] || strings.HasPrefix(d.Name(), ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		rel, _ := filepath.Rel(rootDir, path)
+		relSlash := filepath.ToSlash(rel)
+		relLower := strings.ToLower(relSlash)
+		baseLower := strings.ToLower(d.Name())
+		stemLower := strings.TrimSuffix(baseLower, filepath.Ext(baseLower))
+
+		if relLower == targetLower || relLower == targetWithExt || baseLower == targetWithExt || stemLower == targetLower {
+			matched = relSlash
+			return filepath.SkipAll
+		}
+		return nil
+	})
+
+	if matched == "" {
+		return "", fmt.Errorf("未找到文档 [[%s]]", target)
+	}
+	return matched, nil
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
+}
