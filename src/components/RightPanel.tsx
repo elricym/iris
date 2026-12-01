@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
-  Bot,
   Check,
   Copy,
   ExternalLink,
@@ -10,11 +9,11 @@ import {
   GitPullRequest,
   ListTree,
   MessageSquare,
-  Play,
+  MessageSquareCode,
   RefreshCw,
   Send,
-  Sparkles,
   Square,
+  Terminal,
   Trash2,
   X,
 } from "lucide-react";
@@ -29,6 +28,69 @@ import {
   type TaskInfo,
 } from "../mygo";
 import type { OutlineHeading } from "./MarkdownReader";
+import {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockLine,
+  CodeBlockTitle,
+} from "./CodeBlock";
+import { useHighlightedCode } from "../hooks/useHighlightedCode";
+import { getRunnerIcon, stripAnsi } from "../lib/codeIcons";
+
+function AgentLogCodeBlock({
+  title,
+  runner,
+  running,
+  isError,
+  logs,
+  contentRef,
+}: {
+  title: string;
+  runner?: string | null;
+  running: boolean;
+  isError: boolean;
+  logs: string;
+  contentRef: React.RefObject<HTMLPreElement | null>;
+}) {
+  const displayLogs = logs || "等待输出…";
+  const lines = useHighlightedCode(displayLogs, "ansi");
+  const cleanCopy = useMemo(() => stripAnsi(logs), [logs]);
+
+  return (
+    <CodeBlock
+      size="sm"
+      variant={isError ? "destructive" : "default"}
+      style={{ marginTop: 14 }}
+    >
+      <CodeBlockHeader>
+        <CodeBlockTitle>
+          {running ? (
+            <span className="pulse-dot" />
+          ) : (
+            <Terminal size={13} aria-hidden="true" />
+          )}
+          <span className="cb-title-text">{title}</span>
+          {runner ? <span className="cb-lang-badge">{runner}</span> : null}
+        </CodeBlockTitle>
+        <CodeBlockActions>
+          <CodeBlockCopyButton
+            value={cleanCopy}
+            label="复制执行日志"
+            disabled={!logs}
+          />
+        </CodeBlockActions>
+      </CodeBlockHeader>
+      <CodeBlockContent ref={contentRef} wrap className="cb-console-content">
+        {lines.map((line, idx) => (
+          <CodeBlockLine key={idx}>{line}</CodeBlockLine>
+        ))}
+      </CodeBlockContent>
+    </CodeBlock>
+  );
+}
 
 export type RightPanelTab = "ai" | "submit" | "outline";
 type RunnerName = "agy" | "claude" | "codex" | "gemini";
@@ -651,7 +713,11 @@ export const RightPanel = React.memo(function RightPanel({
               className={`rp-tab ${tab === "ai" ? "active" : ""}`}
               onClick={() => onTabChange("ai")}
             >
-              {activeSession ? <MessageSquare size={13} /> : <Sparkles size={13} />}
+              {activeSession ? (
+                <MessageSquare size={13} aria-hidden="true" />
+              ) : (
+                <MessageSquareCode size={13.5} aria-hidden="true" />
+              )}
               <span>{activeSession ? "AI 对话" : "AI 修改"}</span>
               {editRunning || sessionRunning ? <span className="pulse-dot" /> : null}
             </button>
@@ -851,19 +917,22 @@ export const RightPanel = React.memo(function RightPanel({
                     </span>
                   </div>
                   <div className="runner-pills">
-                    {runnerOptions.map((r) => (
-                      <button
-                        key={r.id}
-                        type="button"
-                        className={`runner-pill ${selectedRunner === r.id ? "active" : ""} ${!r.available ? "unavail" : ""}`}
-                        disabled={!r.available}
-                        onClick={() => setSelectedRunner(r.id)}
-                        title={r.available ? `${r.label} (${r.path})` : `本机未检测到 ${r.label}`}
-                      >
-                        <Bot size={12} />
-                        {r.label}
-                      </button>
-                    ))}
+                    {runnerOptions.map((r) => {
+                      const RunnerIcon = getRunnerIcon(r.id);
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          className={`runner-pill ${selectedRunner === r.id ? "active" : ""} ${!r.available ? "unavail" : ""}`}
+                          disabled={!r.available}
+                          onClick={() => setSelectedRunner(r.id)}
+                          title={r.available ? `${r.label} (${r.path})` : `本机未检测到 ${r.label}`}
+                        >
+                          <RunnerIcon size={12.5} strokeWidth={1.9} aria-hidden="true" />
+                          {r.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -949,24 +1018,22 @@ export const RightPanel = React.memo(function RightPanel({
                 </div>
 
                 {curEditRun?.logs || editRunning ? (
-                  <div className="agent-console">
-                    <div className="agent-console-bar">
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                        {editRunning ? <span className="pulse-dot" /> : null}
-                        {curEditRun?.runner || selectedRunner} ·{" "}
-                        {curEditRun?.status === "running"
-                          ? "正在修改文档…"
-                          : curEditRun?.status === "done"
-                          ? "修改已完成"
-                          : curEditRun?.status === "stopped"
-                          ? "已停止"
-                          : "执行遇到问题"}
-                      </span>
-                    </div>
-                    <pre ref={editLogRef} className="agent-console-log scroller">
-                      {curEditRun?.logs || "等待输出…"}
-                    </pre>
-                  </div>
+                  <AgentLogCodeBlock
+                    title={
+                      curEditRun?.status === "running"
+                        ? "正在修改文档…"
+                        : curEditRun?.status === "done"
+                        ? "修改已完成"
+                        : curEditRun?.status === "stopped"
+                        ? "已停止"
+                        : "执行遇到问题"
+                    }
+                    runner={curEditRun?.runner || selectedRunner}
+                    running={editRunning}
+                    isError={curEditRun?.status === "error"}
+                    logs={curEditRun?.logs ?? ""}
+                    contentRef={editLogRef}
+                  />
                 ) : null}
 
                 {curEditRun?.status === "done" && isEditableTask ? (
@@ -1140,19 +1207,22 @@ export const RightPanel = React.memo(function RightPanel({
                     第一步：让 AI 助手检查冲突并合并回正式版
                   </div>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                    {runnerOptions.map((r) => (
-                      <button
-                        key={r.id}
-                        type="button"
-                        className={`btn btn-sm ${r.id === selectedRunner && r.available ? "btn-primary" : ""}`}
-                        disabled={mergeRunning || !r.available}
-                        onClick={() => void handleRunMergeAgent(r.id)}
-                        title={r.available ? `调用 ${r.label} 执行合并` : `未检测到 ${r.label}`}
-                      >
-                        <Play size={11} />
-                        {r.label}
-                      </button>
-                    ))}
+                    {runnerOptions.map((r) => {
+                      const RunnerIcon = getRunnerIcon(r.id);
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          className={`btn btn-sm ${r.id === selectedRunner && r.available ? "btn-primary" : ""}`}
+                          disabled={mergeRunning || !r.available}
+                          onClick={() => void handleRunMergeAgent(r.id)}
+                          title={r.available ? `调用 ${r.label} 执行合并` : `未检测到 ${r.label}`}
+                        >
+                          <RunnerIcon size={12.5} strokeWidth={1.9} aria-hidden="true" />
+                          {r.label}
+                        </button>
+                      );
+                    })}
                     <button type="button" className="btn btn-sm" onClick={handleCopyPrompt}>
                       {copied ? <Check size={12} /> : <Copy size={12} />}
                       {copied ? "已复制指令" : "复制合并指令"}
@@ -1180,25 +1250,22 @@ export const RightPanel = React.memo(function RightPanel({
                 </details>
 
                 {curMergeRun?.logs || mergeRunning ? (
-                  <div className="agent-console">
-                    <div className="agent-console-bar">
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                        {mergeRunning ? <span className="pulse-dot" /> : null}
-                        合并进展 ·{" "}
-                        {curMergeRun?.status === "running"
-                          ? "执行中…"
-                          : curMergeRun?.status === "done"
-                          ? "执行完成"
-                          : curMergeRun?.status === "stopped"
-                          ? "已停止"
-                          : "执行遇到问题"}
-                      </span>
-                      <span style={{ opacity: 0.7 }}>{curMergeRun?.runner ?? ""}</span>
-                    </div>
-                    <pre ref={mergeLogRef} className="agent-console-log scroller">
-                      {curMergeRun?.logs || "等待输出…"}
-                    </pre>
-                  </div>
+                  <AgentLogCodeBlock
+                    title={`合并进展 · ${
+                      curMergeRun?.status === "running"
+                        ? "执行中…"
+                        : curMergeRun?.status === "done"
+                        ? "执行完成"
+                        : curMergeRun?.status === "stopped"
+                        ? "已停止"
+                        : "执行遇到问题"
+                    }`}
+                    runner={curMergeRun?.runner}
+                    running={mergeRunning}
+                    isError={curMergeRun?.status === "error"}
+                    logs={curMergeRun?.logs ?? ""}
+                    contentRef={mergeLogRef}
+                  />
                 ) : null}
 
                 <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--border-subtle)" }}>

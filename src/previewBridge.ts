@@ -79,6 +79,43 @@ export function installBrowserPreviewMock() {
 2. **多格式原生渲染**：支持 Markdown Live Preview、源码语法高亮、HTML 网页预览、PDF 文档、SVG/图片与 CSV 表格。
 3. **非阻塞提交审核与 AI 合并**：写完后在右侧栏直接提交审核，并调起本机 \`agy\` 协助检查格式、处理冲突并合并。
 
+## 代码块渲染演示
+
+支持文件名标题、Shiki 双主题高亮、行号切换、自动换行、一键复制与指定行强调：
+
+\`\`\`ts title="app/api/worktree.ts" showLineNumbers {5-8}
+export interface TaskSandbox {
+  id: string;
+  branch: string;
+  worktreePath: string;
+}
+
+export async function createIsolatedDraft(repoPath: string, title: string): Promise<TaskSandbox> {
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "draft";
+  const branch = \`task/\${Date.now()}-\${slug}\`;
+  return { id: \`task-\${slug}\`, branch, worktreePath: \`~/.iris/worktrees/\${slug}\` };
+}
+\`\`\`
+
+终端命令与 Diff 差异示例：
+
+\`\`\`bash title="Terminal"
+bun run dev:web && go test -v ./...
+\`\`\`
+
+\`\`\`diff title="components/greeting.tsx"
+ export function Greeting({ name }: { name: string }) {
+-  return <p>Hello, {name}</p>
++  return <p className="text-sm">Hello, {name}!</p>
+ }
+\`\`\`
+
+无语言标注的纯代码块（悬停或聚焦显示浮动复制栏）：
+
+\`\`\`
+status=ready · workspace=/demo-vault · mode=read-only
+\`\`\`
+
 ## 快速跳转
 
 - 查看 [[产品路线图]]
@@ -625,8 +662,8 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
           chunk,
           timestamp: new Date().toISOString(),
         } satisfies LogEvent);
-      send("running", `已启动本机 ${runner} Agent，正在修改文件...\n`);
-      window.setTimeout(() => send("done", "\nAgent 修改已完成，已自动刷新内容。\n"), 900);
+      send("running", `\x1b[36m▸\x1b[39m 已启动本机 ${runner} Agent，正在修改文件...\n`);
+      window.setTimeout(() => send("done", `\x1b[32m✓\x1b[39m Agent 修改已完成，已自动刷新内容。\n`), 900);
     },
     "AppService.RunMergeAgent": (taskId: string, runner: string) => {
       const send = (status: string, chunk: string) =>
@@ -638,8 +675,8 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
           chunk,
           timestamp: new Date().toISOString(),
         } satisfies LogEvent);
-      send("running", `已启动本机 ${runner} Agent，正在检查合并冲突...\n`);
-      window.setTimeout(() => send("done", "无语义冲突，已完成合并准备。\n"), 900);
+      send("running", `\x1b[36m▸\x1b[39m 已启动本机 ${runner} Agent，正在检查合并冲突...\n`);
+      window.setTimeout(() => send("done", `\x1b[32m✓\x1b[39m 无语义冲突，已完成合并准备。\n`), 900);
     },
     "AppService.StopMergeAgent": () => true,
     "AppService.ListAgentSessions": (repoPath: string): AgentSession[] =>

@@ -4,10 +4,12 @@ import {
   ExternalLink,
   File,
   FileText,
+  Film,
   FolderOpen,
   Globe,
   Grid,
   Image as ImageIcon,
+  Music,
   RefreshCw,
   Table as TableIcon,
   ZoomIn,
@@ -350,7 +352,10 @@ export function RichFileViewer({
       <div className="rich-viewer-shell doc-enter">
         <div className="viewer-toolbar">
           <div className="viewer-toolbar-left">
-            <span className="viewer-pill">{stat.ext.replace(".", "").toUpperCase()} 媒体</span>
+            <span className="viewer-pill">
+              {isAudio ? <Music size={12} aria-hidden="true" /> : <Film size={12} aria-hidden="true" />}
+              {stat.ext.replace(".", "").toUpperCase()} 媒体
+            </span>
             <span className="viewer-meta">{formatBytes(stat.size)}</span>
           </div>
           <div className="viewer-toolbar-right">

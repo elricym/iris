@@ -1,6 +1,7 @@
 import React, { useEffect, useImperativeHandle, useMemo, useRef } from "react";
-import { marked, Renderer } from "marked";
+import { marked, Renderer, type Token, type Tokens, type TokensList } from "marked";
 import DOMPurify from "dompurify";
+import { MarkdownCodeBlock } from "./CodeBlock";
 
 export interface OutlineHeading {
   level: number;
@@ -45,9 +46,134 @@ export function extractOutline(md: string): OutlineHeading[] {
   return headings;
 }
 
+type RenderedSegment =
+  | { kind: "html"; html: string }
+  | { kind: "code"; code: string; info: string }
+  | { kind: "blockquote"; children: RenderedSegment[] }
+  | { kind: "list"; ordered: boolean; start: number; items: RenderedListItem[] };
+
+interface RenderedListItem {
+  task: boolean;
+  checked: boolean;
+  children: RenderedSegment[];
+}
+
+function tokenHasCodeBlock(token: Token): boolean {
+  if (token.type === "code") return true;
+  if (token.type === "blockquote") {
+    return ((token as Tokens.Blockquote).tokens ?? []).some(tokenHasCodeBlock);
+  }
+  if (token.type === "list") {
+    return (token as Tokens.List).items.some((item) =>
+      (item.tokens ?? []).some(tokenHasCodeBlock)
+    );
+  }
+  return false;
+}
+
+function sanitizeHtml(raw: string): string {
+  return DOMPurify.sanitize(raw, {
+    ADD_TAGS: ["button"],
+    ADD_ATTR: ["data-wikilink", "type", "class", "id"],
+  });
+}
+
+function parseTokensToSegments(
+  tokens: Token[],
+  links: TokensList["links"],
+  renderer: Renderer
+): RenderedSegment[] {
+  const segments: RenderedSegment[] = [];
+  let htmlBatch: Token[] = [];
+
+  const flushBatch = () => {
+    if (htmlBatch.length === 0) return;
+    const chunk = htmlBatch as unknown as TokensList;
+    chunk.links = links;
+    const raw = marked.parser(chunk, { gfm: true, breaks: false, renderer });
+    const clean = sanitizeHtml(raw);
+    if (clean.trim()) {
+      segments.push({ kind: "html", html: clean });
+    }
+    htmlBatch = [];
+  };
+
+  for (const token of tokens) {
+    if (token.type === "code") {
+      flushBatch();
+      const codeTok = token as Tokens.Code;
+      segments.push({
+        kind: "code",
+        code: codeTok.text,
+        info: codeTok.lang ?? "",
+      });
+      continue;
+    }
+
+    if (token.type === "blockquote" && tokenHasCodeBlock(token)) {
+      flushBatch();
+      const bq = token as Tokens.Blockquote;
+      segments.push({
+        kind: "blockquote",
+        children: parseTokensToSegments(bq.tokens ?? [], links, renderer),
+      });
+      continue;
+    }
+
+    if (token.type === "list" && tokenHasCodeBlock(token)) {
+      flushBatch();
+      const list = token as Tokens.List;
+      segments.push({
+        kind: "list",
+        ordered: list.ordered,
+        start: typeof list.start === "number" ? list.start : 1,
+        items: list.items.map((item) => ({
+          task: Boolean(item.task),
+          checked: Boolean(item.checked),
+          children: parseTokensToSegments(item.tokens ?? [], links, renderer),
+        })),
+      });
+      continue;
+    }
+
+    htmlBatch.push(token);
+  }
+
+  flushBatch();
+  return segments;
+}
+
+function renderSegments(segments: RenderedSegment[], keyPrefix = "seg"): React.ReactNode {
+  return segments.map((seg, idx) => {
+    const key = `${keyPrefix}-${idx}`;
+    switch (seg.kind) {
+      case "html":
+        return <div key={key} className="md-html-chunk" dangerouslySetInnerHTML={{ __html: seg.html }} />;
+      case "code":
+        return <MarkdownCodeBlock key={key} code={seg.code} info={seg.info} />;
+      case "blockquote":
+        return <blockquote key={key}>{renderSegments(seg.children, `${key}-bq`)}</blockquote>;
+      case "list": {
+        const ListTag = seg.ordered ? "ol" : "ul";
+        return (
+          <ListTag key={key} start={seg.ordered && seg.start !== 1 ? seg.start : undefined}>
+            {seg.items.map((item, itemIdx) => (
+              <li key={`${key}-li-${itemIdx}`}>
+                {item.task ? <input type="checkbox" disabled checked={item.checked} readOnly /> : null}
+                {renderSegments(item.children, `${key}-li-${itemIdx}`)}
+              </li>
+            ))}
+          </ListTag>
+        );
+      }
+    }
+  });
+}
+
 /**
  * Editorial read-only renderer for the Main Library and External Agent preview.
- * Injects deterministic heading IDs for smooth outline navigation and keeps text selection native.
+ * Routes fenced code blocks through shadcn-inspired `MarkdownCodeBlock` (Shiki + Lucide)
+ * while keeping heading IDs deterministic for outline navigation and native text selection.
  */
 export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownReaderProps>(
   function MarkdownReader({ content, onWikiLink }, ref) {
@@ -77,9 +203,9 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
       },
     }));
 
-    const html = useMemo(() => {
-      // Protect both fenced code blocks and inline backtick code spans before converting [[WikiLink]]
-      const parts = content.split(/(```[\s\S]*?```|`[^`\n]+`)/g);
+    const segments = useMemo(() => {
+      // Protect fenced code blocks and inline backtick code spans before converting [[WikiLink]]
+      const parts = content.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g);
       const transformed = parts
         .map((part, idx) => {
           if (idx % 2 === 1) return part;
@@ -102,17 +228,8 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
         return `<h${depth}${idAttr}>${body}</h${depth}>\n`;
       };
 
-      const rendered = marked.parse(transformed, {
-        async: false,
-        gfm: true,
-        breaks: false,
-        renderer,
-      }) as string;
-
-      return DOMPurify.sanitize(rendered, {
-        ADD_TAGS: ["button"],
-        ADD_ATTR: ["data-wikilink", "type", "class", "id"],
-      });
+      const tokens = marked.lexer(transformed, { gfm: true, breaks: false });
+      return parseTokensToSegments(tokens, tokens.links, renderer);
     }, [content]);
 
     useEffect(() => {
@@ -138,11 +255,9 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
     return (
       <div ref={scrollRef} className="document-scroll scroller doc-enter">
         <div className="document-measure">
-          <article
-            className="markdown-prose"
-            onClick={handleClick}
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
+          <article className="markdown-prose" onClick={handleClick}>
+            {renderSegments(segments)}
+          </article>
         </div>
       </div>
     );

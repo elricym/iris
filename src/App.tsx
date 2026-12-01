@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currentWindow, isMyGo } from "mygo-runtime";
 import {
+  Asterisk,
   BookOpen,
-  Bot,
   CheckCircle2,
+  Compass,
   Edit3,
   FileDiff,
   FilePlus2,
@@ -11,13 +12,15 @@ import {
   GitBranch,
   GitPullRequest,
   ListTree,
+  MessageSquareCode,
   Monitor,
   Moon,
+  Orbit,
   PanelLeft,
   Plus,
   RefreshCw,
   Search,
-  Sparkles,
+  SquareTerminal,
   Sun,
   Trash2,
   X,
@@ -861,7 +864,7 @@ export function App() {
                 </>
               ) : (
                 <>
-                  <Sparkles size={15} />
+                  <Compass size={15} aria-hidden="true" />
                   打开示例知识库体验
                 </>
               )}
@@ -914,13 +917,13 @@ export function App() {
                   {env.ghAuth ? `已登录 ${env.ghUser || ""}` : env.gh.available ? "未登录" : "未安装"}
                 </span>
                 <span className={`env-pill ${env.agy.available ? "ok" : ""}`}>
-                  <Sparkles size={12} /> agy {env.agy.available ? "就绪" : "未检测"}
+                  <Orbit size={12} strokeWidth={1.9} aria-hidden="true" /> agy {env.agy.available ? "就绪" : "未检测"}
                 </span>
                 <span className={`env-pill ${env.claude.available ? "ok" : ""}`}>
-                  <Bot size={12} /> Claude {env.claude.available ? "可用" : "未检测"}
+                  <Asterisk size={12} strokeWidth={2} aria-hidden="true" /> Claude {env.claude.available ? "可用" : "未检测"}
                 </span>
                 <span className={`env-pill ${env.codex.available ? "ok" : ""}`}>
-                  <Bot size={12} /> Codex {env.codex.available ? "可用" : "未检测"}
+                  <SquareTerminal size={12} strokeWidth={1.9} aria-hidden="true" /> Codex {env.codex.available ? "可用" : "未检测"}
                 </span>
               </div>
             </details>
@@ -1252,7 +1255,7 @@ export function App() {
               onClick={() => openRightTab("ai")}
               title="打开右侧 AI 修改栏，调起 agy / Claude / Codex 协助编辑 (⌘I)"
             >
-              {hasAnyRunningAgent ? <span className="pulse-dot" /> : <Sparkles size={14} />}
+              {hasAnyRunningAgent ? <span className="pulse-dot" /> : <MessageSquareCode size={14} aria-hidden="true" />}
               AI 修改{env?.agy.available ? " · agy" : ""}
             </button>
 
@@ -1376,6 +1379,7 @@ export function App() {
                       className="btn btn-sm"
                       onClick={() => AppService.revealInFinder(activeTask.worktreePath)}
                     >
+                      <FolderOpen size={13} aria-hidden="true" />
                       在 Finder 查看
                     </button>
                   )}

@@ -2,7 +2,6 @@ import React, { useMemo, useState } from "react";
 import {
   ChevronRight,
   File,
-  FileCode2,
   FileText,
   Film,
   Folder,
@@ -12,6 +11,7 @@ import {
   Table as TableIcon,
 } from "lucide-react";
 import type { FileNode } from "../mygo";
+import { getCodeLanguageIcon } from "../lib/codeIcons";
 
 interface FileTreeProps {
   nodes: FileNode[];
@@ -38,8 +38,10 @@ function renderFileIcon(node: FileNode) {
   switch (node.kind) {
     case "markdown":
       return <FileText size={13.5} style={{ ...style, opacity: 0.9 }} />;
-    case "code":
-      return <FileCode2 size={13.5} style={{ ...style, color: "var(--agent)", opacity: 0.9 }} />;
+    case "code": {
+      const CodeIcon = getCodeLanguageIcon(node.path);
+      return <CodeIcon size={13.5} style={{ ...style, color: "var(--agent)", opacity: 0.9 }} />;
+    }
     case "html":
       return <Globe size={13.5} style={{ ...style, color: "var(--accent)", opacity: 0.9 }} />;
     case "pdf":
