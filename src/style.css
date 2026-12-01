@@ -1906,6 +1906,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.markdown-prose a:hover {
+  color: var(--accent-hover);
 }
 
 .markdown-prose table {
@@ -2122,6 +2127,17 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   padding: 0 4px;
   border-radius: 4px;
   cursor: pointer;
+}
+
+.cm-lp-extlink {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.cm-lp-extlink:hover {
+  color: var(--accent-hover);
 }
 
 .cm-lp-marker {

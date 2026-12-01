@@ -90,6 +90,13 @@ export interface RepoInfo {
   lastSync: SyncResult;
 }
 
+export interface ResolvedLink {
+  path: string;
+  isDir: boolean;
+  fragment?: string;
+  line?: number;
+}
+
 export interface SearchHit {
   path: string;
   name: string;
@@ -180,8 +187,11 @@ export const AppService = {
   listFiles: bind<[string], FileNode[]>("AppService.ListFiles", (rootDir: string) => [rootDir]),
   /** ListTasks returns all user Tasks and external Agent worktrees for repoPath. */
   listTasks: bind<[string], TaskInfo[]>("AppService.ListTasks", (repoPath: string) => [repoPath]),
-  /** OpenExternalURL opens a URL (e.g. a GitHub PR) in the default browser. */
-  openExternalURL: bind<[string], void>("AppService.OpenExternalURL", (url: string) => [url]),
+  /**
+   * OpenExternalURL opens a URL (e.g. a link in Markdown or a GitHub PR) in Google Chrome on macOS
+   * (falling back to the system default browser if Chrome is unavailable).
+   */
+  openExternalURL: bind<[string], void>("AppService.OpenExternalURL", (rawURL: string) => [rawURL]),
   /** OpenFileExternal opens a file inside rootDir with the system default application. */
   openFileExternal: bind<[string, string], void>("AppService.OpenFileExternal", (rootDir: string, relPath: string) => [rootDir, relPath]),
   /** OpenRepo opens any local folder (Git repository or plain directory). */
@@ -192,6 +202,8 @@ export const AppService = {
   readFile: bind<[string, string], string>("AppService.ReadFile", (rootDir: string, relPath: string) => [rootDir, relPath]),
   /** ReconcileTasks refreshes GitHub PR statuses for submitted tasks. */
   reconcileTasks: bind<[string], TaskInfo[]>("AppService.ReconcileTasks", (repoPath: string) => [repoPath]),
+  /** ResolveLocalLink resolves relative, repo-root, or in-repo file:// links inside rootDir. */
+  resolveLocalLink: bind<[string, string, string, string], ResolvedLink>("AppService.ResolveLocalLink", (rootDir: string, repoRoot: string, currentFile: string, href: string) => [rootDir, repoRoot, currentFile, href]),
   /** ResolveWikiLink resolves [[Target]] links to a file path inside rootDir. */
   resolveWikiLink: bind<[string, string], string>("AppService.ResolveWikiLink", (rootDir: string, target: string) => [rootDir, target]),
   /** ResumeAgentSession continues an existing local Agent CLI session (agy, claude, codex, gemini) with a follow-up message. */

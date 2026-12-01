@@ -5,6 +5,7 @@ interface ChatMarkdownProps {
   content: string;
   onWikiLink?: (target: string) => void;
   onOpenExternalURL?: (url: string) => void;
+  onRelativeLink?: (href: string) => void;
   onAsyncRendered?: () => void;
 }
 
@@ -65,6 +66,7 @@ const CHAT_MD_ATTRIBUTES = [
   "rowspan",
   "open",
   "data-wikilink",
+  "data-file-href",
 ];
 
 const CHAT_SANITIZER_CONFIG = {
@@ -122,7 +124,16 @@ function renderChatMarkdownHtml(content: string): string {
   const renderer = new Renderer();
   renderer.link = function (token) {
     const raw = Renderer.prototype.link.call(this, token);
-    return raw.replace(/^<a\s/, '<a target="_blank" rel="noopener noreferrer" ');
+    const href = (token.href ?? "").trim();
+    if (/^(https?:\/\/|mailto:|\/\/)/i.test(href)) {
+      return raw.replace(/^<a\s/, '<a target="_blank" rel="noopener noreferrer" ');
+    }
+    if (/^file:\/\//i.test(href)) {
+      return raw
+        .replace(/\shref="[^"]*"/, ' href="#local-file"')
+        .replace(/^<a\s/, `<a data-file-href="${escapeAttr(href)}" `);
+    }
+    return raw;
   };
 
   renderer.table = function (token) {
@@ -149,6 +160,7 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
   content,
   onWikiLink,
   onOpenExternalURL,
+  onRelativeLink,
   onAsyncRendered,
 }: ChatMarkdownProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -194,12 +206,15 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
 
     const link = target.closest<HTMLAnchorElement>("a[href]");
     if (link) {
-      const href = link.getAttribute("href") ?? "";
-      if (/^(https?:|mailto:)/i.test(href)) {
-        e.preventDefault();
+      e.preventDefault();
+      const href = (link.dataset.fileHref ?? link.getAttribute("href") ?? "").trim();
+      if (!href) return;
+      if (/^(https?:\/\/|mailto:)/i.test(href)) {
         onOpenExternalURL?.(href);
-      } else {
-        e.preventDefault();
+      } else if (href.startsWith("//")) {
+        onOpenExternalURL?.(`https:${href}`);
+      } else if (/^file:\/\//i.test(href) || (!href.startsWith("#") && !/^[a-z][a-z0-9+.-]*:/i.test(href))) {
+        onRelativeLink?.(href);
       }
     }
   };

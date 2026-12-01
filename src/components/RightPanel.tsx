@@ -122,6 +122,7 @@ interface RightPanelProps {
   onSelectTask: (taskId: string) => void;
   onSelectFile: (relPath: string) => void;
   onWikiLink: (target: string) => void;
+  onRelativeLink?: (href: string) => void;
   onJumpHeading: (heading: OutlineHeading) => void;
   onEnsureTaskForAI: () => Promise<TaskInfo | null>;
   onFlushSave: () => Promise<void>;
@@ -181,6 +182,7 @@ export const RightPanel = React.memo(function RightPanel({
   onSelectTask,
   onSelectFile,
   onWikiLink,
+  onRelativeLink,
   onJumpHeading,
   onEnsureTaskForAI,
   onFlushSave,
@@ -838,6 +840,7 @@ export const RightPanel = React.memo(function RightPanel({
                         content={m.content}
                         onWikiLink={onWikiLink}
                         onOpenExternalURL={handleOpenExternalURL}
+                        onRelativeLink={onRelativeLink}
                         onAsyncRendered={scrollSessionToBottom}
                       />
                     </div>
@@ -856,6 +859,7 @@ export const RightPanel = React.memo(function RightPanel({
                       content={curSessionRun.logs}
                       onWikiLink={onWikiLink}
                       onOpenExternalURL={handleOpenExternalURL}
+                      onRelativeLink={onRelativeLink}
                       onAsyncRendered={scrollSessionToBottom}
                     />
                   ) : (

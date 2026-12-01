@@ -3,8 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"net/url"
+	"os/exec"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -181,6 +185,11 @@ func (s *AppService) ResolveWikiLink(rootDir, target string) (string, error) {
 	return s.wm.ResolveWikiLink(rootDir, target)
 }
 
+// ResolveLocalLink resolves relative, repo-root, or in-repo file:// links inside rootDir.
+func (s *AppService) ResolveLocalLink(rootDir, repoRoot, currentFile, href string) (workspace.ResolvedLink, error) {
+	return s.wm.ResolveLocalLink(rootDir, repoRoot, currentFile, href)
+}
+
 // ListTasks returns all user Tasks and external Agent worktrees for repoPath.
 func (s *AppService) ListTasks(repoPath string) ([]workspace.TaskInfo, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -310,9 +319,70 @@ func (s *AppService) CopyText(text string) {
 	mygo.Clipboard.WriteText(text)
 }
 
-// OpenExternalURL opens a URL (e.g. a GitHub PR) in the default browser.
-func (s *AppService) OpenExternalURL(url string) error {
-	return mygo.Shell.OpenExternal(url)
+// OpenExternalURL opens a URL (e.g. a link in Markdown or a GitHub PR) in Google Chrome on macOS
+// (falling back to the system default browser if Chrome is unavailable).
+func (s *AppService) OpenExternalURL(rawURL string) error {
+	return openExternalURL(rawURL)
+}
+
+func parseExternalURL(rawURL string) (*url.URL, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return nil, errors.New("空的链接地址")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return nil, fmt.Errorf("无效的链接地址: %w", err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	switch scheme {
+	case "http", "https":
+		if u.Host == "" {
+			return nil, errors.New("无效的网页链接")
+		}
+	case "mailto":
+		if u.Opaque == "" && u.Path == "" {
+			return nil, errors.New("无效的邮箱链接")
+		}
+	default:
+		return nil, fmt.Errorf("不支持打开该协议链接: %s", u.Scheme)
+	}
+	return u, nil
+}
+
+func openInChromeDarwin(targetURL string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "/usr/bin/open", "-b", "com.google.Chrome", "-u", targetURL).Run()
+}
+
+func openExternalURL(rawURL string) error {
+	u, err := parseExternalURL(rawURL)
+	if err != nil {
+		return err
+	}
+	target := u.String()
+	scheme := strings.ToLower(u.Scheme)
+	if runtime.GOOS == "darwin" && (scheme == "http" || scheme == "https") {
+		if err := openInChromeDarwin(target); err == nil {
+			return nil
+		}
+	}
+	return mygo.Shell.OpenExternal(target)
+}
+
+func shouldInterceptNavigation(rawURL string, userInitiated, isDev bool) (string, bool) {
+	if !userInitiated {
+		return "", false
+	}
+	u, err := parseExternalURL(rawURL)
+	if err != nil {
+		return "", false
+	}
+	if isDev && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1") {
+		return "", false
+	}
+	return u.String(), true
 }
 
 // RevealInFinder reveals a file or worktree directory in Finder / file explorer.
@@ -354,6 +424,26 @@ func main() {
 			URL:                  "/",
 		})
 		svc.setWindow(win)
+
+		// Keep the main WebView anchored on the Iris UI and open external links directly in Chrome.
+		win.Page().SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
+			if req.UserInitiated {
+				if u, err := parseExternalURL(req.URL); err == nil {
+					go func(target string) {
+						_ = openExternalURL(target)
+					}(u.String())
+				}
+			}
+			return nil
+		})
+		win.Page().OnWillNavigate(func(e *mygo.NavigateEvent) {
+			if target, ok := shouldInterceptNavigation(e.URL, e.UserInitiated, mygo.IsDev()); ok {
+				e.PreventDefault()
+				go func(u string) {
+					_ = openExternalURL(u)
+				}(target)
+			}
+		})
 
 		if runtime.GOOS == "darwin" {
 			win.OnClose(func(e *mygo.CloseEvent) {

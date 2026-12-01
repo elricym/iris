@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Compartment, EditorState } from "@codemirror/state";
 import {
   EditorView,
@@ -21,6 +21,7 @@ import { searchKeymap } from "@codemirror/search";
 import { tags } from "@lezer/highlight";
 import { Check, Copy, WrapText } from "lucide-react";
 import { getCodeLanguageIcon } from "../lib/codeIcons";
+import type { DocumentScrollHandle } from "./MarkdownReader";
 
 interface CodeViewerProps {
   value: string;
@@ -51,20 +52,38 @@ function detectLanguageLabel(filePath: string): string {
   return ext && ext !== filePath.toUpperCase() ? ext : "Plain Text";
 }
 
-export function CodeViewer({
-  value,
-  filePath,
-  fileKey,
-  readOnly,
-  onChange,
-  onSaveNow,
-  onCopy,
-  extraToolbar,
-}: CodeViewerProps) {
+export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps>(function CodeViewer(
+  { value, filePath, fileKey, readOnly, onChange, onSaveNow, onCopy, extraToolbar },
+  ref
+) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const langCompRef = useRef(new Compartment());
   const wrapCompRef = useRef(new Compartment());
+
+  useImperativeHandle(ref, () => ({
+    scrollToHeading() {},
+    scrollToLine(lineNumber: number) {
+      const view = viewRef.current;
+      if (!view) return;
+      const clamped = Math.max(1, Math.min(lineNumber, view.state.doc.lines));
+      const pos = view.state.doc.line(clamped).from;
+      view.dispatch({
+        selection: { anchor: pos },
+        effects: EditorView.scrollIntoView(pos, { y: "center" }),
+      });
+    },
+    getScrollRatio() {
+      const el = hostRef.current;
+      if (!el || el.scrollHeight <= el.clientHeight) return 0;
+      return el.scrollTop / (el.scrollHeight - el.clientHeight);
+    },
+    setScrollRatio(ratio: number) {
+      const el = hostRef.current;
+      if (!el || el.scrollHeight <= el.clientHeight) return;
+      el.scrollTop = Math.max(0, Math.min(1, ratio)) * (el.scrollHeight - el.clientHeight);
+    },
+  }));
 
   const [wordWrap, setWordWrap] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -206,4 +225,4 @@ export function CodeViewer({
       <div ref={hostRef} className="code-cm-host scroller" />
     </div>
   );
-}
+});

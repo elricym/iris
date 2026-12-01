@@ -168,6 +168,7 @@ export function App() {
   const latestContentRef = useRef<string>("");
   const docScrollRef = useRef<DocumentScrollHandle | null>(null);
   const pendingScrollRatioRef = useRef<number | null>(null);
+  const pendingLinkTargetRef = useRef<{ line?: number; fragment?: string } | null>(null);
   const openSeqRef = useRef(0);
 
   const scheduleToastClear = useCallback(() => {
@@ -313,7 +314,20 @@ export function App() {
       }
       setSaveState("saved");
 
-      if (pendingScrollRatioRef.current !== null) {
+      if (pendingLinkTargetRef.current) {
+        const target = pendingLinkTargetRef.current;
+        pendingLinkTargetRef.current = null;
+        pendingScrollRatioRef.current = null;
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            if (target.line && target.line > 0) {
+              docScrollRef.current?.scrollToLine?.(target.line);
+            } else if (target.fragment) {
+              docScrollRef.current?.scrollToAnchor?.(target.fragment);
+            }
+          });
+        });
+      } else if (pendingScrollRatioRef.current !== null) {
         const ratio = pendingScrollRatioRef.current;
         pendingScrollRatioRef.current = null;
         requestAnimationFrame(() => {
@@ -384,12 +398,20 @@ export function App() {
   );
 
   const switchFile = useCallback(
-    async (relPath: string) => {
-      if (relPath === activeFile) return;
+    async (relPath: string, linkTarget?: { line?: number; fragment?: string }) => {
+      if (relPath === activeFile) {
+        if (linkTarget?.line && linkTarget.line > 0) {
+          docScrollRef.current?.scrollToLine?.(linkTarget.line);
+        } else if (linkTarget?.fragment) {
+          docScrollRef.current?.scrollToAnchor?.(linkTarget.fragment);
+        }
+        return;
+      }
       if (saveTimerRef.current || saveState === "dirty") {
         await flushSave();
       }
       pendingScrollRatioRef.current = null;
+      pendingLinkTargetRef.current = linkTarget && (linkTarget.line || linkTarget.fragment) ? linkTarget : null;
       setActiveFile(relPath);
     },
     [activeFile, flushSave, saveState]
@@ -822,6 +844,43 @@ export function App() {
       }
     },
     [activeRootDir, notify, switchFile]
+  );
+
+  const handleOpenExternalURL = useCallback(
+    (url: string) => {
+      void AppService.openExternalURL(url).catch((err) => {
+        notify(`打开链接失败：${err instanceof Error ? err.message : String(err)}`);
+      });
+    },
+    [notify]
+  );
+
+  const handleRelativeLink = useCallback(
+    async (rawHref: string) => {
+      if (!activeRootDir) return;
+      try {
+        const resolved = await AppService.resolveLocalLink(
+          activeRootDir,
+          repo?.path ?? "",
+          activeFile,
+          rawHref
+        );
+        if (resolved.isDir) {
+          const fullDir =
+            resolved.path === "." ? activeRootDir : `${activeRootDir}/${resolved.path}`;
+          void AppService.revealInFinder(fullDir);
+          notify(`已在 Finder 中显示目录「${resolved.path}」`);
+          return;
+        }
+        await switchFile(resolved.path, {
+          line: resolved.line,
+          fragment: resolved.fragment,
+        });
+      } catch (err) {
+        notify(err instanceof Error ? err.message : `未找到项目内文件：${rawHref}`);
+      }
+    },
+    [activeFile, activeRootDir, notify, repo?.path, switchFile]
   );
 
   // Stable callbacks for memoized sidebar & right panel children
@@ -1537,16 +1596,21 @@ export function App() {
                 onChange={handleEditorChange}
                 onSaveNow={() => void flushSave()}
                 onWikiLink={handleWikiLink}
+                onOpenExternalURL={handleOpenExternalURL}
+                onRelativeLink={handleRelativeLink}
               />
             ) : (
               <MarkdownReader
                 ref={docScrollRef}
                 content={content}
                 onWikiLink={handleWikiLink}
+                onOpenExternalURL={handleOpenExternalURL}
+                onRelativeLink={handleRelativeLink}
               />
             )
           ) : fileStat.kind === "code" ? (
             <CodeViewer
+              ref={docScrollRef}
               value={content}
               filePath={activeFile}
               fileKey={`${activeRootDir}::${activeFile}`}
@@ -1602,6 +1666,7 @@ export function App() {
             onSelectTask={handleSelectTaskFromPanel}
             onSelectFile={handleSelectFileClick}
             onWikiLink={handleWikiLink}
+            onRelativeLink={handleRelativeLink}
             onJumpHeading={handleJumpHeading}
             onEnsureTaskForAI={handleEnsureTaskForAI}
             onFlushSave={handleFlushSave}

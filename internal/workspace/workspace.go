@@ -8,10 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +34,14 @@ type RepoInfo struct {
 	HasRemote     bool              `json:"hasRemote"`
 	MainDirty     bool              `json:"mainDirty"`
 	LastSync      gitcli.SyncResult `json:"lastSync"`
+}
+
+// ResolvedLink describes how an internal project file link resolves inside rootDir.
+type ResolvedLink struct {
+	Path     string `json:"path"`
+	IsDir    bool   `json:"isDir"`
+	Fragment string `json:"fragment,omitempty"`
+	Line     int    `json:"line,omitempty"`
 }
 
 // RecentRepo records recently opened repositories.
@@ -1265,6 +1276,211 @@ func (m *Manager) ResolveWikiLink(rootDir, target string) (string, error) {
 		return "", fmt.Errorf("未找到文档 [[%s]]", target)
 	}
 	return matched, nil
+}
+
+var lineFragRe = regexp.MustCompile(`(?i)^L(\d+)(?:-L?\d+)?$`)
+
+// ResolveLocalLink resolves a relative path, repo-root path, or in-repo file:// / absolute path
+// to a concrete file (or directory) inside rootDir, preserving any #heading or #L<n> fragment.
+func (m *Manager) ResolveLocalLink(rootDir, repoRoot, currentFile, rawHref string) (ResolvedLink, error) {
+	trimmed := strings.TrimSpace(rawHref)
+	if trimmed == "" {
+		return ResolvedLink{}, errors.New("空的链接地址")
+	}
+
+	pathPart := trimmed
+	frag := ""
+	if idx := strings.Index(pathPart, "#"); idx >= 0 {
+		frag = pathPart[idx+1:]
+		pathPart = pathPart[:idx]
+	}
+	if idx := strings.Index(pathPart, "?"); idx >= 0 {
+		pathPart = pathPart[:idx]
+	}
+	if decodedFrag, err := url.PathUnescape(frag); err == nil {
+		frag = decodedFrag
+	}
+	frag = strings.TrimSpace(frag)
+	lineNum := 0
+	if m := lineFragRe.FindStringSubmatch(frag); len(m) >= 2 {
+		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+			lineNum = n
+		}
+	}
+
+	isFileScheme := strings.HasPrefix(strings.ToLower(pathPart), "file://")
+	decodedPath := pathPart
+	if isFileScheme {
+		u, err := url.Parse(pathPart)
+		if err != nil {
+			return ResolvedLink{}, fmt.Errorf("无效的本地文件链接: %w", err)
+		}
+		decodedPath = u.Path
+	} else {
+		if unescaped, err := url.PathUnescape(pathPart); err == nil {
+			decodedPath = unescaped
+		}
+	}
+	decodedPath = strings.TrimSpace(decodedPath)
+	if decodedPath == "" {
+		return ResolvedLink{}, errors.New("空的文件路径")
+	}
+
+	var candidates []string
+	seen := make(map[string]struct{})
+	addCandidate := func(rel string) {
+		rel = strings.TrimSpace(rel)
+		if rel == "" {
+			return
+		}
+		clean := path.Clean(filepath.ToSlash(rel))
+		if clean == ".." || strings.HasPrefix(clean, "../") {
+			return
+		}
+		if _, ok := seen[clean]; ok {
+			return
+		}
+		seen[clean] = struct{}{}
+		candidates = append(candidates, clean)
+	}
+
+	if isFileScheme {
+		if rel, ok := relInsideRoot(rootDir, decodedPath); ok {
+			addCandidate(rel)
+		} else if rel, ok := relInsideRoot(repoRoot, decodedPath); ok {
+			addCandidate(rel)
+		} else {
+			return ResolvedLink{}, errors.New("链接路径超出当前项目目录")
+		}
+	} else if strings.HasPrefix(decodedPath, "/") {
+		// Try as an OS absolute path inside rootDir/repoRoot first, then as a repo-root-relative path.
+		if rel, ok := relInsideRoot(rootDir, decodedPath); ok {
+			addCandidate(rel)
+		} else if rel, ok := relInsideRoot(repoRoot, decodedPath); ok {
+			addCandidate(rel)
+		}
+		addCandidate(strings.TrimPrefix(decodedPath, "/"))
+	} else {
+		// Relative to the directory of currentFile first, then fallback to repo root.
+		slashPath := filepath.ToSlash(decodedPath)
+		if currentFile != "" {
+			curDir := path.Dir(filepath.ToSlash(currentFile))
+			if curDir != "" && curDir != "." {
+				addCandidate(path.Join(curDir, slashPath))
+			}
+		}
+		addCandidate(slashPath)
+	}
+
+	var dirFallback string
+	for _, cand := range candidates {
+		full, err := safeJoin(rootDir, cand)
+		if err != nil {
+			continue
+		}
+		info, statErr := os.Stat(full)
+		if statErr == nil {
+			if !info.IsDir() {
+				return ResolvedLink{
+					Path:     cand,
+					IsDir:    false,
+					Fragment: frag,
+					Line:     lineNum,
+				}, nil
+			}
+			for _, idxName := range []string{"README.md", "readme.md", "index.md", "INDEX.md"} {
+				idxRel := idxName
+				if cand != "." {
+					idxRel = path.Join(cand, idxName)
+				}
+				if idxFull, jErr := safeJoin(rootDir, idxRel); jErr == nil {
+					if idxInfo, sErr := os.Stat(idxFull); sErr == nil && !idxInfo.IsDir() {
+						return ResolvedLink{
+							Path:     idxRel,
+							IsDir:    false,
+							Fragment: frag,
+							Line:     lineNum,
+						}, nil
+					}
+				}
+			}
+			if dirFallback == "" {
+				dirFallback = cand
+			}
+			continue
+		}
+
+		// If the link omits the Markdown extension (e.g. ./guide), try standard Markdown extensions.
+		if path.Ext(cand) == "" {
+			for _, ext := range []string{".md", ".markdown", ".mdx"} {
+				withExt := cand + ext
+				if extFull, jErr := safeJoin(rootDir, withExt); jErr == nil {
+					if extInfo, sErr := os.Stat(extFull); sErr == nil && !extInfo.IsDir() {
+						return ResolvedLink{
+							Path:     withExt,
+							IsDir:    false,
+							Fragment: frag,
+							Line:     lineNum,
+						}, nil
+					}
+				}
+			}
+		}
+	}
+
+	if dirFallback != "" {
+		return ResolvedLink{
+			Path:     dirFallback,
+			IsDir:    true,
+			Fragment: frag,
+		}, nil
+	}
+
+	if !isFileScheme {
+		if resolved, err := m.ResolveWikiLink(rootDir, strings.TrimPrefix(decodedPath, "/")); err == nil {
+			return ResolvedLink{
+				Path:     resolved,
+				IsDir:    false,
+				Fragment: frag,
+				Line:     lineNum,
+			}, nil
+		}
+	}
+
+	return ResolvedLink{}, fmt.Errorf("未找到项目内文件：%s", decodedPath)
+}
+
+func relInsideRoot(rootDir, absCandidate string) (string, bool) {
+	if rootDir == "" || absCandidate == "" {
+		return "", false
+	}
+	absRoot, err := filepath.Abs(rootDir)
+	if err != nil {
+		return "", false
+	}
+	absTarget, err := filepath.Abs(absCandidate)
+	if err != nil {
+		return "", false
+	}
+	if rel, ok := strictRel(absRoot, absTarget); ok {
+		return rel, true
+	}
+	if realRoot, err1 := filepath.EvalSymlinks(absRoot); err1 == nil {
+		if realTarget, err2 := filepath.EvalSymlinks(absTarget); err2 == nil {
+			if rel, ok := strictRel(realRoot, realTarget); ok {
+				return rel, true
+			}
+		}
+	}
+	return "", false
+}
+
+func strictRel(base, target string) (string, bool) {
+	rel, err := filepath.Rel(base, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
 }
 
 func firstNonEmpty(a, b string) string {

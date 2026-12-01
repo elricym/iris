@@ -121,6 +121,7 @@ status=ready · workspace=/demo-vault · mode=read-only
 - 查看 [[产品路线图]]
 - 查看 [[人机协作规范]]
 - 查看 [[每周同步纪要]]
+- 访问 [MyGo 官方仓库](https://github.com/egoist/mygo) 或 https://codemirror.net
 `,
       "项目规划/产品路线图.md": `# 产品路线图
 
@@ -649,6 +650,44 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
       if (!found) throw new Error("未找到文档");
       return found;
     },
+    "AppService.ResolveLocalLink": (rootDir: string, _repoRoot: string, currentFile: string, rawHref: string) => {
+      const map = filesByRoot[rootDir] ?? baseFiles;
+      const [pathPart, rawFrag = ""] = rawHref.trim().split("#");
+      const cleanPath = (pathPart ?? "").split("?")[0] ?? "";
+      let decoded = cleanPath;
+      try {
+        decoded = decodeURIComponent(cleanPath);
+      } catch {
+        // ignore
+      }
+      const lineMatch = /^L(\d+)(?:-L?\d+)?$/i.exec(rawFrag.trim());
+      const line = lineMatch && lineMatch[1] ? Number(lineMatch[1]) : 0;
+
+      const baseParts = currentFile.split("/").slice(0, -1);
+      const isRoot = decoded.startsWith("/");
+      const segs = (isRoot ? decoded.slice(1) : decoded).split("/");
+      const stack = isRoot ? [] : [...baseParts];
+      for (const s of segs) {
+        if (!s || s === ".") continue;
+        if (s === "..") stack.pop();
+        else stack.push(s);
+      }
+      const norm = stack.join("/");
+      const candidates = [norm, norm + ".md", decoded.replace(/^\/+/, "")];
+      for (const c of candidates) {
+        if (c in map) {
+          return { path: c, isDir: false, fragment: rawFrag.trim() || undefined, line: line || undefined };
+        }
+      }
+      const lower = decoded.replace(/^\/+/, "").toLowerCase();
+      const fuzzy = Object.keys(map).find(
+        (p) => p.toLowerCase() === lower || p.toLowerCase().endsWith("/" + lower) || p.toLowerCase().endsWith(lower + ".md")
+      );
+      if (fuzzy) {
+        return { path: fuzzy, isDir: false, fragment: rawFrag.trim() || undefined, line: line || undefined };
+      }
+      throw new Error(`未找到项目内文件：${decoded}`);
+    },
     "AppService.CreateTask": (repoPath: string, title: string): TaskInfo => {
       if (repoPath === plainRoot && !plainRepoInfo.isGitRepo) {
         throw new Error("当前目录尚未初始化 Git，请先点击「初始化 Git」后再开启独立草稿");
@@ -789,7 +828,11 @@ git status --short
     "AppService.CopyText": (text: string) => {
       void navigator.clipboard?.writeText(text);
     },
-    "AppService.OpenExternalURL": () => {},
+    "AppService.OpenExternalURL": (url: string) => {
+      if (typeof url === "string" && url.trim()) {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+    },
     "AppService.RevealInFinder": () => {},
   };
 

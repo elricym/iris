@@ -15,7 +15,12 @@ import { languages } from "@codemirror/language-data";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { searchKeymap } from "@codemirror/search";
-import type { DocumentScrollHandle, OutlineHeading } from "./MarkdownReader";
+import {
+  extractOutline,
+  slugifyHeading,
+  type DocumentScrollHandle,
+  type OutlineHeading,
+} from "./MarkdownReader";
 import { formatLanguageLabel, parseFenceInfo } from "../lib/codeIcons";
 
 // Custom editorial highlight style without CodeMirror's default heading underlines,
@@ -42,6 +47,58 @@ interface MarkdownEditorProps {
   onChange: (next: string) => void;
   onSaveNow: () => void;
   onWikiLink: (target: string) => void;
+  onOpenExternalURL: (url: string) => void;
+  onRelativeLink?: (href: string) => void;
+}
+
+type TextSpan = [number, number];
+
+function overlapsAny(start: number, end: number, spans: TextSpan[]): boolean {
+  return spans.some(([s, e]) => start < e && end > s);
+}
+
+function isInsideAny(pos: number, spans: TextSpan[]): boolean {
+  return spans.some(([s, e]) => pos >= s && pos < e);
+}
+
+function extractMarkdownDestination(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("<")) {
+    const end = trimmed.indexOf(">");
+    return end > 1 ? trimmed.slice(1, end).trim() : "";
+  }
+  const spaceIdx = trimmed.search(/\s/);
+  return spaceIdx >= 0 ? trimmed.slice(0, spaceIdx) : trimmed;
+}
+
+function trimTrailingUrlPunctuation(raw: string): string {
+  let url = raw;
+  while (url.length > 0) {
+    const last = url[url.length - 1];
+    if (last === "." || last === "," || last === ";" || last === ":" || last === "!" || last === "?") {
+      url = url.slice(0, -1);
+      continue;
+    }
+    if (last === ")") {
+      const opens = (url.match(/\(/g) ?? []).length;
+      const closes = (url.match(/\)/g) ?? []).length;
+      if (closes > opens) {
+        url = url.slice(0, -1);
+        continue;
+      }
+    }
+    if (last === "]") {
+      const opens = (url.match(/\[/g) ?? []).length;
+      const closes = (url.match(/\]/g) ?? []).length;
+      if (closes > opens) {
+        url = url.slice(0, -1);
+        continue;
+      }
+    }
+    break;
+  }
+  return url;
 }
 
 class CodeFenceBadgeWidget extends WidgetType {
@@ -218,12 +275,170 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
         );
       }
 
-      // 4. Inline patterns: **bold**, *italic*, `code`, ~~strike~~, [[WikiLink]]
-      const boldRe = /\*\*([^*]+)\*\*/g;
+      // 4. Inline patterns: `code`, [label](url), bare URLs, **bold**, *italic*, ~~strike~~, [[WikiLink]]
+      const codeSpans: TextSpan[] = [];
+      const mdLinkSpans: TextSpan[] = [];
+      const protectedSyntaxSpans: TextSpan[] = [];
+
+      const codeRe = /`([^`]+)`/g;
       let m: RegExpExecArray | null;
+      while ((m = codeRe.exec(text)) !== null) {
+        const localStart = m.index;
+        const localEnd = localStart + m[0].length;
+        codeSpans.push([localStart, localEnd]);
+        const start = line.from + localStart;
+        const end = line.from + localEnd;
+        if (!isActive) {
+          ranges.push(Decoration.replace({}).range(start, start + 1));
+          ranges.push(Decoration.mark({ class: "cm-lp-code" }).range(start + 1, end - 1));
+          ranges.push(Decoration.replace({}).range(end - 1, end));
+        } else {
+          ranges.push(Decoration.mark({ class: "cm-lp-code" }).range(start, end));
+        }
+      }
+
+      const mdLinkRe = /(?<!!)\[([^\]\n]+)\]\(((?:[^()\n]|\([^()\n]*\))+)\)/g;
+      while ((m = mdLinkRe.exec(text)) !== null) {
+        const localStart = m.index;
+        const localEnd = localStart + m[0].length;
+        const labelLen = (m[1] ?? "").length;
+        const labelEndLocal = localStart + 1 + labelLen;
+        if (isInsideAny(localStart, codeSpans) || overlapsAny(labelEndLocal, localEnd, codeSpans)) {
+          continue;
+        }
+        const href = extractMarkdownDestination(m[2] ?? "");
+        if (!href) continue;
+
+        mdLinkSpans.push([localStart, localEnd]);
+        protectedSyntaxSpans.push([labelEndLocal, localEnd]);
+
+        const start = line.from + localStart;
+        const labelEnd = line.from + labelEndLocal;
+        const end = line.from + localEnd;
+
+        const isExternal = /^(https?:\/\/|mailto:|\/\/)/i.test(href);
+        const isLocalFile =
+          !isExternal &&
+          !href.startsWith("#") &&
+          (/^file:\/\//i.test(href) || !/^[a-z][a-z0-9+.-]*:/i.test(href));
+        const isAnchor = href.startsWith("#") && href.length > 1;
+
+        if (isExternal) {
+          const resolved = href.startsWith("//") ? `https:${href}` : href;
+          if (!isActive) {
+            ranges.push(Decoration.replace({}).range(start, start + 1));
+            ranges.push(
+              Decoration.mark({
+                class: "cm-lp-extlink",
+                attributes: {
+                  "data-external-url": resolved,
+                  "data-live-link": "true",
+                  title: `点击在 Chrome 中打开 ${resolved}`,
+                },
+              }).range(start + 1, labelEnd)
+            );
+            ranges.push(Decoration.replace({}).range(labelEnd, end));
+          } else {
+            ranges.push(
+              Decoration.mark({
+                class: "cm-lp-extlink",
+                attributes: {
+                  "data-external-url": resolved,
+                  title: `按住 ⌘/Ctrl 点击在 Chrome 中打开 ${resolved}`,
+                },
+              }).range(start, end)
+            );
+          }
+        } else if (isLocalFile) {
+          if (!isActive) {
+            ranges.push(Decoration.replace({}).range(start, start + 1));
+            ranges.push(
+              Decoration.mark({
+                class: "cm-lp-extlink",
+                attributes: {
+                  "data-relative-link": href,
+                  "data-live-link": "true",
+                  title: `点击在 Iris 中打开 ${href}`,
+                },
+              }).range(start + 1, labelEnd)
+            );
+            ranges.push(Decoration.replace({}).range(labelEnd, end));
+          } else {
+            ranges.push(
+              Decoration.mark({
+                class: "cm-lp-extlink",
+                attributes: {
+                  "data-relative-link": href,
+                  title: `按住 ⌘/Ctrl 点击在 Iris 中打开 ${href}`,
+                },
+              }).range(start, end)
+            );
+          }
+        } else if (isAnchor) {
+          if (!isActive) {
+            ranges.push(Decoration.replace({}).range(start, start + 1));
+            ranges.push(
+              Decoration.mark({
+                class: "cm-lp-extlink",
+                attributes: {
+                  "data-anchor-link": href,
+                  "data-live-link": "true",
+                  title: `跳转到小节 ${href}`,
+                },
+              }).range(start + 1, labelEnd)
+            );
+            ranges.push(Decoration.replace({}).range(labelEnd, end));
+          } else {
+            ranges.push(
+              Decoration.mark({
+                class: "cm-lp-extlink",
+                attributes: {
+                  "data-anchor-link": href,
+                  title: `按住 ⌘/Ctrl 点击跳转到小节 ${href}`,
+                },
+              }).range(start, end)
+            );
+          }
+        }
+      }
+
+      const bareUrlRe = /https?:\/\/[^\s<>"'`]+/g;
+      while ((m = bareUrlRe.exec(text)) !== null) {
+        const cleanUrl = trimTrailingUrlPunctuation(m[0]);
+        if (!cleanUrl) continue;
+        const localStart = m.index;
+        const localEnd = localStart + cleanUrl.length;
+        if (overlapsAny(localStart, localEnd, codeSpans) || overlapsAny(localStart, localEnd, mdLinkSpans)) {
+          continue;
+        }
+        protectedSyntaxSpans.push([localStart, localEnd]);
+        ranges.push(
+          Decoration.mark({
+            class: "cm-lp-extlink",
+            attributes: {
+              "data-external-url": cleanUrl,
+              ...(!isActive ? { "data-live-link": "true" } : {}),
+              title: !isActive
+                ? `点击在 Chrome 中打开 ${cleanUrl}`
+                : `按住 ⌘/Ctrl 点击在 Chrome 中打开 ${cleanUrl}`,
+            },
+          }).range(line.from + localStart, line.from + localEnd)
+        );
+      }
+
+      const boldRe = /\*\*([^*]+)\*\*/g;
       while ((m = boldRe.exec(text)) !== null) {
-        const start = line.from + m.index;
-        const end = start + m[0].length;
+        const localStart = m.index;
+        const localEnd = localStart + m[0].length;
+        if (
+          overlapsAny(localStart, localEnd, codeSpans) ||
+          overlapsAny(localStart, localStart + 2, protectedSyntaxSpans) ||
+          overlapsAny(localEnd - 2, localEnd, protectedSyntaxSpans)
+        ) {
+          continue;
+        }
+        const start = line.from + localStart;
+        const end = line.from + localEnd;
         if (!isActive) {
           ranges.push(Decoration.replace({}).range(start, start + 2));
           ranges.push(Decoration.mark({ class: "cm-lp-strong" }).range(start + 2, end - 2));
@@ -235,8 +450,17 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 
       const italicRe = /(?<!\*)\*(?!\*)([^*\n]+)(?<!\*)\*(?!\*)/g;
       while ((m = italicRe.exec(text)) !== null) {
-        const start = line.from + m.index;
-        const end = start + m[0].length;
+        const localStart = m.index;
+        const localEnd = localStart + m[0].length;
+        if (
+          overlapsAny(localStart, localEnd, codeSpans) ||
+          overlapsAny(localStart, localStart + 1, protectedSyntaxSpans) ||
+          overlapsAny(localEnd - 1, localEnd, protectedSyntaxSpans)
+        ) {
+          continue;
+        }
+        const start = line.from + localStart;
+        const end = line.from + localEnd;
         if (!isActive) {
           ranges.push(Decoration.replace({}).range(start, start + 1));
           ranges.push(Decoration.mark({ class: "cm-lp-em" }).range(start + 1, end - 1));
@@ -246,23 +470,19 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
         }
       }
 
-      const codeRe = /`([^`]+)`/g;
-      while ((m = codeRe.exec(text)) !== null) {
-        const start = line.from + m.index;
-        const end = start + m[0].length;
-        if (!isActive) {
-          ranges.push(Decoration.replace({}).range(start, start + 1));
-          ranges.push(Decoration.mark({ class: "cm-lp-code" }).range(start + 1, end - 1));
-          ranges.push(Decoration.replace({}).range(end - 1, end));
-        } else {
-          ranges.push(Decoration.mark({ class: "cm-lp-code" }).range(start, end));
-        }
-      }
-
       const strikeRe = /~~([^~]+)~~/g;
       while ((m = strikeRe.exec(text)) !== null) {
-        const start = line.from + m.index;
-        const end = start + m[0].length;
+        const localStart = m.index;
+        const localEnd = localStart + m[0].length;
+        if (
+          overlapsAny(localStart, localEnd, codeSpans) ||
+          overlapsAny(localStart, localStart + 2, protectedSyntaxSpans) ||
+          overlapsAny(localEnd - 2, localEnd, protectedSyntaxSpans)
+        ) {
+          continue;
+        }
+        const start = line.from + localStart;
+        const end = line.from + localEnd;
         if (!isActive) {
           ranges.push(Decoration.replace({}).range(start, start + 2));
           ranges.push(Decoration.mark({ class: "cm-lp-strike" }).range(start + 2, end - 2));
@@ -274,8 +494,16 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 
       const wikiRe = /\[\[([^[\]]+)\]\]/g;
       while ((m = wikiRe.exec(text)) !== null) {
-        const start = line.from + m.index;
-        const end = start + m[0].length;
+        const localStart = m.index;
+        const localEnd = localStart + m[0].length;
+        if (
+          overlapsAny(localStart, localEnd, codeSpans) ||
+          overlapsAny(localStart, localEnd, protectedSyntaxSpans)
+        ) {
+          continue;
+        }
+        const start = line.from + localStart;
+        const end = line.from + localEnd;
         const target = (m[1] ?? "").split("|")[0]?.trim() ?? "";
         if (!isActive) {
           ranges.push(Decoration.replace({}).range(start, start + 2));
@@ -319,28 +547,70 @@ const livePreviewPlugin = ViewPlugin.fromClass(
 );
 
 export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEditorProps>(
-  function MarkdownEditor({ value, fileKey, onChange, onSaveNow, onWikiLink }, ref) {
+  function MarkdownEditor(
+    { value, fileKey, onChange, onSaveNow, onWikiLink, onOpenExternalURL, onRelativeLink },
+    ref
+  ) {
     const hostRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
     const onChangeRef = useRef(onChange);
     const onSaveRef = useRef(onSaveNow);
     const onWikiLinkRef = useRef(onWikiLink);
+    const onOpenExternalURLRef = useRef(onOpenExternalURL);
+    const onRelativeLinkRef = useRef(onRelativeLink);
 
     onChangeRef.current = onChange;
     onSaveRef.current = onSaveNow;
     onWikiLinkRef.current = onWikiLink;
+    onOpenExternalURLRef.current = onOpenExternalURL;
+    onRelativeLinkRef.current = onRelativeLink;
+
+    const jumpToLine = (lineNumber: number, focusEditor = false) => {
+      const view = viewRef.current;
+      if (!view) return;
+      const clamped = Math.max(1, Math.min(lineNumber, view.state.doc.lines));
+      const pos = view.state.doc.line(clamped).from;
+      view.dispatch({
+        selection: { anchor: pos },
+        effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: 32 }),
+      });
+      if (focusEditor) view.focus();
+    };
+
+    const jumpToAnchor = (rawFragment: string) => {
+      const view = viewRef.current;
+      if (!view) return;
+      let frag = rawFragment.replace(/^#/, "");
+      try {
+        frag = decodeURIComponent(frag);
+      } catch {
+        // keep raw fragment
+      }
+      const trimmedFrag = frag.trim();
+      if (!trimmedFrag) return;
+      const headings = extractOutline(view.state.doc.toString());
+      const targetSlug = slugifyHeading(trimmedFrag);
+      const lowerFrag = trimmedFrag.toLowerCase();
+      const matched = headings.find(
+        (h) =>
+          h.id === trimmedFrag ||
+          h.text.toLowerCase() === lowerFrag ||
+          (targetSlug !== "" && slugifyHeading(h.text) === targetSlug)
+      );
+      if (matched) {
+        jumpToLine(matched.lineNumber, false);
+      }
+    };
 
     useImperativeHandle(ref, () => ({
       scrollToHeading(heading: OutlineHeading) {
-        const view = viewRef.current;
-        if (!view) return;
-        const clamped = Math.max(1, Math.min(heading.lineNumber, view.state.doc.lines));
-        const pos = view.state.doc.line(clamped).from;
-        view.dispatch({
-          selection: { anchor: pos },
-          effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: 32 }),
-        });
-        view.focus();
+        jumpToLine(heading.lineNumber, true);
+      },
+      scrollToAnchor(fragment: string) {
+        jumpToAnchor(fragment);
+      },
+      scrollToLine(line: number) {
+        jumpToLine(line, false);
       },
       getScrollRatio() {
         const el = hostRef.current;
@@ -368,12 +638,36 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
         },
       ]);
 
-      const wikiClickHandler = EditorView.domEventHandlers({
+      const linkClickHandler = EditorView.domEventHandlers({
         mousedown: (e) => {
-          const el = (e.target as HTMLElement).closest<HTMLElement>("[data-wikilink]");
-          if (el?.dataset.wikilink && (e.metaKey || e.ctrlKey)) {
+          if (e.button !== 0) return false;
+          const target = e.target as HTMLElement;
+
+          const extEl = target.closest<HTMLElement>("[data-external-url]");
+          if (extEl?.dataset.externalUrl && (extEl.dataset.liveLink === "true" || e.metaKey || e.ctrlKey)) {
             e.preventDefault();
-            onWikiLinkRef.current(el.dataset.wikilink);
+            onOpenExternalURLRef.current(extEl.dataset.externalUrl);
+            return true;
+          }
+
+          const relEl = target.closest<HTMLElement>("[data-relative-link]");
+          if (relEl?.dataset.relativeLink && (relEl.dataset.liveLink === "true" || e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            onRelativeLinkRef.current?.(relEl.dataset.relativeLink);
+            return true;
+          }
+
+          const anchorEl = target.closest<HTMLElement>("[data-anchor-link]");
+          if (anchorEl?.dataset.anchorLink && (anchorEl.dataset.liveLink === "true" || e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            jumpToAnchor(anchorEl.dataset.anchorLink);
+            return true;
+          }
+
+          const wikiEl = target.closest<HTMLElement>("[data-wikilink]");
+          if (wikiEl?.dataset.wikilink && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            onWikiLinkRef.current(wikiEl.dataset.wikilink);
             return true;
           }
           return false;
@@ -390,7 +684,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
           syntaxHighlighting(editorialHighlight),
           EditorView.lineWrapping,
           livePreviewPlugin,
-          wikiClickHandler,
+          linkClickHandler,
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
               onChangeRef.current(update.state.doc.toString());

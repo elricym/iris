@@ -266,3 +266,71 @@ func TestRecentReposPersistenceAcrossRestart(t *testing.T) {
 		t.Fatalf("expected only existing repoA %q, got %+v", infoA.Path, afterDelete)
 	}
 }
+
+func TestResolveLocalLink(t *testing.T) {
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+
+	root := t.TempDir()
+	mustWrite := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", rel, err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", rel, err)
+		}
+	}
+
+	mustWrite("README.md", "# Root\n")
+	mustWrite("docs/guide.md", "# Guide\n")
+	mustWrite("docs/sub/README.md", "# Sub\n")
+	mustWrite("src/main.go", "package main\n")
+	mustWrite(".github/workflows/ci.yml", "name: CI\n")
+	if err := os.MkdirAll(filepath.Join(root, "assets"), 0o755); err != nil {
+		t.Fatalf("mkdir assets: %v", err)
+	}
+
+	// 1. Relative sibling & parent links with anchor and line fragments
+	res, err := mgr.ResolveLocalLink(root, root, "docs/guide.md", "../README.md#overview")
+	if err != nil || res.Path != "README.md" || res.Fragment != "overview" || res.Line != 0 || res.IsDir {
+		t.Fatalf("parent relative link failed: got %+v, err=%v", res, err)
+	}
+
+	// 2. Repo-root path and line number fragment
+	res, err = mgr.ResolveLocalLink(root, root, "docs/guide.md", "/src/main.go#L12-L20")
+	if err != nil || res.Path != "src/main.go" || res.Line != 12 {
+		t.Fatalf("repo-root line link failed: got %+v, err=%v", res, err)
+	}
+
+	// 3. file:// URL pointing inside the repo
+	fileURL := "file://" + filepath.ToSlash(filepath.Join(root, "src", "main.go")) + "#L42"
+	res, err = mgr.ResolveLocalLink(root, root, "README.md", fileURL)
+	if err != nil || res.Path != "src/main.go" || res.Line != 42 {
+		t.Fatalf("file:// link failed: got %+v, err=%v", res, err)
+	}
+
+	// 4. Dotfile inside repo (not listed in sidebar tree)
+	res, err = mgr.ResolveLocalLink(root, root, "README.md", ".github/workflows/ci.yml")
+	if err != nil || res.Path != ".github/workflows/ci.yml" {
+		t.Fatalf("dotfile link failed: got %+v, err=%v", res, err)
+	}
+
+	// 5. Directory with README.md opens its README; empty directory returns IsDir=true
+	res, err = mgr.ResolveLocalLink(root, root, "docs/guide.md", "./sub/")
+	if err != nil || res.Path != "docs/sub/README.md" || res.IsDir {
+		t.Fatalf("dir with README failed: got %+v, err=%v", res, err)
+	}
+	res, err = mgr.ResolveLocalLink(root, root, "README.md", "./assets")
+	if err != nil || res.Path != "assets" || !res.IsDir {
+		t.Fatalf("empty dir link failed: got %+v, err=%v", res, err)
+	}
+
+	// 6. file:// URL outside repo must be rejected
+	if _, err := mgr.ResolveLocalLink(root, root, "README.md", "file:///etc/hosts"); err == nil {
+		t.Fatalf("expected out-of-repo file:// link to fail")
+	}
+}

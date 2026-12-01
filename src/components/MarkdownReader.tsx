@@ -12,6 +12,8 @@ export interface OutlineHeading {
 
 export interface DocumentScrollHandle {
   scrollToHeading: (heading: OutlineHeading) => void;
+  scrollToAnchor?: (fragment: string) => void;
+  scrollToLine?: (line: number) => void;
   getScrollRatio: () => number;
   setScrollRatio: (ratio: number) => void;
 }
@@ -19,6 +21,16 @@ export interface DocumentScrollHandle {
 interface MarkdownReaderProps {
   content: string;
   onWikiLink: (target: string) => void;
+  onOpenExternalURL: (url: string) => void;
+  onRelativeLink?: (href: string) => void;
+}
+
+export function slugifyHeading(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .replace(/\s+/g, "-");
 }
 
 export function extractOutline(md: string): OutlineHeading[] {
@@ -74,7 +86,7 @@ function tokenHasCodeBlock(token: Token): boolean {
 function sanitizeHtml(raw: string): string {
   return DOMPurify.sanitize(raw, {
     ADD_TAGS: ["button"],
-    ADD_ATTR: ["data-wikilink", "type", "class", "id"],
+    ADD_ATTR: ["data-wikilink", "data-file-href", "type", "class", "id", "target", "rel"],
   });
 }
 
@@ -176,8 +188,45 @@ function renderSegments(segments: RenderedSegment[], keyPrefix = "seg"): React.R
  * while keeping heading IDs deterministic for outline navigation and native text selection.
  */
 export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownReaderProps>(
-  function MarkdownReader({ content, onWikiLink }, ref) {
+  function MarkdownReader({ content, onWikiLink, onOpenExternalURL, onRelativeLink }, ref) {
     const scrollRef = useRef<HTMLDivElement>(null);
+
+    const scrollToElement = (el: HTMLElement) => {
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+      el.classList.remove("heading-flash");
+      void el.offsetWidth;
+      el.classList.add("heading-flash");
+    };
+
+    const scrollToAnchorFragment = (rawFragment: string) => {
+      const root = scrollRef.current;
+      if (!root) return;
+      let frag = rawFragment.replace(/^#/, "");
+      try {
+        frag = decodeURIComponent(frag);
+      } catch {
+        // keep raw fragment
+      }
+      const trimmedFrag = frag.trim();
+      if (!trimmedFrag) return;
+      let headingEl = root.querySelector<HTMLElement>(`#${CSS.escape(trimmedFrag)}`);
+      if (!headingEl) {
+        const targetSlug = slugifyHeading(trimmedFrag);
+        const lowerFrag = trimmedFrag.toLowerCase();
+        const headings = root.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6");
+        for (const h of headings) {
+          const text = (h.textContent ?? "").trim();
+          if (text.toLowerCase() === lowerFrag || (targetSlug && slugifyHeading(text) === targetSlug)) {
+            headingEl = h;
+            break;
+          }
+        }
+      }
+      if (headingEl) {
+        scrollToElement(headingEl);
+      }
+    };
 
     useImperativeHandle(ref, () => ({
       scrollToHeading(heading: OutlineHeading) {
@@ -185,11 +234,10 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
         if (!root) return;
         const el = root.querySelector<HTMLElement>(`#${CSS.escape(heading.id)}`);
         if (!el) return;
-        const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
-        el.classList.remove("heading-flash");
-        void el.offsetWidth;
-        el.classList.add("heading-flash");
+        scrollToElement(el);
+      },
+      scrollToAnchor(fragment: string) {
+        scrollToAnchorFragment(fragment);
       },
       getScrollRatio() {
         const el = scrollRef.current;
@@ -227,6 +275,20 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
         const idAttr = depth <= 4 ? ` id="h-${headingIndex++}"` : "";
         return `<h${depth}${idAttr}>${body}</h${depth}>\n`;
       };
+      renderer.link = function (token) {
+        const raw = Renderer.prototype.link.call(this, token);
+        const href = (token.href ?? "").trim();
+        if (/^(https?:\/\/|mailto:|\/\/)/i.test(href)) {
+          return raw.replace(/^<a\s/, '<a target="_blank" rel="noopener noreferrer" ');
+        }
+        if (/^file:\/\//i.test(href)) {
+          const safeFileHref = href.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+          return raw
+            .replace(/\shref="[^"]*"/, ' href="#local-file"')
+            .replace(/^<a\s/, `<a data-file-href="${safeFileHref}" `);
+        }
+        return raw;
+      };
 
       const tokens = marked.lexer(transformed, { gfm: true, breaks: false });
       return parseTokensToSegments(tokens, tokens.links, renderer);
@@ -245,10 +307,39 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
     }, []);
 
     const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-      const target = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-wikilink]");
-      if (target?.dataset.wikilink) {
+      const targetEl = e.target as HTMLElement;
+      const wikiBtn = targetEl.closest<HTMLButtonElement>("[data-wikilink]");
+      if (wikiBtn?.dataset.wikilink) {
         e.preventDefault();
-        onWikiLink(target.dataset.wikilink);
+        onWikiLink(wikiBtn.dataset.wikilink);
+        return;
+      }
+
+      const link = targetEl.closest<HTMLAnchorElement>("a[href]");
+      if (!link) return;
+
+      const rawHref = (link.dataset.fileHref ?? link.getAttribute("href") ?? "").trim();
+      e.preventDefault();
+      if (!rawHref) return;
+
+      if (/^(https?:\/\/|mailto:)/i.test(rawHref)) {
+        onOpenExternalURL(rawHref);
+        return;
+      }
+      if (rawHref.startsWith("//")) {
+        onOpenExternalURL(`https:${rawHref}`);
+        return;
+      }
+      if (/^file:\/\//i.test(rawHref)) {
+        onRelativeLink?.(rawHref);
+        return;
+      }
+      if (rawHref.startsWith("#")) {
+        scrollToAnchorFragment(rawHref);
+        return;
+      }
+      if (!/^[a-z][a-z0-9+.-]*:/i.test(rawHref)) {
+        onRelativeLink?.(rawHref);
       }
     };
 
