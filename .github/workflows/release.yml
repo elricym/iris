@@ -118,17 +118,29 @@ jobs:
           echo "Configured Developer ID signing identity: ${MACOS_SIGNING_IDENTITY}"
 
           if [ -n "$APPLE_API_KEY" ] && [ -n "$APPLE_API_KEY_ID" ]; then
-            API_KEY_FILE="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
-            echo "$APPLE_API_KEY" | base64 --decode > "$API_KEY_FILE"
-            if [ -n "$APPLE_API_ISSUER_ID" ]; then
+            KEY_ID="$(printf '%s' "$APPLE_API_KEY_ID" | tr -d '[:space:]')"
+            ISSUER_ID="$(printf '%s' "$APPLE_API_ISSUER_ID" | tr -d '[:space:]')"
+            API_KEY_FILE="$RUNNER_TEMP/AuthKey_${KEY_ID}.p8"
+            if [[ "$APPLE_API_KEY" == *"BEGIN PRIVATE KEY"* ]]; then
+              printf '%s\n' "$APPLE_API_KEY" > "$API_KEY_FILE"
+            else
+              printf '%s' "$APPLE_API_KEY" | tr -d '[:space:]' | base64 --decode > "$API_KEY_FILE"
+            fi
+            if ! grep -q "BEGIN PRIVATE KEY" "$API_KEY_FILE"; then
+              echo "::error::APPLE_API_KEY does not decode to a valid .p8 PEM private key."
+              exit 1
+            fi
+            if [ -n "$ISSUER_ID" ]; then
               xcrun notarytool store-credentials notary --keychain "$KEYCHAIN" \
                 --key "$API_KEY_FILE" \
-                --key-id "$APPLE_API_KEY_ID" \
-                --issuer "$APPLE_API_ISSUER_ID"
+                --key-id "$KEY_ID" \
+                --issuer "$ISSUER_ID" \
+                --verbose
             else
               printf '\n' | xcrun notarytool store-credentials notary --keychain "$KEYCHAIN" \
                 --key "$API_KEY_FILE" \
-                --key-id "$APPLE_API_KEY_ID"
+                --key-id "$KEY_ID" \
+                --verbose
             fi
             rm -f "$API_KEY_FILE"
             echo "NOTARY_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
