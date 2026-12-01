@@ -406,8 +406,20 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
       {
         id: "m2",
         role: "assistant",
-        content:
-          "已在分支 `agent/weekly-summary` 对应的隔离 worktree 中更新 `团队笔记/每周同步纪要.md`，补充了本周竞品动态条目标记。你可以直接在左侧查看改动，或继续告诉我需要补充的维度。",
+        content: `已在分支 \`agent/weekly-summary\` 对应的隔离 worktree 中更新 \`团队笔记/每周同步纪要.md\`，核心改动如下：
+
+### 本周竞品与周报摘要
+
+- **多格式阅读体验**：补充了 PDF / HTML / CSV 渲染验收记录
+- **双链校验**：已核对 [[产品路线图]] 与 [[人机协作规范]]，引用均有效
+- [x] 整理本周竞品动态并落盘至隔离分支
+
+| 维度 | 现状 | 下一步 |
+| --- | --- | --- |
+| 排版渲染 | 已支持 GFM 表格与代码块 | 补充导出校验 |
+| 协作冲突 | 零语义冲突 | 随时可发起审核 |
+
+> 如需调整小节顺序或补充数据指标，直接回复即可继续在本 Worktree 内修改。`,
         timestamp: new Date(now - 6 * 60 * 1000).toISOString(),
       },
     ],
@@ -681,8 +693,9 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
     "AppService.StopMergeAgent": () => true,
     "AppService.ListAgentSessions": (repoPath: string): AgentSession[] =>
       repoPath === plainRoot ? [] : mockSessions,
-    "AppService.GetSessionMessages": (agent: string, sessionId: string): SessionMessage[] =>
-      mockSessionMessages[`${agent}:${sessionId}`] ?? [],
+    "AppService.GetSessionMessages": (agent: string, sessionId: string): SessionMessage[] => [
+      ...(mockSessionMessages[`${agent}:${sessionId}`] ?? []),
+    ],
     "AppService.ResumeAgentSession": (
       sessionKey: string,
       agentName: string,
@@ -708,7 +721,16 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
       });
       send("running", "");
       window.setTimeout(() => {
-        const reply = `收到你的追问「${message}」。已基于当前 Worktree 上下文完成核对与补充，你可以随时在正文区查看最新内容。`;
+        const reply = `收到你的追问「${message}」。已基于当前 Worktree 上下文完成核对与补充：
+
+- 已同步更新对应文档，可跳转 [[README]] 查看索引
+- 校验命令示例：
+
+\`\`\`bash
+git status --short
+\`\`\`
+
+你可以随时在正文区查看最新内容。`;
         thread.push({
           id: `a-${Date.now()}`,
           role: "assistant",
