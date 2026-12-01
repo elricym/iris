@@ -117,13 +117,14 @@ jobs:
           echo "MACOS_SIGNING_IDENTITY=$MACOS_SIGNING_IDENTITY" >> "$GITHUB_ENV"
           echo "Configured Developer ID signing identity: ${MACOS_SIGNING_IDENTITY}"
 
-          if [ -n "$APPLE_API_KEY" ] && [ -n "$APPLE_API_KEY_ID" ] && [ -n "$APPLE_API_ISSUER_ID" ]; then
+          if [ -n "$APPLE_API_KEY" ] && [ -n "$APPLE_API_KEY_ID" ]; then
             API_KEY_FILE="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
             echo "$APPLE_API_KEY" | base64 --decode > "$API_KEY_FILE"
-            xcrun notarytool store-credentials notary --keychain "$KEYCHAIN" \
-              --key "$API_KEY_FILE" \
-              --key-id "$APPLE_API_KEY_ID" \
-              --issuer "$APPLE_API_ISSUER_ID"
+            NOTARY_ARGS=(notary --keychain "$KEYCHAIN" --key "$API_KEY_FILE" --key-id "$APPLE_API_KEY_ID")
+            if [ -n "$APPLE_API_ISSUER_ID" ]; then
+              NOTARY_ARGS+=(--issuer "$APPLE_API_ISSUER_ID")
+            fi
+            xcrun notarytool store-credentials "${NOTARY_ARGS[@]}"
             rm -f "$API_KEY_FILE"
             echo "NOTARY_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
             echo "Configured Apple notarization via App Store Connect API key."
