@@ -513,6 +513,61 @@ func (m *Manager) CreateTask(ctx context.Context, repoPath, title string) (TaskI
 	}, nil
 }
 
+// ListWorktreeRefs returns lightweight active worktree metadata (Path, Branch, TaskID, Owner)
+// without running per-worktree `git status` or `git diff`, making session discovery near-instant.
+func (m *Manager) ListWorktreeRefs(ctx context.Context, repoPath string) ([]agent.WorktreeRef, error) {
+	root, err := gitcli.RepoRoot(ctx, repoPath)
+	if err != nil {
+		return []agent.WorktreeRef{}, nil
+	}
+	repoHash := hashRepoPath(root)
+	wtRootPrefix := m.worktreesRoot(repoHash)
+	if resolved, err := filepath.EvalSymlinks(wtRootPrefix); err == nil {
+		wtRootPrefix = resolved
+	}
+
+	raws, err := gitcli.ListWorktrees(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+
+	m.mu.RLock()
+	metaByPath := make(map[string]TaskMeta)
+	for _, tm := range m.state.Tasks {
+		if tm.RepoHash == repoHash {
+			metaByPath[tm.WorktreePath] = tm
+		}
+	}
+	m.mu.RUnlock()
+
+	refs := make([]agent.WorktreeRef, 0, len(raws))
+	for _, rw := range raws {
+		if rw.Path == root || rw.IsBare || rw.IsPrunable {
+			continue
+		}
+		if meta, ok := metaByPath[rw.Path]; ok {
+			refs = append(refs, agent.WorktreeRef{
+				Path:   rw.Path,
+				Branch: firstNonEmpty(rw.Branch, meta.Branch),
+				TaskID: meta.ID,
+				Owner:  "user",
+			})
+			continue
+		}
+		owner := "external"
+		if strings.HasPrefix(rw.Path, wtRootPrefix) {
+			owner = "user"
+		}
+		refs = append(refs, agent.WorktreeRef{
+			Path:   rw.Path,
+			Branch: rw.Branch,
+			TaskID: "wt-" + hashRepoPath(rw.Path),
+			Owner:  owner,
+		})
+	}
+	return refs, nil
+}
+
 // ListTasks discovers all active worktrees for repoPath: both app-managed user Tasks
 // and external Agent worktrees created outside Iris.
 func (m *Manager) ListTasks(ctx context.Context, repoPath string) ([]TaskInfo, error) {
@@ -541,17 +596,36 @@ func (m *Manager) ListTasks(ctx context.Context, repoPath string) ([]TaskInfo, e
 	}
 	m.mu.RUnlock()
 
-	var tasks []TaskInfo
+	active := make([]gitcli.RawWorktree, 0, len(raws))
 	for _, rw := range raws {
-		// Skip the main repository checkout itself
-		if rw.Path == root || rw.IsBare {
+		if rw.Path == root || rw.IsBare || rw.IsPrunable {
 			continue
 		}
-		if rw.IsPrunable {
-			continue
-		}
+		active = append(active, rw)
+	}
 
-		changed, _ := gitcli.WorktreeChangedFiles(ctx, rw.Path, defBranch)
+	// Inspect changed files concurrently with a bounded semaphore to keep large multi-worktree repos snappy.
+	changedByIdx := make([][]gitcli.ChangedFile, len(active))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 6)
+	for i, rw := range active {
+		wg.Add(1)
+		go func(idx int, wtPath string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			changed, _ := gitcli.WorktreeChangedFiles(ctx, wtPath, defBranch)
+			if changed == nil {
+				changed = []gitcli.ChangedFile{}
+			}
+			changedByIdx[idx] = changed
+		}(i, rw.Path)
+	}
+	wg.Wait()
+
+	tasks := make([]TaskInfo, 0, len(active))
+	for i, rw := range active {
+		changed := changedByIdx[i]
 		if changed == nil {
 			changed = []gitcli.ChangedFile{}
 		}

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
   Bot,
   Check,
   Copy,
@@ -8,6 +9,7 @@ import {
   GitBranch,
   GitPullRequest,
   ListTree,
+  MessageSquare,
   Play,
   RefreshCw,
   Send,
@@ -19,8 +21,10 @@ import {
 import {
   AppService,
   events,
+  type AgentSession,
   type EnvStatus,
   type LogEvent,
+  type SessionMessage,
   type SubmitResult,
   type TaskInfo,
 } from "../mygo";
@@ -48,6 +52,10 @@ interface RightPanelProps {
   activeFile: string;
   outline: OutlineHeading[];
   env: EnvStatus | null;
+  activeSession: AgentSession | null;
+  onClearSession: () => void;
+  onSessionFinished: (sessionKey: string) => void;
+  onRunningSessionsChange: (sessionKeys: string[]) => void;
   onSelectTask: (taskId: string) => void;
   onSelectFile: (relPath: string) => void;
   onJumpHeading: (heading: OutlineHeading) => void;
@@ -76,7 +84,20 @@ function defaultRunner(env: EnvStatus | null): RunnerName {
   return "agy";
 }
 
-export function RightPanel({
+function agentLabel(agent: string): string {
+  switch (agent) {
+    case "claude":
+      return "Claude";
+    case "codex":
+      return "Codex";
+    case "gemini":
+      return "Gemini";
+    default:
+      return "agy";
+  }
+}
+
+export const RightPanel = React.memo(function RightPanel({
   open,
   tab,
   onTabChange,
@@ -89,6 +110,10 @@ export function RightPanel({
   activeFile,
   outline,
   env,
+  activeSession,
+  onClearSession,
+  onSessionFinished,
+  onRunningSessionsChange,
   onSelectTask,
   onSelectFile,
   onJumpHeading,
@@ -109,6 +134,14 @@ export function RightPanel({
   const [editRuns, setEditRuns] = useState<Record<string, TaskRunState>>({});
   const [mergeRuns, setMergeRuns] = useState<Record<string, TaskRunState>>({});
 
+  // Per-session continuation state (history + live streaming + follow-up input)
+  const [sessionRuns, setSessionRuns] = useState<Record<string, TaskRunState>>({});
+  const [sessionMessages, setSessionMessages] = useState<Record<string, SessionMessage[]>>({});
+  const [loadingSessionKey, setLoadingSessionKey] = useState<string | null>(null);
+  const [sessionInput, setSessionInput] = useState("");
+  const sessionInputRef = useRef<HTMLTextAreaElement>(null);
+  const sessionThreadRef = useRef<HTMLDivElement>(null);
+
   // Submit PR state
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");
@@ -128,13 +161,19 @@ export function RightPanel({
   const curSubmitResult = currentTaskId ? submitResults[currentTaskId] : undefined;
   const curPrompt = currentTaskId ? (prompts[currentTaskId] ?? "") : "";
 
+  const curSessionKey = activeSession?.key ?? "";
+  const curSessionRun = curSessionKey ? sessionRuns[curSessionKey] : undefined;
+  const curSessionMsgs = curSessionKey ? (sessionMessages[curSessionKey] ?? []) : [];
+  const sessionRunning = Boolean(curSessionRun?.runner);
+
   useEffect(() => {
     if (env) {
       setSelectedRunner(defaultRunner(env));
     }
   }, [env]);
 
-  // Report all currently running taskIds to App so left sidebar shows pulsing progress dots
+  // Report running taskIds to App ONLY when the set actually changes (prevents full-app re-render per log line)
+  const lastRunningTasksSigRef = useRef("");
   useEffect(() => {
     const running = new Set<string>();
     for (const [id, st] of Object.entries(editRuns)) {
@@ -143,8 +182,73 @@ export function RightPanel({
     for (const [id, st] of Object.entries(mergeRuns)) {
       if (st.status === "running") running.add(id);
     }
-    onRunningTasksChange(Array.from(running));
+    const sorted = Array.from(running).sort();
+    const sig = sorted.join("\0");
+    if (sig !== lastRunningTasksSigRef.current) {
+      lastRunningTasksSigRef.current = sig;
+      onRunningTasksChange(sorted);
+    }
   }, [editRuns, mergeRuns, onRunningTasksChange]);
+
+  // Report running session keys to App ONLY when the set actually changes
+  const lastRunningSessionsSigRef = useRef("");
+  useEffect(() => {
+    const running: string[] = [];
+    for (const [key, st] of Object.entries(sessionRuns)) {
+      if (st.status === "running") running.push(key);
+    }
+    running.sort();
+    const sig = running.join("\0");
+    if (sig !== lastRunningSessionsSigRef.current) {
+      lastRunningSessionsSigRef.current = sig;
+      onRunningSessionsChange(running);
+    }
+  }, [sessionRuns, onRunningSessionsChange]);
+
+  // Load recent conversation history whenever user picks a session
+  const activeSessionRef = useRef<AgentSession | null>(activeSession);
+  activeSessionRef.current = activeSession;
+
+  useEffect(() => {
+    if (!activeSession) return;
+    const key = activeSession.key;
+    let cancelled = false;
+    setLoadingSessionKey(key);
+    AppService.getSessionMessages(activeSession.agent, activeSession.sessionId, activeSession.cwd, 30)
+      .then((msgs) => {
+        if (cancelled) return;
+        setSessionMessages((prev) => ({
+          ...prev,
+          [key]: msgs ?? [],
+        }));
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setSessionMessages((prev) => ({
+          ...prev,
+          [key]: prev[key] ?? [],
+        }));
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingSessionKey((cur) => (cur === key ? null : cur));
+        }
+      });
+
+    if (open && tab === "ai") {
+      requestAnimationFrame(() => sessionInputRef.current?.focus());
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSession?.key]);
+
+  // Auto-scroll session thread when messages or streamed chunks arrive
+  useEffect(() => {
+    if (sessionThreadRef.current) {
+      sessionThreadRef.current.scrollTop = sessionThreadRef.current.scrollHeight;
+    }
+  }, [curSessionMsgs.length, curSessionRun?.logs, loadingSessionKey]);
 
   // Sync Submit tab form when switching activeTask
   useEffect(() => {
@@ -170,23 +274,140 @@ export function RightPanel({
     }
   }, [activeTask?.id, activeTask?.status, activeTask?.pr?.number, repoPath]);
 
-  // Subscribe to streaming agent logs strictly isolated by ev.taskId
+  // Subscribe to streaming agent logs strictly isolated by ev.taskId, with rAF batching for running chunks
   const onEditDoneRef = useRef(onAgentEditFinished);
   onEditDoneRef.current = onAgentEditFinished;
+  const onSessionDoneRef = useRef(onSessionFinished);
+  onSessionDoneRef.current = onSessionFinished;
+  const sessionStreamAccumRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
+    const pendingSession: Record<string, { runner: string; logs: string }> = {};
+    const pendingEdit: Record<string, { runner: string; chunk: string }> = {};
+    const pendingMerge: Record<string, { runner: string; chunk: string }> = {};
+    let rafId: number | null = null;
+
+    const flushPending = () => {
+      rafId = null;
+      const sessKeys = Object.keys(pendingSession);
+      if (sessKeys.length > 0) {
+        const snap = { ...pendingSession };
+        for (const k of sessKeys) delete pendingSession[k];
+        setSessionRuns((prev) => {
+          const next = { ...prev };
+          for (const k of sessKeys) {
+            const p = snap[k]!;
+            next[k] = { runner: p.runner, status: "running", logs: p.logs };
+          }
+          return next;
+        });
+      }
+      const editKeys = Object.keys(pendingEdit);
+      if (editKeys.length > 0) {
+        const snap = { ...pendingEdit };
+        for (const k of editKeys) delete pendingEdit[k];
+        setEditRuns((prev) => {
+          const next = { ...prev };
+          for (const k of editKeys) {
+            const p = snap[k]!;
+            const cur = prev[k] ?? { runner: p.runner, status: "running", logs: "" };
+            next[k] = { runner: p.runner, status: "running", logs: cur.logs + p.chunk };
+          }
+          return next;
+        });
+      }
+      const mergeKeys = Object.keys(pendingMerge);
+      if (mergeKeys.length > 0) {
+        const snap = { ...pendingMerge };
+        for (const k of mergeKeys) delete pendingMerge[k];
+        setMergeRuns((prev) => {
+          const next = { ...prev };
+          for (const k of mergeKeys) {
+            const p = snap[k]!;
+            const cur = prev[k] ?? { runner: p.runner, status: "running", logs: "" };
+            next[k] = { runner: p.runner, status: "running", logs: cur.logs + p.chunk };
+          }
+          return next;
+        });
+      }
+    };
+
+    const scheduleFlush = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(flushPending);
+      }
+    };
+
     const off = events.agentLog.on((ev: LogEvent) => {
       const tid = ev.taskId;
       if (!tid) return;
-      if (ev.mode === "edit") {
+      if (ev.mode === "session") {
+        const nextLogs = (sessionStreamAccumRef.current[tid] ?? "") + ev.chunk;
+        sessionStreamAccumRef.current[tid] = nextLogs;
+        if (ev.status === "running") {
+          pendingSession[tid] = { runner: ev.runner, logs: nextLogs };
+          scheduleFlush();
+          return;
+        }
+        delete pendingSession[tid];
+        if (ev.status === "done") {
+          const finalReply = nextLogs.trim();
+          sessionStreamAccumRef.current[tid] = "";
+          if (finalReply) {
+            setSessionMessages((prev) => ({
+              ...prev,
+              [tid]: [
+                ...(prev[tid] ?? []),
+                {
+                  id: `reply-${Date.now()}`,
+                  role: "assistant",
+                  content: finalReply,
+                  timestamp: ev.timestamp || new Date().toISOString(),
+                },
+              ],
+            }));
+          }
+          setSessionRuns((prev) => ({
+            ...prev,
+            [tid]: { runner: null, status: "done", logs: "" },
+          }));
+          onSessionDoneRef.current(tid);
+          const curSess = activeSessionRef.current;
+          if (curSess && curSess.key === tid) {
+            window.setTimeout(() => {
+              AppService.getSessionMessages(curSess.agent, curSess.sessionId, curSess.cwd, 30)
+                .then((msgs) => {
+                  if (msgs && msgs.length > 0) {
+                    setSessionMessages((prev) => ({ ...prev, [tid]: msgs }));
+                  }
+                })
+                .catch(() => {});
+            }, 450);
+          }
+        } else {
+          sessionStreamAccumRef.current[tid] = "";
+          setSessionRuns((prev) => ({
+            ...prev,
+            [tid]: { runner: null, status: ev.status, logs: nextLogs },
+          }));
+        }
+      } else if (ev.mode === "edit") {
+        if (ev.status === "running") {
+          const cur = pendingEdit[tid];
+          pendingEdit[tid] = { runner: ev.runner, chunk: (cur?.chunk ?? "") + ev.chunk };
+          scheduleFlush();
+          return;
+        }
+        const buffered = pendingEdit[tid]?.chunk ?? "";
+        delete pendingEdit[tid];
         setEditRuns((prev) => {
           const cur = prev[tid] ?? { runner: ev.runner, status: "running", logs: "" };
           return {
             ...prev,
             [tid]: {
-              runner: ev.status === "running" ? ev.runner : null,
+              runner: null,
               status: ev.status,
-              logs: cur.logs + ev.chunk,
+              logs: cur.logs + buffered + ev.chunk,
             },
           };
         });
@@ -194,20 +415,29 @@ export function RightPanel({
           onEditDoneRef.current(tid);
         }
       } else {
+        if (ev.status === "running") {
+          const cur = pendingMerge[tid];
+          pendingMerge[tid] = { runner: ev.runner, chunk: (cur?.chunk ?? "") + ev.chunk };
+          scheduleFlush();
+          return;
+        }
+        const buffered = pendingMerge[tid]?.chunk ?? "";
+        delete pendingMerge[tid];
         setMergeRuns((prev) => {
           const cur = prev[tid] ?? { runner: ev.runner, status: "running", logs: "" };
           return {
             ...prev,
             [tid]: {
-              runner: ev.status === "running" ? ev.runner : null,
+              runner: null,
               status: ev.status,
-              logs: cur.logs + ev.chunk,
+              logs: cur.logs + buffered + ev.chunk,
             },
           };
         });
       }
     });
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       off();
     };
   }, []);
@@ -280,6 +510,65 @@ export function RightPanel({
       const cur = prev[currentTaskId];
       if (!cur) return prev;
       return { ...prev, [currentTaskId]: { ...cur, runner: null, status: "stopped" } };
+    });
+  };
+
+  // --- Continue Existing Agent Session Handlers ---
+  const handleSendSessionMessage = async () => {
+    if (!activeSession) return;
+    const text = sessionInput.trim();
+    if (!text) return;
+
+    const skey = activeSession.key;
+    if (isEditableTask) {
+      await onFlushSave();
+    }
+
+    setSessionInput("");
+    sessionStreamAccumRef.current[skey] = "";
+    setSessionMessages((prev) => ({
+      ...prev,
+      [skey]: [
+        ...(prev[skey] ?? []),
+        {
+          id: `user-${Date.now()}`,
+          role: "user",
+          content: text,
+          timestamp: new Date().toISOString(),
+        },
+      ],
+    }));
+    setSessionRuns((prev) => ({
+      ...prev,
+      [skey]: { runner: activeSession.agent, status: "running", logs: "" },
+    }));
+
+    try {
+      await AppService.resumeAgentSession(
+        skey,
+        activeSession.agent,
+        activeSession.sessionId,
+        activeSession.worktreePath || activeSession.cwd,
+        text
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setSessionRuns((prev) => ({
+        ...prev,
+        [skey]: { runner: null, status: "error", logs: msg },
+      }));
+      onNotify(msg);
+    }
+  };
+
+  const handleStopSession = async () => {
+    if (!curSessionKey) return;
+    await AppService.stopAgentSession(curSessionKey);
+    sessionStreamAccumRef.current[curSessionKey] = "";
+    setSessionRuns((prev) => {
+      const cur = prev[curSessionKey];
+      if (!cur) return prev;
+      return { ...prev, [curSessionKey]: { ...cur, runner: null, status: "stopped" } };
     });
   };
 
@@ -362,9 +651,9 @@ export function RightPanel({
               className={`rp-tab ${tab === "ai" ? "active" : ""}`}
               onClick={() => onTabChange("ai")}
             >
-              <Sparkles size={13} />
-              <span>AI 修改</span>
-              {editRunning ? <span className="pulse-dot" /> : null}
+              {activeSession ? <MessageSquare size={13} /> : <Sparkles size={13} />}
+              <span>{activeSession ? "AI 对话" : "AI 修改"}</span>
+              {editRunning || sessionRunning ? <span className="pulse-dot" /> : null}
             </button>
             <button
               type="button"
@@ -400,8 +689,142 @@ export function RightPanel({
           </button>
         </div>
 
-        {/* TAB 1: AI Edit Sidebar (agy / claude / codex) */}
-        {tab === "ai" ? (
+        {/* TAB 1: Continue Existing Agent Session OR Fresh AI Edit */}
+        {tab === "ai" && activeSession ? (
+          <div className="session-chat-pane panel-fade">
+            <div className="session-chat-header">
+              <div className="session-chat-header-top">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ width: 24, height: 24 }}
+                  onClick={onClearSession}
+                  title="退出当前会话，返回 AI 修改"
+                  aria-label="返回 AI 修改"
+                >
+                  <ArrowLeft size={14} />
+                </button>
+                <span className={`agent-mini-tag agent-${activeSession.agent}`}>
+                  {agentLabel(activeSession.agent)}
+                </span>
+                <strong className="session-chat-title" title={activeSession.title}>
+                  {activeSession.title}
+                </strong>
+              </div>
+              <div className="session-chat-header-meta">
+                {activeSession.hasWorktree ? (
+                  <span
+                    className="session-wt-pill"
+                    title={`Worktree 目录：${activeSession.worktreePath}`}
+                  >
+                    <GitBranch size={11} />
+                    <span>{activeSession.branch || "Worktree"}</span>
+                  </span>
+                ) : (
+                  <span className="session-main-pill" title={`工作目录：${activeSession.cwd}`}>
+                    主目录会话（无独立 Worktree）
+                  </span>
+                )}
+                {activeTask && activeSession.taskId === activeTask.id && activeTask.changedFiles.length > 0 ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: "2px 7px", fontSize: "11.5px" }}
+                    onClick={onOpenDiff}
+                  >
+                    <FileDiff size={11} />
+                    查看改动 ({activeTask.changedFiles.length})
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            <div ref={sessionThreadRef} className="session-thread scroller">
+              {loadingSessionKey === activeSession.key && curSessionMsgs.length === 0 ? (
+                <div className="session-thread-empty">
+                  <RefreshCw size={14} className="icon-spin" />
+                  <span>正在读取历史对话…</span>
+                </div>
+              ) : curSessionMsgs.length === 0 && !sessionRunning ? (
+                <div className="session-thread-empty">
+                  <MessageSquare size={16} style={{ opacity: 0.6 }} />
+                  <span>已连接到 {agentLabel(activeSession.agent)} 会话，在下方输入即可接着对话</span>
+                </div>
+              ) : (
+                <>
+                  {curSessionMsgs.map((m) => (
+                    <div key={m.id} className={`chat-msg ${m.role === "user" ? "user" : "assistant"}`}>
+                      <div className="chat-msg-role">
+                        {m.role === "user" ? "我" : agentLabel(activeSession.agent)}
+                      </div>
+                      <div className="chat-msg-body">{m.content}</div>
+                    </div>
+                  ))}
+                </>
+              )}
+
+              {sessionRunning ? (
+                <div className="chat-msg assistant streaming">
+                  <div className="chat-msg-role">
+                    <span className="pulse-dot" />
+                    <span>{agentLabel(activeSession.agent)} 正在回复…</span>
+                  </div>
+                  <div className="chat-msg-body">
+                    {curSessionRun?.logs?.trim() || "正在连接会话并思考…"}
+                  </div>
+                </div>
+              ) : curSessionRun?.status === "error" ? (
+                <div className="notice-banner warn" style={{ margin: "4px 0 0" }}>
+                  {curSessionRun.logs || "继续会话时遇到错误"}
+                </div>
+              ) : curSessionRun?.status === "stopped" ? (
+                <div className="notice-banner" style={{ margin: "4px 0 0" }}>
+                  已停止本轮回复，可以继续发送新消息。
+                </div>
+              ) : null}
+            </div>
+
+            <div className="session-composer">
+              <textarea
+                ref={sessionInputRef}
+                id="session-followup-input"
+                className="textarea session-composer-input"
+                value={sessionInput}
+                onChange={(e) => setSessionInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !sessionRunning) {
+                    e.preventDefault();
+                    void handleSendSessionMessage();
+                  }
+                }}
+                placeholder={`接着 ${agentLabel(activeSession.agent)} 会话继续对话…（⌘+Enter 发送）`}
+                disabled={sessionRunning}
+              />
+              <div className="session-composer-actions">
+                <span className="session-composer-hint" title={activeSession.sessionId}>
+                  --resume {activeSession.sessionId.slice(0, 8)}
+                </span>
+                <div style={{ display: "flex", gap: 6 }}>
+                  {sessionRunning ? (
+                    <button type="button" className="btn btn-danger btn-sm" onClick={handleStopSession}>
+                      <Square size={11} />
+                      停止
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={sessionRunning || !sessionInput.trim()}
+                    onClick={() => void handleSendSessionMessage()}
+                  >
+                    <Send size={12} />
+                    继续发送
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : tab === "ai" ? (
           <div className="right-panel-body scroller panel-fade">
             {!isGitRepo ? (
               <div className="rp-empty">
@@ -446,8 +869,11 @@ export function RightPanel({
 
                 {!isEditableTask ? (
                   <div className="notice-banner" style={{ marginBottom: 12 }}>
-                    当前为只读正式版。发送指令后会自动为你新建<strong>独立草稿</strong>再调起{" "}
-                    <code>{selectedRunner}</code> 修改，绝不影响正式版。
+                    {activeTask?.owner === "external"
+                      ? "当前为外部 AI 只读预览。"
+                      : "当前为只读正式版。"}
+                    发送指令后会自动为你新建<strong>独立草稿</strong>再调起{" "}
+                    <code>{selectedRunner}</code> 修改，绝不影响原目录。
                   </div>
                 ) : null}
 
@@ -820,4 +1246,4 @@ export function RightPanel({
       </div>
     </aside>
   );
-}
+});
