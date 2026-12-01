@@ -263,9 +263,46 @@ func (s *AppService) RunEditAgent(taskID, runnerName, workDir, taskTitle, active
 	})
 }
 
-// StopMergeAgent cancels an active Agent CLI run for taskID (mode: "merge", "edit", or "" for both).
+// StopMergeAgent cancels an active Agent CLI run for taskID (mode: "merge", "edit", "session", or "" for all).
 func (s *AppService) StopMergeAgent(taskID, mode string) bool {
 	return s.runner.Stop(taskID, mode)
+}
+
+// ListAgentSessions discovers local agy, claude, and codex CLI sessions related to repoPath and its Git worktrees.
+// Sessions bound to an active Git worktree are prioritized first.
+func (s *AppService) ListAgentSessions(repoPath string) ([]agent.AgentSession, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	refs, _ := s.wm.ListWorktreeRefs(ctx, repoPath)
+	return agent.DiscoverSessions(ctx, repoPath, refs, agent.DiscoverOptions{}), nil
+}
+
+// GetSessionMessages loads the most recent cleaned user/assistant messages for a discovered Agent session.
+func (s *AppService) GetSessionMessages(agentName, sessionID, workDir string, limit int) ([]agent.SessionMessage, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	return agent.ReadSessionMessages(ctx, agentName, sessionID, workDir, limit, agent.DiscoverOptions{})
+}
+
+// ResumeAgentSession continues an existing local Agent CLI session (agy, claude, codex, gemini) with a follow-up message.
+func (s *AppService) ResumeAgentSession(sessionKey, agentName, sessionID, workDir, message string) error {
+	if workDir == "" {
+		return errors.New("缺少会话工作目录")
+	}
+	if sessionID == "" {
+		return errors.New("缺少会话 ID")
+	}
+	return s.runner.ResumeSession(sessionKey, agentName, sessionID, workDir, message, func(ev agent.LogEvent) {
+		if win := s.getWindow(); win != nil {
+			_ = AgentLog.Emit(win, ev)
+		}
+	})
+}
+
+// StopAgentSession cancels an active resumed Agent session turn.
+func (s *AppService) StopAgentSession(sessionKey string) bool {
+	return s.runner.Stop(sessionKey, "session")
 }
 
 // CopyText copies text to the native system clipboard.

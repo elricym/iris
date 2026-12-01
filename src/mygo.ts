@@ -4,6 +4,21 @@ import { bind, event } from "mygo-runtime";
 
 // ---- Types ----
 
+export interface AgentSession {
+  key: string;
+  agent: string;
+  sessionId: string;
+  title: string;
+  preview: string;
+  cwd: string;
+  hasWorktree: boolean;
+  worktreePath: string;
+  branch: string;
+  taskId: string;
+  status: string;
+  updatedAt: string;
+}
+
 export interface ChangedFile {
   path: string;
   status: string;
@@ -82,6 +97,13 @@ export interface SearchHit {
   snippet: string;
 }
 
+export interface SessionMessage {
+  id: string;
+  role: string;
+  content: string;
+  timestamp: string;
+}
+
 export interface SubmitResult {
   task: TaskInfo;
   committed: boolean;
@@ -143,10 +165,17 @@ export const AppService = {
   getFileURL: bind<[string, string], string>("AppService.GetFileURL", (rootDir: string, relPath: string) => [rootDir, relPath]),
   /** GetRecentRepos lists recently opened repositories. */
   getRecentRepos: bind<[], RecentRepo[]>("AppService.GetRecentRepos", () => []),
+  /** GetSessionMessages loads the most recent cleaned user/assistant messages for a discovered Agent session. */
+  getSessionMessages: bind<[string, string, string, number], SessionMessage[]>("AppService.GetSessionMessages", (agentName: string, sessionID: string, workDir: string, limit: number) => [agentName, sessionID, workDir, limit]),
   /** GetTaskDiff returns a unified diff for a file (or all files when relPath is empty) in a worktree. */
   getTaskDiff: bind<[string, string, string], string>("AppService.GetTaskDiff", (worktreePath: string, baseBranch: string, relPath: string) => [worktreePath, baseBranch, relPath]),
   /** InitRepo initializes a Git repository (branch main + initial baseline commit) inside dir. */
   initRepo: bind<[string], RepoInfo>("AppService.InitRepo", (dir: string) => [dir]),
+  /**
+   * ListAgentSessions discovers local agy, claude, and codex CLI sessions related to repoPath and its Git worktrees.
+   * Sessions bound to an active Git worktree are prioritized first.
+   */
+  listAgentSessions: bind<[string], AgentSession[]>("AppService.ListAgentSessions", (repoPath: string) => [repoPath]),
   /** ListFiles returns the file tree for rootDir (either main repo or an active worktree). */
   listFiles: bind<[string], FileNode[]>("AppService.ListFiles", (rootDir: string) => [rootDir]),
   /** ListTasks returns all user Tasks and external Agent worktrees for repoPath. */
@@ -165,6 +194,8 @@ export const AppService = {
   reconcileTasks: bind<[string], TaskInfo[]>("AppService.ReconcileTasks", (repoPath: string) => [repoPath]),
   /** ResolveWikiLink resolves [[Target]] links to a file path inside rootDir. */
   resolveWikiLink: bind<[string, string], string>("AppService.ResolveWikiLink", (rootDir: string, target: string) => [rootDir, target]),
+  /** ResumeAgentSession continues an existing local Agent CLI session (agy, claude, codex, gemini) with a follow-up message. */
+  resumeAgentSession: bind<[string, string, string, string, string], void>("AppService.ResumeAgentSession", (sessionKey: string, agentName: string, sessionID: string, workDir: string, message: string) => [sessionKey, agentName, sessionID, workDir, message]),
   /** RevealInFinder reveals a file or worktree directory in Finder / file explorer. */
   revealInFinder: bind<[string], void>("AppService.RevealInFinder", (path: string) => [path]),
   /** RunEditAgent launches a local AI Agent CLI (e.g. agy, claude, codex) to edit files inside a Task worktree. */
@@ -175,7 +206,9 @@ export const AppService = {
   searchFiles: bind<[string, string], SearchHit[]>("AppService.SearchFiles", (rootDir: string, query: string) => [rootDir, query]),
   /** StatFile inspects file extension, size, binary flag, and renderer kind inside rootDir. */
   statFile: bind<[string, string], FileStat>("AppService.StatFile", (rootDir: string, relPath: string) => [rootDir, relPath]),
-  /** StopMergeAgent cancels an active Agent CLI run for taskID (mode: "merge", "edit", or "" for both). */
+  /** StopAgentSession cancels an active resumed Agent session turn. */
+  stopAgentSession: bind<[string], boolean>("AppService.StopAgentSession", (sessionKey: string) => [sessionKey]),
+  /** StopMergeAgent cancels an active Agent CLI run for taskID (mode: "merge", "edit", "session", or "" for all). */
   stopMergeAgent: bind<[string, string], boolean>("AppService.StopMergeAgent", (taskID: string, mode: string) => [taskID, mode]),
   /** SubmitTask commits worktree changes, pushes & creates a GitHub PR (if remote exists), and builds the Agent Merge Prompt. */
   submitTask: bind<[string, string, string, string], SubmitResult>("AppService.SubmitTask", (repoPath: string, taskID: string, title: string, note: string) => [repoPath, taskID, title, note]),

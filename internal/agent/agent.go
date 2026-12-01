@@ -39,7 +39,7 @@ type EditPromptInput struct {
 // LogEvent streams real-time progress from a local Agent CLI run to the frontend.
 type LogEvent struct {
 	TaskID    string `json:"taskId"`
-	Mode      string `json:"mode"`   // "merge" or "edit"
+	Mode      string `json:"mode"`   // "merge", "edit", or "session"
 	Runner    string `json:"runner"` // "agy", "claude", "codex", "gemini"
 	Status    string `json:"status"` // running, done, error, stopped
 	Chunk     string `json:"chunk"`
@@ -136,12 +136,12 @@ func runKey(taskID, mode string) string {
 	return taskID + ":" + mode
 }
 
-// Stop cancels an active Agent run for taskID and mode (or both modes when mode is empty).
+// Stop cancels an active Agent run for taskID and mode (or all modes when mode is empty).
 func (r *Runner) Stop(taskID, mode string) bool {
 	r.mu.Lock()
 	var cancelled bool
 	if mode == "" {
-		for _, m := range []string{"merge", "edit"} {
+		for _, m := range []string{"merge", "edit", "session"} {
 			k := runKey(taskID, m)
 			if cancel, ok := r.cancels[k]; ok {
 				delete(r.cancels, k)
@@ -170,12 +170,6 @@ func (r *Runner) Start(taskID, mode, runnerName, workDir, prompt string, emit fu
 	if mode == "" {
 		mode = "merge"
 	}
-	r.Stop(taskID, mode)
-
-	bin := gitcli.LookBinary(runnerName)
-	if bin == "" {
-		return fmt.Errorf("未在本机检测到 `%s` CLI，请确认已安装，或先复制 Prompt 交给外部 Agent 执行", runnerName)
-	}
 
 	var args []string
 	switch runnerName {
@@ -191,22 +185,64 @@ func (r *Runner) Start(taskID, mode, runnerName, workDir, prompt string, emit fu
 		return fmt.Errorf("暂不支持的 Agent CLI: %s", runnerName)
 	}
 
+	startMsg := fmt.Sprintf("已启动本机 %s Agent，正在执行合并流程...\n", runnerName)
+	doneMsg := "\nAgent 合并流程执行完成。\n"
+	if mode == "edit" {
+		startMsg = fmt.Sprintf("已启动本机 %s Agent，正在修改文档...\n", runnerName)
+		doneMsg = "\nAgent 文档修改已完成，已自动刷新内容。\n"
+	}
+
+	return r.startCommand(taskID, mode, runnerName, workDir, args, startMsg, doneMsg, emit)
+}
+
+// ResumeSession continues an existing local Agent CLI session (agy, claude, codex, gemini)
+// with a follow-up message in workDir and streams its reply to emit.
+func (r *Runner) ResumeSession(sessionKey, runnerName, sessionID, workDir, message string, emit func(LogEvent)) error {
+	if !isSafeSessionID(sessionID) {
+		return fmt.Errorf("无效的会话 ID: %s", sessionID)
+	}
+	msg := strings.TrimSpace(message)
+	if msg == "" {
+		return fmt.Errorf("请输入要发送的对话内容")
+	}
+
+	var args []string
+	switch runnerName {
+	case "agy":
+		args = []string{"-p", msg, "--resume", sessionID, "--mode", "accept-edits"}
+	case "claude":
+		args = []string{"-p", msg, "--resume", sessionID, "--permission-mode", "acceptEdits"}
+	case "codex":
+		args = []string{"exec", "resume", sessionID, msg}
+	case "gemini":
+		args = []string{"-p", msg, "--resume", sessionID}
+	default:
+		return fmt.Errorf("暂不支持继续此 Agent 的会话: %s", runnerName)
+	}
+
+	return r.startCommand(sessionKey, "session", runnerName, workDir, args, "", "", emit)
+}
+
+func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []string, startMsg, doneMsg string, emit func(LogEvent)) error {
+	r.Stop(taskID, mode)
+
+	bin := gitcli.LookBinary(runnerName)
+	if bin == "" {
+		return fmt.Errorf("未在本机检测到 `%s` CLI，请确认已安装，或先复制 Prompt 交给外部 Agent 执行", runnerName)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	key := runKey(taskID, mode)
 	r.mu.Lock()
 	r.cancels[key] = cancel
 	r.mu.Unlock()
 
-	actionLabel := "执行合并流程"
-	if mode == "edit" {
-		actionLabel = "修改文档"
-	}
 	emit(LogEvent{
 		TaskID:    taskID,
 		Mode:      mode,
 		Runner:    runnerName,
 		Status:    "running",
-		Chunk:     fmt.Sprintf("已启动本机 %s Agent，正在%s...\n", runnerName, actionLabel),
+		Chunk:     startMsg,
 		Timestamp: time.Now().Format(time.RFC3339),
 	})
 
@@ -285,10 +321,6 @@ func (r *Runner) Start(taskID, mode, runnerName, workDir, prompt string, emit fu
 			return
 		}
 
-		doneMsg := "\nAgent 合并流程执行完成。\n"
-		if mode == "edit" {
-			doneMsg = "\nAgent 文档修改已完成，已自动刷新内容。\n"
-		}
 		emit(LogEvent{
 			TaskID:    taskID,
 			Mode:      mode,
