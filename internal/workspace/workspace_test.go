@@ -214,3 +214,55 @@ func TestInitRepoOnEmptyFolder(t *testing.T) {
 		t.Fatalf("DiscardTask failed: %v", err)
 	}
 }
+
+func TestRecentReposPersistenceAcrossRestart(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+
+	repoA := filepath.Join(t.TempDir(), "vault-a")
+	repoB := filepath.Join(t.TempDir(), "vault-b")
+	if err := os.MkdirAll(repoA, 0o755); err != nil {
+		t.Fatalf("mkdir repoA: %v", err)
+	}
+	if err := os.MkdirAll(repoB, 0o755); err != nil {
+		t.Fatalf("mkdir repoB: %v", err)
+	}
+
+	mgr1, err := NewManager(dataDir)
+	if err != nil {
+		t.Fatalf("NewManager #1 failed: %v", err)
+	}
+	infoA, err := mgr1.OpenRepo(ctx, repoA)
+	if err != nil {
+		t.Fatalf("OpenRepo A failed: %v", err)
+	}
+	infoB, err := mgr1.OpenRepo(ctx, repoB)
+	if err != nil {
+		t.Fatalf("OpenRepo B failed: %v", err)
+	}
+
+	// Simulate app restart with a fresh Manager reading ~/.iris/state.json
+	mgr2, err := NewManager(dataDir)
+	if err != nil {
+		t.Fatalf("NewManager #2 failed: %v", err)
+	}
+	recents := mgr2.GetRecentRepos()
+	if len(recents) != 2 {
+		t.Fatalf("expected 2 recent repos after restart, got %d", len(recents))
+	}
+	if recents[0].Path != infoB.Path {
+		t.Fatalf("expected most recent repo %q, got %q", infoB.Path, recents[0].Path)
+	}
+	if recents[1].Path != infoA.Path {
+		t.Fatalf("expected second recent repo %q, got %q", infoA.Path, recents[1].Path)
+	}
+
+	// Remove repoB from disk -> GetRecentRepos should automatically fall back to existing repoA
+	if err := os.RemoveAll(repoB); err != nil {
+		t.Fatalf("remove repoB: %v", err)
+	}
+	afterDelete := mgr2.GetRecentRepos()
+	if len(afterDelete) != 1 || afterDelete[0].Path != infoA.Path {
+		t.Fatalf("expected only existing repoA %q, got %+v", infoA.Path, afterDelete)
+	}
+}

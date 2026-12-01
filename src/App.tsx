@@ -57,6 +57,49 @@ type ActiveContext =
   | { kind: "main" }
   | { kind: "task"; taskId: string };
 
+interface SavedRepoSession {
+  activeFile?: string;
+  taskId?: string | null;
+}
+
+const REPO_SESSIONS_STORAGE_KEY = "iris:repo-sessions:v1";
+
+function readAllRepoSessions(): Record<string, SavedRepoSession> {
+  try {
+    const raw = window.localStorage.getItem(REPO_SESSIONS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, SavedRepoSession>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function loadSavedRepoSession(repoPath: string): SavedRepoSession | null {
+  if (!repoPath) return null;
+  const all = readAllRepoSessions();
+  return all[repoPath] ?? null;
+}
+
+function saveRepoSession(repoPath: string, session: SavedRepoSession): void {
+  if (!repoPath) return;
+  try {
+    const all = readAllRepoSessions();
+    all[repoPath] = session;
+    window.localStorage.setItem(REPO_SESSIONS_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+function treeContainsPath(nodes: FileNode[], target: string): boolean {
+  for (const n of nodes) {
+    if (!n.isDir && n.path === target) return true;
+    if (n.isDir && n.children && treeContainsPath(n.children, target)) return true;
+  }
+  return false;
+}
+
 function findFirstMarkdown(nodes: FileNode[]): string {
   for (const n of nodes) {
     if (!n.isDir && n.name.toLowerCase() === "readme.md") return n.path;
@@ -79,6 +122,7 @@ function fileBaseName(relPath: string): string {
 }
 
 export function App() {
+  const [bootstrapping, setBootstrapping] = useState(true);
   const [env, setEnv] = useState<EnvStatus | null>(null);
   const [recentRepos, setRecentRepos] = useState<RecentRepo[]>([]);
   const [repo, setRepo] = useState<RepoInfo | null>(null);
@@ -124,6 +168,7 @@ export function App() {
   const latestContentRef = useRef<string>("");
   const docScrollRef = useRef<DocumentScrollHandle | null>(null);
   const pendingScrollRatioRef = useRef<number | null>(null);
+  const openSeqRef = useRef(0);
 
   const scheduleToastClear = useCallback(() => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
@@ -149,12 +194,6 @@ export function App() {
       root.setAttribute("data-theme", theme);
     }
   }, [theme]);
-
-  // Initial environment & recent repos check
-  useEffect(() => {
-    AppService.checkEnv().then(setEnv).catch(() => {});
-    AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
-  }, []);
 
   const activeTask = useMemo(() => {
     if (activeCtx.kind !== "task") return null;
@@ -223,11 +262,12 @@ export function App() {
       if (!rootDir) return;
       try {
         const tree = await AppService.listFiles(rootDir);
-        setFiles(tree ?? []);
+        const list = tree ?? [];
+        setFiles(list);
         setActiveFile((prev) => {
           const cand = preferredFile ?? prev;
-          if (cand) return cand;
-          return findFirstMarkdown(tree ?? []);
+          if (cand && treeContainsPath(list, cand)) return cand;
+          return findFirstMarkdown(list);
         });
       } catch (err) {
         notify(`读取目录失败：${err instanceof Error ? err.message : String(err)}`);
@@ -436,14 +476,35 @@ export function App() {
 
   // Open any local folder immediately (Git repository or plain directory; remote sync runs in background)
   const handleOpenRepoPath = useCallback(
-    async (dir: string, sourceKey?: string) => {
-      if (!dir) return;
-      setOpeningTarget(sourceKey ?? dir);
+    async (
+      dir: string,
+      options?: { sourceKey?: string; silent?: boolean }
+    ): Promise<boolean> => {
+      if (!dir) return false;
+      const seq = ++openSeqRef.current;
+      const silent = Boolean(options?.silent);
+      if (!silent) {
+        setOpeningTarget(options?.sourceKey ?? dir);
+      }
       try {
         const info = await AppService.openRepo(dir);
+        if (openSeqRef.current !== seq) return false;
+
+        const saved = loadSavedRepoSession(info.path);
+        const taskList = info.isGitRepo
+          ? (await AppService.listTasks(info.path).catch(() => [])) ?? []
+          : [];
+        if (openSeqRef.current !== seq) return false;
+
+        const restoredTaskId =
+          saved?.taskId && taskList.some((t) => t.id === saved.taskId)
+            ? saved.taskId
+            : null;
+
+        setTasks(taskList);
         setRepo(info);
-        setActiveCtx({ kind: "main" });
-        setActiveFile("");
+        setActiveCtx(restoredTaskId ? { kind: "task", taskId: restoredTaskId } : { kind: "main" });
+        setActiveFile(saved?.activeFile ?? "");
         setActiveSessionKey(null);
         setAgentSessions([]);
         setOpeningTarget(null);
@@ -452,23 +513,65 @@ export function App() {
         void refreshSessions(info.path);
 
         if (info.isGitRepo) {
-          void refreshTasks(info.path);
           if (info.hasRemote) {
             void runBackgroundSync(info.path, true);
-          } else {
+          } else if (!silent) {
             notify(`已打开知识库「${info.name}」`);
           }
-        } else {
-          setTasks([]);
+        } else if (!silent) {
           notify(`已打开文件夹「${info.name}」（未初始化 Git，可随时点击「初始化 Git」开启草稿与 AI 协作）`);
         }
+        return true;
       } catch (err) {
+        if (openSeqRef.current !== seq) return false;
         setOpeningTarget(null);
-        notify(`无法打开文件夹：${err instanceof Error ? err.message : String(err)}`);
+        if (!silent) {
+          notify(`无法打开文件夹：${err instanceof Error ? err.message : String(err)}`);
+        }
+        return false;
       }
     },
-    [notify, refreshSessions, refreshTasks, runBackgroundSync]
+    [notify, refreshSessions, runBackgroundSync]
   );
+
+  // Initial environment check + auto-restore last opened session repository
+  useEffect(() => {
+    let cancelled = false;
+    AppService.checkEnv()
+      .then((res) => {
+        if (!cancelled) setEnv(res);
+      })
+      .catch(() => {});
+
+    (async () => {
+      try {
+        const recents = (await AppService.getRecentRepos()) ?? [];
+        if (cancelled) return;
+        setRecentRepos(recents);
+        const lastRepo = recents[0];
+        if (lastRepo?.path) {
+          await handleOpenRepoPath(lastRepo.path, { silent: true });
+        }
+      } catch {
+        // Fall back to welcome screen
+      } finally {
+        if (!cancelled) setBootstrapping(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [handleOpenRepoPath]);
+
+  // Persist active file & draft context per repository for seamless session restore
+  useEffect(() => {
+    if (!repo) return;
+    saveRepoSession(repo.path, {
+      activeFile: activeFile || undefined,
+      taskId: activeCtx.kind === "task" ? activeCtx.taskId : null,
+    });
+  }, [activeCtx, activeFile, repo]);
 
   const handleInitGitConfirm = async () => {
     if (!repo || initializingGit) return;
@@ -489,11 +592,14 @@ export function App() {
 
   const handlePickRepo = async () => {
     if (openingTarget) return;
+    if (saveTimerRef.current || saveState === "dirty") {
+      await flushSave();
+    }
     setOpeningTarget("__pick__");
     try {
       const dir = await AppService.pickRepoFolder();
       if (dir) {
-        await handleOpenRepoPath(dir, "__pick__");
+        await handleOpenRepoPath(dir, { sourceKey: "__pick__" });
       } else {
         setOpeningTarget(null);
       }
@@ -505,19 +611,25 @@ export function App() {
 
   const handleOpenDemo = async () => {
     if (openingTarget) return;
+    const seq = ++openSeqRef.current;
     setOpeningTarget("__demo__");
     try {
       const info = await AppService.createDemoRepo();
+      if (openSeqRef.current !== seq) return;
+      const taskList = (await AppService.listTasks(info.path).catch(() => [])) ?? [];
+      if (openSeqRef.current !== seq) return;
+      setTasks(taskList);
       setRepo(info);
       setActiveCtx({ kind: "main" });
       setActiveFile("");
       setActiveSessionKey(null);
+      setAgentSessions([]);
       setOpeningTarget(null);
-      void refreshTasks(info.path);
       void refreshSessions(info.path);
       void AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
       notify("已打开示例知识库，试试点击右上角「开始编辑」或「AI 修改」");
     } catch (err) {
+      if (openSeqRef.current !== seq) return;
       setOpeningTarget(null);
       notify(`创建示例库失败：${err instanceof Error ? err.message : String(err)}`);
     }
@@ -807,6 +919,16 @@ export function App() {
     : isGitRepo
     ? "知识库正式版"
     : "当前文件夹";
+
+  // --- Bootstrapping (prevent welcome screen flash while restoring last session repo) ---
+  if (bootstrapping && !repo) {
+    return (
+      <div className="welcome-screen" aria-busy="true">
+        <div className="welcome-drag-strip" aria-hidden="true" />
+        <div className="top-loading-bar" role="progressbar" aria-label="正在恢复上次会话" />
+      </div>
+    );
+  }
 
   // --- Welcome Screen ---
   if (!repo) {
@@ -1185,9 +1307,12 @@ export function App() {
               className="btn btn-ghost btn-sm"
               style={{ padding: "2px 6px" }}
               onClick={() => {
-                setActiveSessionKey(null);
-                setAgentSessions([]);
-                setRepo(null);
+                openSeqRef.current += 1;
+                void flushSave().finally(() => {
+                  setActiveSessionKey(null);
+                  setAgentSessions([]);
+                  setRepo(null);
+                });
               }}
             >
               切换库

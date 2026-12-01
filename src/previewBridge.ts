@@ -511,14 +511,53 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
     return [...rootDirs.values(), ...topFiles];
   };
 
+  const PREVIEW_RECENT_KEY = "iris:preview-recent-repos:v1";
+  const defaultRecentRepos: RecentRepo[] = [
+    { path: mainRoot, name: "团队产品知识库", openedAt: new Date().toISOString() },
+    { path: plainRoot, name: "本地灵感笔记", openedAt: new Date().toISOString() },
+  ];
+
+  const loadPreviewRecentRepos = (): RecentRepo[] => {
+    try {
+      const raw = window.localStorage.getItem(PREVIEW_RECENT_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed as RecentRepo[];
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return [...defaultRecentRepos];
+  };
+
+  let previewRecentRepos: RecentRepo[] = loadPreviewRecentRepos();
+
+  const touchPreviewRecentRepo = (info: RepoInfo) => {
+    const entry: RecentRepo = {
+      path: info.path,
+      name: info.name,
+      openedAt: new Date().toISOString(),
+    };
+    previewRecentRepos = [
+      entry,
+      ...previewRecentRepos.filter((r) => r.path !== info.path),
+    ].slice(0, 8);
+    try {
+      window.localStorage.setItem(PREVIEW_RECENT_KEY, JSON.stringify(previewRecentRepos));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
   const handlers: Record<string, (...args: any[]) => any> = {
     "AppService.CheckEnv": () => envStatus,
-    "AppService.GetRecentRepos": (): RecentRepo[] => [
-      { path: mainRoot, name: "团队产品知识库", openedAt: new Date().toISOString() },
-      { path: plainRoot, name: "本地灵感笔记", openedAt: new Date().toISOString() },
-    ],
+    "AppService.GetRecentRepos": (): RecentRepo[] => [...previewRecentRepos],
     "AppService.PickRepoFolder": () => plainRoot,
-    "AppService.OpenRepo": (dir: string) => (dir === plainRoot ? { ...plainRepoInfo } : repoInfo),
+    "AppService.OpenRepo": (dir: string) => {
+      const info = dir === plainRoot ? { ...plainRepoInfo } : { ...repoInfo };
+      touchPreviewRecentRepo(info);
+      return info;
+    },
     "AppService.InitRepo": (dir: string): RepoInfo => {
       if (dir === plainRoot) {
         plainRepoInfo = {
@@ -533,12 +572,17 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
             syncedAt: new Date().toISOString(),
           },
         };
+        touchPreviewRecentRepo(plainRepoInfo);
         return { ...plainRepoInfo };
       }
-      return repoInfo;
+      touchPreviewRecentRepo(repoInfo);
+      return { ...repoInfo };
     },
     "AppService.SyncRepo": (dir: string) => (dir === plainRoot ? { ...plainRepoInfo } : repoInfo),
-    "AppService.CreateDemoRepo": () => repoInfo,
+    "AppService.CreateDemoRepo": () => {
+      touchPreviewRecentRepo(repoInfo);
+      return { ...repoInfo };
+    },
     "AppService.ListTasks": (repoPath: string) =>
       repoPath === plainRoot ? (plainRepoInfo.isGitRepo ? plainTasks : []) : tasks,
     "AppService.ReconcileTasks": (repoPath: string) =>
