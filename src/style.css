@@ -484,13 +484,27 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--bg-sidebar);
 }
 
-/* App Shell Layout with smooth sidebar transition */
+/* App Shell Layout with smooth sidebar transition & drag resize */
 .app-shell {
+  --sidebar-width: 276px;
+  --sidebar-effective-width: clamp(200px, var(--sidebar-width), min(520px, 45vw));
   display: grid;
-  grid-template-columns: 276px 1fr;
+  grid-template-columns: var(--sidebar-effective-width) 1fr;
   height: 100%;
   width: 100%;
   transition: grid-template-columns 220ms var(--ease-out);
+}
+
+.app-shell.is-resizing-sidebar {
+  transition: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: col-resize;
+}
+
+.app-shell.is-resizing-sidebar iframe,
+.app-shell.is-resizing-sidebar webview {
+  pointer-events: none;
 }
 
 .app-shell.sidebar-collapsed {
@@ -537,7 +551,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .sidebar-inner {
-  width: 276px;
+  width: var(--sidebar-effective-width);
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -749,6 +763,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 6px;
   width: 100%;
+  min-width: 0;
   padding: 5px 8px;
   border-radius: var(--radius-sm);
   border: none;
@@ -808,17 +823,56 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
   font-size: 11.5px;
   color: var(--text-muted);
 }
 
 /* Main Workspace Area */
 .workspace-main {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   background: var(--bg-canvas);
+}
+
+/* Resizable Left Sidebar Handle */
+.sidebar-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 8px;
+  z-index: 20;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.sidebar-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.sidebar-resizer:hover::after {
+  background: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+}
+
+.sidebar-resizer:focus-visible::after {
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.sidebar-resizer.is-dragging::after {
+  background: var(--accent);
 }
 
 .topbar {
@@ -2757,6 +2811,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .session-filter-pills {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
   min-width: 0;
 }
@@ -3359,11 +3414,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 /* Narrow desktop window responsiveness (prevent center document squeeze) */
 @media (max-width: 1080px) {
   .app-shell {
-    grid-template-columns: 232px 1fr;
-  }
-
-  .sidebar-inner {
-    width: 232px;
+    --sidebar-width: 232px;
   }
 
   .document-body.with-right-compact {

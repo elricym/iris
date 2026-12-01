@@ -63,6 +63,48 @@ interface SavedRepoSession {
 }
 
 const REPO_SESSIONS_STORAGE_KEY = "iris:repo-sessions:v1";
+const SIDEBAR_WIDTH_STORAGE_KEY = "iris:sidebar-width:v1";
+const SIDEBAR_MIN_WIDTH = 200;
+const SIDEBAR_MAX_WIDTH = 520;
+const SIDEBAR_DEFAULT_WIDTH = 276;
+const SIDEBAR_NARROW_DEFAULT_WIDTH = 232;
+
+function getSidebarMaxWidth(viewportWidth = window.innerWidth): number {
+  return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.floor(viewportWidth * 0.45)));
+}
+
+function getDefaultSidebarWidth(viewportWidth = window.innerWidth): number {
+  return viewportWidth <= 1080 ? SIDEBAR_NARROW_DEFAULT_WIDTH : SIDEBAR_DEFAULT_WIDTH;
+}
+
+function clampSidebarWidth(width: number, viewportWidth = window.innerWidth): number {
+  const max = getSidebarMaxWidth(viewportWidth);
+  return Math.round(Math.min(max, Math.max(SIDEBAR_MIN_WIDTH, width)));
+}
+
+function loadSavedSidebarWidth(): number | null {
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return null;
+    return Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, parsed)));
+  } catch {
+    return null;
+  }
+}
+
+function saveSidebarWidth(width: number | null): void {
+  try {
+    if (width === null) {
+      window.localStorage.removeItem(SIDEBAR_WIDTH_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(Math.round(width)));
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
 
 function readAllRepoSessions(): Record<string, SavedRepoSession> {
   try {
@@ -137,6 +179,8 @@ export function App() {
   const [saveState, setSaveState] = useState<"saved" | "saving" | "dirty">("saved");
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState<number | null>(() => loadSavedSidebarWidth());
+  const [resizingSidebar, setResizingSidebar] = useState(false);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>("outline");
   const [runningTaskIds, setRunningTaskIds] = useState<string[]>([]);
@@ -170,6 +214,16 @@ export function App() {
   const pendingScrollRatioRef = useRef<number | null>(null);
   const pendingLinkTargetRef = useRef<{ line?: number; fragment?: string } | null>(null);
   const openSeqRef = useRef(0);
+  const appShellRef = useRef<HTMLDivElement | null>(null);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const sidebarResizerRef = useRef<HTMLDivElement | null>(null);
+  const sidebarDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startWidth: number;
+    latestWidth: number;
+    moved: boolean;
+  } | null>(null);
 
   const scheduleToastClear = useCallback(() => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
@@ -968,6 +1022,146 @@ export function App() {
     setTheme((prev) => (prev === "auto" ? "light" : prev === "light" ? "dark" : "auto"));
   };
 
+  const commitSidebarWidth = useCallback((next: number | null) => {
+    const shell = appShellRef.current;
+    if (next === null) {
+      shell?.style.removeProperty("--sidebar-width");
+      setSidebarWidth(null);
+      saveSidebarWidth(null);
+      return;
+    }
+    const clamped = clampSidebarWidth(next);
+    shell?.style.setProperty("--sidebar-width", `${clamped}px`);
+    setSidebarWidth(clamped);
+    saveSidebarWidth(clamped);
+  }, []);
+
+  const handleSidebarResizeStart = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 || !sidebarOpen) return;
+      e.preventDefault();
+      const measured =
+        sidebarRef.current?.getBoundingClientRect().width ??
+        sidebarWidth ??
+        getDefaultSidebarWidth();
+      const startWidth = clampSidebarWidth(measured);
+      sidebarDragRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startWidth,
+        latestWidth: startWidth,
+        moved: false,
+      };
+      setResizingSidebar(true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic events without an active pointer ID
+      }
+    },
+    [sidebarOpen, sidebarWidth]
+  );
+
+  const handleSidebarResizeMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = sidebarDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    if (!drag.moved && Math.abs(dx) < 2) return;
+    drag.moved = true;
+    const nextWidth = clampSidebarWidth(drag.startWidth + dx);
+    if (nextWidth !== drag.latestWidth) {
+      drag.latestWidth = nextWidth;
+      appShellRef.current?.style.setProperty("--sidebar-width", `${nextWidth}px`);
+      e.currentTarget.setAttribute("aria-valuenow", String(nextWidth));
+    }
+  }, []);
+
+  const finishSidebarResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+      const drag = sidebarDragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      sidebarDragRef.current = null;
+      setResizingSidebar(false);
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // Already released
+        }
+      }
+      if (cancelled) {
+        if (sidebarWidth === null) {
+          appShellRef.current?.style.removeProperty("--sidebar-width");
+        } else {
+          appShellRef.current?.style.setProperty("--sidebar-width", `${sidebarWidth}px`);
+        }
+        return;
+      }
+      if (drag.moved) {
+        commitSidebarWidth(drag.latestWidth);
+      }
+    },
+    [commitSidebarWidth, sidebarWidth]
+  );
+
+  const handleSidebarResizeDoubleClick = useCallback(() => {
+    commitSidebarWidth(null);
+  }, [commitSidebarWidth]);
+
+  const handleSidebarResizeKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const step = e.shiftKey ? 48 : 16;
+      const measured =
+        sidebarRef.current?.getBoundingClientRect().width ??
+        sidebarWidth ??
+        getDefaultSidebarWidth();
+      const current = clampSidebarWidth(measured);
+
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        commitSidebarWidth(current - step);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        commitSidebarWidth(current + step);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        commitSidebarWidth(SIDEBAR_MIN_WIDTH);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        commitSidebarWidth(getSidebarMaxWidth());
+      } else if (e.key === "Enter" || e.key === "0") {
+        e.preventDefault();
+        commitSidebarWidth(null);
+      }
+    },
+    [commitSidebarWidth, sidebarWidth]
+  );
+
+  // Keep splitter ARIA bounds synced when the window is resized without re-rendering App
+  useEffect(() => {
+    const syncResizerAria = () => {
+      const el = sidebarResizerRef.current;
+      if (!el || sidebarDragRef.current) return;
+      const max = getSidebarMaxWidth(window.innerWidth);
+      const current = clampSidebarWidth(
+        sidebarWidth ?? getDefaultSidebarWidth(window.innerWidth),
+        window.innerWidth
+      );
+      el.setAttribute("aria-valuemax", String(max));
+      el.setAttribute("aria-valuenow", String(current));
+    };
+    window.addEventListener("resize", syncResizerAria);
+    return () => window.removeEventListener("resize", syncResizerAria);
+  }, [sidebarWidth]);
+
+  const appShellStyle = useMemo(
+    () =>
+      sidebarWidth !== null
+        ? ({ "--sidebar-width": `${sidebarWidth}px` } as React.CSSProperties)
+        : undefined,
+    [sidebarWidth]
+  );
+
   const ThemeIcon = theme === "auto" ? Monitor : theme === "dark" ? Moon : Sun;
   const themeLabel = theme === "auto" ? "跟随系统" : theme === "light" ? "浅色" : "深色";
 
@@ -1142,7 +1336,13 @@ export function App() {
 
   // --- Main App Shell ---
   return (
-    <div className={`app-shell ${sidebarOpen ? "" : "sidebar-collapsed"}`}>
+    <div
+      ref={appShellRef}
+      className={`app-shell ${sidebarOpen ? "" : "sidebar-collapsed"} ${
+        resizingSidebar ? "is-resizing-sidebar" : ""
+      }`}
+      style={appShellStyle}
+    >
       {openingTarget || syncing ? (
         <div
           className="top-loading-bar"
@@ -1151,7 +1351,12 @@ export function App() {
         />
       ) : null}
       {/* Left Sidebar */}
-      <aside className="sidebar" aria-label="知识库导航与并行草稿" aria-hidden={!sidebarOpen}>
+      <aside
+        ref={sidebarRef}
+        className="sidebar"
+        aria-label="知识库导航与并行草稿"
+        aria-hidden={!sidebarOpen}
+      >
         <div className="sidebar-inner">
           {/* Integrated macOS traffic-light strip */}
           <div className="sidebar-titlebar drag-region">
@@ -1343,6 +1548,7 @@ export function App() {
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 5,
+                minWidth: 0,
                 overflow: "hidden",
                 textOverflow: "ellipsis",
                 whiteSpace: "nowrap",
@@ -1382,6 +1588,27 @@ export function App() {
 
       {/* Main Content Area */}
       <main className="workspace-main">
+        {sidebarOpen ? (
+          <div
+            ref={sidebarResizerRef}
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label="调整左侧边栏宽度"
+            aria-valuemin={SIDEBAR_MIN_WIDTH}
+            aria-valuemax={getSidebarMaxWidth()}
+            aria-valuenow={clampSidebarWidth(sidebarWidth ?? getDefaultSidebarWidth())}
+            className={`sidebar-resizer no-drag ${resizingSidebar ? "is-dragging" : ""}`}
+            title="拖动调整侧边栏宽度（双击恢复默认）"
+            onPointerDown={handleSidebarResizeStart}
+            onPointerMove={handleSidebarResizeMove}
+            onPointerUp={(e) => finishSidebarResize(e, false)}
+            onPointerCancel={(e) => finishSidebarResize(e, true)}
+            onLostPointerCapture={(e) => finishSidebarResize(e, false)}
+            onDoubleClick={handleSidebarResizeDoubleClick}
+            onKeyDown={handleSidebarResizeKeyDown}
+          />
+        ) : null}
         {/* Top Bar (integrated draggable window titlebar strip) */}
         <header className="topbar drag-region">
           <div className="topbar-left">
