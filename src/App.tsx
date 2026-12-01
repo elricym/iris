@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import {
   AppService,
+  type AgentSession,
   type EnvStatus,
   type FileNode,
   type FileStat,
@@ -35,6 +36,7 @@ import {
   type SubmitResult,
   type TaskInfo,
 } from "./mygo";
+import { AgentSessionList } from "./components/AgentSessionList";
 import { FileTree } from "./components/FileTree";
 import { IrisLogo } from "./components/IrisLogo";
 import { MarkdownEditor } from "./components/MarkdownEditor";
@@ -94,6 +96,10 @@ export function App() {
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>("outline");
   const [runningTaskIds, setRunningTaskIds] = useState<string[]>([]);
+  const [agentSessions, setAgentSessions] = useState<AgentSession[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState(false);
+  const [activeSessionKey, setActiveSessionKey] = useState<string | null>(null);
+  const [runningSessionKeys, setRunningSessionKeys] = useState<string[]>([]);
   const [theme, setTheme] = useState<"auto" | "light" | "dark">("auto");
   const [syncing, setSyncing] = useState(false);
   const [openingTarget, setOpeningTarget] = useState<string | null>(null);
@@ -164,6 +170,11 @@ export function App() {
   const isEditableTask = Boolean(activeTask && activeTask.owner === "user");
   const isExternalAgent = Boolean(activeTask && activeTask.owner === "external");
   const runningSet = useMemo(() => new Set(runningTaskIds), [runningTaskIds]);
+  const runningSessionSet = useMemo(() => new Set(runningSessionKeys), [runningSessionKeys]);
+  const activeSession = useMemo(
+    () => (activeSessionKey ? agentSessions.find((s) => s.key === activeSessionKey) ?? null : null),
+    [activeSessionKey, agentSessions]
+  );
 
   const changedFileSet = useMemo(() => {
     const set = new Set<string>();
@@ -174,7 +185,6 @@ export function App() {
   }, [activeTask]);
 
   const userTasks = useMemo(() => tasks.filter((t) => t.owner === "user"), [tasks]);
-  const externalTasks = useMemo(() => tasks.filter((t) => t.owner === "external"), [tasks]);
 
   const outline = useMemo(
     () => (!fileStat || fileStat.kind === "markdown" ? extractOutline(content) : []),
@@ -189,6 +199,21 @@ export function App() {
       return list ?? [];
     } catch {
       return [];
+    }
+  }, []);
+
+  // Refresh local Agent CLI sessions (agy / claude / codex) associated with repoPath & its worktrees
+  const refreshSessions = useCallback(async (repoPath: string) => {
+    if (!repoPath) return [];
+    setLoadingSessions(true);
+    try {
+      const list = await AppService.listAgentSessions(repoPath);
+      setAgentSessions(list ?? []);
+      return list ?? [];
+    } catch {
+      return [];
+    } finally {
+      setLoadingSessions(false);
     }
   }, []);
 
@@ -419,9 +444,12 @@ export function App() {
         setRepo(info);
         setActiveCtx({ kind: "main" });
         setActiveFile("");
+        setActiveSessionKey(null);
+        setAgentSessions([]);
         setOpeningTarget(null);
 
         void AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
+        void refreshSessions(info.path);
 
         if (info.isGitRepo) {
           void refreshTasks(info.path);
@@ -439,7 +467,7 @@ export function App() {
         notify(`无法打开文件夹：${err instanceof Error ? err.message : String(err)}`);
       }
     },
-    [notify, refreshTasks, runBackgroundSync]
+    [notify, refreshSessions, refreshTasks, runBackgroundSync]
   );
 
   const handleInitGitConfirm = async () => {
@@ -483,8 +511,10 @@ export function App() {
       setRepo(info);
       setActiveCtx({ kind: "main" });
       setActiveFile("");
+      setActiveSessionKey(null);
       setOpeningTarget(null);
       void refreshTasks(info.path);
+      void refreshSessions(info.path);
       void AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
       notify("已打开示例知识库，试试点击右上角「开始编辑」或「AI 修改」");
     } catch (err) {
@@ -495,6 +525,7 @@ export function App() {
 
   const handleSyncRepo = async () => {
     if (!repo || syncing) return;
+    void refreshSessions(repo.path);
     if (!repo.isGitRepo) {
       if (activeRootDir) {
         await refreshTree(activeRootDir);
@@ -502,7 +533,7 @@ export function App() {
           await loadFileContent(activeRootDir, activeFile);
         }
       }
-      notify("已刷新本地文件夹目录");
+      notify("已刷新本地文件夹目录与 Agent 会话");
       return;
     }
     await runBackgroundSync(repo.path, false);
@@ -596,6 +627,7 @@ export function App() {
     async (taskId: string) => {
       if (!repo) return;
       const latestTasks = await refreshTasks(repo.path);
+      void refreshSessions(repo.path);
       const t = latestTasks.find((item) => item.id === taskId);
       if (t && activeCtx.kind === "task" && activeCtx.taskId === taskId) {
         await refreshTree(t.worktreePath);
@@ -605,7 +637,50 @@ export function App() {
       }
       notify("AI 修改已完成，已自动刷新文档内容");
     },
-    [activeCtx, activeFile, loadFileContent, notify, refreshTasks, refreshTree, repo]
+    [activeCtx, activeFile, loadFileContent, notify, refreshSessions, refreshTasks, refreshTree, repo]
+  );
+
+  // Select an Agent session from the left sidebar: jump into its worktree (if present) and open continuation chat
+  const handleSelectSession = useCallback(
+    async (session: AgentSession) => {
+      setActiveSessionKey(session.key);
+      if (session.taskId && tasks.some((t) => t.id === session.taskId)) {
+        await switchContext({ kind: "task", taskId: session.taskId }, true);
+      }
+      setRightPanelTab("ai");
+      setRightPanelOpen(true);
+      if (window.innerWidth < 1080) {
+        setSidebarOpen(false);
+      }
+    },
+    [switchContext, tasks]
+  );
+
+  // Reload tasks, files, and sessions when a resumed Agent session finishes replying
+  const handleSessionFinished = useCallback(
+    async (sessionKey: string) => {
+      if (!repo) return;
+      const latestTasks = await refreshTasks(repo.path);
+      const latestSessions = await refreshSessions(repo.path);
+      const sess = latestSessions.find((s) => s.key === sessionKey);
+      const targetDir = sess?.worktreePath || sess?.cwd || activeRootDir;
+      if (targetDir && targetDir === activeRootDir) {
+        await refreshTree(targetDir);
+        if (activeFile) {
+          await loadFileContent(targetDir, activeFile);
+        }
+      } else if (sess?.taskId && activeCtx.kind === "task" && activeCtx.taskId === sess.taskId) {
+        const t = latestTasks.find((item) => item.id === sess.taskId);
+        if (t) {
+          await refreshTree(t.worktreePath);
+          if (activeFile) {
+            await loadFileContent(t.worktreePath, activeFile);
+          }
+        }
+      }
+      notify("Agent 会话回复已完成");
+    },
+    [activeCtx, activeFile, activeRootDir, loadFileContent, notify, refreshSessions, refreshTasks, refreshTree, repo]
   );
 
   const handleCreateNewNote = async (e: React.FormEvent) => {
@@ -637,10 +712,52 @@ export function App() {
     [activeRootDir, notify, switchFile]
   );
 
-  const handleSubmitted = async (_res: SubmitResult) => {
-    if (!repo) return;
-    await refreshTasks(repo.path);
-  };
+  // Stable callbacks for memoized sidebar & right panel children
+  const handleSelectSessionClick = useCallback(
+    (session: AgentSession) => {
+      void handleSelectSession(session);
+    },
+    [handleSelectSession]
+  );
+
+  const handleSelectExternalTask = useCallback(
+    (taskId: string) => {
+      setActiveSessionKey(null);
+      void switchContext({ kind: "task", taskId }, true);
+    },
+    [switchContext]
+  );
+
+  const handleRefreshSessionsClick = useCallback(() => {
+    if (repo?.path) void refreshSessions(repo.path);
+  }, [refreshSessions, repo?.path]);
+
+  const handleSelectFileClick = useCallback(
+    (relPath: string) => {
+      void switchFile(relPath);
+    },
+    [switchFile]
+  );
+
+  const handleClearSession = useCallback(() => setActiveSessionKey(null), []);
+  const handleCloseRightPanel = useCallback(() => setRightPanelOpen(false), []);
+  const handleRequestInitGit = useCallback(() => setInitGitOpen(true), []);
+  const handleOpenDiffModal = useCallback(() => setDiffOpen(true), []);
+  const handleSelectTaskFromPanel = useCallback(
+    (taskId: string) => {
+      void switchContext({ kind: "task", taskId }, true);
+    },
+    [switchContext]
+  );
+  const handleFlushSave = useCallback(() => flushSave(), [flushSave]);
+
+  const handleSubmitted = useCallback(
+    async (_res: SubmitResult) => {
+      if (!repo) return;
+      await refreshTasks(repo.path);
+    },
+    [refreshTasks, repo]
+  );
 
   const handleDiscardConfirm = async () => {
     if (!repo || !discardTarget) return;
@@ -840,7 +957,7 @@ export function App() {
     ? "document-body with-right-compact"
     : "document-body with-right-wide";
 
-  const hasAnyRunningAgent = runningTaskIds.length > 0;
+  const hasAnyRunningAgent = runningTaskIds.length > 0 || runningSessionKeys.length > 0;
 
   // --- Main App Shell ---
   return (
@@ -999,33 +1116,18 @@ export function App() {
               )}
             </div>
 
-            {/* Parallel External Agent Worktrees */}
-            {externalTasks.length > 0 ? (
-              <div className="nav-section">
-                <div className="nav-section-header">
-                  <span>并行中的外部 AI</span>
-                  <span className="count-pill agent">{externalTasks.length}</span>
-                </div>
-                {externalTasks.map((t) => {
-                  const isSelected = activeCtx.kind === "task" && activeCtx.taskId === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      className={`nav-item ${isSelected ? "active" : ""}`}
-                      onClick={() => void switchContext({ kind: "task", taskId: t.id })}
-                      title={`外部并行目录：${t.worktreePath}`}
-                    >
-                      <span className="status-dot external" />
-                      <span className="nav-item-label">{t.title}</span>
-                      {t.changedFiles.length > 0 ? (
-                        <span className="count-pill agent">{t.changedFiles.length}</span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : null}
+            {/* Collapsible Agent CLI Sessions & External Worktrees (worktree-backed prioritized) */}
+            <AgentSessionList
+              sessions={agentSessions}
+              tasks={tasks}
+              activeSessionKey={activeSessionKey}
+              activeTaskId={activeCtx.kind === "task" ? activeCtx.taskId : null}
+              runningSessionKeys={runningSessionSet}
+              loading={loadingSessions}
+              onSelectSession={handleSelectSessionClick}
+              onSelectExternalTask={handleSelectExternalTask}
+              onRefresh={handleRefreshSessionsClick}
+            />
 
             {/* File Tree */}
             <div className="nav-section" style={{ flex: 1 }}>
@@ -1048,7 +1150,7 @@ export function App() {
                 nodes={files}
                 activePath={activeFile}
                 changedPaths={changedFileSet}
-                onSelect={(p) => void switchFile(p)}
+                onSelect={handleSelectFileClick}
               />
             </div>
           </div>
@@ -1082,7 +1184,11 @@ export function App() {
               type="button"
               className="btn btn-ghost btn-sm"
               style={{ padding: "2px 6px" }}
-              onClick={() => setRepo(null)}
+              onClick={() => {
+                setActiveSessionKey(null);
+                setAgentSessions([]);
+                setRepo(null);
+              }}
             >
               切换库
             </button>
@@ -1355,25 +1461,29 @@ export function App() {
             open={rightPanelOpen}
             tab={rightPanelTab}
             onTabChange={setRightPanelTab}
-            onClose={() => setRightPanelOpen(false)}
+            onClose={handleCloseRightPanel}
             repoPath={repo.path}
             isGitRepo={isGitRepo}
-            onRequestInitGit={() => setInitGitOpen(true)}
+            onRequestInitGit={handleRequestInitGit}
             activeTask={activeTask}
             userTasks={userTasks}
             activeFile={activeFile}
             outline={outline}
             env={env}
-            onSelectTask={(taskId) => void switchContext({ kind: "task", taskId }, true)}
-            onSelectFile={(p) => void switchFile(p)}
+            activeSession={activeSession}
+            onClearSession={handleClearSession}
+            onSessionFinished={handleSessionFinished}
+            onRunningSessionsChange={setRunningSessionKeys}
+            onSelectTask={handleSelectTaskFromPanel}
+            onSelectFile={handleSelectFileClick}
             onJumpHeading={handleJumpHeading}
             onEnsureTaskForAI={handleEnsureTaskForAI}
-            onFlushSave={() => flushSave()}
+            onFlushSave={handleFlushSave}
             onSubmitted={handleSubmitted}
             onRequestCleanup={setCleanupTarget}
             onAgentEditFinished={handleAgentEditFinished}
             onRunningTasksChange={setRunningTaskIds}
-            onOpenDiff={() => setDiffOpen(true)}
+            onOpenDiff={handleOpenDiffModal}
             onNotify={notify}
           />
         </div>

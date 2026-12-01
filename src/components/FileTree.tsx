@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   ChevronRight,
   File,
@@ -18,6 +18,19 @@ interface FileTreeProps {
   activePath: string;
   changedPaths: Set<string>;
   onSelect: (path: string) => void;
+}
+
+function countTreeNodes(items: FileNode[], cap = 100): number {
+  let total = 0;
+  for (const n of items) {
+    total++;
+    if (total >= cap) return total;
+    if (n.isDir && n.children) {
+      total += countTreeNodes(n.children, cap - total);
+      if (total >= cap) return cap;
+    }
+  }
+  return total;
 }
 
 function renderFileIcon(node: FileNode) {
@@ -44,17 +57,27 @@ function renderFileIcon(node: FileNode) {
   }
 }
 
-export function FileTree({ nodes, activePath, changedPaths, onSelect }: FileTreeProps) {
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+export const FileTree = React.memo(function FileTree({
+  nodes,
+  activePath,
+  changedPaths,
+  onSelect,
+}: FileTreeProps) {
+  // Collapse directories by default on large repositories (>80 nodes) so DOM stays small and responsive.
+  const isLargeTree = useMemo(() => countTreeNodes(nodes, 81) > 80, [nodes]);
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
 
-  const toggle = (path: string) => {
-    setCollapsed((prev) => ({ ...prev, [path]: !prev[path] }));
+  const toggle = (path: string, currentlyOpen: boolean) => {
+    setToggled((prev) => ({ ...prev, [path]: !currentlyOpen }));
   };
 
   const renderNodes = (items: FileNode[], depth: number): React.ReactNode =>
     items.map((node) => {
       if (node.isDir) {
-        const isOpen = !collapsed[node.path];
+        const defaultOpen = isLargeTree
+          ? Boolean(activePath && activePath.startsWith(node.path + "/"))
+          : true;
+        const isOpen = node.path in toggled ? Boolean(toggled[node.path]) : defaultOpen;
         return (
           <div key={node.path}>
             <button
@@ -62,7 +85,7 @@ export function FileTree({ nodes, activePath, changedPaths, onSelect }: FileTree
               className="tree-row"
               aria-expanded={isOpen}
               style={{ paddingLeft: `${8 + depth * 14}px` }}
-              onClick={() => toggle(node.path)}
+              onClick={() => toggle(node.path, isOpen)}
             >
               <ChevronRight size={13} className={`tree-chevron ${isOpen ? "open" : ""}`} />
               {isOpen ? (
@@ -72,11 +95,11 @@ export function FileTree({ nodes, activePath, changedPaths, onSelect }: FileTree
               )}
               <span className="nav-item-label">{node.name}</span>
             </button>
-            <div className={`tree-branch ${isOpen ? "open" : ""}`}>
-              <div className="tree-branch-inner">
-                {node.children ? renderNodes(node.children, depth + 1) : null}
+            {isOpen && node.children ? (
+              <div className="tree-branch-children">
+                {renderNodes(node.children, depth + 1)}
               </div>
-            </div>
+            ) : null}
           </div>
         );
       }
@@ -108,5 +131,5 @@ export function FileTree({ nodes, activePath, changedPaths, onSelect }: FileTree
     );
   }
 
-  return <div>{renderNodes(nodes, 0)}</div>;
-}
+  return <div className="file-tree-root">{renderNodes(nodes, 0)}</div>;
+});

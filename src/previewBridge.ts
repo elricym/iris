@@ -1,4 +1,5 @@
 import type {
+  AgentSession,
   EnvStatus,
   FileNode,
   FileStat,
@@ -6,6 +7,7 @@ import type {
   RecentRepo,
   RepoInfo,
   SearchHit,
+  SessionMessage,
   SubmitResult,
   TaskInfo,
 } from "./mygo";
@@ -333,6 +335,127 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
 
   let plainTasks: TaskInfo[] = [];
 
+  const now = Date.now();
+  const mockSessions: AgentSession[] = [
+    {
+      key: "claude:6c914674-92a1-4000-92e4-4742479fa470",
+      agent: "claude",
+      sessionId: "6c914674-92a1-4000-92e4-4742479fa470",
+      title: "同步整理本周竞品与周报",
+      preview: "帮我把本周竞品动态汇总到每周同步纪要里",
+      cwd: extRoot,
+      hasWorktree: true,
+      worktreePath: extRoot,
+      branch: "agent/weekly-summary",
+      taskId: "wt-ext-1",
+      status: "idle",
+      updatedAt: new Date(now - 6 * 60 * 1000).toISOString(),
+    },
+    {
+      key: "agy:9cb4cf4c-6e6c-4ddc-a200-a77bc70d18cf",
+      agent: "agy",
+      sessionId: "9cb4cf4c-6e6c-4ddc-a200-a77bc70d18cf",
+      title: "补充 Q4 产品路线图与多格式验收",
+      preview: "给产品路线图补充 Phase 1 多格式渲染验收小节",
+      cwd: task1Root,
+      hasWorktree: true,
+      worktreePath: task1Root,
+      branch: "task/1130-roadmap",
+      taskId: "task-roadmap",
+      status: "idle",
+      updatedAt: new Date(now - 24 * 60 * 1000).toISOString(),
+    },
+    {
+      key: "codex:01a22b92-3a48-7513-aaa3-233c569ae9ff",
+      agent: "codex",
+      sessionId: "01a22b92-3a48-7513-aaa3-233c569ae9ff",
+      title: "检查路线图合并冲突与双链",
+      preview: "检查分支与主分支之间的双链是否完整",
+      cwd: task1Root,
+      hasWorktree: true,
+      worktreePath: task1Root,
+      branch: "task/1130-roadmap",
+      taskId: "task-roadmap",
+      status: "idle",
+      updatedAt: new Date(now - 2 * 60 * 60 * 1000).toISOString(),
+    },
+    {
+      key: "agy:7a1609c0-0fb8-4d67-a0e2-e90170d6ebb1",
+      agent: "agy",
+      sessionId: "7a1609c0-0fb8-4d67-a0e2-e90170d6ebb1",
+      title: "知识库结构梳理（主目录）",
+      preview: "快速梳理 README 与目录结构",
+      cwd: mainRoot,
+      hasWorktree: false,
+      worktreePath: "",
+      branch: "main",
+      taskId: "",
+      status: "idle",
+      updatedAt: new Date(now - 5 * 60 * 60 * 1000).toISOString(),
+    },
+  ];
+
+  const mockSessionMessages: Record<string, SessionMessage[]> = {
+    "claude:6c914674-92a1-4000-92e4-4742479fa470": [
+      {
+        id: "m1",
+        role: "user",
+        content: "帮我在独立 worktree 里把本周竞品动态汇总到 `团队笔记/每周同步纪要.md`。",
+        timestamp: new Date(now - 12 * 60 * 1000).toISOString(),
+      },
+      {
+        id: "m2",
+        role: "assistant",
+        content:
+          "已在分支 `agent/weekly-summary` 对应的隔离 worktree 中更新 `团队笔记/每周同步纪要.md`，补充了本周竞品动态条目标记。你可以直接在左侧查看改动，或继续告诉我需要补充的维度。",
+        timestamp: new Date(now - 6 * 60 * 1000).toISOString(),
+      },
+    ],
+    "agy:9cb4cf4c-6e6c-4ddc-a200-a77bc70d18cf": [
+      {
+        id: "m3",
+        role: "user",
+        content: "请帮我给 `项目规划/产品路线图.md` 补充一段多格式渲染验收说明。",
+        timestamp: new Date(now - 28 * 60 * 1000).toISOString(),
+      },
+      {
+        id: "m4",
+        role: "assistant",
+        content:
+          "已在当前草稿 worktree（`task/1130-roadmap`）的 `项目规划/产品路线图.md` 末尾新增「补充：多格式渲染验收」小节，保留了全部原有双链与清单格式。",
+        timestamp: new Date(now - 24 * 60 * 1000).toISOString(),
+      },
+    ],
+    "codex:01a22b92-3a48-7513-aaa3-233c569ae9ff": [
+      {
+        id: "m5",
+        role: "user",
+        content: "检查一下 `task/1130-roadmap` 和 `main` 有没有语义冲突？",
+        timestamp: new Date(now - 125 * 60 * 1000).toISOString(),
+      },
+      {
+        id: "m6",
+        role: "assistant",
+        content: "已检查差异：仅新增了末尾小节，与主分支无任何语义冲突，双链 `[[README]]` 均有效。",
+        timestamp: new Date(now - 120 * 60 * 1000).toISOString(),
+      },
+    ],
+    "agy:7a1609c0-0fb8-4d67-a0e2-e90170d6ebb1": [
+      {
+        id: "m7",
+        role: "user",
+        content: "帮我看一下这个知识库的目录结构有哪些核心文档？",
+        timestamp: new Date(now - 310 * 60 * 1000).toISOString(),
+      },
+      {
+        id: "m8",
+        role: "assistant",
+        content: "当前知识库包含 `README.md`、`项目规划/`（路线图与排期表）、`团队笔记/`（协作规范与周报）以及多格式演示目录。",
+        timestamp: new Date(now - 300 * 60 * 1000).toISOString(),
+      },
+    ],
+  };
+
   const envStatus: EnvStatus = {
     git: { available: true, path: "/usr/bin/git", version: "git 2.54.0" },
     gh: { available: true, path: "/opt/homebrew/bin/gh", version: "gh 2.67.0" },
@@ -556,6 +679,47 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
       window.setTimeout(() => send("done", `\x1b[32m✓\x1b[39m 无语义冲突，已完成合并准备。\n`), 900);
     },
     "AppService.StopMergeAgent": () => true,
+    "AppService.ListAgentSessions": (repoPath: string): AgentSession[] =>
+      repoPath === plainRoot ? [] : mockSessions,
+    "AppService.GetSessionMessages": (agent: string, sessionId: string): SessionMessage[] =>
+      mockSessionMessages[`${agent}:${sessionId}`] ?? [],
+    "AppService.ResumeAgentSession": (
+      sessionKey: string,
+      agentName: string,
+      _sessionId: string,
+      _workDir: string,
+      message: string
+    ) => {
+      const send = (status: string, chunk: string) =>
+        emit("agent:log", {
+          taskId: sessionKey,
+          mode: "session",
+          runner: agentName,
+          status,
+          chunk,
+          timestamp: new Date().toISOString(),
+        } satisfies LogEvent);
+      const thread = mockSessionMessages[sessionKey] ?? (mockSessionMessages[sessionKey] = []);
+      thread.push({
+        id: `u-${Date.now()}`,
+        role: "user",
+        content: message,
+        timestamp: new Date().toISOString(),
+      });
+      send("running", "");
+      window.setTimeout(() => {
+        const reply = `收到你的追问「${message}」。已基于当前 Worktree 上下文完成核对与补充，你可以随时在正文区查看最新内容。`;
+        thread.push({
+          id: `a-${Date.now()}`,
+          role: "assistant",
+          content: reply,
+          timestamp: new Date().toISOString(),
+        });
+        send("running", reply);
+        window.setTimeout(() => send("done", ""), 200);
+      }, 650);
+    },
+    "AppService.StopAgentSession": () => true,
     "AppService.CopyText": (text: string) => {
       void navigator.clipboard?.writeText(text);
     },
