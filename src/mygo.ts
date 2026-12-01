@@ -111,6 +111,21 @@ export interface SessionMessage {
   timestamp: string;
 }
 
+export interface State {
+  status: Status;
+  currentVersion: string;
+  latestVersion?: string;
+  releaseNotes?: string;
+  downloadedBytes?: number;
+  totalBytes?: number;
+  progress?: number;
+  error?: string;
+  disabledReason?: string;
+  manualCheck?: boolean;
+}
+
+export type Status = string;
+
 export interface SubmitResult {
   task: TaskInfo;
   committed: boolean;
@@ -156,6 +171,8 @@ export interface ToolStatus {
 export const AppService = {
   /** CheckEnv inspects local git, gh, and AI coding CLI availability. */
   checkEnv: bind<[], EnvStatus>("AppService.CheckEnv", () => []),
+  /** CheckForUpdates checks GitHub Releases for a newer signed Iris release. */
+  checkForUpdates: bind<[boolean], State>("AppService.CheckForUpdates", (manual: boolean) => [manual]),
   /** CopyText copies text to the native system clipboard. */
   copyText: bind<[string], void>("AppService.CopyText", (text: string) => [text]),
   /** CreateDemoRepo initializes or opens the built-in sample Git knowledge base. */
@@ -168,6 +185,8 @@ export const AppService = {
   discardTask: bind<[string, string], void>("AppService.DiscardTask", (repoPath: string, taskID: string) => [repoPath, taskID]),
   /** GenerateMergePrompt returns an up-to-date structured Merge Prompt for taskID. */
   generateMergePrompt: bind<[string, string], string>("AppService.GenerateMergePrompt", (repoPath: string, taskID: string) => [repoPath, taskID]),
+  /** GetActiveAgentCount reports how many local Agent CLI processes are currently running. */
+  getActiveAgentCount: bind<[], number>("AppService.GetActiveAgentCount", () => []),
   /** GetFileURL returns a local loopback URL for natively rendering PDF, HTML (with relative assets), images, and media. */
   getFileURL: bind<[string, string], string>("AppService.GetFileURL", (rootDir: string, relPath: string) => [rootDir, relPath]),
   /** GetRecentRepos lists recently opened repositories. */
@@ -176,6 +195,8 @@ export const AppService = {
   getSessionMessages: bind<[string, string, string, number], SessionMessage[]>("AppService.GetSessionMessages", (agentName: string, sessionID: string, workDir: string, limit: number) => [agentName, sessionID, workDir, limit]),
   /** GetTaskDiff returns a unified diff for a file (or all files when relPath is empty) in a worktree. */
   getTaskDiff: bind<[string, string, string], string>("AppService.GetTaskDiff", (worktreePath: string, baseBranch: string, relPath: string) => [worktreePath, baseBranch, relPath]),
+  /** GetUpdateState returns the latest snapshot of the in-app updater state. */
+  getUpdateState: bind<[], State>("AppService.GetUpdateState", () => []),
   /** InitRepo initializes a Git repository (branch main + initial baseline commit) inside dir. */
   initRepo: bind<[string], RepoInfo>("AppService.InitRepo", (dir: string) => [dir]),
   /**
@@ -202,6 +223,8 @@ export const AppService = {
   readFile: bind<[string, string], string>("AppService.ReadFile", (rootDir: string, relPath: string) => [rootDir, relPath]),
   /** ReconcileTasks refreshes GitHub PR statuses for submitted tasks. */
   reconcileTasks: bind<[string], TaskInfo[]>("AppService.ReconcileTasks", (repoPath: string) => [repoPath]),
+  /** RelaunchToUpdate restarts Iris so the staged update replaces the app bundle cleanly. */
+  relaunchToUpdate: bind<[], void>("AppService.RelaunchToUpdate", () => []),
   /** ResolveLocalLink resolves relative, repo-root, or in-repo file:// links inside rootDir. */
   resolveLocalLink: bind<[string, string, string, string], ResolvedLink>("AppService.ResolveLocalLink", (rootDir: string, repoRoot: string, currentFile: string, href: string) => [rootDir, repoRoot, currentFile, href]),
   /** ResolveWikiLink resolves [[Target]] links to a file path inside rootDir. */
@@ -216,6 +239,8 @@ export const AppService = {
   runMergeAgent: bind<[string, string, string, string], void>("AppService.RunMergeAgent", (taskID: string, runnerName: string, workDir: string, prompt: string) => [taskID, runnerName, workDir, prompt]),
   /** SearchFiles searches filenames and Markdown contents inside rootDir. */
   searchFiles: bind<[string, string], SearchHit[]>("AppService.SearchFiles", (rootDir: string, query: string) => [rootDir, query]),
+  /** StartUpdateDownload downloads and verifies the discovered update in the background. */
+  startUpdateDownload: bind<[], void>("AppService.StartUpdateDownload", () => []),
   /** StatFile inspects file extension, size, binary flag, and renderer kind inside rootDir. */
   statFile: bind<[string, string], FileStat>("AppService.StatFile", (rootDir: string, relPath: string) => [rootDir, relPath]),
   /** StopAgentSession cancels an active resumed Agent session turn. */
@@ -236,4 +261,6 @@ export const AppService = {
 export const events = {
   /** AgentLog streams stdout/stderr chunks and lifecycle status from a local Agent CLI merge run. */
   agentLog: event<LogEvent>("agent:log"),
+  /** UpdateState streams auto-updater lifecycle transitions and download progress to the frontend. */
+  updateState: event<State>("update:state"),
 } as const;

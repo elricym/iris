@@ -156,15 +156,64 @@ jobs:
             echo "::warning::Developer ID signing is enabled, but notarization secrets are not configured."
           fi
 
-      - name: Build Apple Silicon DMG
+      - name: Configure auto-update signing key
+        id: updater
         env:
-          IRIS_VERSION: ${{ steps.version.outputs.version }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          IRIS_UPDATE_PUBLIC_KEY: ${{ vars.IRIS_UPDATE_PUBLIC_KEY }}
         run: |
           set -euo pipefail
-          bun run build -- -platform darwin/arm64
+          if [ -z "$MYGO_UPDATER_PRIVATE_KEY" ]; then
+            echo "MYGO_UPDATER_PRIVATE_KEY secret is not set; building DMG without signed auto-update feed."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
+          DERIVED_PUB="$(bun -e '
+            const raw = Buffer.from((process.env.MYGO_UPDATER_PRIVATE_KEY || "").trim(), "base64");
+            if (raw.length !== 64) {
+              console.error("MYGO_UPDATER_PRIVATE_KEY must decode to a 64-byte Ed25519 private key");
+              process.exit(1);
+            }
+            process.stdout.write(raw.subarray(32).toString("base64"));
+          ')"
+
+          if [ -n "$IRIS_UPDATE_PUBLIC_KEY" ] && [ "$(echo "$IRIS_UPDATE_PUBLIC_KEY" | tr -d "[:space:]")" != "$DERIVED_PUB" ]; then
+            echo "::error::IRIS_UPDATE_PUBLIC_KEY variable does not match MYGO_UPDATER_PRIVATE_KEY."
+            exit 1
+          fi
+
+          echo "IRIS_UPDATE_PUBLIC_KEY=${DERIVED_PUB}" >> "$GITHUB_ENV"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          echo "Configured Ed25519 auto-update signing for elricym/iris."
+
+      - name: Build Apple Silicon DMG & signed update feed
+        env:
+          IRIS_VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          UPDATER_ENABLED: ${{ steps.updater.outputs.enabled }}
+        run: |
+          set -euo pipefail
           DMG_NAME="iris-${IRIS_VERSION}-arm64.dmg"
           DMG_PATH="build/darwin-arm64/${DMG_NAME}"
+
+          if [ "$UPDATER_ENABLED" = "true" ]; then
+            if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              gh release create "$TAG" \
+                --repo "$GITHUB_REPOSITORY" \
+                --draft \
+                --target "$GITHUB_SHA" \
+                --title "Iris ${TAG}" \
+                --generate-notes
+            fi
+
+            bun run build -- -platform darwin/arm64 -upload
+          else
+            bun run build -- -platform darwin/arm64
+          fi
+
           if [ ! -f "$DMG_PATH" ]; then
             echo "::error::Expected DMG artifact not found at ${DMG_PATH}"
             ls -la build/darwin-arm64/ || true
@@ -175,31 +224,41 @@ jobs:
             xcrun stapler validate "$DMG_PATH"
           fi
 
-          (cd build/darwin-arm64 && shasum -a 256 "$DMG_NAME" > SHA256SUMS.txt)
-          cat build/darwin-arm64/SHA256SUMS.txt
+          if [ "$UPDATER_ENABLED" != "true" ]; then
+            (cd build/darwin-arm64 && shasum -a 256 "$DMG_NAME" > SHA256SUMS.txt)
+            cat build/darwin-arm64/SHA256SUMS.txt
+          elif [ -f build/darwin-arm64/SHA256SUMS ]; then
+            cat build/darwin-arm64/SHA256SUMS
+          fi
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
           TAG: ${{ steps.version.outputs.tag }}
+          UPDATER_ENABLED: ${{ steps.updater.outputs.enabled }}
         run: |
           set -euo pipefail
           DMG_NAME="iris-${VERSION}-arm64.dmg"
           DMG_PATH="build/darwin-arm64/${DMG_NAME}"
-          SUMS_PATH="build/darwin-arm64/SHA256SUMS.txt"
 
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            echo "Release ${TAG} already exists; updating assets."
-            gh release upload "$TAG" "$DMG_PATH" "$SUMS_PATH" \
-              --repo "$GITHUB_REPOSITORY" \
-              --clobber
+          if [ "$UPDATER_ENABLED" = "true" ]; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+            SUMS_PATH="build/darwin-arm64/SHA256SUMS"
           else
-            gh release create "$TAG" "$DMG_PATH" "$SUMS_PATH" \
-              --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
-              --title "Iris ${TAG}" \
-              --generate-notes
+            SUMS_PATH="build/darwin-arm64/SHA256SUMS.txt"
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+              echo "Release ${TAG} already exists; updating assets."
+              gh release upload "$TAG" "$DMG_PATH" "$SUMS_PATH" \
+                --repo "$GITHUB_REPOSITORY" \
+                --clobber
+            else
+              gh release create "$TAG" "$DMG_PATH" "$SUMS_PATH" \
+                --repo "$GITHUB_REPOSITORY" \
+                --target "$GITHUB_SHA" \
+                --title "Iris ${TAG}" \
+                --generate-notes
+            fi
           fi
 
           RELEASE_URL="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url -q .url)"
@@ -208,12 +267,15 @@ jobs:
             echo ""
             echo "- **Platform**: macOS Apple Silicon (\`darwin/arm64\`)"
             echo "- **Artifact**: \`${DMG_NAME}\`"
+            echo "- **Auto-Update Feed**: $([ "$UPDATER_ENABLED" = "true" ] && echo "Enabled (\`update-darwin-arm64.json\` + delta patches)" || echo "Disabled (set \`MYGO_UPDATER_PRIVATE_KEY\` secret to enable)")"
             echo "- **Release**: ${RELEASE_URL}"
             echo ""
-            echo "### SHA-256"
-            echo '```'
-            cat "$SUMS_PATH"
-            echo '```'
+            if [ -f "$SUMS_PATH" ]; then
+              echo "### SHA-256"
+              echo '```'
+              cat "$SUMS_PATH"
+              echo '```'
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up signing keychain

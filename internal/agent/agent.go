@@ -132,6 +132,13 @@ func NewRunner() *Runner {
 	}
 }
 
+// ActiveCount returns the number of currently running Agent CLI processes.
+func (r *Runner) ActiveCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.cancels)
+}
+
 func runKey(taskID, mode string) string {
 	return taskID + ":" + mode
 }

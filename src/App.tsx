@@ -19,6 +19,7 @@ import {
   PanelLeft,
   Plus,
   RefreshCw,
+  RotateCw,
   Search,
   SquareTerminal,
   Sun,
@@ -27,12 +28,14 @@ import {
 } from "lucide-react";
 import {
   AppService,
+  events,
   type AgentSession,
   type EnvStatus,
   type FileNode,
   type FileStat,
   type RecentRepo,
   type RepoInfo,
+  type State as UpdateState,
   type SubmitResult,
   type TaskInfo,
 } from "./mygo";
@@ -52,6 +55,7 @@ import { RightPanel, type RightPanelTab } from "./components/RightPanel";
 import { DiffModal } from "./components/DiffModal";
 import { SearchModal } from "./components/SearchModal";
 import { NativeDialog } from "./components/NativeDialog";
+import { UpdateButton } from "./components/UpdateButton";
 
 type ActiveContext =
   | { kind: "main" }
@@ -204,6 +208,10 @@ export function App() {
   const [newFileName, setNewFileName] = useState("");
   const [discardTarget, setDiscardTarget] = useState<TaskInfo | null>(null);
   const [cleanupTarget, setCleanupTarget] = useState<TaskInfo | null>(null);
+  const [updateState, setUpdateState] = useState<UpdateState | null>(null);
+  const [relaunchingUpdate, setRelaunchingUpdate] = useState(false);
+  const [relaunchConfirmCount, setRelaunchConfirmCount] = useState<number | null>(null);
+  const prevUpdateStatusRef = useRef<string | null>(null);
 
   const [toast, setToast] = useState<string>("");
   const toastTimerRef = useRef<number | null>(null);
@@ -976,6 +984,103 @@ export function App() {
   );
   const handleFlushSave = useCallback(() => flushSave(), [flushSave]);
 
+  // Subscribe to native auto-updater state transitions
+  useEffect(() => {
+    let active = true;
+    const applyUpdateState = (next: UpdateState) => {
+      if (!active) return;
+      const prev = prevUpdateStatusRef.current;
+      prevUpdateStatusRef.current = next.status;
+      setUpdateState(next);
+
+      if (next.status === "ready" && prev === "downloading") {
+        const tag = next.latestVersion
+          ? next.latestVersion.startsWith("v")
+            ? next.latestVersion
+            : `v${next.latestVersion}`
+          : "新版本";
+        notify(`Iris ${tag} 已下载完成，点击「重启更新」立即生效，或下次退出自动升级`);
+        return;
+      }
+
+      if (next.status === "error" && prev === "downloading") {
+        notify(`更新下载失败：${next.error || "请检查网络后重试"}`);
+        return;
+      }
+
+      if (next.manualCheck) {
+        if (next.status === "idle") {
+          const cur = next.currentVersion ? `（v${next.currentVersion.replace(/^v/, "")}）` : "";
+          notify(`当前已是最新版本${cur}`);
+        } else if (next.status === "disabled") {
+          if (next.disabledReason === "readonly_location") {
+            notify("请先将 Iris 拖入「应用程序」文件夹以启用自动更新");
+          } else if (next.disabledReason === "dev_build") {
+            notify("当前为开发模式，不支持应用内自动更新");
+          } else {
+            notify("当前构建未启用自动更新通道");
+          }
+        } else if (next.status === "error") {
+          notify(`检查更新失败：${next.error || "请稍后重试"}`);
+        }
+      }
+    };
+
+    void AppService.getUpdateState()
+      .then((initial) => {
+        if (!active || !initial) return;
+        prevUpdateStatusRef.current = initial.status;
+        setUpdateState(initial);
+      })
+      .catch(() => {});
+
+    const off = events.updateState.on(applyUpdateState);
+    return () => {
+      active = false;
+      off();
+    };
+  }, [notify]);
+
+  const handleStartUpdateDownload = useCallback(async () => {
+    try {
+      await AppService.startUpdateDownload();
+    } catch (err) {
+      notify(`无法开始下载更新：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [notify]);
+
+  const executeRelaunchToUpdate = useCallback(async () => {
+    setRelaunchConfirmCount(null);
+    setRelaunchingUpdate(true);
+    try {
+      await flushSave();
+      await AppService.relaunchToUpdate();
+      if (!isMyGo()) {
+        notify("预览模式：已模拟重启并完成更新");
+        setRelaunchingUpdate(false);
+      }
+    } catch (err) {
+      setRelaunchingUpdate(false);
+      notify(`重启更新失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [flushSave, notify]);
+
+  const handleRequestRelaunchUpdate = useCallback(async () => {
+    let backendActive = 0;
+    try {
+      backendActive = await AppService.getActiveAgentCount();
+    } catch {
+      backendActive = 0;
+    }
+    const localActive = runningTaskIds.length + runningSessionKeys.length;
+    const totalActive = Math.max(backendActive, localActive);
+    if (totalActive > 0) {
+      setRelaunchConfirmCount(totalActive);
+      return;
+    }
+    await executeRelaunchToUpdate();
+  }, [executeRelaunchToUpdate, runningSessionKeys.length, runningTaskIds.length]);
+
   const handleSubmitted = useCallback(
     async (_res: SubmitResult) => {
       if (!repo) return;
@@ -1183,6 +1288,47 @@ export function App() {
     );
   }
 
+  const relaunchConfirmDialog = (
+    <NativeDialog
+      open={relaunchConfirmCount !== null}
+      onClose={() => !relaunchingUpdate && setRelaunchConfirmCount(null)}
+      lightDismiss={!relaunchingUpdate}
+      title={
+        <>
+          <RotateCw size={16} style={{ color: "var(--accent)" }} />
+          有 {relaunchConfirmCount ?? 0} 个 AI 任务正在运行
+        </>
+      }
+      footer={
+        <>
+          <button
+            type="button"
+            className="btn btn-danger"
+            disabled={relaunchingUpdate}
+            onClick={() => void executeRelaunchToUpdate()}
+          >
+            {relaunchingUpdate ? "正在重启…" : "仍然保存并重启"}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={relaunchingUpdate}
+            onClick={() => setRelaunchConfirmCount(null)}
+            data-autofocus=""
+            autoFocus
+          >
+            暂不重启
+          </button>
+        </>
+      }
+    >
+      <p style={{ margin: 0, lineHeight: 1.65 }}>
+        现在重启更新会中断正在进行的 AI 编辑或合并任务。你可以先取消，等任务结束后再点击顶栏
+        <strong>「重启更新」</strong>（下次退出 Iris 时也会自动完成升级）。
+      </p>
+    </NativeDialog>
+  );
+
   // --- Welcome Screen ---
   if (!repo) {
     const readyAgents = [
@@ -1194,6 +1340,14 @@ export function App() {
     return (
       <div className="welcome-screen">
         <div className="welcome-drag-strip" aria-hidden="true" />
+        <div className="welcome-top-actions">
+          <UpdateButton
+            state={updateState}
+            relaunching={relaunchingUpdate}
+            onDownload={() => void handleStartUpdateDownload()}
+            onRelaunch={() => void handleRequestRelaunchUpdate()}
+          />
+        </div>
         {openingTarget ? <div className="top-loading-bar" role="progressbar" aria-label="正在打开知识库" /> : null}
         <div className="welcome-panel">
           <div>
@@ -1304,6 +1458,7 @@ export function App() {
             </details>
           ) : null}
         </div>
+        {relaunchConfirmDialog}
         {toast ? (
           <div
             className="toast"
@@ -1658,6 +1813,13 @@ export function App() {
                   : "已自动保存"}
               </span>
             ) : null}
+
+            <UpdateButton
+              state={updateState}
+              relaunching={relaunchingUpdate}
+              onDownload={() => void handleStartUpdateDownload()}
+              onRelaunch={() => void handleRequestRelaunchUpdate()}
+            />
 
             {/* Direct AI Edit Sidebar Launcher — uses soft active style so only 1 solid btn-primary exists */}
             <button
@@ -2141,6 +2303,8 @@ export function App() {
           清理后将删除本地草稿 <strong>「{cleanupTarget?.title}」</strong>，并自动拉取最新知识库正式版。
         </p>
       </NativeDialog>
+
+      {relaunchConfirmDialog}
 
       {toast ? (
         <div

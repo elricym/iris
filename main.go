@@ -16,6 +16,7 @@ import (
 	"iris/internal/agent"
 	"iris/internal/assetserver"
 	"iris/internal/gitcli"
+	"iris/internal/updater"
 	"iris/internal/workspace"
 	"github.com/egoist/mygo"
 )
@@ -23,10 +24,17 @@ import (
 // AgentLog streams stdout/stderr chunks and lifecycle status from a local Agent CLI merge run.
 var AgentLog = mygo.NewEvent[agent.LogEvent]("agent:log")
 
+// UpdateState streams auto-updater lifecycle transitions and download progress to the frontend.
+var UpdateState = mygo.NewEvent[updater.State]("update:state")
+
 // AppService exposes repository, worktree task, file, and Agent merge operations to the frontend.
 type AppService struct {
 	wm     *workspace.Manager
 	runner *agent.Runner
+	upd    *updater.Manager
+
+	appCtx    context.Context
+	appCancel context.CancelFunc
 
 	assetMu sync.RWMutex
 	assets  *assetserver.Server
@@ -40,10 +48,36 @@ func newAppService() (*AppService, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &AppService{
-		wm:     wm,
-		runner: agent.NewRunner(),
-	}, nil
+	appCtx, appCancel := context.WithCancel(context.Background())
+	svc := &AppService{
+		wm:        wm,
+		runner:    agent.NewRunner(),
+		appCtx:    appCtx,
+		appCancel: appCancel,
+	}
+	svc.upd = updater.NewManager(updater.Options{
+		OnChange: func(st updater.State) {
+			if win := svc.getWindow(); win != nil {
+				_ = UpdateState.Emit(win, st)
+			}
+		},
+	})
+	return svc, nil
+}
+
+func (s *AppService) startBackgroundUpdates() {
+	if s.upd != nil {
+		s.upd.StartBackgroundLoop(s.appCtx)
+	}
+}
+
+func (s *AppService) shutdown() {
+	if s.upd != nil {
+		s.upd.CancelDownload()
+	}
+	if s.appCancel != nil {
+		s.appCancel()
+	}
 }
 
 func (s *AppService) setWindow(w *mygo.Window) {
@@ -390,6 +424,46 @@ func (s *AppService) RevealInFinder(path string) {
 	mygo.Shell.ShowItemInFolder(path)
 }
 
+// GetUpdateState returns the latest snapshot of the in-app updater state.
+func (s *AppService) GetUpdateState() updater.State {
+	if s.upd == nil {
+		return updater.State{Status: updater.StatusIdle}
+	}
+	return s.upd.State()
+}
+
+// CheckForUpdates checks GitHub Releases for a newer signed Iris release.
+func (s *AppService) CheckForUpdates(manual bool) updater.State {
+	if s.upd == nil {
+		return updater.State{Status: updater.StatusIdle}
+	}
+	return s.upd.Check(s.appCtx, manual)
+}
+
+// StartUpdateDownload downloads and verifies the discovered update in the background.
+func (s *AppService) StartUpdateDownload() error {
+	if s.upd == nil {
+		return errors.New("更新模块未初始化")
+	}
+	return s.upd.StartDownload(s.appCtx)
+}
+
+// GetActiveAgentCount reports how many local Agent CLI processes are currently running.
+func (s *AppService) GetActiveAgentCount() int {
+	if s.runner == nil {
+		return 0
+	}
+	return s.runner.ActiveCount()
+}
+
+// RelaunchToUpdate restarts Iris so the staged update replaces the app bundle cleanly.
+func (s *AppService) RelaunchToUpdate() error {
+	if s.upd == nil {
+		return errors.New("更新模块未初始化")
+	}
+	return s.upd.Relaunch()
+}
+
 func main() {
 	svc, err := newAppService()
 	if err != nil {
@@ -405,9 +479,41 @@ func main() {
 	mygo.App.OnQuitCanceled(func() {
 		quitting.Store(false)
 	})
+	mygo.App.OnQuit(func() {
+		svc.shutdown()
+	})
 	if runtime.GOOS == "darwin" {
 		// Keep the macOS app alive in the Dock when all windows are closed; only Cmd+Q quits.
 		mygo.App.OnWindowAllClosed(func() {})
+		mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+			{
+				Label: "Iris",
+				Submenu: []*mygo.MenuItem{
+					{Role: mygo.RoleAbout},
+					{
+						Label: "检查更新…",
+						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+							if win := svc.getWindow(); win != nil {
+								win.Show()
+							}
+							mygo.App.Focus()
+							go func() {
+								_ = svc.CheckForUpdates(true)
+							}()
+						},
+					},
+					mygo.Separator(),
+					{Role: mygo.RoleHide},
+					{Role: mygo.RoleHideOthers},
+					{Role: mygo.RoleUnhide},
+					mygo.Separator(),
+					{Role: mygo.RoleQuit},
+				},
+			},
+			{Role: mygo.RoleEditMenu},
+			{Role: mygo.RoleViewMenu},
+			{Role: mygo.RoleWindowMenu},
+		}))
 	}
 
 	mygo.App.WhenReady(func() {
@@ -424,6 +530,7 @@ func main() {
 			URL:                  "/",
 		})
 		svc.setWindow(win)
+		svc.startBackgroundUpdates()
 
 		// Keep the main WebView anchored on the Iris UI and open external links directly in Chrome.
 		win.Page().SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {

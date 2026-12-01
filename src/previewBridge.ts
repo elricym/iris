@@ -8,6 +8,7 @@ import type {
   RepoInfo,
   SearchHit,
   SessionMessage,
+  State as UpdateState,
   SubmitResult,
   TaskInfo,
 } from "./mygo";
@@ -834,6 +835,140 @@ git status --short
       }
     },
     "AppService.RevealInFinder": () => {},
+    "AppService.GetUpdateState": () => mockUpdateState,
+    "AppService.CheckForUpdates": (manual: boolean) => {
+      if (mockUpdateState.status === "downloading" || mockUpdateState.status === "ready") {
+        return { ...mockUpdateState, manualCheck: false };
+      }
+      const next: UpdateState = {
+        ...mockUpdateState,
+        manualCheck: manual,
+      };
+      emit("update:state", next);
+      return next;
+    },
+    "AppService.StartUpdateDownload": () => {
+      if (mockUpdateState.status === "downloading" || mockUpdateState.status === "ready") return;
+      if (!mockUpdateState.latestVersion) {
+        throw new Error("当前没有可下载的新版本");
+      }
+      if (mockDownloadTimer) {
+        window.clearInterval(mockDownloadTimer);
+        mockDownloadTimer = null;
+      }
+      const total = 1_640_000;
+      let step = 0;
+      mockUpdateState = {
+        ...mockUpdateState,
+        status: "downloading",
+        downloadedBytes: 0,
+        totalBytes: total,
+        progress: 0,
+        error: undefined,
+        manualCheck: false,
+      };
+      emit("update:state", { ...mockUpdateState });
+
+      mockDownloadTimer = window.setInterval(() => {
+        step += 1;
+        if (step < 8) {
+          const progress = step / 8;
+          mockUpdateState = {
+            ...mockUpdateState,
+            status: "downloading",
+            downloadedBytes: Math.round(total * progress),
+            totalBytes: total,
+            progress,
+          };
+          emit("update:state", { ...mockUpdateState });
+        } else {
+          if (mockDownloadTimer) {
+            window.clearInterval(mockDownloadTimer);
+            mockDownloadTimer = null;
+          }
+          mockUpdateState = {
+            ...mockUpdateState,
+            status: "ready",
+            downloadedBytes: total,
+            totalBytes: total,
+            progress: 1,
+          };
+          emit("update:state", { ...mockUpdateState });
+        }
+      }, 180);
+    },
+    "AppService.GetActiveAgentCount": () => mockActiveAgentCount,
+    "AppService.RelaunchToUpdate": () => {
+      if (mockUpdateState.status !== "ready") {
+        throw new Error("更新尚未下载完成");
+      }
+      mockUpdateState = {
+        status: "idle",
+        currentVersion: mockUpdateState.latestVersion || "0.1.99",
+      };
+      emit("update:state", { ...mockUpdateState });
+    },
+  };
+
+  let mockDownloadTimer: number | null = null;
+  const searchParams = new URLSearchParams(window.location.search);
+  const parsedMockAgents = Number.parseInt(searchParams.get("mockActiveAgents") ?? "0", 10);
+  let mockActiveAgentCount = Number.isFinite(parsedMockAgents) && parsedMockAgents > 0 ? parsedMockAgents : 0;
+
+  const initialMode = searchParams.get("mockUpdate");
+  const buildMockUpdateState = (mode: string | null): UpdateState => {
+    switch (mode) {
+      case "available":
+        return {
+          status: "available",
+          currentVersion: "0.1.12",
+          latestVersion: "0.1.13",
+          releaseNotes: "优化 Markdown 排版与自动更新体验",
+        };
+      case "downloading":
+        return {
+          status: "downloading",
+          currentVersion: "0.1.12",
+          latestVersion: "0.1.13",
+          downloadedBytes: 1_049_600,
+          totalBytes: 1_640_000,
+          progress: 0.64,
+        };
+      case "ready":
+        return {
+          status: "ready",
+          currentVersion: "0.1.12",
+          latestVersion: "0.1.13",
+          downloadedBytes: 1_640_000,
+          totalBytes: 1_640_000,
+          progress: 1,
+        };
+      case "error":
+        return {
+          status: "error",
+          currentVersion: "0.1.12",
+          latestVersion: "0.1.13",
+          error: "无法连接 GitHub 更新服务，请检查网络或代理",
+        };
+      default:
+        return {
+          status: "idle",
+          currentVersion: "0.1.12",
+        };
+    }
+  };
+
+  let mockUpdateState: UpdateState = buildMockUpdateState(initialMode);
+  (window as any).__irisMockUpdate = (mode: string | null, opts?: { activeAgents?: number }) => {
+    if (mockDownloadTimer) {
+      window.clearInterval(mockDownloadTimer);
+      mockDownloadTimer = null;
+    }
+    if (typeof opts?.activeAgents === "number") {
+      mockActiveAgentCount = opts.activeAgents;
+    }
+    mockUpdateState = buildMockUpdateState(mode);
+    emit("update:state", { ...mockUpdateState });
   };
 
   (globalThis as any).mygo = {

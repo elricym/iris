@@ -4,6 +4,9 @@ import pkg from "./package.json" with { type: "json" };
 const version = process.env.IRIS_VERSION || pkg.version;
 const signingIdentity = process.env.MACOS_SIGNING_IDENTITY;
 const notaryKeychain = process.env.NOTARY_KEYCHAIN;
+// Paste the contents of mygo-update.pub here (or pass IRIS_UPDATE_PUBLIC_KEY in CI)
+// to embed the Ed25519 trust anchor for GitHub Releases auto-updates.
+const updatePublicKey = (process.env.IRIS_UPDATE_PUBLIC_KEY || "").trim();
 
 export default defineConfig({
   name: "Iris",
@@ -17,6 +20,15 @@ export default defineConfig({
   frontendDist: "dist",
   bindings: "src/mygo.ts",
   out: "build",
+  ...(updatePublicKey
+    ? {
+        updates: {
+          publicKey: updatePublicKey,
+          github: "elricym/iris",
+          deltas: 3,
+        },
+      }
+    : {}),
   ...(signingIdentity
     ? {
         macos: {
