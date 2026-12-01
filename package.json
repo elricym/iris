@@ -30,7 +30,8 @@
     "marked": "^18.3.0",
     "mygo-runtime": "^0.10.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "shiki": "^4.6.0"
   },
   "devDependencies": {
     "@types/dompurify": "^3.0.5",

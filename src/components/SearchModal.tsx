@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
-import { FileText, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { AppService, type SearchHit } from "../mygo";
 import { NativeDialog } from "./NativeDialog";
+import { getCodeLanguageIcon } from "../lib/codeIcons";
 
 interface SearchModalProps {
   open: boolean;
@@ -93,34 +94,37 @@ export function SearchModal({
             没有匹配的文档
           </div>
         ) : (
-          hits.map((h, idx) => (
-            <button
-              key={`${h.path}:${h.line}`}
-              type="button"
-              role="option"
-              aria-selected={idx === activeIndex}
-              className={`recent-row ${idx === activeIndex ? "selected" : ""}`}
-              onMouseEnter={() => setActiveIndex(idx)}
-              onClick={() => {
-                onSelectFile(h.path);
-                onClose();
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
-                <FileText size={14} style={{ flexShrink: 0, color: "var(--accent)" }} />
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: "13.5px", fontWeight: 500 }}>{h.name}</div>
-                  {h.snippet ? (
-                    <div className="recent-path">
-                      {h.line > 0 ? `第 ${h.line} 行 · ` : ""}
-                      {h.snippet}
-                    </div>
-                  ) : null}
+          hits.map((h, idx) => {
+            const HitIcon = getCodeLanguageIcon(h.path);
+            return (
+              <button
+                key={`${h.path}:${h.line}`}
+                type="button"
+                role="option"
+                aria-selected={idx === activeIndex}
+                className={`recent-row ${idx === activeIndex ? "selected" : ""}`}
+                onMouseEnter={() => setActiveIndex(idx)}
+                onClick={() => {
+                  onSelectFile(h.path);
+                  onClose();
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+                  <HitIcon size={14} aria-hidden="true" style={{ flexShrink: 0, color: "var(--accent)" }} />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: "13.5px", fontWeight: 500 }}>{h.name}</div>
+                    {h.snippet ? (
+                      <div className="recent-path">
+                        {h.line > 0 ? `第 ${h.line} 行 · ` : ""}
+                        {h.snippet}
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
-              </div>
-              <span className="recent-path">{h.path}</span>
-            </button>
-          ))
+                <span className="recent-path">{h.path}</span>
+              </button>
+            );
+          })
         )}
       </div>
     </NativeDialog>

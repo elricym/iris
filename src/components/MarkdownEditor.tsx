@@ -16,18 +16,24 @@ import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { searchKeymap } from "@codemirror/search";
 import type { DocumentScrollHandle, OutlineHeading } from "./MarkdownReader";
+import { formatLanguageLabel, parseFenceInfo } from "../lib/codeIcons";
 
-// Custom editorial highlight style without CodeMirror's default heading underlines
+// Custom editorial highlight style without CodeMirror's default heading underlines,
+// paired with the full Iris syntax token palette for fenced code blocks.
 const editorialHighlight = HighlightStyle.define([
   { tag: tags.heading, textDecoration: "none", fontWeight: "700" },
   { tag: tags.link, color: "var(--accent)", textDecoration: "underline" },
   { tag: tags.url, color: "var(--text-muted)" },
   { tag: tags.quote, color: "var(--text-secondary)" },
   { tag: tags.monospace, fontFamily: "var(--font-mono)" },
-  { tag: tags.keyword, color: "var(--accent)" },
-  { tag: tags.string, color: "var(--success)" },
-  { tag: tags.comment, color: "var(--text-muted)", fontStyle: "italic" },
-  { tag: tags.number, color: "var(--agent)" },
+  { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword, tags.definitionKeyword], color: "var(--syn-keyword)", fontWeight: "500" },
+  { tag: [tags.string, tags.special(tags.string), tags.attributeValue], color: "var(--syn-string)" },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "var(--syn-number)" },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment], color: "var(--syn-comment)", fontStyle: "italic" },
+  { tag: [tags.typeName, tags.className, tags.namespace, tags.tagName], color: "var(--syn-type)" },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "var(--syn-func)" },
+  { tag: [tags.propertyName, tags.attributeName], color: "var(--syn-prop)" },
+  { tag: [tags.operator, tags.punctuation], color: "var(--text-secondary)" },
 ]);
 
 interface MarkdownEditorProps {
@@ -36,6 +42,35 @@ interface MarkdownEditorProps {
   onChange: (next: string) => void;
   onSaveNow: () => void;
   onWikiLink: (target: string) => void;
+}
+
+class CodeFenceBadgeWidget extends WidgetType {
+  constructor(
+    readonly label: string,
+    readonly langBadge?: string
+  ) {
+    super();
+  }
+
+  eq(other: CodeFenceBadgeWidget) {
+    return other.label === this.label && other.langBadge === this.langBadge;
+  }
+
+  toDOM() {
+    const wrap = document.createElement("span");
+    wrap.className = "cm-lp-codeblock-badge";
+    const title = document.createElement("span");
+    title.className = "cm-lp-codeblock-badge-title";
+    title.textContent = this.label;
+    wrap.appendChild(title);
+    if (this.langBadge) {
+      const lang = document.createElement("span");
+      lang.className = "cm-lp-codeblock-badge-lang";
+      lang.textContent = this.langBadge;
+      wrap.appendChild(lang);
+    }
+    return wrap;
+  }
 }
 
 class CheckboxWidget extends WidgetType {
@@ -103,17 +138,35 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
       const text = line.text;
       const trimmed = text.trimStart();
 
+      const isActive = activeLines.has(ln);
+
       if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
-        inFence = !inFence;
-        ranges.push(Decoration.mark({ class: "cm-lp-marker" }).range(line.from, line.to));
+        const opening: boolean = !inFence;
+        inFence = opening;
+        ranges.push(
+          Decoration.line({
+            class: opening ? "cm-lp-codeblock-start" : "cm-lp-codeblock-end",
+          }).range(line.from)
+        );
+        if (opening && !isActive) {
+          const info = trimmed.replace(/^(`{3,}|~{3,})/, "").trim();
+          const meta = parseFenceInfo(info);
+          const label = meta.title ?? formatLanguageLabel(meta.lang);
+          const badge = meta.title && meta.lang ? formatLanguageLabel(meta.lang) : undefined;
+          ranges.push(
+            Decoration.replace({
+              widget: new CodeFenceBadgeWidget(label, badge),
+            }).range(line.from, line.to)
+          );
+        } else {
+          ranges.push(Decoration.mark({ class: "cm-lp-marker" }).range(line.from, line.to));
+        }
         continue;
       }
       if (inFence) {
         ranges.push(Decoration.line({ class: "cm-lp-codeblock" }).range(line.from));
         continue;
       }
-
-      const isActive = activeLines.has(ln);
 
       // 1. Headings (# .. ####)
       const hMatch = /^(#{1,4})\s+/.exec(text);

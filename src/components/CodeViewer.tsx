@@ -19,7 +19,8 @@ import {
 import { languages } from "@codemirror/language-data";
 import { searchKeymap } from "@codemirror/search";
 import { tags } from "@lezer/highlight";
-import { Check, Code2, Copy, WrapText } from "lucide-react";
+import { Check, Copy, WrapText } from "lucide-react";
+import { getCodeLanguageIcon } from "../lib/codeIcons";
 
 interface CodeViewerProps {
   value: string;
@@ -74,6 +75,7 @@ export function CodeViewer({
   onSaveRef.current = onSaveNow;
 
   const langLabel = useMemo(() => detectLanguageLabel(filePath), [filePath]);
+  const LangIcon = useMemo(() => getCodeLanguageIcon(filePath), [filePath]);
   const lineCount = useMemo(() => (value ? value.split("\n").length : 1), [value]);
 
   useEffect(() => {
@@ -177,7 +179,7 @@ export function CodeViewer({
       <div className="viewer-toolbar">
         <div className="viewer-toolbar-left">
           <span className="viewer-pill">
-            <Code2 size={12} />
+            <LangIcon size={12} aria-hidden="true" />
             {langLabel}
           </span>
           <span className="viewer-meta">{lineCount} 行</span>
@@ -188,14 +190,15 @@ export function CodeViewer({
           <button
             type="button"
             className={`btn btn-sm ${wordWrap ? "btn-soft-active" : "btn-ghost"}`}
+            aria-pressed={wordWrap}
             onClick={() => setWordWrap((v) => !v)}
             title="切换自动换行"
           >
-            <WrapText size={13} />
+            <WrapText size={13} aria-hidden="true" />
             换行
           </button>
           <button type="button" className="btn btn-sm btn-ghost" onClick={handleCopy}>
-            {copied ? <Check size={13} /> : <Copy size={13} />}
+            {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
             {copied ? "已复制" : "复制"}
           </button>
         </div>
