@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -28,6 +28,7 @@ import {
   type TaskInfo,
 } from "../mygo";
 import type { OutlineHeading } from "./MarkdownReader";
+import { ChatMarkdown } from "./ChatMarkdown";
 import {
   CodeBlock,
   CodeBlockActions,
@@ -120,6 +121,7 @@ interface RightPanelProps {
   onRunningSessionsChange: (sessionKeys: string[]) => void;
   onSelectTask: (taskId: string) => void;
   onSelectFile: (relPath: string) => void;
+  onWikiLink: (target: string) => void;
   onJumpHeading: (heading: OutlineHeading) => void;
   onEnsureTaskForAI: () => Promise<TaskInfo | null>;
   onFlushSave: () => Promise<void>;
@@ -178,6 +180,7 @@ export const RightPanel = React.memo(function RightPanel({
   onRunningSessionsChange,
   onSelectTask,
   onSelectFile,
+  onWikiLink,
   onJumpHeading,
   onEnsureTaskForAI,
   onFlushSave,
@@ -306,11 +309,19 @@ export const RightPanel = React.memo(function RightPanel({
   }, [activeSession?.key]);
 
   // Auto-scroll session thread when messages or streamed chunks arrive
-  useEffect(() => {
+  const scrollSessionToBottom = useCallback(() => {
     if (sessionThreadRef.current) {
       sessionThreadRef.current.scrollTop = sessionThreadRef.current.scrollHeight;
     }
-  }, [curSessionMsgs.length, curSessionRun?.logs, loadingSessionKey]);
+  }, []);
+
+  const handleOpenExternalURL = useCallback((url: string) => {
+    void AppService.openExternalURL(url);
+  }, []);
+
+  useEffect(() => {
+    scrollSessionToBottom();
+  }, [curSessionMsgs.length, curSessionRun?.logs, loadingSessionKey, scrollSessionToBottom]);
 
   // Sync Submit tab form when switching activeTask
   useEffect(() => {
@@ -823,7 +834,12 @@ export const RightPanel = React.memo(function RightPanel({
                       <div className="chat-msg-role">
                         {m.role === "user" ? "我" : agentLabel(activeSession.agent)}
                       </div>
-                      <div className="chat-msg-body">{m.content}</div>
+                      <ChatMarkdown
+                        content={m.content}
+                        onWikiLink={onWikiLink}
+                        onOpenExternalURL={handleOpenExternalURL}
+                        onAsyncRendered={scrollSessionToBottom}
+                      />
                     </div>
                   ))}
                 </>
@@ -835,9 +851,16 @@ export const RightPanel = React.memo(function RightPanel({
                     <span className="pulse-dot" />
                     <span>{agentLabel(activeSession.agent)} 正在回复…</span>
                   </div>
-                  <div className="chat-msg-body">
-                    {curSessionRun?.logs?.trim() || "正在连接会话并思考…"}
-                  </div>
+                  {curSessionRun?.logs?.trim() ? (
+                    <ChatMarkdown
+                      content={curSessionRun.logs}
+                      onWikiLink={onWikiLink}
+                      onOpenExternalURL={handleOpenExternalURL}
+                      onAsyncRendered={scrollSessionToBottom}
+                    />
+                  ) : (
+                    <div className="chat-msg-body chat-msg-placeholder">正在连接会话并思考…</div>
+                  )}
                 </div>
               ) : curSessionRun?.status === "error" ? (
                 <div className="notice-banner warn" style={{ margin: "4px 0 0" }}>

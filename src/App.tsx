@@ -1476,6 +1476,7 @@ export function App() {
             onRunningSessionsChange={setRunningSessionKeys}
             onSelectTask={handleSelectTaskFromPanel}
             onSelectFile={handleSelectFileClick}
+            onWikiLink={handleWikiLink}
             onJumpHeading={handleJumpHeading}
             onEnsureTaskForAI={handleEnsureTaskForAI}
             onFlushSave={handleFlushSave}
