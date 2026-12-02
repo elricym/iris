@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { currentWindow, isMyGo } from "mygo-runtime";
 import {
   Asterisk,
-  BookOpen,
   CheckCircle2,
   Compass,
   Edit3,
@@ -58,6 +57,9 @@ import { DiffModal } from "./components/DiffModal";
 import { SearchModal } from "./components/SearchModal";
 import { NativeDialog } from "./components/NativeDialog";
 import { UpdateButton } from "./components/UpdateButton";
+import { RepoMenu } from "./components/RepoMenu";
+import { SyncStatusButton } from "./components/SyncStatusButton";
+import { prStateLabel } from "./lib/labels";
 
 type ActiveContext =
   | { kind: "main" }
@@ -721,7 +723,7 @@ export function App() {
         setTasks(updatedTasks ?? []);
         if (synced.lastSync.updated) {
           await refreshTree(synced.path);
-          notify(`已同步云端最新改动 · ${synced.lastSync.message}`);
+          notify(`已同步：${synced.lastSync.message}`);
         } else if (!silent) {
           notify(synced.lastSync.message || "已是最新版本");
         }
@@ -781,7 +783,7 @@ export function App() {
             notify(`已打开知识库「${info.name}」`);
           }
         } else if (!silent) {
-          notify(`已打开文件夹「${info.name}」（未初始化 Git，可随时点击「初始化 Git」开启草稿与 AI 协作）`);
+          notify(`已打开文件夹「${info.name}」。初始化 Git 后即可创建草稿、使用 AI 修改`);
         }
         return true;
       } catch (err) {
@@ -883,6 +885,20 @@ export function App() {
     }
   };
 
+  const handleSwitchToRecentRepo = (path: string) => {
+    if (openingTarget || path === repo?.path) return;
+    void flushSave().finally(() => void handleOpenRepoPath(path));
+  };
+
+  const handleCloseRepo = () => {
+    openSeqRef.current += 1;
+    void flushSave().finally(() => {
+      setActiveSessionKey(null);
+      setAgentSessions([]);
+      setRepo(null);
+    });
+  };
+
   const handleOpenDemo = async () => {
     if (openingTarget) return;
     const seq = ++openSeqRef.current;
@@ -901,7 +917,7 @@ export function App() {
       setOpeningTarget(null);
       void refreshSessions(info.path);
       void AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
-      notify("已打开示例知识库，试试点击右上角「开始编辑」或「AI 修改」");
+      notify("已打开示例知识库，试试右上角的「开始编辑」或「AI 修改」");
     } catch (err) {
       if (openSeqRef.current !== seq) return;
       setOpeningTarget(null);
@@ -919,7 +935,7 @@ export function App() {
           await loadFileContent(activeRootDir, activeFile);
         }
       }
-      notify("已刷新本地文件夹目录与 Agent 会话");
+      notify("已刷新文件和 Agent 会话");
       return;
     }
     await runBackgroundSync(repo.path, false);
@@ -1230,10 +1246,6 @@ export function App() {
     [switchContext]
   );
 
-  const handleRefreshSessionsClick = useCallback(() => {
-    if (repo?.path) void refreshSessions(repo.path);
-  }, [refreshSessions, repo?.path]);
-
   const handleSelectFileClick = useCallback(
     (relPath: string) => {
       void switchFile(relPath);
@@ -1268,7 +1280,7 @@ export function App() {
             ? next.latestVersion
             : `v${next.latestVersion}`
           : "新版本";
-        notify(`Iris ${tag} 已下载完成，点击「重启更新」立即生效，或下次退出自动升级`);
+        notify(`Iris ${tag} 已下载。点「重启更新」立即生效，或下次退出时自动更新`);
         return;
       }
 
@@ -1386,7 +1398,7 @@ export function App() {
       if (activeFile) {
         await loadFileContent(info.path, activeFile);
       }
-      notify("已归档草稿并同步最新正式版");
+      notify("草稿已清理，正式版已同步到最新");
     } catch (err) {
       notify(`归档清理失败：${err instanceof Error ? err.message : String(err)}`);
     }
@@ -1750,8 +1762,8 @@ export function App() {
       }
     >
       <p style={{ margin: 0, lineHeight: 1.65 }}>
-        现在重启更新会中断正在进行的 AI 编辑或合并任务。你可以先取消，等任务结束后再点击顶栏
-        <strong>「重启更新」</strong>（下次退出 Iris 时也会自动完成升级）。
+        现在重启会中断正在进行的 AI 修改或合并。可以先等任务结束再点<strong>「重启更新」</strong>；
+        下次退出 Iris 时也会自动完成更新。
       </p>
     </NativeDialog>
   );
@@ -1936,7 +1948,7 @@ export function App() {
       <aside
         ref={sidebarRef}
         className="sidebar"
-        aria-label="知识库导航与并行草稿"
+        aria-label="知识库导航"
         aria-hidden={!sidebarOpen}
       >
         <div className="sidebar-inner">
@@ -1955,16 +1967,6 @@ export function App() {
               <button
                 type="button"
                 className="icon-btn"
-                onClick={handleSyncRepo}
-                disabled={syncing}
-                title={isGitRepo ? "同步最新正式版并刷新审核状态" : "刷新本地文件夹目录"}
-                aria-label={isGitRepo ? "同步最新正式版" : "刷新本地文件夹目录"}
-              >
-                <RefreshCw size={14} className={syncing ? "icon-spin" : ""} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
                 onClick={cycleTheme}
                 title={`切换主题（当前：${themeLabel}）`}
                 aria-label={`切换主题，当前为${themeLabel}`}
@@ -1975,17 +1977,15 @@ export function App() {
           </div>
 
           <div className="sidebar-top">
-            <div className="repo-bar">
-              <button
-                type="button"
-                className="repo-switcher"
-                onClick={handlePickRepo}
-                title={`当前知识库：${repo.path}\n点击切换其他文件夹`}
-              >
-                <BookOpen size={15} style={{ flexShrink: 0, color: "var(--accent)" }} />
-                <span className="repo-name">{repo.name}</span>
-              </button>
-            </div>
+            <RepoMenu
+              repo={repo}
+              recentRepos={recentRepos}
+              busy={Boolean(openingTarget)}
+              onOpenRecent={handleSwitchToRecentRepo}
+              onPickFolder={() => void handlePickRepo()}
+              onRevealInFinder={() => void AppService.revealInFinder(repo.path)}
+              onClose={handleCloseRepo}
+            />
 
             <button
               type="button"
@@ -1993,8 +1993,8 @@ export function App() {
               onClick={() => setSearchOpen(true)}
             >
               <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                <Search size={13} />
-                搜索文档…
+                <Search size={13} aria-hidden="true" />
+                搜索文件…
               </span>
               <span className="kbd-hint">⌘K</span>
             </button>
@@ -2004,10 +2004,7 @@ export function App() {
             {/* Primary Library View */}
             <div className="nav-section">
               <div className="nav-section-header">
-                <span>{isGitRepo ? "正式版" : "本地目录"}</span>
-                <span style={{ fontFamily: isGitRepo ? "var(--font-mono)" : undefined, fontWeight: 400 }}>
-                  {isGitRepo ? repo.defaultBranch : "未初始化"}
-                </span>
+                <span>阅读</span>
               </div>
               <button
                 type="button"
@@ -2015,8 +2012,13 @@ export function App() {
                 onClick={() => void switchContext({ kind: "main" }, true)}
               >
                 <span className={`status-dot ${isGitRepo ? "main" : "plain"}`} />
-                <span className="nav-item-label">{isGitRepo ? "知识库正式版" : "文件夹浏览"}</span>
-                <span className={`count-pill ${isGitRepo ? "success" : ""}`}>只读</span>
+                <span className="nav-item-label">{isGitRepo ? "最新正式版" : "浏览文件夹"}</span>
+                <span
+                  className={`count-pill ${isGitRepo ? "success" : ""}`}
+                  title={isGitRepo ? "正式版只读，编辑会自动创建草稿" : "初始化 Git 后才能编辑"}
+                >
+                  只读
+                </span>
               </button>
             </div>
 
@@ -2030,7 +2032,7 @@ export function App() {
                     className="icon-btn"
                     style={{ width: 22, height: 22 }}
                     onClick={() => setNewTaskOpen(true)}
-                    title="新建独立草稿副本"
+                    title="新建草稿"
                     aria-label="新建草稿"
                   >
                     <Plus size={13} />
@@ -2040,7 +2042,7 @@ export function App() {
 
               {!isGitRepo ? (
                 <div className="sidebar-init-card">
-                  <p>初始化 Git 后可开启独立草稿与 AI 协助修改</p>
+                  <p>初始化 Git 后，就能创建草稿、使用 AI 修改。</p>
                   <button
                     type="button"
                     className="btn btn-sm"
@@ -2053,7 +2055,7 @@ export function App() {
                 </div>
               ) : userTasks.length === 0 ? (
                 <div style={{ padding: "4px 8px", fontSize: "12px", color: "var(--text-muted)" }}>
-                  点右上角「开始编辑」自动新建
+                  还没有草稿，点「开始编辑」会自动创建
                 </div>
               ) : (
                 userTasks.map((t) => {
@@ -2094,13 +2096,12 @@ export function App() {
               loading={loadingSessions}
               onSelectSession={handleSelectSessionClick}
               onSelectExternalTask={handleSelectExternalTask}
-              onRefresh={handleRefreshSessionsClick}
             />
 
             {/* File Tree */}
             <div className="nav-section" style={{ flex: 1 }}>
               <div className="nav-section-header">
-                <span>文档目录</span>
+                <span>文件</span>
                 <div style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
                   <button
                     type="button"
@@ -2109,10 +2110,10 @@ export function App() {
                     onClick={() => startInlineCreate("file", "")}
                     title={
                       !isGitRepo
-                        ? "新建文件（需先初始化 Git · ⌘N）"
+                        ? "新建文件 (⌘N) · 需先初始化 Git"
                         : isEditableTask
-                        ? "在当前草稿中新建文件 (⌘N)"
-                        : "新建文件（自动新建独立草稿 · ⌘N）"
+                        ? "新建文件 (⌘N)"
+                        : "新建文件 (⌘N) · 将自动创建草稿"
                     }
                     aria-label="新建文件"
                   >
@@ -2125,10 +2126,10 @@ export function App() {
                     onClick={() => startInlineCreate("folder", "")}
                     title={
                       !isGitRepo
-                        ? "新建文件夹（需先初始化 Git）"
+                        ? "新建文件夹 · 需先初始化 Git"
                         : isEditableTask
-                        ? "在当前草稿中新建文件夹"
-                        : "新建文件夹（自动新建独立草稿）"
+                        ? "新建文件夹"
+                        : "新建文件夹 · 将自动创建草稿"
                     }
                     aria-label="新建文件夹"
                   >
@@ -2151,46 +2152,14 @@ export function App() {
           </div>
 
           <div className="sidebar-footer">
-            <span
-              title={repo.lastSync.message}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-                minWidth: 0,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {syncing ? (
-                <>
-                  <RefreshCw size={11} className="icon-spin" style={{ color: "var(--accent)", flexShrink: 0 }} />
-                  正在同步云端…
-                </>
-              ) : !isGitRepo ? (
-                "未初始化 Git"
-              ) : repo.hasRemote ? (
-                "云端已同步"
-              ) : (
-                "本地知识库"
-              )}
-            </span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ padding: "2px 6px" }}
-              onClick={() => {
-                openSeqRef.current += 1;
-                void flushSave().finally(() => {
-                  setActiveSessionKey(null);
-                  setAgentSessions([]);
-                  setRepo(null);
-                });
-              }}
-            >
-              切换库
-            </button>
+            <SyncStatusButton repo={repo} syncing={syncing} onSync={() => void handleSyncRepo()} />
+            <UpdateButton
+              compact
+              state={updateState}
+              relaunching={relaunchingUpdate}
+              onDownload={() => void handleStartUpdateDownload()}
+              onRelaunch={() => void handleRequestRelaunchUpdate()}
+            />
           </div>
         </div>
       </aside>
@@ -2239,16 +2208,16 @@ export function App() {
               }`}
             >
               {isEditableTask
-                ? "独立草稿"
+                ? "草稿"
                 : isExternalAgent
-                ? "外部 AI 预览"
+                ? "外部 Agent"
                 : isGitRepo
                 ? "正式版"
                 : "本地文件夹"}
             </span>
 
             <div className="breadcrumb" title={activeFile}>
-              <strong>{activeFile ? fileBaseName(activeFile) : "未选择文档"}</strong>
+              <strong>{activeFile ? fileBaseName(activeFile) : "未打开文件"}</strong>
               {activeFile.includes("/") ? (
                 <span style={{ marginLeft: 8, color: "var(--text-muted)", fontSize: "12px" }}>
                   {activeFile}
@@ -2261,29 +2230,32 @@ export function App() {
             {isEditableTask ? (
               <span style={{ fontSize: "12px", color: "var(--text-muted)", marginRight: 2 }}>
                 {saveState === "saving"
-                  ? "保存中…"
+                  ? "正在保存…"
                   : saveState === "dirty"
-                  ? "待保存…"
-                  : "已自动保存"}
+                  ? "未保存"
+                  : "已保存"}
               </span>
             ) : null}
 
-            <UpdateButton
-              state={updateState}
-              relaunching={relaunchingUpdate}
-              onDownload={() => void handleStartUpdateDownload()}
-              onRelaunch={() => void handleRequestRelaunchUpdate()}
-            />
+            {!sidebarOpen ? (
+              <UpdateButton
+                compact
+                state={updateState}
+                relaunching={relaunchingUpdate}
+                onDownload={() => void handleStartUpdateDownload()}
+                onRelaunch={() => void handleRequestRelaunchUpdate()}
+              />
+            ) : null}
 
             {/* Direct AI Edit Sidebar Launcher — uses soft active style so only 1 solid btn-primary exists */}
             <button
               type="button"
               className={`btn ${rightPanelOpen && rightPanelTab === "ai" ? "btn-soft-active" : ""}`}
               onClick={() => openRightTab("ai")}
-              title="打开右侧 AI 修改栏，调起 agy / Claude / Codex 协助编辑 (⌘I)"
+              title={hasAnyRunningAgent ? "AI 正在修改，点击查看进度 (⌘I)" : "让 agy / Claude / Codex 修改当前文档 (⌘I)"}
             >
-              {hasAnyRunningAgent ? <span className="pulse-dot" /> : <MessageSquareCode size={14} aria-hidden="true" />}
-              AI 修改{env?.agy.available ? " · agy" : ""}
+              {hasAnyRunningAgent ? <span className="pulse-dot" aria-hidden="true" /> : <MessageSquareCode size={14} aria-hidden="true" />}
+              AI 修改
             </button>
 
             {activeCtx.kind === "main" && !isGitRepo ? (
@@ -2313,7 +2285,7 @@ export function App() {
                 disabled={creatingTask}
               >
                 <Edit3 size={14} />
-                {creatingTask ? "正在新建草稿…" : "开始编辑"}
+                {creatingTask ? "正在创建草稿…" : "开始编辑"}
               </button>
             ) : isEditableTask && activeTask ? (
               <button
@@ -2328,17 +2300,8 @@ export function App() {
               >
                 <GitPullRequest size={14} />
                 {activeTask.status === "submitted" || activeTask.pr
-                  ? "查看合并进展"
+                  ? "审核进度"
                   : "提交审核"}
-              </button>
-            ) : isExternalAgent && activeTask ? (
-              <button
-                type="button"
-                className="btn"
-                onClick={() => setDiffOpen(true)}
-              >
-                <FileDiff size={14} />
-                查看改动
               </button>
             ) : null}
 
@@ -2346,8 +2309,9 @@ export function App() {
               type="button"
               className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
               onClick={() => openRightTab("outline")}
-              title="切换右侧大纲"
-              aria-label="切换右侧大纲"
+              title="大纲"
+              aria-label={rightPanelOpen && rightPanelTab === "outline" ? "隐藏大纲" : "显示大纲"}
+              aria-pressed={rightPanelOpen && rightPanelTab === "outline"}
             >
               <ListTree size={16} />
             </button>
@@ -2363,10 +2327,12 @@ export function App() {
                   <GitBranch size={14} />
                   <strong>{activeTask.title}</strong>
                   <span style={{ color: "var(--text-secondary)" }}>
-                    已改 {activeTask.changedFiles.length} 篇
+                    {activeTask.changedFiles.length > 0
+                      ? `${activeTask.changedFiles.length} 个文件有改动`
+                      : "暂无改动"}
                   </span>
                   {activeTask.branch ? (
-                    <span className="context-branch" title={`隔离目录：${activeTask.worktreePath}`}>
+                    <span className="context-branch" title={`工作目录：${activeTask.worktreePath}`}>
                       {activeTask.branch}
                     </span>
                   ) : null}
@@ -2376,7 +2342,7 @@ export function App() {
                       className="btn btn-ghost btn-sm"
                       onClick={() => activeTask.pr && AppService.openExternalURL(activeTask.pr.url)}
                     >
-                      审核 #{activeTask.pr.number} ({activeTask.pr.state})
+                      PR #{activeTask.pr.number} · {prStateLabel(activeTask.pr.state)}
                     </button>
                   ) : null}
                 </div>
@@ -2387,17 +2353,17 @@ export function App() {
                     className="btn btn-sm"
                     onClick={() => setDiffOpen(true)}
                   >
-                    <FileDiff size={13} />
-                    对比改动
+                    <FileDiff size={13} aria-hidden="true" />
+                    查看改动
                   </button>
                   {isEditableTask ? (
                     <button
                       type="button"
                       className="btn btn-danger btn-sm"
                       onClick={() => setDiscardTarget(activeTask)}
-                      title="放弃并删除本独立草稿"
+                      title="删除这份草稿及其全部改动"
                     >
-                      <Trash2 size={13} />
+                      <Trash2 size={13} aria-hidden="true" />
                       放弃草稿
                     </button>
                   ) : (
@@ -2407,7 +2373,7 @@ export function App() {
                       onClick={() => AppService.revealInFinder(activeTask.worktreePath)}
                     >
                       <FolderOpen size={13} aria-hidden="true" />
-                      在 Finder 查看
+                      在 Finder 中显示
                     </button>
                   )}
                 </div>
@@ -2425,9 +2391,9 @@ export function App() {
           {!activeFile ? (
             <div className="document-scroll scroller" style={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
               <div style={{ textAlign: "center", color: "var(--text-muted)" }}>
-                <p>从左侧目录选择一个文件开始阅读，或右键目录新建文件</p>
-                <button type="button" className="btn btn-primary" onClick={() => startInlineCreate("file", "")}>
-                  <FilePlus2 size={14} />
+                <p>从左侧选择一个文件开始阅读</p>
+                <button type="button" className="btn" onClick={() => startInlineCreate("file", "")}>
+                  <FilePlus2 size={14} aria-hidden="true" />
                   新建文件
                 </button>
               </div>
@@ -2618,7 +2584,7 @@ export function App() {
               ) : (
                 <>
                   <GitBranch size={14} />
-                  立即初始化 Git
+                  初始化 Git
                 </>
               )}
             </button>
@@ -2634,7 +2600,7 @@ export function App() {
           将在当前文件夹中创建本地 Git 仓库（默认分支 <code>main</code>），并把现有文件记录为初始正式版快照。
         </div>
         <p style={{ margin: 0, lineHeight: 1.65, color: "var(--text-secondary)", fontSize: "13px" }}>
-          此操作<strong>不会修改或删除</strong>任何已有文件，也不会自动上传到网络。完成后即可使用「新建文件」、「开始编辑」独立草稿、「AI 修改」沙盒与改动对比功能。
+          <strong>不会修改或删除</strong>任何已有文件，也不会上传到网络。完成后就能新建文件、创建草稿、使用 AI 修改和查看改动。
         </p>
       </NativeDialog>
 
@@ -2646,7 +2612,7 @@ export function App() {
         title={
           <>
             <GitBranch size={16} />
-            新建独立草稿
+            新建草稿
           </>
         }
         footer={
@@ -2660,17 +2626,17 @@ export function App() {
               className="btn btn-primary"
               disabled={creatingTask || !newTaskTitle.trim()}
             >
-              {creatingTask ? "正在新建…" : "创建并开始写作"}
+              {creatingTask ? "正在创建…" : "创建草稿"}
             </button>
           </>
         }
       >
         <form id="new-task-form" onSubmit={handleCreateNamedTask}>
           <div className="notice-banner">
-            基于最新正式版创建独立副本，你和并行协作的 AI 互不干扰；写完后再一键提交合并。
+            草稿基于最新正式版，与正式版和其他 AI 任务互不影响；写完后再提交审核。
           </div>
           <div className="field" style={{ marginBottom: 0 }}>
-            <label htmlFor="new-task-title">草稿主题</label>
+            <label htmlFor="new-task-title">草稿名称</label>
             <input
               id="new-task-title"
               className="input"
@@ -2692,13 +2658,13 @@ export function App() {
         title={
           <>
             <Trash2 size={16} style={{ color: "var(--danger)" }} />
-            放弃并删除草稿？
+            删除这份草稿？
           </>
         }
         footer={
           <>
             <button type="button" className="btn btn-danger" onClick={handleDiscardConfirm}>
-              确认删除草稿
+              删除草稿
             </button>
             <button
               type="button"
@@ -2713,7 +2679,7 @@ export function App() {
         }
       >
         <p style={{ margin: 0, lineHeight: 1.65 }}>
-          将永久删除草稿 <strong>「{discardTarget?.title}」</strong> 及其本地临时副本。知识库正式版不会受任何影响。
+          草稿 <strong>「{discardTarget?.title}」</strong> 及其中的所有改动将被永久删除，无法恢复。正式版不受影响。
         </p>
       </NativeDialog>
 
@@ -2724,13 +2690,13 @@ export function App() {
         title={
           <>
             <Trash2 size={16} style={{ color: "var(--danger)" }} />
-            确认归档并清理本草稿？
+            清理这份草稿？
           </>
         }
         footer={
           <>
             <button type="button" className="btn btn-danger" onClick={handleCleanupConfirm}>
-              确认清理并同步正式版
+              清理草稿
             </button>
             <button
               type="button"
@@ -2746,13 +2712,13 @@ export function App() {
       >
         {cleanupTarget?.pr && cleanupTarget.pr.state !== "MERGED" ? (
           <div className="notice-banner warn">
-            注意：审核请求 <strong>#{cleanupTarget.pr.number}</strong> 当前状态为{" "}
-            <strong>{cleanupTarget.pr.state}</strong>（尚未合入正式版）。现在清理会永久删除本地草稿副本，请确认已在
-            GitHub 或通过 AI 完成合并后再继续。
+            PR <strong>#{cleanupTarget.pr.number}</strong> 目前{" "}
+            <strong>{prStateLabel(cleanupTarget.pr.state)}</strong>，还没有合并到正式版。现在清理会永久删除这份草稿，请先确认已在
+            GitHub 或通过 AI 完成合并。
           </div>
         ) : null}
         <p style={{ margin: 0, lineHeight: 1.65 }}>
-          清理后将删除本地草稿 <strong>「{cleanupTarget?.title}」</strong>，并自动拉取最新知识库正式版。
+          将删除草稿 <strong>「{cleanupTarget?.title}」</strong>，并同步最新正式版。
         </p>
       </NativeDialog>
 
