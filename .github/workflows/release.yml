@@ -2,7 +2,10 @@ name: Release (macOS Apple Silicon)
 
 on:
   push:
-    branches: [main]
+    tags:
+      - "v*"
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       version:
@@ -14,8 +17,8 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-main
-  cancel-in-progress: false
+  group: release-${{ github.event_name == 'release' && github.event.release.tag_name || (github.event_name == 'push' && github.ref_name) || inputs.version || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   release:
@@ -38,20 +41,34 @@ jobs:
       - name: Compute release version
         id: version
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           BASE_VERSION="$(jq -r '.version' package.json)"
           MAJOR_MINOR="$(echo "$BASE_VERSION" | awk -F. '{print $1 "." $2}')"
 
-          if [ -n "$INPUT_VERSION" ]; then
-            VERSION="${INPUT_VERSION#v}"
+          if [ "$EVENT_NAME" = "release" ]; then
+            RAW_VERSION="$RELEASE_TAG"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            RAW_VERSION="$REF_NAME"
+          elif [ -n "$INPUT_VERSION" ]; then
+            RAW_VERSION="$INPUT_VERSION"
           else
-            VERSION="${MAJOR_MINOR}.${GITHUB_RUN_NUMBER}"
+            RAW_VERSION="${MAJOR_MINOR}.${GITHUB_RUN_NUMBER}"
           fi
 
+          VERSION="${RAW_VERSION#v}"
+
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Invalid release version: $VERSION"
+            echo "::error::Invalid release version: $RAW_VERSION"
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" = "release" ] && [ "$RELEASE_TAG" != "v${VERSION}" ]; then
+            echo "::error::Release tag must start with 'v' (e.g. v${VERSION}), got: ${RELEASE_TAG}"
             exit 1
           fi
 
