@@ -3,6 +3,7 @@ package assetserver
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -14,6 +15,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+)
+
+var (
+	errInvalidPath = errors.New("非法文件路径")
+	errOutOfBounds = errors.New("路径超出仓库边界")
 )
 
 // Server serves files from registered local repository/worktree roots over 127.0.0.1
@@ -54,6 +60,40 @@ func Start() (*Server, error) {
 	return s, nil
 }
 
+func isWithinRoot(absRoot, candidate string) bool {
+	return candidate == absRoot || strings.HasPrefix(candidate, absRoot+string(os.PathSeparator))
+}
+
+func resolveSafePath(absRoot, relPath string) (string, string, os.FileInfo, error) {
+	cleaned := filepath.Clean(filepath.FromSlash(relPath))
+	if cleaned == "." || cleaned == "" || filepath.IsAbs(cleaned) || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(os.PathSeparator)) {
+		return "", "", nil, errInvalidPath
+	}
+
+	full := filepath.Join(absRoot, cleaned)
+	absFull, err := filepath.Abs(full)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if !isWithinRoot(absRoot, absFull) {
+		return "", "", nil, errOutOfBounds
+	}
+
+	realFull, err := filepath.EvalSymlinks(absFull)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if !isWithinRoot(absRoot, realFull) {
+		return "", "", nil, errOutOfBounds
+	}
+
+	info, err := os.Stat(realFull)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return cleaned, realFull, info, nil
+}
+
 // URLFor registers rootDir and returns an authenticated loopback URL for relPath.
 func (s *Server) URLFor(rootDir, relPath string) (string, error) {
 	if s == nil {
@@ -67,20 +107,7 @@ func (s *Server) URLFor(rootDir, relPath string) (string, error) {
 		absRoot = resolved
 	}
 
-	cleaned := filepath.Clean(filepath.FromSlash(relPath))
-	if filepath.IsAbs(cleaned) || strings.HasPrefix(cleaned, "..") {
-		return "", errors.New("非法文件路径")
-	}
-	full := filepath.Join(absRoot, cleaned)
-	absFull, err := filepath.Abs(full)
-	if err != nil {
-		return "", err
-	}
-	if absFull != absRoot && !strings.HasPrefix(absFull, absRoot+string(os.PathSeparator)) {
-		return "", errors.New("路径超出仓库边界")
-	}
-
-	info, err := os.Stat(absFull)
+	cleaned, _, info, err := resolveSafePath(absRoot, relPath)
 	if err != nil {
 		return "", err
 	}
@@ -114,7 +141,7 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tok, rootID, rel := parts[0], parts[1], parts[2]
-	if tok != s.token {
+	if subtle.ConstantTimeCompare([]byte(tok), []byte(s.token)) != 1 {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -127,26 +154,25 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cleaned := filepath.Clean(filepath.FromSlash(rel))
-	if filepath.IsAbs(cleaned) || strings.HasPrefix(cleaned, "..") {
-		http.Error(w, "invalid path", http.StatusBadRequest)
+	_, realFull, info, err := resolveSafePath(rootDir, rel)
+	if err != nil {
+		switch {
+		case errors.Is(err, errInvalidPath):
+			http.Error(w, "invalid path", http.StatusBadRequest)
+		case errors.Is(err, errOutOfBounds):
+			http.Error(w, "forbidden", http.StatusForbidden)
+		default:
+			http.NotFound(w, r)
+		}
 		return
 	}
-	full := filepath.Join(rootDir, cleaned)
-	absFull, err := filepath.Abs(full)
-	if err != nil || (absFull != rootDir && !strings.HasPrefix(absFull, rootDir+string(os.PathSeparator))) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-
-	info, err := os.Stat(absFull)
-	if err != nil || info.IsDir() {
+	if info.IsDir() {
 		http.NotFound(w, r)
 		return
 	}
 
 	w.Header().Set("Cache-Control", "no-store")
-	ext := strings.ToLower(filepath.Ext(absFull))
+	ext := strings.ToLower(filepath.Ext(realFull))
 	switch ext {
 	case ".pdf":
 		w.Header().Set("Content-Type", "application/pdf")
@@ -161,5 +187,5 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	http.ServeFile(w, r, absFull)
+	http.ServeFile(w, r, realFull)
 }

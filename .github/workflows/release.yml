@@ -113,9 +113,10 @@ jobs:
             exit 1
           fi
 
+          echo "::add-mask::$MACOS_SIGNING_IDENTITY"
           echo "SIGNING_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
           echo "MACOS_SIGNING_IDENTITY=$MACOS_SIGNING_IDENTITY" >> "$GITHUB_ENV"
-          echo "Configured Developer ID signing identity: ${MACOS_SIGNING_IDENTITY}"
+          echo "Configured Developer ID signing identity."
 
           if [ -n "$APPLE_API_KEY" ] && [ -n "$APPLE_API_KEY_ID" ]; then
             KEY_ID="$(printf '%s' "$APPLE_API_KEY_ID" | tr -d '[:space:]')"
@@ -134,13 +135,11 @@ jobs:
               xcrun notarytool store-credentials notary --keychain "$KEYCHAIN" \
                 --key "$API_KEY_FILE" \
                 --key-id "$KEY_ID" \
-                --issuer "$ISSUER_ID" \
-                --verbose
+                --issuer "$ISSUER_ID"
             else
               printf '\n' | xcrun notarytool store-credentials notary --keychain "$KEYCHAIN" \
                 --key "$API_KEY_FILE" \
-                --key-id "$KEY_ID" \
-                --verbose
+                --key-id "$KEY_ID"
             fi
             rm -f "$API_KEY_FILE"
             echo "NOTARY_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
