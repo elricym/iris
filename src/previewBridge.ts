@@ -262,6 +262,13 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
     "项目规划/产品路线图.md":
       (baseFiles["项目规划/产品路线图.md"] ?? "") +
       "\n#### 补充：多格式渲染验收\n- 已支持 Code、HTML 网页预览、PDF、SVG 图像与 CSV 表格。\n",
+    "团队笔记/发布检查清单.md": `# 发布检查清单
+
+- [x] 完成 \`go test ./...\` 全部单元测试
+- [x] 完成 1280×820 与 860×640 双视口及深浅双色像素走查
+- [x] 验证对比改动弹窗在宽屏双栏与窄屏单栏间无缝自适应
+- [ ] 打包签名 macOS .app 产物
+`,
   };
   filesByRoot[extRoot] = {
     ...baseFiles,
@@ -282,7 +289,10 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
       status: "draft",
       createdAt: "2026-11-30T16:10:00+08:00",
       updatedAt: "2026-11-30T17:20:00+08:00",
-      changedFiles: [{ path: "项目规划/产品路线图.md", status: "modified", committed: false }],
+      changedFiles: [
+        { path: "项目规划/产品路线图.md", status: "modified", committed: false },
+        { path: "团队笔记/发布检查清单.md", status: "added", committed: false },
+      ],
     },
     {
       id: "wt-ext-1",
@@ -474,9 +484,9 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
     git: { available: true, path: "/usr/bin/git", version: "git 2.54.0" },
     gh: { available: true, path: "/opt/homebrew/bin/gh", version: "gh 2.67.0" },
     ghAuth: true,
-    ghUser: "ming",
-    agy: { available: true, path: "/Users/ming/.local/bin/agy", version: "agy 2.0" },
-    claude: { available: true, path: "/Users/ming/.bun/bin/claude", version: "claude 1.0" },
+    ghUser: "demo",
+    agy: { available: true, path: "/Users/demo/.local/bin/agy", version: "agy 2.0" },
+    claude: { available: true, path: "/Users/demo/.bun/bin/claude", version: "claude 1.0" },
     codex: { available: true, path: "/usr/local/bin/codex", version: "codex 0.5" },
     gemini: { available: false, path: "", version: "" },
   };
@@ -716,8 +726,45 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
       }
       return next;
     },
-    "AppService.GetTaskDiff": () =>
-      `diff --git a/项目规划/产品路线图.md b/项目规划/产品路线图.md\n@@ -14,3 +14,6 @@\n - [ ] 粘贴图片自动归档至相对路径\n+\n+#### 补充：多格式渲染验收\n+- 已支持 Code、HTML 网页预览、PDF、SVG 图像与 CSV 表格。`,
+    "AppService.GetTaskDiff": (_wt: string, _base: string, relPath: string) => {
+      const roadmapDiff = `diff --git a/项目规划/产品路线图.md b/项目规划/产品路线图.md
+index 8a2c41e..d94f301 100644
+--- a/项目规划/产品路线图.md
++++ b/项目规划/产品路线图.md
+@@ -5,11 +5,16 @@ ## Q4 核心目标
+ - 保持正式版只读，所有修改均在隔离 Worktree 草稿中完成
+-- 支持基础 Markdown 渲染与简单文本差异展示
+-- 仅支持手动命令行合并变更分支
++- 支持 Markdown 实时预览、左右分栏自适应差异对比与行内精细高亮
++- 支持一键发起审核请求，并生成结构化 AI 自动合并指令
+ 
+ ### 里程碑检查
+ - [x] 独立草稿与外部并行 Agent 会话发现
+-- [ ] 粘贴图片自动归档至相对路径
++- [x] 粘贴图片自动归档至相对路径
++- [ ] 离线全文索引与跨库双链跳转
++
++#### 补充：多格式渲染验收
++- 已支持 Code、HTML 网页预览、PDF、SVG 图像与 CSV 表格。
++- 变更对比弹窗升级为左右双栏布局，窄窗口自动切换为单栏视图。`;
+
+      const checklistDiff = `diff --git a/团队笔记/发布检查清单.md b/团队笔记/发布检查清单.md
+new file mode 100644
+index 0000000..c51f0a2
+--- /dev/null
++++ b/团队笔记/发布检查清单.md
+@@ -0,0 +1,6 @@
++# 发布检查清单
++
++- [x] 完成 ` + "`go test ./...`" + ` 全部单元测试
++- [x] 完成 1280×820 与 860×640 双视口及深浅双色像素走查
++- [x] 验证对比改动弹窗在宽屏双栏与窄屏单栏间无缝自适应
++- [ ] 打包签名 macOS .app 产物`;
+
+      if (relPath === "项目规划/产品路线图.md") return roadmapDiff;
+      if (relPath === "团队笔记/发布检查清单.md") return checklistDiff;
+      return `${roadmapDiff}\n${checklistDiff}`;
+    },
     "AppService.SubmitTask": (_repoPath: string, taskId: string, title: string, note: string): SubmitResult => {
       const found = tasks.find((t) => t.id === taskId) ?? tasks[0]!;
       found.title = title || found.title;
@@ -948,7 +995,7 @@ git status --short
           status: "error",
           currentVersion: "0.1.12",
           latestVersion: "0.1.13",
-          error: "无法连接 GitHub 更新服务，请检查网络或代理",
+          error: "无法连接更新服务器，请检查网络或代理",
         };
       default:
         return {

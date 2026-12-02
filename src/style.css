@@ -37,6 +37,12 @@
   --syn-prop-light: #8f3d7a;
   --scrollbar-thumb-light: #9384b0;
   --scrollbar-track-light: transparent;
+  --diff-add-bg-light: rgba(37, 115, 89, 0.09);
+  --diff-add-emph-light: rgba(37, 115, 89, 0.24);
+  --diff-del-bg-light: rgba(190, 59, 82, 0.09);
+  --diff-del-emph-light: rgba(190, 59, 82, 0.23);
+  --diff-empty-bg-light: rgba(124, 92, 191, 0.035);
+  --diff-empty-stripe-light: rgba(124, 92, 191, 0.055);
 
   /* Dark palette (Twilight Lavender) */
   --bg-canvas-dark: #14121a;
@@ -76,6 +82,12 @@
   --syn-prop-dark: #f09bc6;
   --scrollbar-thumb-dark: #665d7d;
   --scrollbar-track-dark: transparent;
+  --diff-add-bg-dark: rgba(94, 196, 158, 0.12);
+  --diff-add-emph-dark: rgba(94, 196, 158, 0.3);
+  --diff-del-bg-dark: rgba(239, 118, 138, 0.12);
+  --diff-del-emph-dark: rgba(239, 118, 138, 0.3);
+  --diff-empty-bg-dark: rgba(183, 156, 237, 0.04);
+  --diff-empty-stripe-dark: rgba(183, 156, 237, 0.065);
 
   /* Default (light) fallbacks */
   --bg-canvas: var(--bg-canvas-light);
@@ -112,6 +124,12 @@
   --syn-prop: var(--syn-prop-light);
   --scrollbar-thumb: var(--scrollbar-thumb-light);
   --scrollbar-track: var(--scrollbar-track-light);
+  --diff-add-bg: var(--diff-add-bg-light);
+  --diff-add-emph: var(--diff-add-emph-light);
+  --diff-del-bg: var(--diff-del-bg-light);
+  --diff-del-emph: var(--diff-del-emph-light);
+  --diff-empty-bg: var(--diff-empty-bg-light);
+  --diff-empty-stripe: var(--diff-empty-stripe-light);
 
   /* Fallback for browsers without light-dark() */
   @media (prefers-color-scheme: dark) {
@@ -149,6 +167,12 @@
     --syn-prop: var(--syn-prop-dark);
     --scrollbar-thumb: var(--scrollbar-thumb-dark);
     --scrollbar-track: var(--scrollbar-track-dark);
+    --diff-add-bg: var(--diff-add-bg-dark);
+    --diff-add-emph: var(--diff-add-emph-dark);
+    --diff-del-bg: var(--diff-del-bg-dark);
+    --diff-del-emph: var(--diff-del-emph-dark);
+    --diff-empty-bg: var(--diff-empty-bg-dark);
+    --diff-empty-stripe: var(--diff-empty-stripe-dark);
   }
 
   /* Progressive enhancement with light-dark() */
@@ -187,6 +211,12 @@
     --syn-prop: light-dark(var(--syn-prop-light), var(--syn-prop-dark));
     --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
     --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
+    --diff-add-bg: light-dark(var(--diff-add-bg-light), var(--diff-add-bg-dark));
+    --diff-add-emph: light-dark(var(--diff-add-emph-light), var(--diff-add-emph-dark));
+    --diff-del-bg: light-dark(var(--diff-del-bg-light), var(--diff-del-bg-dark));
+    --diff-del-emph: light-dark(var(--diff-del-emph-light), var(--diff-del-emph-dark));
+    --diff-empty-bg: light-dark(var(--diff-empty-bg-light), var(--diff-empty-bg-dark));
+    --diff-empty-stripe: light-dark(var(--diff-empty-stripe-light), var(--diff-empty-stripe-dark));
   }
 
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", system-ui, sans-serif;
@@ -385,6 +415,13 @@ dialog {
   transition-duration: 150ms;
   transition-timing-function: ease-in;
   transition-behavior: allow-discrete;
+}
+
+dialog.dialog-wide {
+  max-width: min(1240px, calc(100vw - 32px));
+  max-width: min(1240px, calc(100dvw - 32px));
+  max-height: calc(100vh - 40px);
+  max-height: calc(100dvh - 40px);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1846,6 +1883,605 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .cb-diff-content {
   max-height: 60vh;
+}
+
+/* ============================================================
+   Adaptive Side-by-Side Diff Viewer (DiffModal)
+   ============================================================ */
+
+.diff-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.diff-dialog-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-dialog-footer {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.diff-footer-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.diff-compact-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.diff-file-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 82px;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.diff-file-tab {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.diff-tab-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 260px;
+}
+
+.diff-tab-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding-inline: 3px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.diff-tab-dot--added {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.diff-tab-dot--deleted {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.diff-tab-dot--renamed {
+  background: var(--agent-soft);
+  color: var(--agent);
+}
+
+.diff-tab-dot--modified {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.diff-tab-dot.is-active {
+  background: rgba(255, 255, 255, 0.22);
+  color: inherit;
+}
+
+.diff-card {
+  container-type: inline-size;
+  container-name: diff-viewer;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 220px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--console-bg);
+  overflow: hidden;
+}
+
+.diff-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--console-bar);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.diff-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.diff-toolbar-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.diff-toolbar-title {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.diff-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  gap: 2px;
+}
+
+.diff-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.diff-mode-btn:hover:not(.is-active) {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.diff-mode-btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.diff-stat-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.diff-stat {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.diff-stat--add {
+  color: var(--success);
+}
+
+.diff-stat--del {
+  color: var(--danger);
+}
+
+.diff-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  outline: none;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  --diff-line-h: 22px;
+}
+
+.diff-col-headers {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+}
+
+.diff-col-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  min-width: 0;
+}
+
+.diff-col-header--left {
+  border-right: 1px solid var(--border-subtle);
+}
+
+.diff-col-label {
+  font-weight: 600;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.diff-col-branch {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-file-block + .diff-file-block {
+  border-top: 1px solid var(--border-strong);
+}
+
+.diff-file-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 12px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+  font-family: var(--font-sans);
+}
+
+.diff-file-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.diff-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.diff-status-badge--added {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.diff-status-badge--deleted {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.diff-status-badge--renamed {
+  background: var(--agent-soft);
+  color: var(--agent);
+}
+
+.diff-status-badge--modified {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.diff-file-path {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-hunk + .diff-hunk {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.diff-hunk-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+}
+
+.diff-hunk-loc {
+  font-weight: 600;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.diff-hunk-context {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.diff-hunk-raw {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+/* Split mode (wrapped default): row-paired 2-column CSS Grid for locked vertical alignment */
+.diff-split-grid {
+  display: flex;
+  flex-direction: column;
+}
+
+.diff-split-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+/* Split mode (unwrapped): 2 equal horizontally scrollable panes with fixed single-line height */
+.diff-nowrap-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.diff-nowrap-pane {
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.diff-nowrap-pane--left {
+  border-right: 1px solid var(--border-subtle);
+}
+
+.diff-nowrap-track {
+  min-width: max-content;
+}
+
+.diff-nowrap-split .diff-cell {
+  border-right: none;
+  min-height: var(--diff-line-h);
+  height: var(--diff-line-h);
+  align-items: center;
+}
+
+.diff-nowrap-split .diff-code {
+  white-space: pre;
+  overflow-wrap: normal;
+  line-height: var(--diff-line-h);
+}
+
+.diff-nowrap-split .diff-gutter,
+.diff-nowrap-split .diff-sign {
+  line-height: var(--diff-line-h);
+}
+
+/* Diff cells (shared by split & unified rows) */
+.diff-cell {
+  display: grid;
+  grid-template-columns: 44px 18px minmax(0, 1fr);
+  min-width: 0;
+  align-items: stretch;
+}
+
+.diff-cell--left {
+  border-right: 1px solid var(--border-subtle);
+}
+
+.diff-cell--added {
+  background: var(--diff-add-bg);
+}
+
+.diff-cell--removed {
+  background: var(--diff-del-bg);
+}
+
+.diff-cell--empty {
+  background-color: var(--diff-empty-bg);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 6px,
+    var(--diff-empty-stripe) 6px 7px
+  );
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.diff-gutter {
+  padding: 2px 8px 2px 6px;
+  text-align: right;
+  color: var(--text-muted);
+  opacity: 0.68;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+  flex-shrink: 0;
+}
+
+.diff-cell--added .diff-gutter {
+  color: var(--success);
+  opacity: 0.82;
+}
+
+.diff-cell--removed .diff-gutter {
+  color: var(--danger);
+  opacity: 0.82;
+}
+
+.diff-sign {
+  padding-block: 2px;
+  text-align: center;
+  font-weight: 700;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.diff-cell--added .diff-sign {
+  color: var(--success);
+}
+
+.diff-cell--removed .diff-sign {
+  color: var(--danger);
+}
+
+.diff-code {
+  padding: 2px 12px 2px 2px;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+}
+
+.diff-inline-mark {
+  background: transparent;
+  color: inherit;
+  border-radius: 3px;
+  padding-inline: 1px;
+}
+
+.diff-inline-mark--add {
+  background: var(--diff-add-emph);
+}
+
+.diff-inline-mark--del {
+  background: var(--diff-del-emph);
+}
+
+/* Unified single-column mode */
+.diff-unified-wrap {
+  overflow-x: auto;
+}
+
+.diff-unified-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 100%;
+}
+
+.diff-unified-wrap[data-wrap="false"] .diff-unified-list {
+  min-width: max-content;
+}
+
+.diff-unified-row {
+  display: grid;
+  grid-template-columns: 42px 42px 18px minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.diff-unified-wrap[data-wrap="false"] .diff-code {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.diff-empty-note {
+  padding: 28px 18px;
+  text-align: center;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.diff-empty-note--error {
+  color: var(--danger);
+}
+
+/* Container-query adaptive rules inside DiffModal */
+@container diff-viewer (max-width: 679px) {
+  .diff-toolbar {
+    padding: 7px 10px;
+    gap: 8px;
+  }
+
+  .diff-hunk-raw {
+    display: none;
+  }
+
+  .diff-col-headers {
+    display: none;
+  }
+
+  .diff-split-row {
+    grid-template-columns: 1fr;
+  }
+
+  .diff-cell--left {
+    border-right: none;
+  }
+
+  .diff-cell--empty,
+  .diff-split-row[data-row-kind="context"] .diff-cell--right {
+    display: none;
+  }
+
+  .diff-unified-row {
+    grid-template-columns: 36px 36px 16px minmax(0, 1fr);
+  }
+
+  .diff-gutter {
+    padding-inline: 5px;
+  }
+}
+
+@container diff-viewer (max-width: 480px) {
+  .diff-mode-label {
+    display: none;
+  }
+
+  .diff-toolbar-left .diff-stat-group {
+    display: none;
+  }
+
+  .diff-unified-row {
+    grid-template-columns: 32px 32px 14px minmax(0, 1fr);
+  }
 }
 
 /* Progressive scroll-edge fade using CSS scroll-driven animations */

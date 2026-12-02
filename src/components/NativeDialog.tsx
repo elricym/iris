@@ -7,6 +7,8 @@ interface NativeDialogProps {
   title: React.ReactNode;
   subtitle?: React.ReactNode;
   lightDismiss?: boolean;
+  size?: "default" | "wide";
+  bodyClassName?: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
 }
@@ -43,6 +45,8 @@ export function NativeDialog({
   title,
   subtitle,
   lightDismiss = false,
+  size = "default",
+  bodyClassName,
   children,
   footer,
 }: NativeDialogProps) {
@@ -148,7 +152,12 @@ export function NativeDialog({
     : ({ closedby: "closerequest" } as Record<string, string>);
 
   return (
-    <dialog ref={ref} aria-labelledby={titleId} {...dialogExtraAttrs}>
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      className={size === "wide" ? "dialog-wide" : undefined}
+      {...dialogExtraAttrs}
+    >
       <div className="dialog-header">
         <div style={{ minWidth: 0 }}>
           <h1 id={titleId} className="dialog-title">
@@ -165,7 +174,9 @@ export function NativeDialog({
           <X size={16} />
         </button>
       </div>
-      <div className="dialog-body scroller">{children}</div>
+      <div className={`dialog-body scroller${bodyClassName ? ` ${bodyClassName}` : ""}`}>
+        {children}
+      </div>
       {footer ? <div className="dialog-footer">{footer}</div> : null}
     </dialog>
   );
