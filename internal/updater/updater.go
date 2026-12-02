@@ -484,7 +484,7 @@ func friendlyError(err error) string {
 	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(lower, "timeout"):
 		return "连接更新服务器超时，请稍后重试"
 	case strings.Contains(lower, "no such host") || strings.Contains(lower, "connection refused") || strings.Contains(lower, "network is unreachable"):
-		return "无法连接 GitHub 更新服务，请检查网络或代理"
+		return "无法连接更新服务器，请检查网络或代理"
 	case strings.Contains(lower, "not signed"):
 		return "更新包签名校验失败，已中止安装"
 	case strings.Contains(lower, "cannot write next to the app"):
