@@ -106,6 +106,7 @@ interface TaskRunState {
 interface RightPanelProps {
   open: boolean;
   tab: RightPanelTab;
+  panelRef?: React.Ref<HTMLElement>;
   onTabChange: (tab: RightPanelTab) => void;
   onClose: () => void;
   repoPath: string;
@@ -185,6 +186,7 @@ function agentLabel(agent: string): string {
 export const RightPanel = React.memo(function RightPanel({
   open,
   tab,
+  panelRef,
   onTabChange,
   onClose,
   repoPath,
@@ -769,6 +771,7 @@ export const RightPanel = React.memo(function RightPanel({
 
   return (
     <aside
+      ref={panelRef}
       className={`right-panel ${open ? "is-open" : "is-closed"} ${tab === "outline" ? "compact" : ""}`}
       aria-label="右侧协作栏"
       aria-hidden={!open}

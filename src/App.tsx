@@ -75,6 +75,22 @@ const SIDEBAR_MAX_WIDTH = 520;
 const SIDEBAR_DEFAULT_WIDTH = 276;
 const SIDEBAR_NARROW_DEFAULT_WIDTH = 232;
 
+type RightPanelSizeMode = "compact" | "wide";
+
+interface SavedRightPanelWidths {
+  compact?: number;
+  wide?: number;
+}
+
+const RIGHT_PANEL_WIDTH_STORAGE_KEY = "iris:right-panel-width:v1";
+const RIGHT_PANEL_MIN_WIDTH = 252;
+const RIGHT_PANEL_MAX_WIDTH = 720;
+const RIGHT_PANEL_COMPACT_DEFAULT_WIDTH = 276;
+const RIGHT_PANEL_COMPACT_NARROW_DEFAULT_WIDTH = 252;
+const RIGHT_PANEL_WIDE_DEFAULT_WIDTH = 390;
+const RIGHT_PANEL_WIDE_NARROW_DEFAULT_WIDTH = 330;
+const DOCUMENT_MIN_MAIN_WIDTH = 260;
+
 function getSidebarMaxWidth(viewportWidth = window.innerWidth): number {
   return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.floor(viewportWidth * 0.45)));
 }
@@ -106,6 +122,57 @@ function saveSidebarWidth(width: number | null): void {
       window.localStorage.removeItem(SIDEBAR_WIDTH_STORAGE_KEY);
     } else {
       window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(Math.round(width)));
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+function getRightPanelMaxWidth(bodyWidth?: number): number {
+  const containerWidth = bodyWidth && bodyWidth > 0 ? bodyWidth : window.innerWidth;
+  return Math.max(
+    RIGHT_PANEL_MIN_WIDTH,
+    Math.min(RIGHT_PANEL_MAX_WIDTH, Math.floor(containerWidth - DOCUMENT_MIN_MAIN_WIDTH))
+  );
+}
+
+function getDefaultRightPanelWidth(mode: RightPanelSizeMode, viewportWidth = window.innerWidth): number {
+  if (mode === "compact") {
+    return viewportWidth <= 1080 ? RIGHT_PANEL_COMPACT_NARROW_DEFAULT_WIDTH : RIGHT_PANEL_COMPACT_DEFAULT_WIDTH;
+  }
+  return viewportWidth <= 1080 ? RIGHT_PANEL_WIDE_NARROW_DEFAULT_WIDTH : RIGHT_PANEL_WIDE_DEFAULT_WIDTH;
+}
+
+function clampRightPanelWidth(width: number, bodyWidth?: number): number {
+  const max = getRightPanelMaxWidth(bodyWidth);
+  return Math.round(Math.min(max, Math.max(RIGHT_PANEL_MIN_WIDTH, width)));
+}
+
+function loadSavedRightPanelWidths(): SavedRightPanelWidths {
+  try {
+    const raw = window.localStorage.getItem(RIGHT_PANEL_WIDTH_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const result: SavedRightPanelWidths = {};
+    for (const key of ["compact", "wide"] as const) {
+      const val = Number((parsed as Record<string, unknown>)[key]);
+      if (Number.isFinite(val)) {
+        result[key] = Math.round(Math.min(RIGHT_PANEL_MAX_WIDTH, Math.max(RIGHT_PANEL_MIN_WIDTH, val)));
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function saveRightPanelWidths(widths: SavedRightPanelWidths): void {
+  try {
+    if (widths.compact === undefined && widths.wide === undefined) {
+      window.localStorage.removeItem(RIGHT_PANEL_WIDTH_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(RIGHT_PANEL_WIDTH_STORAGE_KEY, JSON.stringify(widths));
     }
   } catch {
     // Ignore storage quota / privacy mode errors
@@ -234,6 +301,10 @@ export function App() {
   const [resizingSidebar, setResizingSidebar] = useState(false);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>("outline");
+  const [rightPanelWidths, setRightPanelWidths] = useState<SavedRightPanelWidths>(() =>
+    loadSavedRightPanelWidths()
+  );
+  const [resizingRightPanel, setResizingRightPanel] = useState(false);
   const [runningTaskIds, setRunningTaskIds] = useState<string[]>([]);
   const [agentSessions, setAgentSessions] = useState<AgentSession[]>([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
@@ -274,6 +345,17 @@ export function App() {
   const sidebarResizerRef = useRef<HTMLDivElement | null>(null);
   const sidebarDragRef = useRef<{
     pointerId: number;
+    startX: number;
+    startWidth: number;
+    latestWidth: number;
+    moved: boolean;
+  } | null>(null);
+  const documentBodyRef = useRef<HTMLDivElement | null>(null);
+  const rightPanelRef = useRef<HTMLElement | null>(null);
+  const rightPanelResizerRef = useRef<HTMLDivElement | null>(null);
+  const rightPanelDragRef = useRef<{
+    pointerId: number;
+    mode: RightPanelSizeMode;
     startX: number;
     startWidth: number;
     latestWidth: number;
@@ -1454,6 +1536,164 @@ export function App() {
     [sidebarWidth]
   );
 
+  const rightPanelSizeMode: RightPanelSizeMode = rightPanelTab === "outline" ? "compact" : "wide";
+  const activeRightPanelWidth = rightPanelWidths[rightPanelSizeMode] ?? null;
+
+  const commitRightPanelWidth = useCallback((mode: RightPanelSizeMode, next: number | null) => {
+    const bodyEl = documentBodyRef.current;
+    const bodyWidth = bodyEl?.getBoundingClientRect().width;
+    if (next === null) {
+      bodyEl?.style.removeProperty("--right-panel-width");
+      setRightPanelWidths((prev) => {
+        const updated: SavedRightPanelWidths = { ...prev };
+        delete updated[mode];
+        saveRightPanelWidths(updated);
+        return updated;
+      });
+      return;
+    }
+    const clamped = clampRightPanelWidth(next, bodyWidth);
+    bodyEl?.style.setProperty("--right-panel-width", `${clamped}px`);
+    setRightPanelWidths((prev) => {
+      const updated: SavedRightPanelWidths = { ...prev, [mode]: clamped };
+      saveRightPanelWidths(updated);
+      return updated;
+    });
+  }, []);
+
+  const handleRightPanelResizeStart = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 || !rightPanelOpen) return;
+      e.preventDefault();
+      const bodyWidth = documentBodyRef.current?.getBoundingClientRect().width;
+      const measured =
+        rightPanelRef.current?.getBoundingClientRect().width ??
+        activeRightPanelWidth ??
+        getDefaultRightPanelWidth(rightPanelSizeMode);
+      const startWidth = clampRightPanelWidth(measured, bodyWidth);
+      rightPanelDragRef.current = {
+        pointerId: e.pointerId,
+        mode: rightPanelSizeMode,
+        startX: e.clientX,
+        startWidth,
+        latestWidth: startWidth,
+        moved: false,
+      };
+      setResizingRightPanel(true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic events without an active pointer ID
+      }
+    },
+    [activeRightPanelWidth, rightPanelOpen, rightPanelSizeMode]
+  );
+
+  const handleRightPanelResizeMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = rightPanelDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = drag.startX - e.clientX;
+    if (!drag.moved && Math.abs(dx) < 2) return;
+    drag.moved = true;
+    const bodyWidth = documentBodyRef.current?.getBoundingClientRect().width;
+    const nextWidth = clampRightPanelWidth(drag.startWidth + dx, bodyWidth);
+    if (nextWidth !== drag.latestWidth) {
+      drag.latestWidth = nextWidth;
+      documentBodyRef.current?.style.setProperty("--right-panel-width", `${nextWidth}px`);
+      e.currentTarget.setAttribute("aria-valuenow", String(nextWidth));
+    }
+  }, []);
+
+  const finishRightPanelResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+      const drag = rightPanelDragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      rightPanelDragRef.current = null;
+      setResizingRightPanel(false);
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // Already released
+        }
+      }
+      if (cancelled) {
+        const saved = rightPanelWidths[drag.mode] ?? null;
+        if (saved === null) {
+          documentBodyRef.current?.style.removeProperty("--right-panel-width");
+        } else {
+          documentBodyRef.current?.style.setProperty("--right-panel-width", `${saved}px`);
+        }
+        return;
+      }
+      if (drag.moved) {
+        commitRightPanelWidth(drag.mode, drag.latestWidth);
+      }
+    },
+    [commitRightPanelWidth, rightPanelWidths]
+  );
+
+  const handleRightPanelResizeDoubleClick = useCallback(() => {
+    commitRightPanelWidth(rightPanelSizeMode, null);
+  }, [commitRightPanelWidth, rightPanelSizeMode]);
+
+  const handleRightPanelResizeKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const step = e.shiftKey ? 48 : 16;
+      const bodyWidth = documentBodyRef.current?.getBoundingClientRect().width;
+      const measured =
+        rightPanelRef.current?.getBoundingClientRect().width ??
+        activeRightPanelWidth ??
+        getDefaultRightPanelWidth(rightPanelSizeMode);
+      const current = clampRightPanelWidth(measured, bodyWidth);
+
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        commitRightPanelWidth(rightPanelSizeMode, current + step);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        commitRightPanelWidth(rightPanelSizeMode, current - step);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        commitRightPanelWidth(rightPanelSizeMode, RIGHT_PANEL_MIN_WIDTH);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        commitRightPanelWidth(rightPanelSizeMode, getRightPanelMaxWidth(bodyWidth));
+      } else if (e.key === "Enter" || e.key === "0") {
+        e.preventDefault();
+        commitRightPanelWidth(rightPanelSizeMode, null);
+      }
+    },
+    [activeRightPanelWidth, commitRightPanelWidth, rightPanelSizeMode]
+  );
+
+  // Keep right splitter ARIA bounds synced when the window is resized without re-rendering App
+  useEffect(() => {
+    const syncRightResizerAria = () => {
+      const el = rightPanelResizerRef.current;
+      if (!el || rightPanelDragRef.current) return;
+      const bodyWidth = documentBodyRef.current?.getBoundingClientRect().width;
+      const max = getRightPanelMaxWidth(bodyWidth);
+      const current = clampRightPanelWidth(
+        activeRightPanelWidth ?? getDefaultRightPanelWidth(rightPanelSizeMode, window.innerWidth),
+        bodyWidth
+      );
+      el.setAttribute("aria-valuemax", String(max));
+      el.setAttribute("aria-valuenow", String(current));
+    };
+    syncRightResizerAria();
+    window.addEventListener("resize", syncRightResizerAria);
+    return () => window.removeEventListener("resize", syncRightResizerAria);
+  }, [activeRightPanelWidth, rightPanelOpen, rightPanelSizeMode]);
+
+  const documentBodyStyle = useMemo(
+    () =>
+      activeRightPanelWidth !== null
+        ? ({ "--right-panel-width": `${activeRightPanelWidth}px` } as React.CSSProperties)
+        : undefined,
+    [activeRightPanelWidth]
+  );
+
   const ThemeIcon = theme === "auto" ? Monitor : theme === "dark" ? Moon : Sun;
   const themeLabel = theme === "auto" ? "跟随系统" : theme === "light" ? "浅色" : "深色";
 
@@ -1682,7 +1922,7 @@ export function App() {
       ref={appShellRef}
       className={`app-shell ${sidebarOpen ? "" : "sidebar-collapsed"} ${
         resizingSidebar ? "is-resizing-sidebar" : ""
-      }`}
+      } ${resizingRightPanel ? "is-resizing-right-panel" : ""}`}
       style={appShellStyle}
     >
       {openingTarget || syncing ? (
@@ -2177,7 +2417,11 @@ export function App() {
         </div>
 
         {/* Document Body + Non-Blocking Right Panel */}
-        <div className={bodyGridClass}>
+        <div
+          ref={documentBodyRef}
+          className={`${bodyGridClass} ${resizingRightPanel ? "is-resizing-right-panel" : ""}`}
+          style={documentBodyStyle}
+        >
           {!activeFile ? (
             <div className="document-scroll scroller" style={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
               <div style={{ textAlign: "center", color: "var(--text-muted)" }}>
@@ -2252,9 +2496,34 @@ export function App() {
             />
           )}
 
+          {rightPanelOpen ? (
+            <div
+              ref={rightPanelResizerRef}
+              role="separator"
+              tabIndex={0}
+              aria-orientation="vertical"
+              aria-label="调整右侧边栏宽度"
+              aria-valuemin={RIGHT_PANEL_MIN_WIDTH}
+              aria-valuemax={getRightPanelMaxWidth()}
+              aria-valuenow={clampRightPanelWidth(
+                activeRightPanelWidth ?? getDefaultRightPanelWidth(rightPanelSizeMode)
+              )}
+              className={`right-panel-resizer no-drag ${resizingRightPanel ? "is-dragging" : ""}`}
+              title="拖动调整右侧边栏宽度（双击恢复默认）"
+              onPointerDown={handleRightPanelResizeStart}
+              onPointerMove={handleRightPanelResizeMove}
+              onPointerUp={(e) => finishRightPanelResize(e, false)}
+              onPointerCancel={(e) => finishRightPanelResize(e, true)}
+              onLostPointerCapture={(e) => finishRightPanelResize(e, false)}
+              onDoubleClick={handleRightPanelResizeDoubleClick}
+              onKeyDown={handleRightPanelResizeKeyDown}
+            />
+          ) : null}
+
           <RightPanel
             open={rightPanelOpen}
             tab={rightPanelTab}
+            panelRef={rightPanelRef}
             onTabChange={setRightPanelTab}
             onClose={handleCloseRightPanel}
             repoPath={repo.path}

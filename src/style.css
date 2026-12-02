@@ -532,15 +532,21 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   transition: grid-template-columns 220ms var(--ease-out);
 }
 
-.app-shell.is-resizing-sidebar {
-  transition: none;
+.app-shell.is-resizing-sidebar,
+.app-shell.is-resizing-right-panel {
   user-select: none;
   -webkit-user-select: none;
   cursor: col-resize;
 }
 
+.app-shell.is-resizing-sidebar {
+  transition: none;
+}
+
 .app-shell.is-resizing-sidebar iframe,
-.app-shell.is-resizing-sidebar webview {
+.app-shell.is-resizing-sidebar webview,
+.app-shell.is-resizing-right-panel iframe,
+.app-shell.is-resizing-right-panel webview {
   pointer-events: none;
 }
 
@@ -1374,6 +1380,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 /* Editor / Reader Body + Smooth Non-Blocking Right Side Panel */
 .document-body {
+  --right-panel-width: 276px;
+  --right-panel-effective-width: clamp(252px, var(--right-panel-width), min(720px, calc(100% - 260px)));
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -1382,12 +1391,59 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   transition: grid-template-columns 220ms var(--ease-out);
 }
 
+.document-body.is-resizing-right-panel {
+  transition: none;
+}
+
 .document-body.with-right-compact {
-  grid-template-columns: 1fr 276px;
+  grid-template-columns: 1fr var(--right-panel-effective-width);
 }
 
 .document-body.with-right-wide {
-  grid-template-columns: 1fr 390px;
+  --right-panel-width: 390px;
+  grid-template-columns: 1fr var(--right-panel-effective-width);
+}
+
+/* Resizable Right Sidebar Handle */
+.right-panel-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: calc(var(--right-panel-effective-width) - 4px);
+  width: 8px;
+  z-index: 20;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+  transition: right 220ms var(--ease-out);
+}
+
+.document-body.is-resizing-right-panel .right-panel-resizer {
+  transition: none;
+}
+
+.right-panel-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.right-panel-resizer:hover::after {
+  background: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+}
+
+.right-panel-resizer:focus-visible::after {
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.right-panel-resizer.is-dragging::after {
+  background: var(--accent);
 }
 
 .right-panel {
@@ -1409,7 +1465,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .right-panel-inner {
   height: 100%;
-  min-width: 276px;
+  min-width: 252px;
   display: flex;
   flex-direction: column;
   opacity: 1;
@@ -4603,15 +4659,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   }
 
   .document-body.with-right-compact {
-    grid-template-columns: 1fr 252px;
+    --right-panel-width: 252px;
   }
 
   .document-body.with-right-wide {
-    grid-template-columns: 1fr 330px;
-  }
-
-  .right-panel-inner {
-    min-width: 252px;
+    --right-panel-width: 330px;
   }
 
   .document-scroll,
@@ -4624,6 +4676,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 @media (prefers-reduced-motion: reduce) {
   .app-shell,
   .document-body,
+  .right-panel-resizer,
   .topbar,
   .context-banner-wrap,
   .tree-branch,
