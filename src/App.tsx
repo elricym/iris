@@ -52,6 +52,7 @@ import {
   type DocumentScrollHandle,
   type OutlineHeading,
 } from "./components/MarkdownReader";
+import { findActiveOutlineId } from "./lib/codeOutline";
 import { RightPanel, type RightPanelTab } from "./components/RightPanel";
 import { DiffModal } from "./components/DiffModal";
 import { SearchModal } from "./components/SearchModal";
@@ -224,6 +225,8 @@ export function App() {
   const [fileStat, setFileStat] = useState<FileStat | null>(null);
   const [fileUrl, setFileUrl] = useState<string>("");
   const [content, setContent] = useState<string>("");
+  const [codeOutline, setCodeOutline] = useState<OutlineHeading[]>([]);
+  const [activeCodeLine, setActiveCodeLine] = useState<number>(0);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "dirty">("saved");
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -332,9 +335,32 @@ export function App() {
 
   const userTasks = useMemo(() => tasks.filter((t) => t.owner === "user"), [tasks]);
 
+  const isMarkdownFile = !fileStat || fileStat.kind === "markdown";
+
+  useEffect(() => {
+    setCodeOutline([]);
+    setActiveCodeLine(0);
+  }, [activeRootDir, activeFile]);
+
   const outline = useMemo(
-    () => (!fileStat || fileStat.kind === "markdown" ? extractOutline(content) : []),
-    [content, fileStat]
+    () => (isMarkdownFile ? extractOutline(content) : codeOutline),
+    [codeOutline, content, isMarkdownFile]
+  );
+
+  const outlineMode: "markdown" | "code" = isMarkdownFile ? "markdown" : "code";
+
+  const outlineEmptyHint = useMemo(() => {
+    if (!fileStat || fileStat.kind === "markdown") return "当前文档暂无标题大纲";
+    if (fileStat.kind === "code") return "当前代码暂无可提取符号";
+    if (fileStat.kind === "html" || (fileStat.kind === "image" && fileStat.ext === ".svg")) {
+      return "切换到「源码」视图可查看结构大纲";
+    }
+    return "当前文件格式暂不支持大纲";
+  }, [fileStat]);
+
+  const activeOutlineId = useMemo(
+    () => (isMarkdownFile ? null : findActiveOutlineId(codeOutline, activeCodeLine)),
+    [activeCodeLine, codeOutline, isMarkdownFile]
   );
 
   // Refresh tasks list
@@ -2196,9 +2222,12 @@ export function App() {
                 void AppService.copyText(text);
                 notify("已复制源码到剪贴板");
               }}
+              onOutlineChange={setCodeOutline}
+              onActiveLineChange={setActiveCodeLine}
             />
           ) : (
             <RichFileViewer
+              ref={docScrollRef}
               stat={fileStat}
               content={content}
               fileUrl={fileUrl}
@@ -2210,6 +2239,8 @@ export function App() {
                 void AppService.copyText(text);
                 notify("已复制到剪贴板");
               }}
+              onOutlineChange={setCodeOutline}
+              onActiveLineChange={setActiveCodeLine}
               onOpenExternal={() => {
                 void AppService.openFileExternal(activeRootDir, activeFile).catch((err) =>
                   notify(`打开失败：${err instanceof Error ? err.message : String(err)}`)
@@ -2233,6 +2264,9 @@ export function App() {
             userTasks={userTasks}
             activeFile={activeFile}
             outline={outline}
+            outlineMode={outlineMode}
+            outlineEmptyHint={outlineEmptyHint}
+            activeOutlineId={activeOutlineId}
             env={env}
             activeSession={activeSession}
             onClearSession={handleClearSession}

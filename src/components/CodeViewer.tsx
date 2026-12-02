@@ -1,26 +1,31 @@
 import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorState, StateEffect, StateField } from "@codemirror/state";
 import {
+  Decoration,
   EditorView,
   highlightActiveLine,
   highlightActiveLineGutter,
   keymap,
   lineNumbers,
+  type DecorationSet,
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import {
   HighlightStyle,
   LanguageDescription,
   bracketMatching,
+  ensureSyntaxTree,
   foldGutter,
   foldKeymap,
   syntaxHighlighting,
+  syntaxTree,
 } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { searchKeymap } from "@codemirror/search";
 import { tags } from "@lezer/highlight";
 import { Check, Copy, WrapText } from "lucide-react";
 import { getCodeLanguageIcon } from "../lib/codeIcons";
+import { extractCodeOutline, type OutlineHeading } from "../lib/codeOutline";
 import type { DocumentScrollHandle } from "./MarkdownReader";
 
 interface CodeViewerProps {
@@ -31,8 +36,30 @@ interface CodeViewerProps {
   onChange?: (next: string) => void;
   onSaveNow?: () => void;
   onCopy?: (text: string) => void;
+  onOutlineChange?: (items: OutlineHeading[]) => void;
+  onActiveLineChange?: (lineNumber: number) => void;
   extraToolbar?: React.ReactNode;
 }
+
+const setFlashLineEffect = StateEffect.define<number | null>();
+
+const flashLineField = StateField.define<DecorationSet>({
+  create() {
+    return Decoration.none;
+  },
+  update(decos, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setFlashLineEffect)) {
+        if (effect.value === null) return Decoration.none;
+        const clamped = Math.max(1, Math.min(effect.value, tr.state.doc.lines));
+        const line = tr.state.doc.line(clamped);
+        return Decoration.set([Decoration.line({ class: "cm-line-flash" }).range(line.from)]);
+      }
+    }
+    return decos.map(tr.changes);
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
 
 const codeHighlightStyle = HighlightStyle.define([
   { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword, tags.definitionKeyword], color: "var(--syn-keyword)", fontWeight: "500" },
@@ -53,25 +80,71 @@ function detectLanguageLabel(filePath: string): string {
 }
 
 export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps>(function CodeViewer(
-  { value, filePath, fileKey, readOnly, onChange, onSaveNow, onCopy, extraToolbar },
+  {
+    value,
+    filePath,
+    fileKey,
+    readOnly,
+    onChange,
+    onSaveNow,
+    onCopy,
+    onOutlineChange,
+    onActiveLineChange,
+    extraToolbar,
+  },
   ref
 ) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const langCompRef = useRef(new Compartment());
   const wrapCompRef = useRef(new Compartment());
+  const flashTimerRef = useRef<number | null>(null);
+  const outlineTimerRef = useRef<number | null>(null);
+  const suppressScrollSyncUntilRef = useRef<number>(0);
+
+  const filePathRef = useRef(filePath);
+  const onChangeRef = useRef(onChange);
+  const onSaveRef = useRef(onSaveNow);
+  const onOutlineChangeRef = useRef(onOutlineChange);
+  const onActiveLineChangeRef = useRef(onActiveLineChange);
+  filePathRef.current = filePath;
+  onChangeRef.current = onChange;
+  onSaveRef.current = onSaveNow;
+  onOutlineChangeRef.current = onOutlineChange;
+  onActiveLineChangeRef.current = onActiveLineChange;
+
+  const jumpToLine = (lineNumber: number, flash: boolean) => {
+    const view = viewRef.current;
+    if (!view) return;
+    const clamped = Math.max(1, Math.min(lineNumber, view.state.doc.lines));
+    const pos = view.state.doc.line(clamped).from;
+    suppressScrollSyncUntilRef.current = performance.now() + 450;
+    const effects = [EditorView.scrollIntoView(pos, { y: "center" })];
+    if (flash) {
+      effects.push(setFlashLineEffect.of(clamped));
+    }
+    view.dispatch({
+      selection: { anchor: pos },
+      effects,
+    });
+    onActiveLineChangeRef.current?.(clamped);
+    if (flash) {
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = window.setTimeout(() => {
+        flashTimerRef.current = null;
+        if (viewRef.current === view) {
+          view.dispatch({ effects: setFlashLineEffect.of(null) });
+        }
+      }, 750);
+    }
+  };
 
   useImperativeHandle(ref, () => ({
-    scrollToHeading() {},
+    scrollToHeading(heading: OutlineHeading) {
+      jumpToLine(heading.lineNumber, true);
+    },
     scrollToLine(lineNumber: number) {
-      const view = viewRef.current;
-      if (!view) return;
-      const clamped = Math.max(1, Math.min(lineNumber, view.state.doc.lines));
-      const pos = view.state.doc.line(clamped).from;
-      view.dispatch({
-        selection: { anchor: pos },
-        effects: EditorView.scrollIntoView(pos, { y: "center" }),
-      });
+      jumpToLine(lineNumber, true);
     },
     getScrollRatio() {
       const el = hostRef.current;
@@ -88,11 +161,6 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
   const [wordWrap, setWordWrap] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const onChangeRef = useRef(onChange);
-  const onSaveRef = useRef(onSaveNow);
-  onChangeRef.current = onChange;
-  onSaveRef.current = onSaveNow;
-
   const langLabel = useMemo(() => detectLanguageLabel(filePath), [filePath]);
   const LangIcon = useMemo(() => getCodeLanguageIcon(filePath), [filePath]);
   const lineCount = useMemo(() => (value ? value.split("\n").length : 1), [value]);
@@ -103,6 +171,25 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
 
     const langComp = langCompRef.current;
     const wrapComp = wrapCompRef.current;
+
+    const emitOutline = (view: EditorView) => {
+      const cb = onOutlineChangeRef.current;
+      if (!cb) return;
+      const doc = view.state.doc;
+      const upto = Math.min(doc.length, 400_000);
+      const tree = ensureSyntaxTree(view.state, upto, 80) ?? syntaxTree(view.state);
+      cb(extractCodeOutline(tree, doc, doc.toString(), filePathRef.current));
+    };
+
+    const scheduleOutline = (view: EditorView, delayMs = 180) => {
+      if (outlineTimerRef.current !== null) window.clearTimeout(outlineTimerRef.current);
+      outlineTimerRef.current = window.setTimeout(() => {
+        outlineTimerRef.current = null;
+        if (viewRef.current === view) {
+          emitOutline(view);
+        }
+      }, delayMs);
+    };
 
     const saveKeymap = keymap.of([
       {
@@ -120,10 +207,21 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
       bracketMatching(),
       highlightActiveLine(),
       highlightActiveLineGutter(),
+      flashLineField,
       syntaxHighlighting(codeHighlightStyle),
       langComp.of([]),
       wrapComp.of(wordWrap ? EditorView.lineWrapping : []),
       keymap.of([...defaultKeymap, ...searchKeymap, ...foldKeymap]),
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged) {
+          scheduleOutline(update.view, 180);
+        }
+        if (update.selectionSet) {
+          const line = update.state.doc.lineAt(update.state.selection.main.head).number;
+          suppressScrollSyncUntilRef.current = performance.now() + 200;
+          onActiveLineChangeRef.current?.(line);
+        }
+      }),
     ];
 
     if (readOnly) {
@@ -147,6 +245,32 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
     });
     viewRef.current = view;
 
+    // Emit initial outline immediately (fallback while async language grammar loads)
+    emitOutline(view);
+    onActiveLineChangeRef.current?.(1);
+
+    // Sync active outline item as the user scrolls through the code
+    let scrollRafId: number | null = null;
+    const handleScroll = () => {
+      if (performance.now() < suppressScrollSyncUntilRef.current) return;
+      if (scrollRafId !== null) return;
+      scrollRafId = window.requestAnimationFrame(() => {
+        scrollRafId = null;
+        if (viewRef.current !== view) return;
+        const rect = parent.getBoundingClientRect();
+        let lineNum = 1;
+        const pos = view.posAtCoords({ x: rect.left + 64, y: rect.top + 36 });
+        if (pos !== null) {
+          lineNum = view.state.doc.lineAt(pos).number;
+        } else {
+          const block = view.lineBlockAtHeight(Math.max(0, parent.scrollTop + 24));
+          lineNum = view.state.doc.lineAt(block.from).number;
+        }
+        onActiveLineChangeRef.current?.(lineNum);
+      });
+    };
+    parent.addEventListener("scroll", handleScroll, { passive: true });
+
     // Dynamically load matching language support from @codemirror/language-data
     let cancelled = false;
     const desc = LanguageDescription.matchFilename(languages, filePath);
@@ -154,12 +278,23 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
       void desc.load().then((support) => {
         if (!cancelled && viewRef.current === view) {
           view.dispatch({ effects: langComp.reconfigure(support) });
+          emitOutline(view);
         }
       });
     }
 
     return () => {
       cancelled = true;
+      parent.removeEventListener("scroll", handleScroll);
+      if (scrollRafId !== null) window.cancelAnimationFrame(scrollRafId);
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = null;
+      }
+      if (outlineTimerRef.current !== null) {
+        window.clearTimeout(outlineTimerRef.current);
+        outlineTimerRef.current = null;
+      }
       view.destroy();
       viewRef.current = null;
     };

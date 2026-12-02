@@ -154,6 +154,39 @@ Phase 2,截图粘贴自动归档,Editor,计划中,2026-12-15`,
   owner: "user" | "external";
 }
 
+export type SandboxStatus = "draft" | "submitted" | "merged";
+
+export enum MergeStrategy {
+  FastForward = "ff",
+  Squash = "squash",
+  Rebase = "rebase",
+}
+
+export const DEFAULT_WORKTREE_ROOT = "~/.iris/worktrees";
+
+/**
+ * 隔离草稿沙盒管理器，支持并行读写与自动清理
+ */
+export class WorktreeManager {
+  private readonly repoPath: string;
+
+  constructor(repoPath: string) {
+    this.repoPath = repoPath;
+  }
+
+  get baseDir(): string {
+    return \`\${DEFAULT_WORKTREE_ROOT}/\${this.repoPath.split("/").pop() ?? "repo"}\`;
+  }
+
+  async listActive(): Promise<TaskSandbox[]> {
+    return [];
+  }
+
+  async cleanup(taskId: string): Promise<void> {
+    if (!taskId) throw new Error("taskId is required");
+  }
+}
+
 /**
  * 为非工程师自动创建隔离的 Git Worktree 草稿沙盒
  */
@@ -165,9 +198,52 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
   return {
     id: \`task-\${stamp}\`,
     branch,
-    worktreePath: \`~/.iris/worktrees/\${slug}\`,
+    worktreePath: \`\${DEFAULT_WORKTREE_ROOT}/\${slug}\`,
     owner: "user",
   };
+}
+
+export const formatSandboxSummary = (sandbox: TaskSandbox, status: SandboxStatus): string => {
+  return \`[\${status}] \${sandbox.branch} -> \${sandbox.worktreePath}\`;
+};
+`,
+      "代码演示/server.go": `package workspace
+
+import "path/filepath"
+
+type RepoConfig struct {
+	RootDir   string
+	MaxDepth  int
+	AutoSync  bool
+}
+
+type IndexStore interface {
+	Rebuild(root string) error
+	Query(keyword string) ([]string, error)
+}
+
+type Server struct {
+	cfg   RepoConfig
+	store IndexStore
+}
+
+func NewServer(cfg RepoConfig, store IndexStore) *Server {
+	return &Server{cfg: cfg, store: store}
+}
+
+func (s *Server) ResolvePath(rel string) string {
+	return filepath.Join(s.cfg.RootDir, filepath.Clean(rel))
+}
+
+func (s *Server) SyncAll() error {
+	if !s.cfg.AutoSync {
+		return nil
+	}
+	return s.store.Rebuild(s.cfg.RootDir)
+}
+
+func (s *Server) Search(query string) ([]string, error) {
+	return s.store.Query(query)
 }
 `,
       "展示页/产品概览.html": `<!doctype html>

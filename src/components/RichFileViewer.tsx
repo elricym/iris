@@ -16,6 +16,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import type { FileStat } from "../mygo";
+import type { DocumentScrollHandle, OutlineHeading } from "./MarkdownReader";
 import { CodeViewer } from "./CodeViewer";
 
 interface RichFileViewerProps {
@@ -29,6 +30,8 @@ interface RichFileViewerProps {
   onCopy: (text: string) => void;
   onOpenExternal: () => void;
   onRevealInFinder: () => void;
+  onOutlineChange?: (items: OutlineHeading[]) => void;
+  onActiveLineChange?: (lineNumber: number) => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -77,18 +80,23 @@ function parseDelimited(text: string, delimiter: string): string[][] {
   return rows;
 }
 
-export function RichFileViewer({
-  stat,
-  content,
-  fileUrl,
-  fileKey,
-  readOnly,
-  onChange,
-  onSaveNow,
-  onCopy,
-  onOpenExternal,
-  onRevealInFinder,
-}: RichFileViewerProps) {
+export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileViewerProps>(function RichFileViewer(
+  {
+    stat,
+    content,
+    fileUrl,
+    fileKey,
+    readOnly,
+    onChange,
+    onSaveNow,
+    onCopy,
+    onOpenExternal,
+    onRevealInFinder,
+    onOutlineChange,
+    onActiveLineChange,
+  },
+  ref
+) {
   const [subMode, setSubMode] = useState<"preview" | "source">("preview");
   const [reloadNonce, setReloadNonce] = useState(0);
   const [zoom, setZoom] = useState(1);
@@ -100,6 +108,17 @@ export function RichFileViewer({
     setZoom(1);
     setTableFilter("");
   }, [fileKey]);
+
+  const isSourceCodeMode =
+    subMode === "source" &&
+    (stat.kind === "html" || (stat.kind === "image" && stat.ext === ".svg") || stat.kind === "table");
+
+  useEffect(() => {
+    if (!isSourceCodeMode) {
+      onOutlineChange?.([]);
+      onActiveLineChange?.(0);
+    }
+  }, [isSourceCodeMode, fileKey, onOutlineChange, onActiveLineChange]);
 
   // --- 1. HTML / Web Preview + Source ---
   if (stat.kind === "html") {
@@ -131,6 +150,7 @@ export function RichFileViewer({
     if (subMode === "source") {
       return (
         <CodeViewer
+          ref={ref}
           value={content}
           filePath={stat.path}
           fileKey={fileKey}
@@ -138,6 +158,8 @@ export function RichFileViewer({
           onChange={onChange}
           onSaveNow={onSaveNow}
           onCopy={onCopy}
+          onOutlineChange={onOutlineChange}
+          onActiveLineChange={onActiveLineChange}
           extraToolbar={modeSwitch}
         />
       );
@@ -260,6 +282,7 @@ export function RichFileViewer({
     if (isSvg && subMode === "source") {
       return (
         <CodeViewer
+          ref={ref}
           value={content}
           filePath={stat.path}
           fileKey={fileKey}
@@ -267,6 +290,8 @@ export function RichFileViewer({
           onChange={onChange}
           onSaveNow={onSaveNow}
           onCopy={onCopy}
+          onOutlineChange={onOutlineChange}
+          onActiveLineChange={onActiveLineChange}
           extraToolbar={svgSwitch}
         />
       );
@@ -410,6 +435,7 @@ export function RichFileViewer({
     if (subMode === "source") {
       return (
         <CodeViewer
+          ref={ref}
           value={content}
           filePath={stat.path}
           fileKey={fileKey}
@@ -417,6 +443,8 @@ export function RichFileViewer({
           onChange={onChange}
           onSaveNow={onSaveNow}
           onCopy={onCopy}
+          onOutlineChange={onOutlineChange}
+          onActiveLineChange={onActiveLineChange}
           extraToolbar={modeSwitch}
         />
       );
@@ -460,7 +488,7 @@ export function RichFileViewer({
       </div>
     </div>
   );
-}
+});
 
 function CsvTableView({
   stat,

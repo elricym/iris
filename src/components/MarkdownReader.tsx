@@ -2,13 +2,9 @@ import React, { useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { marked, Renderer, type Token, type Tokens, type TokensList } from "marked";
 import DOMPurify from "dompurify";
 import { MarkdownCodeBlock } from "./CodeBlock";
+import type { OutlineHeading, OutlineSymbolKind } from "../lib/codeOutline";
 
-export interface OutlineHeading {
-  level: number;
-  text: string;
-  id: string;
-  lineNumber: number;
-}
+export type { OutlineHeading, OutlineSymbolKind };
 
 export interface DocumentScrollHandle {
   scrollToHeading: (heading: OutlineHeading) => void;
