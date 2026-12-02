@@ -9,6 +9,7 @@ import {
   FileDiff,
   FilePlus2,
   FolderOpen,
+  FolderPlus,
   GitBranch,
   GitPullRequest,
   ListTree,
@@ -40,7 +41,7 @@ import {
   type TaskInfo,
 } from "./mygo";
 import { AgentSessionList } from "./components/AgentSessionList";
-import { FileTree } from "./components/FileTree";
+import { FileTree, type InlineCreateState } from "./components/FileTree";
 import { IrisLogo } from "./components/IrisLogo";
 import { MarkdownEditor } from "./components/MarkdownEditor";
 import { CodeViewer } from "./components/CodeViewer";
@@ -167,6 +168,49 @@ function fileBaseName(relPath: string): string {
   return seg.replace(/\.(md|markdown|mdx)$/i, "");
 }
 
+function normalizeNewFilePath(raw: string): { path: string; error: string | null } {
+  const trimmed = raw.trim().replace(/\\/g, "/");
+  if (!trimmed) return { path: "", error: "文件名不能为空" };
+  if (trimmed.endsWith("/")) return { path: "", error: "请输入具体文件名，不能以目录结尾" };
+  if (trimmed.startsWith("/")) return { path: "", error: "请使用相对路径，不能以 / 开头" };
+  const parts = trimmed.split("/");
+  const stack: string[] = [];
+  for (const seg of parts) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") return { path: "", error: "路径不能包含 .." };
+    stack.push(seg);
+  }
+  if (stack.length === 0) return { path: "", error: "请输入有效的文件名" };
+  const last = stack[stack.length - 1]!;
+  if (!last.includes(".")) {
+    stack[stack.length - 1] = `${last}.md`;
+  }
+  return { path: stack.join("/"), error: null };
+}
+
+function treeContainsDir(nodes: FileNode[], target: string): boolean {
+  for (const n of nodes) {
+    if (n.isDir && n.path === target) return true;
+    if (n.isDir && n.children && treeContainsDir(n.children, target)) return true;
+  }
+  return false;
+}
+
+function normalizeNewDirPath(raw: string): { path: string; error: string | null } {
+  const trimmed = raw.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!trimmed) return { path: "", error: "文件夹名不能为空" };
+  if (trimmed.startsWith("/")) return { path: "", error: "请使用相对路径，不能以 / 开头" };
+  const parts = trimmed.split("/");
+  const stack: string[] = [];
+  for (const seg of parts) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") return { path: "", error: "路径不能包含 .." };
+    stack.push(seg);
+  }
+  if (stack.length === 0) return { path: "", error: "请输入有效的文件夹名" };
+  return { path: stack.join("/"), error: null };
+}
+
 export function App() {
   const [bootstrapping, setBootstrapping] = useState(true);
   const [env, setEnv] = useState<EnvStatus | null>(null);
@@ -204,8 +248,8 @@ export function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
-  const [newFileOpen, setNewFileOpen] = useState(false);
-  const [newFileName, setNewFileName] = useState("");
+  const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(null);
+  const pendingInlineCreateRef = useRef<InlineCreateState | null>(null);
   const [discardTarget, setDiscardTarget] = useState<TaskInfo | null>(null);
   const [cleanupTarget, setCleanupTarget] = useState<TaskInfo | null>(null);
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
@@ -490,12 +534,38 @@ export function App() {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [flushSave]);
 
-  // Global keyboard shortcuts (Cmd+K search, Cmd+\ sidebar, Cmd+I AI Edit panel, Cmd+W hide window on macOS)
+  const startInlineCreate = useCallback(
+    (kind: "file" | "folder", parentDir = "") => {
+      if (!repo) return;
+      const cleanDir = parentDir.replace(/^\/+|\/+$/g, "");
+      if (!repo.isGitRepo) {
+        pendingInlineCreateRef.current = { kind, parentDir: cleanDir };
+        setInitGitOpen(true);
+        return;
+      }
+      setSidebarOpen(true);
+      setInlineCreate({ kind, parentDir: cleanDir });
+    },
+    [repo]
+  );
+
+  // Cancel any active inline tree input if the workspace root changes manually
+  useEffect(() => {
+    setInlineCreate(null);
+  }, [activeRootDir]);
+
+  // Global keyboard shortcuts (Cmd+K search, Cmd+N new file, Cmd+\ sidebar, Cmd+I AI Edit panel, Cmd+W hide window on macOS)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         if (repo) setSearchOpen(true);
+      } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        if (repo) {
+          const curDir = activeFile.includes("/") ? activeFile.slice(0, activeFile.lastIndexOf("/")) : "";
+          startInlineCreate("file", curDir);
+        }
       } else if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
         e.preventDefault();
         setSidebarOpen((v) => !v);
@@ -514,7 +584,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [flushSave, repo]);
+  }, [activeFile, flushSave, repo, startInlineCreate]);
 
   const openRightTab = (tab: RightPanelTab) => {
     if (rightPanelOpen && rightPanelTab === tab) {
@@ -666,7 +736,19 @@ export function App() {
       setInitGitOpen(false);
       await refreshTasks(initialized.path);
       void AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
-      notify(`已初始化 Git 仓库「${initialized.name}」，现在可以开始编辑或使用 AI 修改`);
+      const pendingCreate = pendingInlineCreateRef.current;
+      pendingInlineCreateRef.current = null;
+      if (pendingCreate) {
+        setSidebarOpen(true);
+        setInlineCreate(pendingCreate);
+        notify(
+          `已初始化 Git 仓库「${initialized.name}」，请在左侧目录输入${
+            pendingCreate.kind === "folder" ? "文件夹名" : "文件名"
+          }`
+        );
+      } else {
+        notify(`已初始化 Git 仓库「${initialized.name}」，现在可以新建文件、开始编辑或使用 AI 修改`);
+      }
     } catch (err) {
       notify(`初始化 Git 失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -879,21 +961,100 @@ export function App() {
     [activeCtx, activeFile, activeRootDir, loadFileContent, notify, refreshSessions, refreshTasks, refreshTree, repo]
   );
 
-  const handleCreateNewNote = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeTask || activeTask.owner !== "user" || !newFileName.trim() || !repo) return;
-    try {
-      const createdPath = await AppService.createFile(activeTask.worktreePath, newFileName.trim(), "");
-      setNewFileOpen(false);
-      setNewFileName("");
-      await refreshTree(activeTask.worktreePath, createdPath);
-      setActiveFile(createdPath);
-      await refreshTasks(repo.path);
-      notify(`已在当前草稿中新建「${createdPath}」`);
-    } catch (err) {
-      notify(`新建文档失败：${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
+  const handleSubmitInlineCreate = useCallback(
+    async (kind: "file" | "folder", parentDir: string, rawName: string) => {
+      if (!repo) return;
+      if (!repo.isGitRepo) {
+        pendingInlineCreateRef.current = { kind, parentDir };
+        setInlineCreate(null);
+        setInitGitOpen(true);
+        return;
+      }
+
+      const combined = parentDir ? `${parentDir}/${rawName.trim()}` : rawName.trim();
+      const normalized =
+        kind === "folder" ? normalizeNewDirPath(combined) : normalizeNewFilePath(combined);
+      if (normalized.error) {
+        throw new Error(normalized.error);
+      }
+      const targetPath = normalized.path;
+
+      if (!isEditableTask) {
+        if (kind === "file" && treeContainsPath(files, targetPath)) {
+          throw new Error(`「${targetPath}」已存在`);
+        }
+        if (kind === "folder" && (treeContainsDir(files, targetPath) || treeContainsPath(files, targetPath))) {
+          throw new Error(`「${targetPath}」已存在`);
+        }
+      }
+
+      let autoCreatedTask: TaskInfo | null = null;
+      try {
+        if (saveTimerRef.current || saveState === "dirty") {
+          await flushSave();
+        }
+
+        let targetTask: TaskInfo | null = isEditableTask ? activeTask : null;
+        if (!targetTask) {
+          const draftTitle =
+            kind === "folder"
+              ? `新建目录 ${targetPath.split("/").pop() ?? targetPath}`
+              : `新建 ${fileBaseName(targetPath)}`;
+          targetTask = await AppService.createTask(repo.path, draftTitle);
+          autoCreatedTask = targetTask;
+        }
+
+        if (kind === "folder") {
+          const createdDir = await AppService.createDir(targetTask.worktreePath, targetPath);
+          setInlineCreate(null);
+          await refreshTasks(repo.path);
+          if (autoCreatedTask) {
+            setActiveCtx({ kind: "task", taskId: targetTask.id });
+            notify(`已自动新建独立草稿「${targetTask.title}」并创建文件夹「${createdDir}」`);
+          } else {
+            await refreshTree(targetTask.worktreePath);
+            notify(`已新建文件夹「${createdDir}」`);
+          }
+          return;
+        }
+
+        const createdPath = await AppService.createFile(targetTask.worktreePath, targetPath, "");
+        setInlineCreate(null);
+        await refreshTasks(repo.path);
+        if (autoCreatedTask) {
+          pendingScrollRatioRef.current = null;
+          pendingLinkTargetRef.current = null;
+          setActiveFile(createdPath);
+          setActiveCtx({ kind: "task", taskId: targetTask.id });
+          notify(`已自动新建独立草稿「${targetTask.title}」并创建「${createdPath}」`);
+        } else {
+          await refreshTree(targetTask.worktreePath, createdPath);
+          setActiveFile(createdPath);
+          notify(`已在当前草稿中新建「${createdPath}」`);
+        }
+      } catch (err) {
+        if (autoCreatedTask) {
+          await AppService.discardTask(repo.path, autoCreatedTask.id).catch(() => {});
+          await refreshTasks(repo.path);
+        }
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+    },
+    [activeTask, files, flushSave, isEditableTask, notify, refreshTasks, refreshTree, repo, saveState]
+  );
+
+  const handleCancelInlineCreate = useCallback(() => {
+    setInlineCreate(null);
+  }, []);
+
+  const handleRevealTreePath = useCallback(
+    (relPath: string) => {
+      if (!activeRootDir) return;
+      const target = relPath ? `${activeRootDir}/${relPath}` : activeRootDir;
+      void AppService.revealInFinder(target);
+    },
+    [activeRootDir]
+  );
 
   const handleWikiLink = useCallback(
     async (target: string) => {
@@ -1674,24 +1835,51 @@ export function App() {
             <div className="nav-section" style={{ flex: 1 }}>
               <div className="nav-section-header">
                 <span>文档目录</span>
-                {isEditableTask ? (
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
                   <button
                     type="button"
                     className="icon-btn"
                     style={{ width: 22, height: 22 }}
-                    onClick={() => setNewFileOpen(true)}
-                    title="在当前草稿中新建 Markdown 文档"
-                    aria-label="新建文档"
+                    onClick={() => startInlineCreate("file", "")}
+                    title={
+                      !isGitRepo
+                        ? "新建文件（需先初始化 Git · ⌘N）"
+                        : isEditableTask
+                        ? "在当前草稿中新建文件 (⌘N)"
+                        : "新建文件（自动新建独立草稿 · ⌘N）"
+                    }
+                    aria-label="新建文件"
                   >
                     <FilePlus2 size={13} />
                   </button>
-                ) : null}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ width: 22, height: 22 }}
+                    onClick={() => startInlineCreate("folder", "")}
+                    title={
+                      !isGitRepo
+                        ? "新建文件夹（需先初始化 Git）"
+                        : isEditableTask
+                        ? "在当前草稿中新建文件夹"
+                        : "新建文件夹（自动新建独立草稿）"
+                    }
+                    aria-label="新建文件夹"
+                  >
+                    <FolderPlus size={13} />
+                  </button>
+                </div>
               </div>
               <FileTree
                 nodes={files}
                 activePath={activeFile}
                 changedPaths={changedFileSet}
+                inlineCreate={inlineCreate}
                 onSelect={handleSelectFileClick}
+                onRequestCreate={startInlineCreate}
+                onSubmitInlineCreate={handleSubmitInlineCreate}
+                onCancelInlineCreate={handleCancelInlineCreate}
+                onRevealInFinder={handleRevealTreePath}
               />
             </div>
           </div>
@@ -1967,13 +2155,11 @@ export function App() {
           {!activeFile ? (
             <div className="document-scroll scroller" style={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
               <div style={{ textAlign: "center", color: "var(--text-muted)" }}>
-                <p>从左侧目录选择一个文件开始阅读</p>
-                {isEditableTask ? (
-                  <button type="button" className="btn btn-primary" onClick={() => setNewFileOpen(true)}>
-                    <FilePlus2 size={14} />
-                    新建第一篇文档
-                  </button>
-                ) : null}
+                <p>从左侧目录选择一个文件开始阅读，或右键目录新建文件</p>
+                <button type="button" className="btn btn-primary" onClick={() => startInlineCreate("file", "")}>
+                  <FilePlus2 size={14} />
+                  新建文件
+                </button>
               </div>
             </div>
           ) : !fileStat || fileStat.kind === "markdown" ? (
@@ -2087,7 +2273,11 @@ export function App() {
       {/* Init Git Repository Confirmation Dialog */}
       <NativeDialog
         open={initGitOpen}
-        onClose={() => !initializingGit && setInitGitOpen(false)}
+        onClose={() => {
+          if (initializingGit) return;
+          pendingInlineCreateRef.current = null;
+          setInitGitOpen(false);
+        }}
         lightDismiss={!initializingGit}
         title={
           <>
@@ -2101,7 +2291,10 @@ export function App() {
             <button
               type="button"
               className="btn"
-              onClick={() => setInitGitOpen(false)}
+              onClick={() => {
+                pendingInlineCreateRef.current = null;
+                setInitGitOpen(false);
+              }}
               disabled={initializingGit}
             >
               取消
@@ -2138,7 +2331,7 @@ export function App() {
           将在当前文件夹中创建本地 Git 仓库（默认分支 <code>main</code>），并把现有文件记录为初始正式版快照。
         </div>
         <p style={{ margin: 0, lineHeight: 1.65, color: "var(--text-secondary)", fontSize: "13px" }}>
-          此操作<strong>不会修改或删除</strong>任何已有文件，也不会自动上传到网络。完成后即可开启「开始编辑」独立草稿、「AI 修改」沙盒与改动对比功能。
+          此操作<strong>不会修改或删除</strong>任何已有文件，也不会自动上传到网络。完成后即可使用「新建文件」、「开始编辑」独立草稿、「AI 修改」沙盒与改动对比功能。
         </p>
       </NativeDialog>
 
@@ -2181,50 +2374,6 @@ export function App() {
               value={newTaskTitle}
               onChange={(e) => setNewTaskTitle(e.target.value)}
               placeholder="例如：重写产品介绍 / 整理本周会议纪要"
-              required
-              data-autofocus=""
-              autoFocus
-            />
-          </div>
-        </form>
-      </NativeDialog>
-
-      {/* New Markdown Note Dialog */}
-      <NativeDialog
-        open={newFileOpen}
-        onClose={() => setNewFileOpen(false)}
-        lightDismiss
-        title={
-          <>
-            <FilePlus2 size={16} />
-            在当前草稿中新建文档
-          </>
-        }
-        footer={
-          <>
-            <button type="button" className="btn" onClick={() => setNewFileOpen(false)}>
-              取消
-            </button>
-            <button
-              type="submit"
-              form="new-file-form"
-              className="btn btn-primary"
-              disabled={!newFileName.trim()}
-            >
-              创建文档
-            </button>
-          </>
-        }
-      >
-        <form id="new-file-form" onSubmit={handleCreateNewNote}>
-          <div className="field" style={{ marginBottom: 0 }}>
-            <label htmlFor="new-file-name">相对路径（自动补全 .md 后缀）</label>
-            <input
-              id="new-file-name"
-              className="input"
-              value={newFileName}
-              onChange={(e) => setNewFileName(e.target.value)}
-              placeholder="例如：团队笔记/新想法.md"
               required
               data-autofocus=""
               autoFocus

@@ -1138,33 +1138,89 @@ func (m *Manager) WriteFile(worktreePath, relPath, content string) error {
 	return os.WriteFile(full, []byte(content), 0o644)
 }
 
-// CreateFile creates a new Markdown document inside worktreePath.
+// CreateFile creates a new file inside worktreePath.
+// Paths without an extension default to `.md` and receive an H1 heading template;
+// non-Markdown files are created with initialContent (empty by default).
 func (m *Manager) CreateFile(worktreePath, relPath, initialContent string) (string, error) {
-	relPath = strings.TrimSpace(relPath)
+	relPath = strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/")
 	if relPath == "" {
 		return "", errors.New("文件名不能为空")
 	}
-	if !strings.Contains(filepath.Base(relPath), ".") {
-		relPath += ".md"
+	if strings.HasSuffix(relPath, "/") {
+		return "", errors.New("请输入具体文件名，不能以目录结尾")
 	}
-	full, err := safeJoin(worktreePath, relPath)
+	if strings.HasPrefix(relPath, "/") {
+		return "", errors.New("非法文件路径")
+	}
+	cleaned := path.Clean(relPath)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", errors.New("非法文件路径")
+	}
+	base := path.Base(cleaned)
+	if base == "" || base == "." || base == ".." {
+		return "", errors.New("非法文件名")
+	}
+	if !strings.Contains(base, ".") {
+		cleaned += ".md"
+	}
+	full, err := safeJoin(worktreePath, cleaned)
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(full); err == nil {
+	if info, err := os.Stat(full); err == nil {
+		if info.IsDir() {
+			return "", errors.New("存在同名文件夹，请换一个文件名")
+		}
 		return "", errors.New("同名文件已存在")
 	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return "", err
 	}
 	if initialContent == "" {
-		base := strings.TrimSuffix(filepath.Base(relPath), filepath.Ext(relPath))
-		initialContent = "# " + base + "\n\n"
+		kind, _ := ClassifyFile(cleaned)
+		if kind == "markdown" {
+			stem := strings.TrimSuffix(path.Base(cleaned), path.Ext(cleaned))
+			initialContent = "# " + stem + "\n\n"
+		}
 	}
 	if err := os.WriteFile(full, []byte(initialContent), 0o644); err != nil {
 		return "", err
 	}
-	return filepath.ToSlash(filepath.Clean(filepath.FromSlash(relPath))), nil
+	return cleaned, nil
+}
+
+// CreateDir creates a new directory (and missing parent directories) inside worktreePath.
+func (m *Manager) CreateDir(worktreePath, relPath string) (string, error) {
+	relPath = strings.ReplaceAll(strings.TrimSpace(relPath), "\\", "/")
+	relPath = strings.TrimRight(relPath, "/")
+	if relPath == "" {
+		return "", errors.New("文件夹名不能为空")
+	}
+	if strings.HasPrefix(relPath, "/") {
+		return "", errors.New("非法文件夹路径")
+	}
+	cleaned := path.Clean(relPath)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", errors.New("非法文件夹路径")
+	}
+	base := path.Base(cleaned)
+	if base == "" || base == "." || base == ".." {
+		return "", errors.New("非法文件夹名")
+	}
+	full, err := safeJoin(worktreePath, cleaned)
+	if err != nil {
+		return "", err
+	}
+	if info, err := os.Stat(full); err == nil {
+		if info.IsDir() {
+			return "", errors.New("同名文件夹已存在")
+		}
+		return "", errors.New("存在同名文件，请换一个名称")
+	}
+	if err := os.MkdirAll(full, 0o755); err != nil {
+		return "", err
+	}
+	return cleaned, nil
 }
 
 // SearchFiles searches filenames and markdown file lines for query.

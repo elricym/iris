@@ -491,36 +491,73 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
     gemini: { available: false, path: "", version: "" },
   };
 
+  const dirsByRoot: Record<string, Set<string>> = {};
+
   const buildTree = (rootDir: string): FileNode[] => {
     const map = filesByRoot[rootDir] ?? filesByRoot[mainRoot] ?? {};
-    const rootDirs = new Map<string, FileNode>();
-    const topFiles: FileNode[] = [];
+    const extraDirs = dirsByRoot[rootDir];
+    interface DirBucket {
+      dirs: Map<string, DirBucket>;
+      files: FileNode[];
+      name: string;
+      path: string;
+    }
+    const rootBucket: DirBucket = { dirs: new Map(), files: [], name: "", path: "" };
 
-    for (const rel of Object.keys(map).sort()) {
-      const parts = rel.split("/");
-      const name = parts[parts.length - 1] ?? rel;
-      const { kind, ext } = classifyPreviewFile(name);
-      if (parts.length === 1) {
-        topFiles.push({ name: rel, path: rel, isDir: false, isMd: kind === "markdown", ext, kind });
-      } else {
-        const dir = parts[0]!;
-        const fileName = parts.slice(1).join("/");
-        let folder = rootDirs.get(dir);
-        if (!folder) {
-          folder = { name: dir, path: dir, isDir: true, isMd: false, children: [] };
-          rootDirs.set(dir, folder);
+    const ensureDir = (dirParts: string[]): DirBucket => {
+      let cur = rootBucket;
+      for (let i = 0; i < dirParts.length; i++) {
+        const seg = dirParts[i]!;
+        const dirPath = dirParts.slice(0, i + 1).join("/");
+        let next = cur.dirs.get(seg);
+        if (!next) {
+          next = { dirs: new Map(), files: [], name: seg, path: dirPath };
+          cur.dirs.set(seg, next);
         }
-        folder.children!.push({
-          name: fileName,
-          path: rel,
-          isDir: false,
-          isMd: kind === "markdown",
-          ext,
-          kind,
-        });
+        cur = next;
+      }
+      return cur;
+    };
+
+    if (extraDirs) {
+      for (const d of extraDirs) {
+        ensureDir(d.split("/").filter(Boolean));
       }
     }
-    return [...rootDirs.values(), ...topFiles];
+
+    for (const rel of Object.keys(map).sort()) {
+      const parts = rel.split("/").filter(Boolean);
+      if (parts.length === 0) continue;
+      const cur = ensureDir(parts.slice(0, -1));
+      const fileName = parts[parts.length - 1]!;
+      const { kind, ext } = classifyPreviewFile(fileName);
+      cur.files.push({
+        name: fileName,
+        path: rel,
+        isDir: false,
+        isMd: kind === "markdown",
+        ext,
+        kind,
+      });
+    }
+
+    const toNodes = (bucket: DirBucket): FileNode[] => {
+      const dirNodes = [...bucket.dirs.values()]
+        .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
+        .map<FileNode>((d) => ({
+          name: d.name,
+          path: d.path,
+          isDir: true,
+          isMd: false,
+          children: toNodes(d),
+        }));
+      const fileNodes = [...bucket.files].sort((a, b) =>
+        a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+      );
+      return [...dirNodes, ...fileNodes];
+    };
+
+    return toNodes(rootBucket);
   };
 
   const PREVIEW_RECENT_KEY = "iris:preview-recent-repos:v1";
@@ -596,9 +633,15 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
       return { ...repoInfo };
     },
     "AppService.ListTasks": (repoPath: string) =>
-      repoPath === plainRoot ? (plainRepoInfo.isGitRepo ? plainTasks : []) : tasks,
+      (repoPath === plainRoot ? (plainRepoInfo.isGitRepo ? plainTasks : []) : tasks).map((t) => ({
+        ...t,
+        changedFiles: [...t.changedFiles],
+      })),
     "AppService.ReconcileTasks": (repoPath: string) =>
-      repoPath === plainRoot ? (plainRepoInfo.isGitRepo ? plainTasks : []) : tasks,
+      (repoPath === plainRoot ? (plainRepoInfo.isGitRepo ? plainTasks : []) : tasks).map((t) => ({
+        ...t,
+        changedFiles: [...t.changedFiles],
+      })),
     "AppService.ListFiles": (rootDir: string) => buildTree(rootDir),
     "AppService.StatFile": (rootDir: string, relPath: string): FileStat => {
       const map = filesByRoot[rootDir] ?? {};
@@ -633,11 +676,71 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
     "AppService.WriteFile": (wtPath: string, relPath: string, content: string) => {
       if (!filesByRoot[wtPath]) filesByRoot[wtPath] = { ...baseFiles };
       filesByRoot[wtPath][relPath] = content;
+      const match = [...tasks, ...plainTasks].find((t) => t.worktreePath === wtPath);
+      if (match && !match.changedFiles.some((f) => f.path === relPath)) {
+        match.changedFiles = [...match.changedFiles, { path: relPath, status: "modified", committed: false }];
+      }
     },
-    "AppService.CreateFile": (wtPath: string, relPath: string) => {
-      const norm = relPath.includes(".") ? relPath : relPath + ".md";
+    "AppService.CreateFile": (wtPath: string, relPath: string, initialContent = "") => {
+      const trimmed = relPath.trim().replace(/\\/g, "/");
+      if (!trimmed) throw new Error("文件名不能为空");
+      if (trimmed.endsWith("/")) throw new Error("请输入具体文件名，不能以目录结尾");
+      if (trimmed.startsWith("/")) throw new Error("非法文件路径");
+      const parts = trimmed.split("/");
+      const stack: string[] = [];
+      for (const seg of parts) {
+        if (!seg || seg === ".") continue;
+        if (seg === "..") throw new Error("非法文件路径");
+        stack.push(seg);
+      }
+      if (stack.length === 0) throw new Error("非法文件名");
+      const last = stack[stack.length - 1]!;
+      if (!last.includes(".")) {
+        stack[stack.length - 1] = `${last}.md`;
+      }
+      const norm = stack.join("/");
       if (!filesByRoot[wtPath]) filesByRoot[wtPath] = { ...baseFiles };
-      filesByRoot[wtPath][norm] = `# ${norm.replace(/\.md$/, "")}\n\n`;
+      if (norm in filesByRoot[wtPath]) throw new Error("同名文件已存在");
+      if (
+        dirsByRoot[wtPath]?.has(norm) ||
+        Object.keys(filesByRoot[wtPath]).some((p) => p.startsWith(norm + "/"))
+      ) {
+        throw new Error("存在同名文件夹，请换一个文件名");
+      }
+      const fileName = norm.split("/").pop() ?? norm;
+      const { kind } = classifyPreviewFile(fileName);
+      const stem = fileName.replace(/\.[^.]+$/, "");
+      filesByRoot[wtPath][norm] =
+        initialContent || (kind === "markdown" ? `# ${stem}\n\n` : "");
+      const match = [...tasks, ...plainTasks].find((t) => t.worktreePath === wtPath);
+      if (match && !match.changedFiles.some((f) => f.path === norm)) {
+        match.changedFiles = [...match.changedFiles, { path: norm, status: "added", committed: false }];
+      }
+      return norm;
+    },
+    "AppService.CreateDir": (wtPath: string, relPath: string) => {
+      const trimmed = relPath.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+      if (!trimmed) throw new Error("文件夹名不能为空");
+      if (trimmed.startsWith("/")) throw new Error("非法文件夹路径");
+      const parts = trimmed.split("/");
+      const stack: string[] = [];
+      for (const seg of parts) {
+        if (!seg || seg === ".") continue;
+        if (seg === "..") throw new Error("非法文件夹路径");
+        stack.push(seg);
+      }
+      if (stack.length === 0) throw new Error("非法文件夹名");
+      const norm = stack.join("/");
+      if (!filesByRoot[wtPath]) filesByRoot[wtPath] = { ...baseFiles };
+      if (!dirsByRoot[wtPath]) dirsByRoot[wtPath] = new Set();
+      if (norm in filesByRoot[wtPath]) throw new Error("存在同名文件，请换一个名称");
+      if (
+        dirsByRoot[wtPath].has(norm) ||
+        Object.keys(filesByRoot[wtPath]).some((p) => p.startsWith(norm + "/"))
+      ) {
+        throw new Error("同名文件夹已存在");
+      }
+      dirsByRoot[wtPath].add(norm);
       return norm;
     },
     "AppService.SearchFiles": (rootDir: string, query: string): SearchHit[] => {

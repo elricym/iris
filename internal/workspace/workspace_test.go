@@ -334,3 +334,82 @@ func TestResolveLocalLink(t *testing.T) {
 		t.Fatalf("expected out-of-repo file:// link to fail")
 	}
 }
+
+func TestCreateFile(t *testing.T) {
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	root := t.TempDir()
+
+	// 1. Extensionless path defaults to .md with H1 heading template
+	created, err := mgr.CreateFile(root, "团队笔记/周报", "")
+	if err != nil {
+		t.Fatalf("CreateFile markdown failed: %v", err)
+	}
+	if created != "团队笔记/周报.md" {
+		t.Fatalf("expected 团队笔记/周报.md, got %q", created)
+	}
+	body, err := mgr.ReadFile(root, created)
+	if err != nil || body != "# 周报\n\n" {
+		t.Fatalf("unexpected markdown content: %q, err=%v", body, err)
+	}
+
+	// 2. Non-markdown file keeps empty initial content (no markdown heading injection)
+	codePath, err := mgr.CreateFile(root, "scripts/helper.ts", "")
+	if err != nil {
+		t.Fatalf("CreateFile ts failed: %v", err)
+	}
+	if codePath != "scripts/helper.ts" {
+		t.Fatalf("expected scripts/helper.ts, got %q", codePath)
+	}
+	codeBody, err := mgr.ReadFile(root, codePath)
+	if err != nil || codeBody != "" {
+		t.Fatalf("expected empty content for .ts file, got %q, err=%v", codeBody, err)
+	}
+
+	// 3. Duplicate file must fail
+	if _, err := mgr.CreateFile(root, "团队笔记/周报.md", ""); err == nil {
+		t.Fatalf("expected duplicate file creation to fail")
+	}
+
+	// 4. Trailing slash / directory-only path must fail
+	if _, err := mgr.CreateFile(root, "团队笔记/", ""); err == nil {
+		t.Fatalf("expected trailing-slash path to fail")
+	}
+
+	// 5. Existing directory name conflict must fail cleanly
+	if err := os.MkdirAll(filepath.Join(root, "notes.d"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if _, err := mgr.CreateFile(root, "notes.d", ""); err == nil {
+		t.Fatalf("expected conflict with existing directory to fail")
+	}
+
+	// 6. Path traversal and absolute paths must be rejected
+	for _, bad := range []string{"", "   ", "../escape.md", "/etc/passwd", "."} {
+		if _, err := mgr.CreateFile(root, bad, ""); err == nil {
+			t.Fatalf("expected CreateFile(%q) to fail", bad)
+		}
+	}
+
+	// 7. CreateDir creates nested folders and rejects duplicates / file collisions / traversal
+	dirPath, err := mgr.CreateDir(root, "项目规划/Q4/")
+	if err != nil {
+		t.Fatalf("CreateDir failed: %v", err)
+	}
+	if dirPath != "项目规划/Q4" {
+		t.Fatalf("expected 项目规划/Q4, got %q", dirPath)
+	}
+	if _, err := mgr.CreateDir(root, "项目规划/Q4"); err == nil {
+		t.Fatalf("expected duplicate CreateDir to fail")
+	}
+	if _, err := mgr.CreateDir(root, "scripts/helper.ts"); err == nil {
+		t.Fatalf("expected CreateDir colliding with existing file to fail")
+	}
+	for _, bad := range []string{"", "   ", "../outside", "/tmp/bad", "."} {
+		if _, err := mgr.CreateDir(root, bad); err == nil {
+			t.Fatalf("expected CreateDir(%q) to fail", bad)
+		}
+	}
+}

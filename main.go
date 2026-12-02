@@ -204,9 +204,14 @@ func (s *AppService) WriteFile(worktreePath, relPath, content string) error {
 	return s.wm.WriteFile(worktreePath, relPath, content)
 }
 
-// CreateFile creates a new Markdown note inside an active task worktree.
+// CreateFile creates a new file inside an active task worktree.
 func (s *AppService) CreateFile(worktreePath, relPath, initialContent string) (string, error) {
 	return s.wm.CreateFile(worktreePath, relPath, initialContent)
+}
+
+// CreateDir creates a new directory inside an active task worktree.
+func (s *AppService) CreateDir(worktreePath, relPath string) (string, error) {
+	return s.wm.CreateDir(worktreePath, relPath)
 }
 
 // SearchFiles searches filenames and Markdown contents inside rootDir.

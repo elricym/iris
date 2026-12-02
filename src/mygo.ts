@@ -177,7 +177,9 @@ export const AppService = {
   copyText: bind<[string], void>("AppService.CopyText", (text: string) => [text]),
   /** CreateDemoRepo initializes or opens the built-in sample Git knowledge base. */
   createDemoRepo: bind<[], RepoInfo>("AppService.CreateDemoRepo", () => []),
-  /** CreateFile creates a new Markdown note inside an active task worktree. */
+  /** CreateDir creates a new directory inside an active task worktree. */
+  createDir: bind<[string, string], string>("AppService.CreateDir", (worktreePath: string, relPath: string) => [worktreePath, relPath]),
+  /** CreateFile creates a new file inside an active task worktree. */
   createFile: bind<[string, string, string], string>("AppService.CreateFile", (worktreePath: string, relPath: string, initialContent: string) => [worktreePath, relPath, initialContent]),
   /** CreateTask spawns a fresh isolated Git worktree abstracted as a Task. */
   createTask: bind<[string, string], TaskInfo>("AppService.CreateTask", (repoPath: string, title: string) => [repoPath, title]),
