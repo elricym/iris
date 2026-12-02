@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { ChevronRight, GitBranch, MessageSquare, RefreshCw } from "lucide-react";
+import { ChevronRight, GitBranch, MessageSquare } from "lucide-react";
 import type { AgentSession, TaskInfo } from "../mygo";
 
 interface AgentSessionListProps {
@@ -11,7 +11,6 @@ interface AgentSessionListProps {
   loading: boolean;
   onSelectSession: (session: AgentSession) => void;
   onSelectExternalTask: (taskId: string) => void;
-  onRefresh: () => void;
 }
 
 const STORAGE_KEY = "iris.sidebar.agentSessions.open";
@@ -62,7 +61,6 @@ export const AgentSessionList = React.memo(function AgentSessionList({
   loading,
   onSelectSession,
   onSelectExternalTask,
-  onRefresh,
 }: AgentSessionListProps) {
   const [expanded, setExpanded] = useState<boolean>(() => {
     try {
@@ -143,11 +141,11 @@ export const AgentSessionList = React.memo(function AgentSessionList({
           <ChevronRight size={13} className="collapsible-chevron" aria-hidden="true" />
           <span className="collapsible-title">Agent 会话</span>
           {activeCount > 0 ? (
-            <span className="pulse-dot" title={`${activeCount} 个会话正在回复`} />
+            <span className="pulse-dot" title={`${activeCount} 个会话正在回复`} aria-label={`${activeCount} 个会话正在回复`} />
           ) : null}
           <span className="collapsible-summary-meta">
             {hasWorktreeItems ? (
-              <span className="count-pill agent" title="带独立 Worktree 的会话与外部工作区数">
+              <span className="count-pill agent" title="有独立 Worktree 的会话数">
                 {worktreeTotalCount}
               </span>
             ) : allTotalCount > 0 ? (
@@ -188,26 +186,14 @@ export const AgentSessionList = React.memo(function AgentSessionList({
                 </div>
               ) : (
                 <span className="session-filter-hint">
-                  {allTotalCount > 0 ? "暂无 Worktree 会话 · 显示全部" : "本仓库暂无会话"}
+                  {allTotalCount > 0 ? "没有独立 Worktree 的会话，已显示全部" : "暂无会话"}
                 </span>
               )}
-
-              <button
-                type="button"
-                className="icon-btn"
-                style={{ width: 22, height: 22 }}
-                onClick={onRefresh}
-                disabled={loading}
-                title="重新扫描本机 agy / Claude / Codex 会话"
-                aria-label="刷新 Agent 会话列表"
-              >
-                <RefreshCw size={12} className={loading ? "icon-spin" : ""} />
-              </button>
             </div>
 
             {allItems.length === 0 ? (
               <div className="session-empty-hint">
-                {loading ? "正在扫描本机 Agent 会话…" : "在 agy / Claude / Codex 对话后会自动出现在这里"}
+                {loading ? "正在查找本机 Agent 会话…" : "在此仓库用 agy / Claude / Codex 对话后，会话会出现在这里"}
               </div>
             ) : (
               <>
@@ -227,12 +213,12 @@ export const AgentSessionList = React.memo(function AgentSessionList({
                           role="listitem"
                           className={`session-item ${isSelected ? "active" : ""} ${deferredClass}`}
                           onClick={() => onSelectExternalTask(t.id)}
-                          title={`外部并行 Worktree：${t.worktreePath}\n点击预览该工作区改动`}
+                          title={`外部 Worktree：${t.worktreePath}\n点击查看它的改动`}
                         >
                           <div className="session-item-top">
                             <span className="status-dot external" />
                             <span className="session-item-title">{t.title}</span>
-                            <span className="agent-mini-tag">仅目录</span>
+                            <span className="agent-mini-tag">无会话</span>
                           </div>
                           <div className="session-item-meta">
                             <span className="session-branch-chip">
@@ -240,7 +226,7 @@ export const AgentSessionList = React.memo(function AgentSessionList({
                               <span>{t.branch || "worktree"}</span>
                             </span>
                             {t.changedFiles.length > 0 ? (
-                              <span className="session-diff-count">{t.changedFiles.length} 改</span>
+                              <span className="session-diff-count" title={`已修改 ${t.changedFiles.length} 个文件`}>{t.changedFiles.length} 改动</span>
                             ) : null}
                           </div>
                         </button>
@@ -260,7 +246,7 @@ export const AgentSessionList = React.memo(function AgentSessionList({
                         role="listitem"
                         className={`session-item ${isSelected ? "active" : ""} ${deferredClass}`}
                         onClick={() => onSelectSession(s)}
-                        title={`${agentLabel} · ${s.title}\n${s.hasWorktree ? `Worktree: ${s.worktreePath}` : `目录: ${s.cwd}`}${s.branch ? `\n分支: ${s.branch}` : ""}${changedCount > 0 ? `\n已改动 ${changedCount} 个文件` : ""}\n点击直接继续此会话对话`}
+                        title={`${agentLabel} · ${s.title}\n${s.hasWorktree ? `Worktree: ${s.worktreePath}` : `目录: ${s.cwd}`}${s.branch ? `\n分支: ${s.branch}` : ""}${changedCount > 0 ? `\n已改动 ${changedCount} 个文件` : ""}\n点击继续这个会话`}
                       >
                         <div className="session-item-top">
                           <span
@@ -284,13 +270,13 @@ export const AgentSessionList = React.memo(function AgentSessionList({
                           ) : (
                             <span className="session-plain-chip">
                               <MessageSquare size={10} />
-                              <span>主目录</span>
+                              <span>根目录</span>
                             </span>
                           )}
                           <span className="session-meta-right">
                             {changedCount > 0 ? (
-                              <span className="session-diff-count" title={`该 Worktree 已修改 ${changedCount} 个文件`}>
-                                {changedCount} 改
+                              <span className="session-diff-count" title={`已修改 ${changedCount} 个文件`}>
+                                {changedCount} 改动
                               </span>
                             ) : null}
                             {relTime ? <span className="session-time">{relTime}</span> : null}
@@ -309,7 +295,7 @@ export const AgentSessionList = React.memo(function AgentSessionList({
                         className="session-more-btn"
                         onClick={() => setVisibleLimit((v) => v + PAGE_STEP)}
                       >
-                        加载更多（剩余 {hiddenCount}）
+                        显示更多（{hiddenCount}）
                       </button>
                     ) : null}
                     {visibleLimit > INITIAL_VISIBLE ? (
