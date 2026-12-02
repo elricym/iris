@@ -2267,7 +2267,7 @@ export function App() {
         onClose={() => setSearchOpen(false)}
         rootDir={activeRootDir}
         scopeLabel={searchScopeLabel}
-        onSelectFile={(p) => void switchFile(p)}
+        onSelectFile={(p, line) => void switchFile(p, line && line > 0 ? { line } : undefined)}
       />
 
       {/* Init Git Repository Confirmation Dialog */}

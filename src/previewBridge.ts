@@ -4,6 +4,7 @@ import type {
   FileNode,
   FileStat,
   LogEvent,
+  MatchRange,
   RecentRepo,
   RepoInfo,
   SearchHit,
@@ -745,15 +746,287 @@ export async function createIsolatedDraft(repoPath: string, title: string): Prom
     },
     "AppService.SearchFiles": (rootDir: string, query: string): SearchHit[] => {
       const map = filesByRoot[rootDir] ?? baseFiles;
-      const q = query.trim().toLowerCase();
-      return Object.entries(map)
-        .filter(([p, txt]) => !q || p.toLowerCase().includes(q) || txt.toLowerCase().includes(q))
-        .map(([p, txt]) => ({
-          path: p,
-          name: p.split("/").pop() ?? p,
-          line: 1,
-          snippet: txt.split("\n")[0] ?? "",
-        }));
+      const trimmed = query.trim();
+      const entries = Object.entries(map).map(([rel, content]) => ({
+        rel,
+        name: rel.split("/").pop() ?? rel,
+        content,
+      }));
+
+      if (!trimmed) {
+        return entries
+          .sort((a, b) => {
+            const da = a.rel.split("/").length;
+            const db = b.rel.split("/").length;
+            if (da !== db) return da - db;
+            return a.rel.localeCompare(b.rel);
+          })
+          .map((e) => ({ path: e.rel, name: e.name, line: 0, snippet: "", matchKind: "" }));
+      }
+
+      const rawFields = trimmed.split(/\s+/);
+      let targetLine = 0;
+      const lastField = rawFields[rawFields.length - 1] ?? "";
+      const lineMatch = /^(.*?):(\d+)(?::\d+)?$/.exec(lastField);
+      if (lineMatch && Number(lineMatch[2]) > 0) {
+        const prefix = lineMatch[1] ?? "";
+        if (prefix) {
+          rawFields[rawFields.length - 1] = prefix;
+          targetLine = Number(lineMatch[2]);
+        } else if (rawFields.length > 1) {
+          rawFields.pop();
+          targetLine = Number(lineMatch[2]);
+        }
+      }
+      const tokens = rawFields.map((f) => f.replace(/\\/g, "/")).filter(Boolean);
+
+      const maskToRanges = (mask: boolean[]): MatchRange[] => {
+        const out: MatchRange[] = [];
+        let start = -1;
+        for (let i = 0; i < mask.length; i++) {
+          if (mask[i] && start === -1) start = i;
+          else if (!mask[i] && start !== -1) {
+            out.push({ start, end: i });
+            start = -1;
+          }
+        }
+        if (start !== -1) out.push({ start, end: mask.length });
+        return out;
+      };
+
+      const isWordSep = (ch: string) => /[-_. ()[\]{}@#]/.test(ch);
+      const isUpper = (ch: string) => ch !== ch.toLowerCase() && ch === ch.toUpperCase();
+      const isLower = (ch: string) => ch !== ch.toUpperCase() && ch === ch.toLowerCase();
+
+      const fuzzyMatch = (
+        pOrig: string[],
+        pLow: string[],
+        tOrig: string[],
+        tLow: string[],
+        boundary: number[],
+        nameStart: number,
+        startOffset: number,
+        endOffset: number
+      ): { score: number; pos: number[] } | null => {
+        const subOrig = tOrig.slice(startOffset, endOffset);
+        const subLow = tLow.slice(startOffset, endOffset);
+        const subBoundary = boundary.slice(startOffset, endOffset);
+        const m = pLow.length;
+        const n = subLow.length;
+        if (m === 0 || m > n) return null;
+
+        let pi = 0;
+        for (let ti = 0; ti < n && pi < m; ti++) {
+          if (subLow[ti] === pLow[pi]) pi++;
+        }
+        if (pi < m) return null;
+
+        const NEG = -1e9;
+        const matchScore = new Array<number>(m * n).fill(NEG);
+        const bestScore = new Array<number>(m * n).fill(NEG);
+        const bestPos = new Array<number>(m * n).fill(-1);
+        const parent = new Array<number>(m * n).fill(-1);
+
+        for (let i = 0; i < m; i++) {
+          const row = i * n;
+          const prevRow = (i - 1) * n;
+          for (let j = i; j < n; j++) {
+            if (pLow[i] === subLow[j]) {
+              const absJ = startOffset + j;
+              let cs = 4 + (subBoundary[j] ?? 0);
+              if (pOrig[i] === subOrig[j]) cs += isUpper(pOrig[i] ?? "") ? 2 : 1;
+              if (absJ >= nameStart) cs += 8;
+              if (i === 0) {
+                matchScore[row + j] = cs;
+              } else {
+                let bp = NEG;
+                let bpj = -1;
+                if (j > 0 && (matchScore[prevRow + j - 1] ?? NEG) > NEG / 2) {
+                  const cand = (matchScore[prevRow + j - 1] ?? NEG) + cs + 18;
+                  if (cand > bp) {
+                    bp = cand;
+                    bpj = j - 1;
+                  }
+                }
+                if (j >= 2 && (bestScore[prevRow + j - 2] ?? NEG) > NEG / 2) {
+                  const cand = (bestScore[prevRow + j - 2] ?? NEG) + cs - 4;
+                  if (cand > bp) {
+                    bp = cand;
+                    bpj = bestPos[prevRow + j - 2] ?? -1;
+                  }
+                }
+                matchScore[row + j] = bp;
+                parent[row + j] = bpj;
+              }
+            }
+            let cb = matchScore[row + j] ?? NEG;
+            let cp = j;
+            if (j > 0 && (bestScore[row + j - 1] ?? NEG) >= cb) {
+              cb = bestScore[row + j - 1] ?? NEG;
+              cp = bestPos[row + j - 1] ?? -1;
+            }
+            bestScore[row + j] = cb;
+            bestPos[row + j] = cp;
+          }
+        }
+
+        const finalScore = bestScore[(m - 1) * n + (n - 1)] ?? NEG;
+        let curJ = bestPos[(m - 1) * n + (n - 1)] ?? -1;
+        if (finalScore <= NEG / 2 || curJ < 0) return null;
+        const pos = new Array<number>(m);
+        for (let i = m - 1; i >= 0; i--) {
+          pos[i] = startOffset + curJ;
+          curJ = parent[i * n + curJ] ?? -1;
+        }
+        return { score: finalScore, pos };
+      };
+
+      const scoreFile = (rel: string, name: string, toks: string[]) => {
+        const relOrig = Array.from(rel);
+        const relLow = relOrig.map((c) => c.toLowerCase());
+        const nameLen = Array.from(name).length;
+        const nameStart = Math.max(0, relOrig.length - nameLen);
+        const nameLow = relLow.slice(nameStart);
+        const dotIdx = nameLow.lastIndexOf(".");
+        const stemLow = dotIdx > 0 ? nameLow.slice(0, dotIdx) : nameLow;
+        const boundary = relOrig.map((c, j) => {
+          if (j === nameStart) return 26;
+          if (j === 0 || relOrig[j - 1] === "/") return 20;
+          if (isWordSep(relOrig[j - 1] ?? "")) return 16;
+          if (isLower(relOrig[j - 1] ?? "") && isUpper(c)) return 14;
+          return 0;
+        });
+
+        const addBonuses = (base: number, pLow: string[], pos: number[]) => {
+          let s = base;
+          const first = pos[0] ?? 0;
+          const last = pos[pos.length - 1] ?? 0;
+          const contig = pos.every((v, idx) => idx === 0 || v === (pos[idx - 1] ?? 0) + 1);
+          const allInName = first >= nameStart;
+          const allInDir = last < nameStart;
+          const eq = (a: string[], b: string[]) => a.length === b.length && a.every((v, idx) => v === b[idx]);
+          if (allInName) {
+            s += 15;
+            if (eq(pLow, nameLow)) s += 80;
+            else if (eq(pLow, stemLow)) s += 65;
+            else if (contig && first === nameStart) s += 40;
+            else if (contig) s += (boundary[first] ?? 0) > 0 ? 25 : 10;
+            else if (pos.length >= 2 && first === nameStart && pos.every((p) => (boundary[p] ?? 0) >= 14)) s += 24;
+          } else if (allInDir && contig) {
+            const startsSeg = first === 0 || relLow[first - 1] === "/";
+            const endsSeg = last + 1 < relLow.length && relLow[last + 1] === "/";
+            if (startsSeg && endsSeg) s += 25;
+            else if (startsSeg) s += 15;
+          }
+          s -= Math.min(12, Math.floor((last - first + 1 - pos.length) / 3));
+          return s;
+        };
+
+        const mask = new Array<boolean>(relOrig.length).fill(false);
+        let total = 0;
+        let hasDir = false;
+        let hasName = false;
+
+        for (const tok of toks) {
+          const pOrig = Array.from(tok);
+          const pLow = pOrig.map((c) => c.toLowerCase());
+          let best: { score: number; pos: number[] } | null = null;
+          if (!tok.includes("/") && nameLen > 0) {
+            const mName = fuzzyMatch(pOrig, pLow, relOrig, relLow, boundary, nameStart, nameStart, relOrig.length);
+            if (mName) best = { score: addBonuses(mName.score, pLow, mName.pos), pos: mName.pos };
+          }
+          const mFull = fuzzyMatch(pOrig, pLow, relOrig, relLow, boundary, nameStart, 0, relOrig.length);
+          if (mFull) {
+            const fullScore = addBonuses(mFull.score, pLow, mFull.pos);
+            if (!best || fullScore > best.score) best = { score: fullScore, pos: mFull.pos };
+          }
+          if (!best) return null;
+          total += best.score;
+          for (const p of best.pos) {
+            mask[p] = true;
+            if (p < nameStart) {
+              if (relOrig[p] !== "/") hasDir = true;
+            } else {
+              hasName = true;
+            }
+          }
+        }
+        if (toks.length > 1 && hasDir && hasName) total += 24;
+        total += mask.filter(Boolean).length * 2;
+        return {
+          score: total,
+          nameMatches: maskToRanges(mask.slice(nameStart)),
+          pathMatches: maskToRanges(mask),
+        };
+      };
+
+      const fileHits: SearchHit[] = [];
+      const matched = new Set<string>();
+      for (const e of entries) {
+        const res = scoreFile(e.rel, e.name, tokens);
+        if (!res) continue;
+        matched.add(e.rel);
+        fileHits.push({
+          path: e.rel,
+          name: e.name,
+          line: targetLine,
+          snippet: "",
+          score: res.score,
+          matchKind: "file",
+          nameMatches: res.nameMatches,
+          pathMatches: res.pathMatches,
+        });
+      }
+      fileHits.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || a.path.length - b.path.length || a.path.localeCompare(b.path));
+
+      if (targetLine > 0 && fileHits.length > 0) return fileHits;
+
+      const contentHits: SearchHit[] = [];
+      for (const e of entries) {
+        if (matched.has(e.rel) || !e.content) continue;
+        const relLowStr = e.rel.toLowerCase();
+        const pathToks = tokens.length > 1 ? tokens.filter((t) => relLowStr.includes(t.toLowerCase())) : [];
+        const contentToks =
+          pathToks.length > 0 && pathToks.length < tokens.length
+            ? tokens.filter((t) => !relLowStr.includes(t.toLowerCase()))
+            : tokens;
+        const lowerContentToks = contentToks.map((t) => t.toLowerCase());
+        const lines = e.content.split("\n");
+        for (let i = 0; i < lines.length; i++) {
+          const rawLine = lines[i] ?? "";
+          const lowLine = rawLine.toLowerCase();
+          if (!lowerContentToks.every((t) => lowLine.includes(t))) continue;
+          const snippet = rawLine.trim().slice(0, 110);
+          const snipLow = Array.from(snippet).map((c) => c.toLowerCase()).join("");
+          const snipMask = new Array<boolean>(Array.from(snippet).length).fill(false);
+          for (const ct of lowerContentToks) {
+            const ctLen = Array.from(ct).length;
+            let from = 0;
+            while (from <= snipLow.length) {
+              const found = snipLow.indexOf(ct, from);
+              if (found < 0) break;
+              const runeStart = Array.from(snipLow.slice(0, found)).length;
+              for (let k = 0; k < ctLen; k++) snipMask[runeStart + k] = true;
+              from = found + ct.length;
+            }
+          }
+          const pathRes = pathToks.length > 0 ? scoreFile(e.rel, e.name, pathToks) : null;
+          contentHits.push({
+            path: e.rel,
+            name: e.name,
+            line: i + 1,
+            snippet,
+            score: 10 + (pathToks.length > 0 ? 20 * pathToks.length : 0),
+            matchKind: "content",
+            nameMatches: pathRes?.nameMatches,
+            pathMatches: pathRes?.pathMatches,
+            snippetMatches: maskToRanges(snipMask),
+          });
+          break;
+        }
+      }
+      contentHits.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || a.path.localeCompare(b.path));
+      return [...fileHits, ...contentHits];
     },
     "AppService.ResolveWikiLink": (rootDir: string, target: string) => {
       const map = filesByRoot[rootDir] ?? baseFiles;

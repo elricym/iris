@@ -64,6 +64,11 @@ export interface LogEvent {
   timestamp: string;
 }
 
+export interface MatchRange {
+  start: number;
+  end: number;
+}
+
 export interface PRInfo {
   number: number;
   url: string;
@@ -102,6 +107,11 @@ export interface SearchHit {
   name: string;
   line: number;
   snippet: string;
+  score?: number;
+  matchKind?: string;
+  nameMatches?: MatchRange[];
+  pathMatches?: MatchRange[];
+  snippetMatches?: MatchRange[];
 }
 
 export interface SessionMessage {

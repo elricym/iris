@@ -72,14 +72,6 @@ type FileStat struct {
 	IsBinary bool   `json:"isBinary"`
 }
 
-// SearchHit represents a match from filename or content search.
-type SearchHit struct {
-	Path    string `json:"path"`
-	Name    string `json:"name"`
-	Line    int    `json:"line"`
-	Snippet string `json:"snippet"`
-}
-
 // TaskMeta is persisted locally in ~/.iris/state.json.
 type TaskMeta struct {
 	ID           string         `json:"id"`
@@ -1221,68 +1213,6 @@ func (m *Manager) CreateDir(worktreePath, relPath string) (string, error) {
 		return "", err
 	}
 	return cleaned, nil
-}
-
-// SearchFiles searches filenames and markdown file lines for query.
-func (m *Manager) SearchFiles(rootDir, query string) ([]SearchHit, error) {
-	q := strings.ToLower(strings.TrimSpace(query))
-	var hits []SearchHit
-
-	err := filepath.WalkDir(rootDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		name := d.Name()
-		if d.IsDir() {
-			if path != rootDir && (ignoredDirs[name] || strings.HasPrefix(name, ".")) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if strings.HasPrefix(name, ".") {
-			return nil
-		}
-		kind, _ := ClassifyFile(name)
-		searchable := kind == "markdown" || kind == "code" || kind == "html" || kind == "table"
-		rel, _ := filepath.Rel(rootDir, path)
-		rel = filepath.ToSlash(rel)
-
-		if q == "" {
-			hits = append(hits, SearchHit{Path: rel, Name: name})
-			if len(hits) >= 40 {
-				return filepath.SkipAll
-			}
-			return nil
-		}
-
-		if strings.Contains(strings.ToLower(rel), q) {
-			hits = append(hits, SearchHit{Path: rel, Name: name, Line: 0, Snippet: rel})
-		} else if searchable {
-			if data, readErr := os.ReadFile(path); readErr == nil && len(data) < 512*1024 {
-				lines := strings.Split(string(data), "\n")
-				for idx, l := range lines {
-					if strings.Contains(strings.ToLower(l), q) {
-						snippet := strings.TrimSpace(l)
-						if len(snippet) > 120 {
-							snippet = snippet[:120] + "…"
-						}
-						hits = append(hits, SearchHit{
-							Path:    rel,
-							Name:    name,
-							Line:    idx + 1,
-							Snippet: snippet,
-						})
-						break
-					}
-				}
-			}
-		}
-		if len(hits) >= 40 {
-			return filepath.SkipAll
-		}
-		return nil
-	})
-	return hits, err
 }
 
 // ResolveWikiLink resolves an Obsidian-style [[Target]] link to a relative path inside rootDir.
