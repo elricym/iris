@@ -42,7 +42,14 @@ import {
   type WorktreeStatus,
   type WorktreeStatusReport,
 } from "./mygo";
-import { AgentSessionList } from "./components/AgentSessionList";
+import {
+  agentLabel,
+  draftContextKey,
+  sessionContextKey,
+  sessionsForContext,
+  summarizeDraftActivity,
+  visibleDrafts,
+} from "./lib/drafts";
 import { WorktreeStatusPage } from "./components/WorktreeStatusPage";
 import { FileTree, type InlineCreateState } from "./components/FileTree";
 import { IrisLogo } from "./components/IrisLogo";
@@ -81,6 +88,8 @@ const SIDEBAR_MIN_WIDTH = 200;
 const SIDEBAR_MAX_WIDTH = 520;
 const SIDEBAR_DEFAULT_WIDTH = 276;
 const SIDEBAR_NARROW_DEFAULT_WIDTH = 232;
+// Drafts listed in the sidebar before "show all" (the open draft always stays visible)
+const SIDEBAR_DRAFT_LIMIT = 8;
 
 type RightPanelSizeMode = "compact" | "wide";
 
@@ -314,8 +323,9 @@ export function App() {
   const [resizingRightPanel, setResizingRightPanel] = useState(false);
   const [runningTaskIds, setRunningTaskIds] = useState<string[]>([]);
   const [agentSessions, setAgentSessions] = useState<AgentSession[]>([]);
-  const [loadingSessions, setLoadingSessions] = useState(false);
-  const [activeSessionKey, setActiveSessionKey] = useState<string | null>(null);
+  // Selected conversation per draft (`task:<id>`) or main version (`main`), so each draft remembers its own
+  const [sessionByContext, setSessionByContext] = useState<Record<string, string>>({});
+  const [showAllDrafts, setShowAllDrafts] = useState(false);
   const [runningSessionKeys, setRunningSessionKeys] = useState<string[]>([]);
   const [theme, setTheme] = useState<"auto" | "light" | "dark">("auto");
   const [syncing, setSyncing] = useState(false);
@@ -415,9 +425,23 @@ export function App() {
   const isExternalAgent = Boolean(activeTask && activeTask.owner === "external");
   const runningSet = useMemo(() => new Set(runningTaskIds), [runningTaskIds]);
   const runningSessionSet = useMemo(() => new Set(runningSessionKeys), [runningSessionKeys]);
-  const activeSession = useMemo(
-    () => (activeSessionKey ? agentSessions.find((s) => s.key === activeSessionKey) ?? null : null),
-    [activeSessionKey, agentSessions]
+  // Conversations always follow the open draft (or the main version); the overview page has none
+  const activeContextKey = useMemo(() => {
+    if (activeCtx.kind === "task") return draftContextKey(activeCtx.taskId);
+    if (activeCtx.kind === "main") return draftContextKey(null);
+    return null;
+  }, [activeCtx]);
+  const contextSessions = useMemo(
+    () => (activeContextKey ? sessionsForContext(agentSessions, activeContextKey) : []),
+    [activeContextKey, agentSessions]
+  );
+  const activeSession = useMemo(() => {
+    const key = activeContextKey ? sessionByContext[activeContextKey] : undefined;
+    return key ? contextSessions.find((s) => s.key === key) ?? null : null;
+  }, [activeContextKey, contextSessions, sessionByContext]);
+  const draftActivity = useMemo(
+    () => summarizeDraftActivity(agentSessions, runningSessionSet),
+    [agentSessions, runningSessionSet]
   );
 
   const changedFileSet = useMemo(() => {
@@ -472,15 +496,12 @@ export function App() {
   // Refresh local Agent CLI sessions (agy / claude / codex) associated with repoPath & its worktrees
   const refreshSessions = useCallback(async (repoPath: string) => {
     if (!repoPath) return [];
-    setLoadingSessions(true);
     try {
       const list = await AppService.listAgentSessions(repoPath);
       setAgentSessions(list ?? []);
       return list ?? [];
     } catch {
       return [];
-    } finally {
-      setLoadingSessions(false);
     }
   }, []);
 
@@ -815,7 +836,7 @@ export function App() {
         setWorktreeReport(null);
         setActiveCtx(restoredTaskId ? { kind: "task", taskId: restoredTaskId } : { kind: "main" });
         setActiveFile(saved?.activeFile ?? "");
-        setActiveSessionKey(null);
+        setSessionByContext({});
         setAgentSessions([]);
         setOpeningTarget(null);
 
@@ -957,7 +978,7 @@ export function App() {
   const handleCloseRepo = () => {
     openSeqRef.current += 1;
     void flushSave().finally(() => {
-      setActiveSessionKey(null);
+      setSessionByContext({});
       setAgentSessions([]);
       setWorktreeReport(null);
       setRepo(null);
@@ -978,7 +999,7 @@ export function App() {
       setWorktreeReport(null);
       setActiveCtx({ kind: "main" });
       setActiveFile("");
-      setActiveSessionKey(null);
+      setSessionByContext({});
       setAgentSessions([]);
       setOpeningTarget(null);
       void refreshSessions(info.path);
@@ -1002,7 +1023,7 @@ export function App() {
           await loadFileContent(activeRootDir, activeFile);
         }
       }
-      notify("已刷新文件和 Agent 会话");
+      notify("已刷新文件和对话");
       return;
     }
     await runBackgroundSync(repo.path, false);
@@ -1109,20 +1130,32 @@ export function App() {
     [activeCtx, activeFile, loadFileContent, notify, refreshSessions, refreshTasks, refreshTree, repo]
   );
 
-  // Select an Agent session from the left sidebar: jump into its worktree (if present) and open continuation chat
+  // Open a conversation: remember it for its own draft (or the main version), jump there if needed,
+  // and show it in the right panel. Used by the right-panel switcher and the drafts overview page.
   const handleSelectSession = useCallback(
     async (session: AgentSession) => {
-      setActiveSessionKey(session.key);
-      if (session.taskId && tasks.some((t) => t.id === session.taskId)) {
-        await switchContext({ kind: "task", taskId: session.taskId }, true);
+      const ctxKey = sessionContextKey(session);
+      setSessionByContext((prev) => (prev[ctxKey] === session.key ? prev : { ...prev, [ctxKey]: session.key }));
+
+      let target: ActiveContext | null = null;
+      if (session.taskId) {
+        const inDraft = activeCtx.kind === "task" && activeCtx.taskId === session.taskId;
+        if (!inDraft && tasks.some((t) => t.id === session.taskId)) {
+          target = { kind: "task", taskId: session.taskId };
+        }
+      } else if (activeCtx.kind !== "main") {
+        target = { kind: "main" };
+      }
+      if (target) {
+        await switchContext(target, true);
+        if (window.innerWidth < 1080) {
+          setSidebarOpen(false);
+        }
       }
       setRightPanelTab("ai");
       setRightPanelOpen(true);
-      if (window.innerWidth < 1080) {
-        setSidebarOpen(false);
-      }
     },
-    [switchContext, tasks]
+    [activeCtx, switchContext, tasks]
   );
 
   // Reload tasks, files, and sessions when a resumed Agent session finishes replying
@@ -1147,7 +1180,7 @@ export function App() {
           }
         }
       }
-      notify("Agent 会话回复已完成");
+      notify("AI 已回复");
     },
     [activeCtx, activeFile, activeRootDir, loadFileContent, notify, refreshSessions, refreshTasks, refreshTree, repo]
   );
@@ -1305,14 +1338,6 @@ export function App() {
     [handleSelectSession]
   );
 
-  const handleSelectExternalTask = useCallback(
-    (taskId: string) => {
-      setActiveSessionKey(null);
-      void switchContext({ kind: "task", taskId }, true);
-    },
-    [switchContext]
-  );
-
   const handleSelectFileClick = useCallback(
     (relPath: string) => {
       if (activeCtx.kind === "worktrees") {
@@ -1323,7 +1348,16 @@ export function App() {
     [activeCtx.kind, switchFile]
   );
 
-  const handleClearSession = useCallback(() => setActiveSessionKey(null), []);
+  // "New conversation": forget the selected conversation of the current draft only
+  const handleClearSession = useCallback(() => {
+    if (!activeContextKey) return;
+    setSessionByContext((prev) => {
+      if (!(activeContextKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[activeContextKey];
+      return next;
+    });
+  }, [activeContextKey]);
   const handleCloseRightPanel = useCallback(() => setRightPanelOpen(false), []);
   const handleRequestInitGit = useCallback(() => setInitGitOpen(true), []);
   const handleOpenDiffModal = useCallback(() => {
@@ -1350,7 +1384,7 @@ export function App() {
         if (filePath) setActiveFile(filePath);
         await switchContext({ kind: "task", taskId: matched.id }, false);
       } else {
-        notify("未能在当前任务列表中定位该 Worktree，已刷新状态");
+        notify("没有找到这份草稿，已刷新状态");
         void refreshWorktreeStatuses(repo.path, false);
       }
     },
@@ -2175,10 +2209,10 @@ export function App() {
                   type="button"
                   className={`nav-item ${activeCtx.kind === "worktrees" ? "active" : ""}`}
                   onClick={() => void switchContext({ kind: "worktrees" }, false)}
-                  title="查看全部 Worktree 生命周期进度与清理状态 (⌘⇧G)"
+                  title="查看全部草稿的进度、审核与清理状态 (⌘⇧G)"
                 >
                   <Layers size={14} className="nav-item-icon" aria-hidden="true" />
-                  <span className="nav-item-label">Worktree 状态</span>
+                  <span className="nav-item-label">草稿总览</span>
                   {(() => {
                     const cleanableCount = (worktreeReport?.items ?? []).filter(
                       (it) => it.canCleanSafely
@@ -2200,10 +2234,10 @@ export function App() {
               ) : null}
             </div>
 
-            {/* User Draft Tasks (Worktrees) */}
+            {/* Drafts: every worktree is a draft, whether you or an agent created it; its conversations live in the right panel */}
             <div className="nav-section">
               <div className="nav-section-header">
-                <span>我的草稿</span>
+                <span>草稿</span>
                 {isGitRepo ? (
                   <button
                     type="button"
@@ -2231,50 +2265,69 @@ export function App() {
                     {initializingGit ? "正在初始化…" : "初始化 Git"}
                   </button>
                 </div>
-              ) : userTasks.length === 0 ? (
+              ) : tasks.length === 0 ? (
                 <div style={{ padding: "4px 8px", fontSize: "12px", color: "var(--text-muted)" }}>
                   还没有草稿，点「开始编辑」会自动创建
                 </div>
               ) : (
-                userTasks.map((t) => {
-                  const isSelected = activeCtx.kind === "task" && activeCtx.taskId === t.id;
-                  const isRunning = runningSet.has(t.id);
-                  const dotClass =
-                    t.status === "merged" ? "merged" : t.status === "submitted" ? "submitted" : "draft";
-                  return (
+                <>
+                  {(showAllDrafts
+                    ? tasks
+                    : visibleDrafts(tasks, SIDEBAR_DRAFT_LIMIT, activeCtx.kind === "task" ? activeCtx.taskId : null)
+                  ).map((t) => {
+                    const isSelected = activeCtx.kind === "task" && activeCtx.taskId === t.id;
+                    const activity = draftActivity.get(t.id);
+                    const isRunning = runningSet.has(t.id) || Boolean(activity?.replying);
+                    const byAgent = t.owner === "external";
+                    const creator = byAgent ? (activity ? agentLabel(activity.latestAgent) : "Agent") : "";
+                    const dotClass = byAgent
+                      ? "external"
+                      : t.status === "merged"
+                      ? "merged"
+                      : t.status === "submitted"
+                      ? "submitted"
+                      : "draft";
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        className={`nav-item ${isSelected ? "active" : ""}`}
+                        onClick={() => void switchContext({ kind: "task", taskId: t.id }, true)}
+                        title={`${t.title}${byAgent ? `\n由 ${creator} 创建，在 Iris 中只读` : ""}${
+                          t.branch ? `\n分支：${t.branch}` : ""
+                        }\n路径：${t.worktreePath}`}
+                      >
+                        <span className={`status-dot ${dotClass} ${isRunning ? "is-pulsing" : ""}`} />
+                        <span className="nav-item-label">{t.title}</span>
+                        {byAgent ? (
+                          <span className={`agent-mini-tag ${activity ? `agent-${activity.latestAgent}` : ""}`}>
+                            {creator}
+                          </span>
+                        ) : null}
+                        {isRunning ? (
+                          <span className="count-pill accent">AI 中</span>
+                        ) : t.pr ? (
+                          <span className="count-pill accent">#{t.pr.number}</span>
+                        ) : t.changedFiles.length > 0 ? (
+                          <span className="count-pill accent" title={`${t.changedFiles.length} 个改动`}>
+                            {t.changedFiles.length}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                  {tasks.length > SIDEBAR_DRAFT_LIMIT ? (
                     <button
-                      key={t.id}
                       type="button"
-                      className={`nav-item ${isSelected ? "active" : ""}`}
-                      onClick={() => void switchContext({ kind: "task", taskId: t.id }, true)}
-                      title={`分支：${t.branch}\n路径：${t.worktreePath}`}
+                      className="nav-more-btn"
+                      onClick={() => setShowAllDrafts((v) => !v)}
                     >
-                      <span className={`status-dot ${dotClass} ${isRunning ? "is-pulsing" : ""}`} />
-                      <span className="nav-item-label">{t.title}</span>
-                      {isRunning ? (
-                        <span className="count-pill accent">AI 中</span>
-                      ) : t.pr ? (
-                        <span className="count-pill accent">#{t.pr.number}</span>
-                      ) : t.changedFiles.length > 0 ? (
-                        <span className="count-pill accent">{t.changedFiles.length}</span>
-                      ) : null}
+                      {showAllDrafts ? "收起" : `显示全部 ${tasks.length} 份草稿`}
                     </button>
-                  );
-                })
+                  ) : null}
+                </>
               )}
             </div>
-
-            {/* Collapsible Agent CLI Sessions & External Worktrees (worktree-backed prioritized) */}
-            <AgentSessionList
-              sessions={agentSessions}
-              tasks={tasks}
-              activeSessionKey={activeSessionKey}
-              activeTaskId={activeCtx.kind === "task" ? activeCtx.taskId : null}
-              runningSessionKeys={runningSessionSet}
-              loading={loadingSessions}
-              onSelectSession={handleSelectSessionClick}
-              onSelectExternalTask={handleSelectExternalTask}
-            />
 
             {/* File Tree */}
             <div className="nav-section" style={{ flex: 1 }}>
@@ -2394,11 +2447,11 @@ export function App() {
               }`}
             >
               {activeCtx.kind === "worktrees"
-                ? "状态追踪"
+                ? "总览"
                 : isEditableTask
                 ? "草稿"
                 : isExternalAgent
-                ? "外部 Agent"
+                ? "Agent 草稿"
                 : isGitRepo
                 ? "正式版"
                 : "本地文件夹"}
@@ -2406,7 +2459,7 @@ export function App() {
 
             {activeCtx.kind === "worktrees" ? (
               <div className="breadcrumb" title={`${repo.name} · ${repo.path}`}>
-                <strong>Worktree 进度总览</strong>
+                <strong>草稿总览</strong>
                 <span style={{ marginLeft: 8, color: "var(--text-muted)", fontSize: "12px" }}>
                   {repo.name}
                   {repo.defaultBranch ? ` · ${repo.defaultBranch}` : ""}
@@ -2572,17 +2625,16 @@ export function App() {
               <div className={`context-banner ${isEditableTask ? "task" : "external"}`}>
                 <div className="context-banner-info">
                   <GitBranch size={14} />
-                  <strong>{activeTask.title}</strong>
+                  <strong
+                    title={`${activeTask.branch ? `分支：${activeTask.branch}\n` : ""}路径：${activeTask.worktreePath}`}
+                  >
+                    {activeTask.title}
+                  </strong>
                   <span style={{ color: "var(--text-secondary)" }}>
                     {activeTask.changedFiles.length > 0
                       ? `${activeTask.changedFiles.length} 个文件有改动`
                       : "暂无改动"}
                   </span>
-                  {activeTask.branch ? (
-                    <span className="context-branch" title={`工作目录：${activeTask.worktreePath}`}>
-                      {activeTask.branch}
-                    </span>
-                  ) : null}
                   {activeTask.pr ? (
                     <button
                       type="button"
@@ -2770,7 +2822,9 @@ export function App() {
             outlineEmptyHint={outlineEmptyHint}
             activeOutlineId={activeOutlineId}
             env={env}
+            contextSessions={contextSessions}
             activeSession={activeSession}
+            onSelectSession={handleSelectSessionClick}
             onClearSession={handleClearSession}
             onSessionFinished={handleSessionFinished}
             onRunningSessionsChange={setRunningSessionKeys}

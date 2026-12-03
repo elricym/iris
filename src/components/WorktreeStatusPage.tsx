@@ -321,9 +321,9 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
       const res = await AppService.cleanupWorktreesBatch(repo.path, payload);
       setBatchOpen(false);
       if (res.failedCount > 0) {
-        await onCleanupDone(`已清理 ${res.cleanedCount} 个 Worktree，${res.failedCount} 个跳过或失败`);
+        await onCleanupDone(`已清理 ${res.cleanedCount} 份草稿，${res.failedCount} 份跳过或失败`);
       } else {
-        await onCleanupDone(`已批量清理 ${res.cleanedCount} 个 Worktree，正式版已同步到最新`);
+        await onCleanupDone(`已批量清理 ${res.cleanedCount} 份草稿，正式版已同步到最新`);
       }
     } catch (err) {
       onNotify(`批量清理失败：${err instanceof Error ? err.message : String(err)}`);
@@ -342,7 +342,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
             </div>
             <h2>当前文件夹尚未启用 Git 版本管理</h2>
             <p>
-              初始化 Git 后，所有独立草稿与外部 Agent Worktree 的编辑、PR、合并与清理进度都会在此表格中实时追踪。
+              初始化 Git 后，你和 Agent 建的所有草稿，其编辑、PR、合并与清理进度都会在此表格中实时追踪。
             </p>
             <button type="button" className="btn btn-primary" onClick={onInitGit}>
               <GitBranch size={14} aria-hidden="true" />
@@ -370,7 +370,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
       <div className="wt-page-inner">
         {/* Compact Filter + Search + Batch Action Bar */}
         <div className="wt-topbar-strip">
-          <div className="wt-stage-pills" role="group" aria-label="按阶段筛选 Worktree">
+          <div className="wt-stage-pills" role="group" aria-label="按阶段筛选草稿">
             {stageTabs.map((tab) => (
               <button
                 key={tab.key}
@@ -392,8 +392,8 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
               {(
                 [
                   ["all", "全部"],
-                  ["user", "草稿"],
-                  ["external", "外部"],
+                  ["user", "我建的"],
+                  ["external", "Agent 建的"],
                 ] as const
               ).map(([val, label]) => (
                 <button
@@ -415,7 +415,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="筛选标题、分支或文件…"
-                aria-label="筛选 Worktree"
+                aria-label="筛选草稿"
               />
               {searchQuery ? (
                 <button
@@ -447,7 +447,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                 type="button"
                 className="btn btn-sm btn-success-soft wt-batch-btn"
                 onClick={openBatchCleanup}
-                title={`批量安全清理 ${cleanableItems.length} 个已完成或失效的 Worktree`}
+                title={`批量安全清理 ${cleanableItems.length} 份已完成或失效的草稿`}
               >
                 <Sparkles size={13} aria-hidden="true" />
                 批量清理 ({cleanableItems.length})
@@ -483,16 +483,16 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
         {loading && items.length === 0 ? (
           <div className="wt-loading-state" aria-busy="true">
             <RefreshCw size={16} className="icon-spin" aria-hidden="true" />
-            <span>正在扫描 Worktree 状态…</span>
+            <span>正在扫描草稿状态…</span>
           </div>
         ) : items.length === 0 ? (
           <div className="wt-empty-card">
             <div className="wt-empty-icon">
               <GitBranch size={22} aria-hidden="true" />
             </div>
-            <h2>当前没有活跃的 Worktree</h2>
+            <h2>当前没有进行中的草稿</h2>
             <p>
-              点击「新建草稿」或由 <code>agy</code> / <code>Claude</code> / <code>Codex</code> 创建独立 Worktree 后，进度会实时汇总在此表格中。
+              点击「新建草稿」，或让 <code>agy</code> / <code>Claude</code> / <code>Codex</code> 在独立草稿里工作后，进度会实时汇总在此表格中。
             </p>
             <button type="button" className="btn btn-primary" onClick={onCreateTask}>
               <Plus size={14} aria-hidden="true" />
@@ -501,7 +501,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
           </div>
         ) : filteredItems.length === 0 ? (
           <div className="wt-empty-card compact">
-            <p>当前筛选条件下没有匹配的 Worktree。</p>
+            <p>当前筛选条件下没有匹配的草稿。</p>
             <button
               type="button"
               className="btn btn-sm"
@@ -516,10 +516,10 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
           </div>
         ) : (
           <div className={`wt-table-wrap ${hasRemote ? "has-remote" : "local-only"}`}>
-            <div className="wt-table" role="table" aria-label="Worktree 状态列表">
+            <div className="wt-table" role="table" aria-label="草稿状态列表">
               <div className="wt-thead" role="rowgroup">
                 <div className="wt-tr wt-head-row" role="row">
-                  <div className="wt-th col-name" role="columnheader">Worktree / 分支</div>
+                  <div className="wt-th col-name" role="columnheader">草稿 / 分支</div>
                   <div className="wt-th col-progress" role="columnheader">进度</div>
                   {hasRemote ? <div className="wt-th col-pr" role="columnheader">PR</div> : null}
                   <div className="wt-th col-time" role="columnheader">更新</div>
@@ -571,7 +571,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                             )}
 
                             <span className={`wt-owner-badge ${item.owner === "user" ? "user" : "external"}`}>
-                              {item.owner === "user" ? "草稿" : "外部"}
+                              {item.owner === "user" ? "我建的" : "Agent 建的"}
                             </span>
 
                             {linkedSession ? (
@@ -581,7 +581,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                             ) : null}
 
                             {item.isLocked ? (
-                              <span className="wt-inline-flag warn" title="Worktree 已锁定">
+                              <span className="wt-inline-flag warn" title="草稿目录已锁定">
                                 <Lock size={11} aria-hidden="true" />
                               </span>
                             ) : null}
@@ -742,14 +742,14 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                                     ? item.isPrunable
                                       ? "修剪失效记录"
                                       : `安全清理：${item.cleanReason}`
-                                    : item.cleanBlockReason || "放弃并删除此 Worktree"
+                                    : item.cleanBlockReason || "放弃并删除这份草稿"
                                 }
                                 aria-label={
                                   item.canCleanSafely
                                     ? item.isPrunable
                                       ? "修剪失效记录"
                                       : "安全清理"
-                                    : "删除 Worktree"
+                                    : "删除草稿"
                                 }
                               >
                                 <Trash2 size={14} aria-hidden="true" />
@@ -809,7 +809,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
 
                             {linkedSession ? (
                               <div className="wt-detail-row">
-                                <span className="wt-detail-key">Agent 会话</span>
+                                <span className="wt-detail-key">最近对话</span>
                                 <div className="wt-detail-val">
                                   <button
                                     type="button"
@@ -834,7 +834,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                                       type="button"
                                       className="wt-file-chip"
                                       onClick={() => onOpenWorktree(item, f.path)}
-                                      title={`点击进入该 Worktree 打开 ${f.path}`}
+                                      title={`点击进入这份草稿打开 ${f.path}`}
                                     >
                                       <span className={`wt-file-status is-${f.status}`}>
                                         {f.status === "added"
@@ -885,7 +885,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                                   className="wt-icon-btn"
                                   onClick={() => {
                                     void AppService.copyText(item.worktreePath);
-                                    onNotify("已复制 Worktree 目录路径");
+                                    onNotify("已复制草稿目录路径");
                                   }}
                                   title="复制路径"
                                   aria-label="复制路径"
@@ -920,10 +920,10 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
               }}
             />
             {singleTarget?.isPrunable
-              ? "修剪失效的 Worktree 记录？"
+              ? "修剪失效的草稿记录？"
               : singleTarget?.canCleanSafely
-              ? "安全清理已完成的 Worktree？"
-              : "确认删除未合并的 Worktree？"}
+              ? "安全清理已完成的草稿？"
+              : "确认删除未合并的草稿？"}
           </>
         }
         subtitle={singleTarget?.branch || singleTarget?.worktreePath}
@@ -961,7 +961,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
           <div className="wt-dialog-body">
             {!singleTarget.isManaged && !singleTarget.isPrunable ? (
               <div className="notice-banner warn">
-                <strong>外部 Worktree 提醒</strong>：该目录由外部工具或命令行创建，确认不再需要后再清理。
+                <strong>Agent 草稿提醒</strong>：这份草稿由 Agent 或命令行创建，确认不再需要后再清理。
                 <div className="wt-dialog-path">{singleTarget.worktreePath}</div>
               </div>
             ) : null}
@@ -972,7 +972,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
               </p>
             ) : (
               <div className="notice-banner warn">
-                {singleTarget.cleanBlockReason || "该 Worktree 尚未合并回主干，删除后无法从 Iris 恢复。"}
+                {singleTarget.cleanBlockReason || "这份草稿尚未合并回主干，删除后无法从 Iris 恢复。"}
               </div>
             )}
 
@@ -1013,7 +1013,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
         title={
           <>
             <Sparkles size={16} style={{ color: "var(--success)" }} />
-            批量清理可安全释放的 Worktree
+            批量清理可安全释放的草稿
           </>
         }
         subtitle={`共 ${cleanableItems.length} 项满足安全清理条件`}
@@ -1044,7 +1044,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
         <div className="wt-dialog-body">
           {managedCleanable.length > 0 ? (
             <div className="wt-batch-group">
-              <div className="wt-batch-group-title">Iris 个人草稿与失效记录（默认勾选）</div>
+              <div className="wt-batch-group-title">我建的草稿与失效记录（默认勾选）</div>
               {managedCleanable.map((it) => (
                 <label key={it.worktreePath} className="wt-batch-item">
                   <input
@@ -1066,7 +1066,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
           {externalCleanable.length > 0 ? (
             <div className="wt-batch-group">
               <div className="wt-batch-group-title">
-                已合并的外部 Worktree（安全保护：默认不勾选，请按需勾选）
+                已合并的 Agent 草稿（安全保护：默认不勾选，请按需勾选）
               </div>
               {externalCleanable.map((it) => (
                 <label key={it.worktreePath} className="wt-batch-item external">
@@ -1091,7 +1091,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
               checked={batchDeleteBranch}
               onChange={(e) => setBatchDeleteBranch(e.target.checked)}
             />
-            <span>同时删除所选 Worktree 对应的本地分支</span>
+            <span>同时删除所选草稿对应的本地分支</span>
           </label>
         </div>
       </NativeDialog>

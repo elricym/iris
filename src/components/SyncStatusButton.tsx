@@ -48,11 +48,11 @@ export function SyncStatusButton({ repo, syncing, onSync }: SyncStatusButtonProp
   } else if (!repo.isGitRepo) {
     Icon = HardDrive;
     label = "本地文件夹";
-    hint = "未启用 Git，仅读取本地文件。点击刷新目录与 Agent 会话";
+    hint = "未启用 Git，仅读取本地文件。点击刷新目录与对话";
   } else if (!repo.hasRemote) {
     Icon = HardDrive;
     label = "仅本地，未连接云端";
-    hint = "此仓库没有配置远端。点击刷新目录与 Agent 会话";
+    hint = "此仓库没有配置远端。点击刷新目录与对话";
   } else if (!lastSync.fetched && lastSync.syncedAt && lastSync.message.startsWith("同步远端失败")) {
     tone = "danger";
     Icon = CloudAlert;
