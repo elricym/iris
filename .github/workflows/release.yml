@@ -77,10 +77,17 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "Release version: ${VERSION} (tag: ${TAG})"
 
-      - name: Run Go unit tests
+      - name: Run Go vet & unit tests
         env:
           CGO_ENABLED: "0"
-        run: go test -v ./...
+        run: |
+          go vet ./...
+          go test -v -count=1 ./...
+
+      - name: Run frontend unit tests & typecheck
+        run: |
+          bun run test
+          bun run typecheck
 
       - name: Configure macOS signing & notarization
         env:

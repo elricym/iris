@@ -143,8 +143,7 @@ func LookBinary(name string) string {
 	return ""
 }
 
-// RunCmd executes an external CLI command with a timeout context and augmented PATH.
-func RunCmd(ctx context.Context, dir string, name string, args ...string) (string, error) {
+func runCmdRaw(ctx context.Context, dir string, name string, args ...string) (string, error) {
 	bin := LookBinary(name)
 	if bin == "" {
 		return "", fmt.Errorf("未找到命令 %s，请先安装并确保其在 PATH 中", name)
@@ -158,7 +157,7 @@ func RunCmd(ctx context.Context, dir string, name string, args ...string) (strin
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
-	outStr := strings.TrimSpace(stdout.String())
+	outStr := strings.TrimRight(stdout.String(), "\r\n")
 	errStr := strings.TrimSpace(stderr.String())
 	if err != nil {
 		if errStr != "" {
@@ -167,6 +166,12 @@ func RunCmd(ctx context.Context, dir string, name string, args ...string) (strin
 		return outStr, fmt.Errorf("%s %s 失败: %w", name, strings.Join(args, " "), err)
 	}
 	return outStr, nil
+}
+
+// RunCmd executes an external CLI command with a timeout context and augmented PATH.
+func RunCmd(ctx context.Context, dir string, name string, args ...string) (string, error) {
+	out, err := runCmdRaw(ctx, dir, name, args...)
+	return strings.TrimSpace(out), err
 }
 
 // RunGit runs a git subcommand inside dir.
@@ -464,8 +469,8 @@ func WorktreeChangedFiles(ctx context.Context, worktreePath, baseRef string) ([]
 		}
 	}
 
-	// 2. Uncommitted working-tree changes
-	if out, err := RunGit(ctx, worktreePath, "status", "--porcelain", "-uall"); err == nil && out != "" {
+	// 2. Uncommitted working-tree changes (preserve leading porcelain column whitespace)
+	if out, err := runCmdRaw(ctx, worktreePath, "git", "status", "--porcelain", "-uall"); err == nil && out != "" {
 		for _, line := range strings.Split(out, "\n") {
 			if len(line) < 4 {
 				continue
