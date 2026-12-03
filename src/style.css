@@ -262,9 +262,9 @@ html, body, #root {
   color: var(--text-primary);
 }
 
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+*:focus,
+*:focus-visible {
+  outline: none;
 }
 
 /* Purposeful Keyframes (Operate & Read Motion) */
@@ -984,12 +984,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-size: 13px;
   line-height: 1.3;
   outline: none;
-  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .tree-inline-row.has-error .tree-inline-input {
   border-color: var(--danger);
-  box-shadow: 0 0 0 2px var(--danger-soft);
 }
 
 .tree-inline-error {
@@ -1207,7 +1205,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .sidebar-resizer:focus-visible::after {
   background: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .sidebar-resizer.is-dragging::after {
@@ -1631,7 +1628,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .right-panel-resizer:focus-visible::after {
   background: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .right-panel-resizer.is-dragging::after {
@@ -1906,7 +1902,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .outline-filter-input:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .outline-filter-clear {
@@ -2216,7 +2211,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .cb-root:has(> [data-slot="code-block-content"]:focus-visible) {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .cb-header {
@@ -4959,11 +4953,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--success);
 }
 
-.wt-stage-pill:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
 .wt-pill-count {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -5011,11 +5000,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
-.wt-seg-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
 .wt-search-box {
   display: inline-flex;
   align-items: center;
@@ -5031,7 +5015,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-search-box:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .wt-search-box input {
@@ -5081,11 +5064,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
-}
-
-.wt-sort-select select:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 
 .wt-batch-btn {
@@ -5284,12 +5262,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-row-title-btn:hover {
   color: var(--accent);
-}
-
-.wt-row-title-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-  border-radius: 3px;
 }
 
 .wt-owner-badge {
@@ -5516,11 +5488,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--warning);
 }
 
-.wt-pr-link:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
 .wt-muted-dash {
   color: var(--text-muted);
   font-size: 12px;
@@ -5570,11 +5537,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .wt-icon-btn:disabled {
   opacity: 0.38;
   cursor: not-allowed;
-}
-
-.wt-icon-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
 }
 
 .wt-icon-btn.is-cleanable {
