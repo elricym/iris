@@ -38,7 +38,7 @@ In short: **Iris uses Git as a safety net you never have to see.** Non-engineers
 ### Who it's for
 
 - **Non-engineers who are afraid of breaking the repo** (product managers, operators, researchers, writers): three steps, *read → start editing → submit for review*, cover the whole workflow. Every risky action (deleting a draft, merging) asks for confirmation, and worktrees created by outside agents are protected from deletion.
-- **Heavy users running several agents at once**: one window shows every draft, every external worktree and every agent session, plus which files each draft changed and how it differs from the main version.
+- **Heavy users running several agents at once**: one window shows every draft, whether you or an agent created it, together with its conversations, which files it changed and how it differs from the main version.
 
 ---
 

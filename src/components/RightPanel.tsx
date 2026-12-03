@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft,
   Check,
   Copy,
   ExternalLink,
@@ -43,6 +42,8 @@ import {
 import { useHighlightedCode } from "../hooks/useHighlightedCode";
 import { getRunnerIcon, stripAnsi } from "../lib/codeIcons";
 import { prStateLabel } from "../lib/labels";
+import { agentLabel } from "../lib/drafts";
+import { ConversationSwitcher } from "./ConversationSwitcher";
 
 function AgentLogCodeBlock({
   title,
@@ -122,7 +123,10 @@ interface RightPanelProps {
   outlineEmptyHint?: string;
   activeOutlineId?: string | null;
   env: EnvStatus | null;
+  /** Conversations of the open draft (or the main version), newest first. */
+  contextSessions: AgentSession[];
   activeSession: AgentSession | null;
+  onSelectSession: (session: AgentSession) => void;
   onClearSession: () => void;
   onSessionFinished: (sessionKey: string) => void;
   onRunningSessionsChange: (sessionKeys: string[]) => void;
@@ -173,19 +177,6 @@ function defaultRunner(env: EnvStatus | null): RunnerName {
   return "agy";
 }
 
-function agentLabel(agent: string): string {
-  switch (agent) {
-    case "claude":
-      return "Claude";
-    case "codex":
-      return "Codex";
-    case "gemini":
-      return "Gemini";
-    default:
-      return "agy";
-  }
-}
-
 export const RightPanel = React.memo(function RightPanel({
   open,
   tab,
@@ -203,7 +194,9 @@ export const RightPanel = React.memo(function RightPanel({
   outlineEmptyHint,
   activeOutlineId = null,
   env,
+  contextSessions,
   activeSession,
+  onSelectSession,
   onClearSession,
   onSessionFinished,
   onRunningSessionsChange,
@@ -295,6 +288,10 @@ export const RightPanel = React.memo(function RightPanel({
   const curSessionRun = curSessionKey ? sessionRuns[curSessionKey] : undefined;
   const curSessionMsgs = curSessionKey ? (sessionMessages[curSessionKey] ?? []) : [];
   const sessionRunning = Boolean(curSessionRun?.runner);
+  const isSessionReplying = useCallback(
+    (s: AgentSession) => sessionRuns[s.key]?.status === "running" || s.status === "running",
+    [sessionRuns]
+  );
 
   useEffect(() => {
     if (env) {
@@ -858,52 +855,26 @@ export const RightPanel = React.memo(function RightPanel({
         {/* TAB 1: Continue Existing Agent Session OR Fresh AI Edit */}
         {tab === "ai" && activeSession ? (
           <div className="session-chat-pane panel-fade">
-            <div className="session-chat-header">
-              <div className="session-chat-header-top">
-                <button
-                  type="button"
-                  className="icon-btn"
-                  style={{ width: 24, height: 24 }}
-                  onClick={onClearSession}
-                  title="退出当前会话，返回 AI 修改"
-                  aria-label="返回 AI 修改"
-                >
-                  <ArrowLeft size={14} />
-                </button>
-                <span className={`agent-mini-tag agent-${activeSession.agent}`}>
-                  {agentLabel(activeSession.agent)}
-                </span>
-                <strong className="session-chat-title" title={activeSession.title}>
-                  {activeSession.title}
-                </strong>
-              </div>
-              <div className="session-chat-header-meta">
-                {activeSession.hasWorktree ? (
-                  <span
-                    className="session-wt-pill"
-                    title={`Worktree 目录：${activeSession.worktreePath}`}
-                  >
-                    <GitBranch size={11} />
-                    <span>{activeSession.branch || "Worktree"}</span>
-                  </span>
-                ) : (
-                  <span className="session-main-pill" title={`工作目录：${activeSession.cwd}`}>
-                    主目录会话（无独立 Worktree）
-                  </span>
-                )}
-                {activeTask && activeSession.taskId === activeTask.id && activeTask.changedFiles.length > 0 ? (
+            <ConversationSwitcher
+              sessions={contextSessions}
+              active={activeSession}
+              isReplying={isSessionReplying}
+              onSelect={onSelectSession}
+              onNew={onClearSession}
+              trailing={
+                activeTask && activeSession.taskId === activeTask.id && activeTask.changedFiles.length > 0 ? (
                   <button
                     type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ padding: "2px 7px", fontSize: "11.5px" }}
+                    className="btn btn-ghost btn-sm conv-bar-action"
                     onClick={onOpenDiff}
+                    title="查看这份草稿的改动"
                   >
                     <FileDiff size={11} />
-                    查看改动 ({activeTask.changedFiles.length})
+                    改动 {activeTask.changedFiles.length}
                   </button>
-                ) : null}
-              </div>
-            </div>
+                ) : null
+              }
+            />
 
             <div ref={sessionThreadRef} className="session-thread scroller">
               {loadingSessionKey === activeSession.key && curSessionMsgs.length === 0 ? (
@@ -1005,6 +976,16 @@ export const RightPanel = React.memo(function RightPanel({
             </div>
           </div>
         ) : tab === "ai" ? (
+          <>
+          {isGitRepo && contextSessions.length > 0 ? (
+            <ConversationSwitcher
+              sessions={contextSessions}
+              active={null}
+              isReplying={isSessionReplying}
+              onSelect={onSelectSession}
+              onNew={onClearSession}
+            />
+          ) : null}
           <div className="right-panel-body scroller panel-fade">
             {!isGitRepo ? (
               <div className="rp-empty">
@@ -1053,7 +1034,7 @@ export const RightPanel = React.memo(function RightPanel({
                 {!isEditableTask ? (
                   <div className="notice-banner" style={{ marginBottom: 12 }}>
                     {activeTask?.owner === "external"
-                      ? "当前是外部 Agent 的只读预览。"
+                      ? "这份草稿由 Agent 创建，在 Iris 中只读。"
                       : "当前是只读的正式版。"}
                     发送后会先自动创建<strong>草稿</strong>，再让 {selectedRunnerLabel} 在草稿里修改，正式版不受影响。
                   </div>
@@ -1168,6 +1149,7 @@ export const RightPanel = React.memo(function RightPanel({
               </>
             )}
           </div>
+          </>
         ) : null}
 
         {/* TAB 2: Non-Blocking Submit Review & AI Merge Console */}
