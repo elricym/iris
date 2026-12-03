@@ -47,6 +47,20 @@ bun run build:app
 
 ---
 
+## UI style rule: no outlines on boxes
+
+- Do **not** draw an `outline` or an outline-like focus ring on any UI box (buttons, inputs, panels, cards, menus, code blocks, etc.). `src/style.css` resets `*:focus, *:focus-visible { outline: none; }` globally; keep it that way.
+- Don't reintroduce outline-like halos either, such as `box-shadow: 0 0 0 2px var(--accent-soft)` on `:focus` / `:focus-within`. To mark focus or selection, change the existing `border-color` or `background` instead.
+
+---
+
+## Delivery policy: every finished task ends in a PR
+
+- When a task is done and verified, **always** commit it on a feature branch (never directly on `main`), push it, and open a pull request against `main` with `gh pr create`. Do not stop at uncommitted or unpushed changes.
+- One task, one PR: keep the scope focused and describe what changed and how it was verified in the PR body.
+
+---
+
 ## UI review playbook (major redesigns or explicit requests only)
 
 Only for major UI/layout redesigns, milestone sign-off, or explicit user requests, run the following **two-phase review** so that pixel-level and focus-level defects aren't missed by reading code alone:
