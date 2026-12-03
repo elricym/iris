@@ -12,6 +12,7 @@ import {
   GitBranch,
   GitPullRequest,
   Layers,
+  ListTree,
   MessageSquareCode,
   Monitor,
   Moon,
@@ -48,7 +49,13 @@ import { IrisLogo } from "./components/IrisLogo";
 import { MarkdownEditor } from "./components/MarkdownEditor";
 import { CodeViewer } from "./components/CodeViewer";
 import { RichFileViewer } from "./components/RichFileViewer";
-import { MarkdownReader, type DocumentScrollHandle } from "./components/MarkdownReader";
+import {
+  MarkdownReader,
+  extractOutline,
+  type DocumentScrollHandle,
+  type OutlineHeading,
+} from "./components/MarkdownReader";
+import { findActiveOutlineId } from "./lib/codeOutline";
 import { RightPanel, type RightPanelTab } from "./components/RightPanel";
 import { DiffModal } from "./components/DiffModal";
 import { SearchModal } from "./components/SearchModal";
@@ -75,15 +82,18 @@ const SIDEBAR_MAX_WIDTH = 520;
 const SIDEBAR_DEFAULT_WIDTH = 276;
 const SIDEBAR_NARROW_DEFAULT_WIDTH = 232;
 
-type RightPanelSizeMode = "wide";
+type RightPanelSizeMode = "compact" | "wide";
 
 interface SavedRightPanelWidths {
+  compact?: number;
   wide?: number;
 }
 
 const RIGHT_PANEL_WIDTH_STORAGE_KEY = "iris:right-panel-width:v1";
 const RIGHT_PANEL_MIN_WIDTH = 252;
 const RIGHT_PANEL_MAX_WIDTH = 720;
+const RIGHT_PANEL_COMPACT_DEFAULT_WIDTH = 276;
+const RIGHT_PANEL_COMPACT_NARROW_DEFAULT_WIDTH = 252;
 const RIGHT_PANEL_WIDE_DEFAULT_WIDTH = 390;
 const RIGHT_PANEL_WIDE_NARROW_DEFAULT_WIDTH = 330;
 const DOCUMENT_MIN_MAIN_WIDTH = 260;
@@ -133,7 +143,10 @@ function getRightPanelMaxWidth(bodyWidth?: number): number {
   );
 }
 
-function getDefaultRightPanelWidth(_mode: RightPanelSizeMode, viewportWidth = window.innerWidth): number {
+function getDefaultRightPanelWidth(mode: RightPanelSizeMode, viewportWidth = window.innerWidth): number {
+  if (mode === "compact") {
+    return viewportWidth <= 1080 ? RIGHT_PANEL_COMPACT_NARROW_DEFAULT_WIDTH : RIGHT_PANEL_COMPACT_DEFAULT_WIDTH;
+  }
   return viewportWidth <= 1080 ? RIGHT_PANEL_WIDE_NARROW_DEFAULT_WIDTH : RIGHT_PANEL_WIDE_DEFAULT_WIDTH;
 }
 
@@ -149,7 +162,7 @@ function loadSavedRightPanelWidths(): SavedRightPanelWidths {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return {};
     const result: SavedRightPanelWidths = {};
-    for (const key of ["wide"] as const) {
+    for (const key of ["compact", "wide"] as const) {
       const val = Number((parsed as Record<string, unknown>)[key]);
       if (Number.isFinite(val)) {
         result[key] = Math.round(Math.min(RIGHT_PANEL_MAX_WIDTH, Math.max(RIGHT_PANEL_MIN_WIDTH, val)));
@@ -163,7 +176,7 @@ function loadSavedRightPanelWidths(): SavedRightPanelWidths {
 
 function saveRightPanelWidths(widths: SavedRightPanelWidths): void {
   try {
-    if (widths.wide === undefined) {
+    if (widths.compact === undefined && widths.wide === undefined) {
       window.localStorage.removeItem(RIGHT_PANEL_WIDTH_STORAGE_KEY);
     } else {
       window.localStorage.setItem(RIGHT_PANEL_WIDTH_STORAGE_KEY, JSON.stringify(widths));
@@ -286,13 +299,15 @@ export function App() {
   const [fileStat, setFileStat] = useState<FileStat | null>(null);
   const [fileUrl, setFileUrl] = useState<string>("");
   const [content, setContent] = useState<string>("");
+  const [codeOutline, setCodeOutline] = useState<OutlineHeading[]>([]);
+  const [activeCodeLine, setActiveCodeLine] = useState<number>(0);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "dirty">("saved");
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState<number | null>(() => loadSavedSidebarWidth());
   const [resizingSidebar, setResizingSidebar] = useState(false);
-  const [rightPanelOpen, setRightPanelOpen] = useState(false);
-  const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>("ai");
+  const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>("outline");
   const [rightPanelWidths, setRightPanelWidths] = useState<SavedRightPanelWidths>(() =>
     loadSavedRightPanelWidths()
   );
@@ -415,6 +430,33 @@ export function App() {
 
   const userTasks = useMemo(() => tasks.filter((t) => t.owner === "user"), [tasks]);
 
+  const isMarkdownFile = !fileStat || fileStat.kind === "markdown";
+
+  useEffect(() => {
+    setCodeOutline([]);
+    setActiveCodeLine(0);
+  }, [activeRootDir, activeFile]);
+
+  const outline = useMemo(
+    () => (isMarkdownFile ? extractOutline(content) : codeOutline),
+    [codeOutline, content, isMarkdownFile]
+  );
+
+  const outlineMode: "markdown" | "code" = isMarkdownFile ? "markdown" : "code";
+
+  const outlineEmptyHint = useMemo(() => {
+    if (!fileStat || fileStat.kind === "markdown") return "当前文档暂无标题大纲";
+    if (fileStat.kind === "code") return "当前代码暂无可提取符号";
+    if (fileStat.kind === "html" || (fileStat.kind === "image" && fileStat.ext === ".svg")) {
+      return "切换到「源码」视图可查看结构大纲";
+    }
+    return "当前文件格式暂不支持大纲";
+  }, [fileStat]);
+
+  const activeOutlineId = useMemo(
+    () => (isMarkdownFile ? null : findActiveOutlineId(codeOutline, activeCodeLine)),
+    [activeCodeLine, codeOutline, isMarkdownFile]
+  );
 
   // Refresh tasks list
   const refreshTasks = useCallback(async (repoPath: string) => {
@@ -705,11 +747,15 @@ export function App() {
     } else {
       setRightPanelTab(tab);
       setRightPanelOpen(true);
-      if (window.innerWidth < 1080) {
+      if (tab !== "outline" && window.innerWidth < 1080) {
         setSidebarOpen(false);
       }
     }
   };
+
+  const handleJumpHeading = useCallback((heading: OutlineHeading) => {
+    docScrollRef.current?.scrollToHeading(heading);
+  }, []);
 
   // Background remote sync (non-blocking after instant local open)
   const runBackgroundSync = useCallback(
@@ -1652,7 +1698,7 @@ export function App() {
     [sidebarWidth]
   );
 
-  const rightPanelSizeMode: RightPanelSizeMode = "wide";
+  const rightPanelSizeMode: RightPanelSizeMode = rightPanelTab === "outline" ? "compact" : "wide";
   const activeRightPanelWidth = rightPanelWidths[rightPanelSizeMode] ?? null;
 
   const commitRightPanelWidth = useCallback((mode: RightPanelSizeMode, next: number | null) => {
@@ -2024,7 +2070,11 @@ export function App() {
     );
   }
 
-  const bodyGridClass = rightPanelOpen ? "document-body with-right-wide" : "document-body";
+  const bodyGridClass = !rightPanelOpen
+    ? "document-body"
+    : rightPanelTab === "outline"
+    ? "document-body with-right-compact"
+    : "document-body with-right-wide";
 
   const hasAnyRunningAgent = runningTaskIds.length > 0 || runningSessionKeys.length > 0;
 
@@ -2500,6 +2550,16 @@ export function App() {
                   </button>
                 ) : null}
 
+                <button
+                  type="button"
+                  className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
+                  onClick={() => openRightTab("outline")}
+                  title="大纲"
+                  aria-label={rightPanelOpen && rightPanelTab === "outline" ? "隐藏大纲" : "显示大纲"}
+                  aria-pressed={rightPanelOpen && rightPanelTab === "outline"}
+                >
+                  <ListTree size={16} />
+                </button>
               </>
             )}
           </div>
@@ -2639,6 +2699,8 @@ export function App() {
                 void AppService.copyText(text);
                 notify("已复制源码到剪贴板");
               }}
+              onOutlineChange={setCodeOutline}
+              onActiveLineChange={setActiveCodeLine}
             />
           ) : (
             <RichFileViewer
@@ -2654,6 +2716,8 @@ export function App() {
                 void AppService.copyText(text);
                 notify("已复制到剪贴板");
               }}
+              onOutlineChange={setCodeOutline}
+              onActiveLineChange={setActiveCodeLine}
               onOpenExternal={() => {
                 void AppService.openFileExternal(activeRootDir, activeFile).catch((err) =>
                   notify(`打开失败：${err instanceof Error ? err.message : String(err)}`)
@@ -2701,6 +2765,10 @@ export function App() {
             activeTask={activeTask}
             userTasks={userTasks}
             activeFile={activeFile}
+            outline={outline}
+            outlineMode={outlineMode}
+            outlineEmptyHint={outlineEmptyHint}
+            activeOutlineId={activeOutlineId}
             env={env}
             activeSession={activeSession}
             onClearSession={handleClearSession}
@@ -2710,6 +2778,7 @@ export function App() {
             onSelectFile={handleSelectFileClick}
             onWikiLink={handleWikiLink}
             onRelativeLink={handleRelativeLink}
+            onJumpHeading={handleJumpHeading}
             onEnsureTaskForAI={handleEnsureTaskForAI}
             onFlushSave={handleFlushSave}
             onSubmitted={handleSubmitted}

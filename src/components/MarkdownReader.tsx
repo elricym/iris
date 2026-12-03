@@ -2,14 +2,12 @@ import React, { useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { marked, Renderer, type Token, type Tokens, type TokensList } from "marked";
 import DOMPurify from "dompurify";
 import { MarkdownCodeBlock } from "./CodeBlock";
-export interface DocHeading {
-  id: string;
-  level: number;
-  text: string;
-  lineNumber: number;
-}
+import type { OutlineHeading, OutlineSymbolKind } from "../lib/codeOutline";
+
+export type { OutlineHeading, OutlineSymbolKind };
 
 export interface DocumentScrollHandle {
+  scrollToHeading: (heading: OutlineHeading) => void;
   scrollToAnchor?: (fragment: string) => void;
   scrollToLine?: (line: number) => void;
   getScrollRatio: () => number;
@@ -31,9 +29,8 @@ export function slugifyHeading(text: string): string {
     .replace(/\s+/g, "-");
 }
 
-/** Extracts `#`–`####` headings (outside fenced code) for `#fragment` anchor navigation. */
-export function extractHeadings(md: string): DocHeading[] {
-  const headings: DocHeading[] = [];
+export function extractOutline(md: string): OutlineHeading[] {
+  const headings: OutlineHeading[] = [];
   let inFence = false;
   const lines = md.split("\n");
   for (let i = 0; i < lines.length; i++) {
@@ -184,7 +181,7 @@ function renderSegments(segments: RenderedSegment[], keyPrefix = "seg"): React.R
 /**
  * Editorial read-only renderer for the Main Library and External Agent preview.
  * Routes fenced code blocks through shadcn-inspired `MarkdownCodeBlock` (Shiki + Lucide)
- * while keeping heading IDs deterministic for anchor navigation and native text selection.
+ * while keeping heading IDs deterministic for outline navigation and native text selection.
  */
 export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownReaderProps>(
   function MarkdownReader({ content, onWikiLink, onOpenExternalURL, onRelativeLink }, ref) {
@@ -228,6 +225,13 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
     };
 
     useImperativeHandle(ref, () => ({
+      scrollToHeading(heading: OutlineHeading) {
+        const root = scrollRef.current;
+        if (!root) return;
+        const el = root.querySelector<HTMLElement>(`#${CSS.escape(heading.id)}`);
+        if (!el) return;
+        scrollToElement(el);
+      },
       scrollToAnchor(fragment: string) {
         scrollToAnchorFragment(fragment);
       },

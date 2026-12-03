@@ -13,7 +13,7 @@
   - `internal/agent/`: structured merge/edit prompt builders and streaming process management for the local `agy` / `claude` / `codex` / `gemini` CLIs.
 - **Frontend**
   - `src/App.tsx`: main shell, safe debounced saving and context switching, keyboard shortcuts (`⌘K` search, `⌘\` sidebar, `⌘I` AI edit).
-  - `src/components/RightPanel.tsx`: the non-blocking right panel (AI edit / Submit for review). Running state for concurrent tasks is isolated by `taskId`.
+  - `src/components/RightPanel.tsx`: the non-blocking right panel (AI edit / Submit for review / clickable Outline). Running state for concurrent tasks is isolated by `taskId`.
   - `src/components/MarkdownEditor.tsx` & `MarkdownReader.tsx`: CodeMirror 6 inline Live Preview and the read-only reader.
   - `src/previewBridge.ts`: a **dev-only** browser mock of `globalThis.mygo` (guarded by `import.meta.env.DEV`, stripped from production builds).
 
@@ -47,13 +47,6 @@ bun run build:app
 
 ---
 
-## Delivery policy: every finished task ends in a PR
-
-- When a task is done and verified, **always** commit it on a feature branch (never directly on `main`), push it, and open a pull request against `main` with `gh pr create`. Do not stop at uncommitted or unpushed changes.
-- One task, one PR: keep the scope focused and describe what changed and how it was verified in the PR body.
-
----
-
 ## UI review playbook (major redesigns or explicit requests only)
 
 Only for major UI/layout redesigns, milestone sign-off, or explicit user requests, run the following **two-phase review** so that pixel-level and focus-level defects aren't missed by reading code alone:
@@ -71,9 +64,9 @@ The macOS MyGo app runs on `WKWebView`, which can't be attached to CDP for scree
 1. Start the frontend: `bun run dev:web` (`http://localhost:5173`; `src/previewBridge.ts` injects a sample knowledge base, draft tasks, parallel external agents, and streaming logs).
 2. Using the built-in browser, check each screen at the standard desktop size **`1280×820`** and the narrow size **`860×640`**:
    - **Welcome page**: balanced layout, loading feedback, collapsed environment summary.
-   - **Read-only main version**: inline code doesn't get parsed as `[[wiki links]]`, task lists have no double bullets, `#heading` anchors scroll smoothly and highlight.
+   - **Read-only main version**: inline code doesn't get parsed as `[[wiki links]]`, task lists have no double bullets, clicking the right-panel outline scrolls smoothly and highlights.
    - **Draft editing**: no underline on CodeMirror 6 headings, Live Preview typography matches the reader, only one solid primary button in the top bar.
-   - **Non-blocking right panel**: the 2 tabs + close button stay on one line without wrapping; AI quick templates only fill the input and never auto-run; Submit for review has two clear steps and cleanup asks for confirmation.
+   - **Non-blocking right panel**: the 3 tabs + close button stay on one line without wrapping; AI quick templates only fill the input and never auto-run; Submit for review has two clear steps and cleanup asks for confirmation.
    - **Light/dark themes + keyboard flow**: in dark mode, toasts and the agent console have no glaring white/black blocks; `⌘K` puts focus directly in the search `<input>` and `↑/↓/Enter` work immediately; with the sidebar collapsed, the top bar clears the red/yellow/green window buttons.
    - **Narrow window (`860×640`)**: opening a wide right panel auto-collapses the left sidebar so the writing area stays comfortably wide.
 3. Fix the issues found, re-verify each one in the browser, confirm the console has zero errors, then stop the `vite` server.
