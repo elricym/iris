@@ -714,7 +714,6 @@ func (m *Manager) SubmitTask(ctx context.Context, repoPath, taskID, title, note 
 	if err != nil {
 		return SubmitResult{}, err
 	}
-	repoName := filepath.Base(root)
 	defBranch := gitcli.DefaultBranch(ctx, root)
 
 	tasks, err := m.ListTasks(ctx, root)
@@ -795,18 +794,15 @@ func (m *Manager) SubmitTask(ctx context.Context, repoPath, taskID, title, note 
 
 	promptIn := agent.PromptInput{
 		RepoPath:     root,
-		RepoName:     repoName,
 		WorktreePath: target.WorktreePath,
 		BranchName:   target.Branch,
 		BaseBranch:   firstNonEmpty(target.BaseBranch, defBranch),
 		TaskTitle:    target.Title,
 		UserNote:     target.Note,
-		ChangedFiles: filePaths,
 		HasRemotePR:  res.HasRemotePR,
 	}
 	if res.PR != nil {
 		promptIn.PRNumber = res.PR.Number
-		promptIn.PRURL = res.PR.URL
 	}
 	res.Prompt = agent.BuildMergePrompt(promptIn)
 	res.Task = *target
@@ -826,24 +822,17 @@ func (m *Manager) GenerateMergePrompt(ctx context.Context, repoPath, taskID stri
 	}
 	for _, t := range tasks {
 		if t.ID == taskID {
-			files := make([]string, 0, len(t.ChangedFiles))
-			for _, f := range t.ChangedFiles {
-				files = append(files, f.Path)
-			}
 			in := agent.PromptInput{
 				RepoPath:     root,
-				RepoName:     filepath.Base(root),
 				WorktreePath: t.WorktreePath,
 				BranchName:   t.Branch,
 				BaseBranch:   t.BaseBranch,
 				TaskTitle:    t.Title,
 				UserNote:     t.Note,
-				ChangedFiles: files,
 				HasRemotePR:  t.PR != nil && t.PR.Number > 0,
 			}
 			if t.PR != nil {
 				in.PRNumber = t.PR.Number
-				in.PRURL = t.PR.URL
 			}
 			return agent.BuildMergePrompt(in), nil
 		}

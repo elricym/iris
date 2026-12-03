@@ -90,7 +90,7 @@ func TestWorktreeTaskLifecycleAndExternalDiscovery(t *testing.T) {
 	if !sub.Committed {
 		t.Fatalf("expected committed=true")
 	}
-	if !strings.Contains(sub.Prompt, task.Branch) || !strings.Contains(sub.Prompt, "语义冲突") {
+	if !strings.Contains(sub.Prompt, task.Branch) || !strings.Contains(sub.Prompt, "merge --squash "+task.Branch) {
 		t.Fatalf("prompt missing expected instructions: %s", sub.Prompt)
 	}
 

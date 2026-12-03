@@ -6,6 +6,7 @@ import {
   ExternalLink,
   FileDiff,
   GitBranch,
+  GitMerge,
   GitPullRequest,
   ListTree,
   MessageSquare,
@@ -722,18 +723,33 @@ export const RightPanel = React.memo(function RightPanel({
     isEditableTask && (curSubmitResult || activeTask?.status === "submitted" || activeTask?.pr)
   );
   const activePR = curSubmitResult?.pr ?? activeTask?.pr;
+  // Merge with the runner picked in the panel, falling back to any installed one.
+  const mergeRunner =
+    runnerOptions.find((r) => r.id === selectedRunner && r.available) ??
+    runnerOptions.find((r) => r.available) ??
+    null;
+  const isMerged = Boolean(
+    curMergeRun?.status === "done" || activeTask?.status === "merged" || activePR?.state === "MERGED"
+  );
 
+  // One step: save the draft, open the PR (if there is a remote), and start the AI merge right away.
   const handleSubmitPR = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeTask || !isEditableTask) return;
+    const task = activeTask;
     setSubmitting(true);
     try {
       await onFlushSave();
-      const res = await AppService.submitTask(repoPath, activeTask.id, title.trim(), note.trim());
-      setSubmitResults((prev) => ({ ...prev, [activeTask.id]: res }));
-      setPrompts((prev) => ({ ...prev, [activeTask.id]: res.prompt }));
+      const res = await AppService.submitTask(repoPath, task.id, title.trim(), note.trim());
+      setSubmitResults((prev) => ({ ...prev, [task.id]: res }));
+      setPrompts((prev) => ({ ...prev, [task.id]: res.prompt }));
       onSubmitted(res);
-      onNotify(res.hasRemotePr ? "已提交审核，GitHub PR 已创建" : "已提交，草稿已保存，可以让 AI 合并");
+      if (mergeRunner) {
+        onNotify(`已提交，正在让 ${mergeRunner.label} 合并…`);
+        await handleRunMergeAgent(mergeRunner.id, res.prompt, task);
+      } else {
+        onNotify("已提交。本机没有可用的 AI 助手，可复制指令交给其他 AI 合并");
+      }
     } catch (err) {
       onNotify(`提交失败：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -748,15 +764,15 @@ export const RightPanel = React.memo(function RightPanel({
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleRunMergeAgent = async (runner: RunnerName) => {
-    if (!activeTask || !curPrompt.trim()) return;
-    const tid = activeTask.id;
+  const handleRunMergeAgent = async (runner: RunnerName, prompt = curPrompt, task = activeTask) => {
+    if (!task || !prompt.trim()) return;
+    const tid = task.id;
     setMergeRuns((prev) => ({
       ...prev,
       [tid]: { runner, status: "running", logs: "" },
     }));
     try {
-      await AppService.runMergeAgent(tid, runner, activeTask.worktreePath, curPrompt);
+      await AppService.runMergeAgent(tid, runner, task.worktreePath, prompt);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setMergeRuns((prev) => ({
@@ -1198,7 +1214,7 @@ export const RightPanel = React.memo(function RightPanel({
             ) : !isSubmittedStage ? (
               <form onSubmit={handleSubmitPR}>
                 <div className="notice-banner">
-                  提交后会保存草稿、发起 GitHub 审核，并准备好让 AI 合并的指令。提交期间可以继续阅读和编辑。
+                  提交后 AI 会直接把草稿合并到正式版，只有遇到需要你决定的冲突才会停下来说明。
                 </div>
 
                 <div className="field">
@@ -1256,6 +1272,28 @@ export const RightPanel = React.memo(function RightPanel({
                   )}
                 </div>
 
+                <div className="field">
+                  <label>合并助手</label>
+                  <div className="runner-pills">
+                    {runnerOptions.map((r) => {
+                      const RunnerIcon = getRunnerIcon(r.id);
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          className={`runner-pill ${mergeRunner?.id === r.id ? "active" : ""} ${!r.available ? "unavail" : ""}`}
+                          disabled={!r.available}
+                          onClick={() => setSelectedRunner(r.id)}
+                          title={r.available ? `${r.label} (${r.path})` : `本机未检测到 ${r.label}`}
+                        >
+                          <RunnerIcon size={12.5} strokeWidth={1.9} aria-hidden="true" />
+                          {r.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <button
                   type="submit"
                   className="btn btn-primary"
@@ -1270,7 +1308,7 @@ export const RightPanel = React.memo(function RightPanel({
                   ) : (
                     <>
                       <GitPullRequest size={14} />
-                      提交审核
+                      {mergeRunner ? "提交并合并" : "提交"}
                     </>
                   )}
                 </button>
@@ -1299,53 +1337,6 @@ export const RightPanel = React.memo(function RightPanel({
                   </div>
                 ) : null}
 
-                <div className="rp-step-card">
-                  <div className="rp-label" style={{ marginBottom: 6 }}>
-                    1. 让 AI 检查冲突并合并到正式版
-                  </div>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                    {runnerOptions.map((r) => {
-                      const RunnerIcon = getRunnerIcon(r.id);
-                      return (
-                        <button
-                          key={r.id}
-                          type="button"
-                          className={`btn btn-sm ${r.id === selectedRunner && r.available ? "btn-primary" : ""}`}
-                          disabled={mergeRunning || !r.available}
-                          onClick={() => void handleRunMergeAgent(r.id)}
-                          title={r.available ? `让 ${r.label} 合并` : `本机未检测到 ${r.label}`}
-                        >
-                          <RunnerIcon size={12.5} strokeWidth={1.9} aria-hidden="true" />
-                          {r.label}
-                        </button>
-                      );
-                    })}
-                    <button type="button" className="btn btn-sm" onClick={handleCopyPrompt}>
-                      {copied ? <Check size={12} /> : <Copy size={12} />}
-                      {copied ? "已复制" : "复制指令"}
-                    </button>
-                    {mergeRunning ? (
-                      <button type="button" className="btn btn-danger btn-sm" onClick={handleStopMergeAgent}>
-                        <Square size={11} />
-                        停止
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-
-                <details className="rp-details">
-                  <summary>查看或编辑合并指令（高级）</summary>
-                  <textarea
-                    id="rp-merge-prompt"
-                    className="textarea prompt-box scroller"
-                    style={{ minHeight: 150, marginTop: 8 }}
-                    value={curPrompt}
-                    onChange={(e) =>
-                      setPrompts((prev) => ({ ...prev, [activeTask.id]: e.target.value }))
-                    }
-                  />
-                </details>
-
                 {curMergeRun?.logs || mergeRunning ? (
                   <AgentLogCodeBlock
                     title={
@@ -1365,19 +1356,41 @@ export const RightPanel = React.memo(function RightPanel({
                   />
                 ) : null}
 
-                <div style={{ marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--border-subtle)" }}>
-                  <div className="rp-label" style={{ marginBottom: 6 }}>
-                    2. 确认合并后，清理草稿
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    style={{ width: "100%" }}
-                    onClick={() => onRequestCleanup(activeTask)}
-                  >
-                    <Trash2 size={13} />
-                    已合并，清理草稿
-                  </button>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+                  {mergeRunning ? (
+                    <button type="button" className="btn btn-danger btn-sm" onClick={handleStopMergeAgent}>
+                      <Square size={11} />
+                      停止合并
+                    </button>
+                  ) : isMerged ? (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ width: "100%" }}
+                      onClick={() => onRequestCleanup(activeTask)}
+                    >
+                      <Trash2 size={13} />
+                      已合并，清理草稿
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={!mergeRunner}
+                        onClick={() => mergeRunner && void handleRunMergeAgent(mergeRunner.id)}
+                        title={mergeRunner ? `让 ${mergeRunner.label} 合并` : "本机没有可用的 AI 助手"}
+                      >
+                        <GitMerge size={12.5} />
+                        {curMergeRun ? "重新合并" : "开始合并"}
+                        {mergeRunner ? `（${mergeRunner.label}）` : ""}
+                      </button>
+                      <button type="button" className="btn btn-sm" onClick={handleCopyPrompt}>
+                        {copied ? <Check size={12} /> : <Copy size={12} />}
+                        {copied ? "已复制" : "复制指令"}
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             )}

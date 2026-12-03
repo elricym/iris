@@ -22,47 +22,43 @@ func writeExecScript(t *testing.T, dir, name, body string) string {
 func TestBuildMergePrompt(t *testing.T) {
 	remotePrompt := BuildMergePrompt(PromptInput{
 		RepoPath:     "/tmp/docs-repo",
-		RepoName:     "docs-repo",
 		WorktreePath: "/tmp/wt/task-1",
 		BranchName:   "task/update-guide",
 		BaseBranch:   "main",
 		TaskTitle:    "更新安装指南",
 		UserNote:     "补充 macOS 签名步骤",
 		PRNumber:     18,
-		PRURL:        "https://github.com/example/docs-repo/pull/18",
-		ChangedFiles: []string{"README.md", "docs/install.md"},
 		HasRemotePR:  true,
 	})
 	for _, want := range []string{
-		"docs-repo",
-		"/tmp/wt/task-1",
-		"task/update-guide",
-		"#18 (https://github.com/example/docs-repo/pull/18)",
+		"「更新安装指南」squash 合并到 `main`",
+		"`task/update-guide`（目录 `/tmp/wt/task-1`）",
 		"补充 macOS 签名步骤",
-		"`docs/install.md`",
 		"`gh pr merge 18 --squash`",
+		"`git -C /tmp/wt/task-1 merge origin/main`",
 		"`git -C <目录>`",
-		"语义冲突",
+		"不要覆盖",
+		"Iris 会自动核对",
 	} {
 		if !strings.Contains(remotePrompt, want) {
 			t.Fatalf("remote merge prompt missing %q:\n%s", want, remotePrompt)
 		}
 	}
+	if strings.Contains(remotePrompt, "--delete-branch") {
+		t.Fatalf("--delete-branch fails inside a worktree and must not be suggested:\n%s", remotePrompt)
+	}
 
 	localPrompt := BuildMergePrompt(PromptInput{
-		RepoPath:   "/tmp/local-repo",
-		RepoName:   "local-repo",
-		BranchName: "task/local-edit",
-		BaseBranch: "main",
-		TaskTitle:  "本地整理",
+		RepoPath:     "/tmp/local-repo",
+		WorktreePath: "/tmp/wt/task-2",
+		BranchName:   "task/local-edit",
+		BaseBranch:   "main",
+		TaskTitle:    "本地整理",
 	})
-	if !strings.Contains(localPrompt, "本地分支合并") || !strings.Contains(localPrompt, "Squash 方式合并回 `main`") {
-		t.Fatalf("local merge prompt missing local merge instructions:\n%s", localPrompt)
-	}
 	for _, want := range []string{
 		"git -C /tmp/local-repo status",
 		"git -C /tmp/local-repo merge --squash task/local-edit",
-		"Iris 会在你结束后自动核对合并结果",
+		`git -C /tmp/local-repo commit -m "docs: 本地整理"`,
 	} {
 		if !strings.Contains(localPrompt, want) {
 			t.Fatalf("local merge prompt missing %q:\n%s", want, localPrompt)
@@ -70,6 +66,9 @@ func TestBuildMergePrompt(t *testing.T) {
 	}
 	if strings.Contains(localPrompt, "gh pr merge") {
 		t.Fatalf("local merge prompt should not mention gh pr merge:\n%s", localPrompt)
+	}
+	if n := len([]rune(localPrompt)); n > 600 {
+		t.Fatalf("merge prompt should stay short, got %d chars:\n%s", n, localPrompt)
 	}
 }
 
