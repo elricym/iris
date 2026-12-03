@@ -380,3 +380,56 @@ exit 1
 		t.Fatalf("second CreateOrGetPR failed: pr=%+v err=%v", pr2, err)
 	}
 }
+
+func TestMainRepoRootAndBranchMergedInto(t *testing.T) {
+	ctx := context.Background()
+	repo := setupGitRepo(t)
+	mustGit := func(dir string, args ...string) {
+		t.Helper()
+		if _, err := RunGit(ctx, dir, args...); err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+	}
+
+	wt := filepath.Join(t.TempDir(), "wt")
+	if err := CreateWorktree(ctx, repo, wt, "task/doc", "main"); err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+	if got, err := MainRepoRoot(ctx, wt); err != nil || got != repo {
+		t.Fatalf("MainRepoRoot(worktree) = %q, %v; want %q", got, err, repo)
+	}
+	if got, err := MainRepoRoot(ctx, repo); err != nil || got != repo {
+		t.Fatalf("MainRepoRoot(repo) = %q, %v; want %q", got, err, repo)
+	}
+
+	// Non-ASCII file names must survive the path listing (git quotes them without -z).
+	writeFile(t, filepath.Join(wt, "笔记", "周报.md"), "# 周报\n")
+	writeFile(t, filepath.Join(wt, "README.md"), "# Hello\nline2\nfrom draft\n")
+	if _, err := CommitAll(ctx, wt, "docs: draft"); err != nil {
+		t.Fatalf("CommitAll: %v", err)
+	}
+
+	if merged, err := BranchMergedInto(ctx, repo, "task/doc", "main"); err != nil || merged {
+		t.Fatalf("unmerged draft reported merged=%v err=%v", merged, err)
+	}
+	if _, err := BranchMergedInto(ctx, repo, "task/doc", "missing-branch"); err == nil {
+		t.Fatalf("expected error for missing target branch")
+	}
+
+	// Unrelated work on main after the draft started must not hide a squash merge.
+	writeFile(t, filepath.Join(repo, "other.md"), "other\n")
+	mustGit(repo, "add", "-A")
+	mustGit(repo, "commit", "-m", "unrelated")
+
+	mustGit(repo, "merge", "--squash", "task/doc")
+	mustGit(repo, "commit", "-m", "docs: squash draft")
+	if merged, err := BranchMergedInto(ctx, repo, "task/doc", "main"); err != nil || !merged {
+		t.Fatalf("squash-merged draft reported merged=%v err=%v", merged, err)
+	}
+
+	// A regular (fast-forward) merge is detected through ancestry.
+	mustGit(repo, "branch", "ff-target", "task/doc")
+	if merged, err := BranchMergedInto(ctx, repo, "task/doc", "ff-target"); err != nil || !merged {
+		t.Fatalf("fast-forward merged draft reported merged=%v err=%v", merged, err)
+	}
+}

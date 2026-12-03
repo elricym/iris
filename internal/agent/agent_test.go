@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,44 +22,53 @@ func writeExecScript(t *testing.T, dir, name, body string) string {
 func TestBuildMergePrompt(t *testing.T) {
 	remotePrompt := BuildMergePrompt(PromptInput{
 		RepoPath:     "/tmp/docs-repo",
-		RepoName:     "docs-repo",
 		WorktreePath: "/tmp/wt/task-1",
 		BranchName:   "task/update-guide",
 		BaseBranch:   "main",
 		TaskTitle:    "更新安装指南",
 		UserNote:     "补充 macOS 签名步骤",
 		PRNumber:     18,
-		PRURL:        "https://github.com/example/docs-repo/pull/18",
-		ChangedFiles: []string{"README.md", "docs/install.md"},
 		HasRemotePR:  true,
 	})
 	for _, want := range []string{
-		"docs-repo",
-		"/tmp/wt/task-1",
-		"task/update-guide",
-		"#18 (https://github.com/example/docs-repo/pull/18)",
+		"「更新安装指南」squash 合并到 `main`",
+		"`task/update-guide`（目录 `/tmp/wt/task-1`）",
 		"补充 macOS 签名步骤",
-		"`docs/install.md`",
-		"gh pr merge 18 --squash --delete-branch",
-		"语义冲突",
+		"`gh pr merge 18 --squash`",
+		"`git -C /tmp/wt/task-1 merge origin/main`",
+		"`git -C <目录>`",
+		"不要覆盖",
+		"Iris 会自动核对",
 	} {
 		if !strings.Contains(remotePrompt, want) {
 			t.Fatalf("remote merge prompt missing %q:\n%s", want, remotePrompt)
 		}
 	}
+	if strings.Contains(remotePrompt, "--delete-branch") {
+		t.Fatalf("--delete-branch fails inside a worktree and must not be suggested:\n%s", remotePrompt)
+	}
 
 	localPrompt := BuildMergePrompt(PromptInput{
-		RepoPath:   "/tmp/local-repo",
-		RepoName:   "local-repo",
-		BranchName: "task/local-edit",
-		BaseBranch: "main",
-		TaskTitle:  "本地整理",
+		RepoPath:     "/tmp/local-repo",
+		WorktreePath: "/tmp/wt/task-2",
+		BranchName:   "task/local-edit",
+		BaseBranch:   "main",
+		TaskTitle:    "本地整理",
 	})
-	if !strings.Contains(localPrompt, "本地分支合并") || !strings.Contains(localPrompt, "Squash 方式合并回 `main`") {
-		t.Fatalf("local merge prompt missing local merge instructions:\n%s", localPrompt)
+	for _, want := range []string{
+		"git -C /tmp/local-repo status",
+		"git -C /tmp/local-repo merge --squash task/local-edit",
+		`git -C /tmp/local-repo commit -m "docs: 本地整理"`,
+	} {
+		if !strings.Contains(localPrompt, want) {
+			t.Fatalf("local merge prompt missing %q:\n%s", want, localPrompt)
+		}
 	}
 	if strings.Contains(localPrompt, "gh pr merge") {
 		t.Fatalf("local merge prompt should not mention gh pr merge:\n%s", localPrompt)
+	}
+	if n := len([]rune(localPrompt)); n > 600 {
+		t.Fatalf("merge prompt should stay short, got %d chars:\n%s", n, localPrompt)
 	}
 }
 
@@ -263,5 +273,85 @@ echo "RESUME:$*"
 	mu.Unlock()
 	if !strings.Contains(got, "RESUME:-p continue please --resume abc_123-xyz --mode accept-edits") {
 		t.Fatalf("unexpected agy resume args: %q", got)
+	}
+}
+
+func TestBuildRunArgs(t *testing.T) {
+	dirs := []string{"/repo/main"}
+	cases := []struct {
+		runner, mode string
+		want         []string
+	}{
+		// Edit runs only get file-edit permissions.
+		{"agy", "edit", []string{"-p", "P", "--mode", "accept-edits"}},
+		{"claude", "edit", []string{"-p", "P", "--permission-mode", "acceptEdits"}},
+		{"codex", "edit", []string{"exec", "P"}},
+		{"gemini", "edit", []string{"-p", "P"}},
+		// Merge runs must be able to run git/gh in the main checkout, or every command is auto-denied.
+		{"agy", "merge", []string{"-p", "P", "--mode", "accept-edits", "--add-dir", "/repo/main", "--settings", `{"permissions":{"allow":["command(git)","command(gh)"]}}`}},
+		{"claude", "merge", []string{"-p", "P", "--permission-mode", "acceptEdits", "--add-dir", "/repo/main", "--allowedTools", "Bash(git:*)", "Bash(gh:*)"}},
+		{"codex", "merge", []string{"exec", "--sandbox", "danger-full-access", "P"}},
+		{"gemini", "merge", []string{"-p", "P", "--include-directories", "/repo/main", "--allowed-tools", "run_shell_command(git)", "--allowed-tools", "run_shell_command(gh)"}},
+	}
+	for _, c := range cases {
+		got, err := buildRunArgs(c.runner, c.mode, "P", dirs)
+		if err != nil {
+			t.Fatalf("%s/%s: unexpected error %v", c.runner, c.mode, err)
+		}
+		if strings.Join(got, "\x00") != strings.Join(c.want, "\x00") {
+			t.Fatalf("%s/%s args:\n got  %q\n want %q", c.runner, c.mode, got, c.want)
+		}
+	}
+	if _, err := buildRunArgs("unknown-cli", "merge", "P", nil); err == nil {
+		t.Fatalf("expected error for unsupported runner")
+	}
+}
+
+func TestRunnerVerifyDecidesMergeOutcome(t *testing.T) {
+	binDir := t.TempDir()
+	// Headless agents exit 0 even when their git commands were denied.
+	writeExecScript(t, binDir, "agy", "#!/bin/sh\necho \"permission auto-denied\"\nexit 0\n")
+	writeExecScript(t, binDir, "gemini", "#!/bin/sh\necho \"merged, but cleanup failed\" >&2\nexit 1\n")
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	run := func(runner string, verify VerifyResult) (LogEvent, string) {
+		t.Helper()
+		r := NewRunner()
+		var mu sync.Mutex
+		var logs strings.Builder
+		final := make(chan LogEvent, 1)
+		opts := RunOptions{Verify: func(context.Context) VerifyResult { return verify }}
+		if err := r.StartWithOptions("task-v", "merge", runner, t.TempDir(), "merge it", opts, func(ev LogEvent) {
+			mu.Lock()
+			logs.WriteString(ev.Chunk)
+			mu.Unlock()
+			if ev.Status != "running" {
+				final <- ev
+			}
+		}); err != nil {
+			t.Fatalf("StartWithOptions(%s): %v", runner, err)
+		}
+		select {
+		case ev := <-final:
+			mu.Lock()
+			defer mu.Unlock()
+			return ev, logs.String()
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %s run", runner)
+		}
+		return LogEvent{}, ""
+	}
+
+	ev, logs := run("agy", VerifyResult{OK: false, Message: "草稿改动还没有合并到 main。"})
+	if ev.Status != "error" || !strings.Contains(ev.Chunk, "还没有合并到 main") {
+		t.Fatalf("exit 0 without a merge must be reported as error, got %+v", ev)
+	}
+	if strings.Contains(logs, "合并流程执行完成") {
+		t.Fatalf("must not claim completion when verification fails: %q", logs)
+	}
+
+	ev, _ = run("gemini", VerifyResult{OK: true, Message: "已确认 GitHub PR #3 已合并到 main。"})
+	if ev.Status != "done" || !strings.Contains(ev.Chunk, "已确认") {
+		t.Fatalf("verified merge must be reported as done even if the CLI exited non-zero, got %+v", ev)
 	}
 }

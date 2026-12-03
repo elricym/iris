@@ -90,7 +90,7 @@ func TestWorktreeTaskLifecycleAndExternalDiscovery(t *testing.T) {
 	if !sub.Committed {
 		t.Fatalf("expected committed=true")
 	}
-	if !strings.Contains(sub.Prompt, task.Branch) || !strings.Contains(sub.Prompt, "语义冲突") {
+	if !strings.Contains(sub.Prompt, task.Branch) || !strings.Contains(sub.Prompt, "merge --squash "+task.Branch) {
 		t.Fatalf("prompt missing expected instructions: %s", sub.Prompt)
 	}
 
@@ -503,6 +503,70 @@ func TestClassifyStatFileAndListFilesFiltering(t *testing.T) {
 	for i := range wantNames {
 		if names[i] != wantNames[i] {
 			t.Fatalf("ListFiles[%d] = %q, want %q (all=%v)", i, names[i], wantNames[i], names)
+		}
+	}
+}
+
+func TestVerifyTaskMergedLocalSquash(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	repo, err := mgr.CreateDemoRepo(ctx)
+	if err != nil {
+		t.Fatalf("CreateDemoRepo failed: %v", err)
+	}
+	root, err := gitcli.RepoRoot(ctx, repo.Path)
+	if err != nil {
+		t.Fatalf("RepoRoot: %v", err)
+	}
+	task, err := mgr.CreateTask(ctx, repo.Path, "合并核对")
+	if err != nil {
+		t.Fatalf("CreateTask failed: %v", err)
+	}
+
+	if _, err := mgr.VerifyTaskMerged(ctx, root, "task-missing"); err == nil {
+		t.Fatalf("expected error for unknown task")
+	}
+
+	// Nothing committed yet: there is nothing to merge, and it must not count as merged.
+	check, err := mgr.VerifyTaskMerged(ctx, root, task.ID)
+	if err != nil || check.Merged || !strings.Contains(check.Message, "没有可合并的内容") {
+		t.Fatalf("empty draft: got %+v, err=%v", check, err)
+	}
+
+	orig, _ := mgr.ReadFile(task.WorktreePath, "README.md")
+	if err := mgr.WriteFile(task.WorktreePath, "README.md", orig+"\n## 草稿新增\n"); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+	if _, err := mgr.SubmitTask(ctx, repo.Path, task.ID, "", ""); err != nil {
+		t.Fatalf("SubmitTask failed: %v", err)
+	}
+
+	// The agent exited without merging (e.g. its git commands were denied).
+	check, err = mgr.VerifyTaskMerged(ctx, root, task.ID)
+	if err != nil || check.Merged || !strings.Contains(check.Message, "还没有合并到 main") {
+		t.Fatalf("unmerged draft: got %+v, err=%v", check, err)
+	}
+
+	if _, err := gitcli.RunGit(ctx, root, "merge", "--squash", task.Branch); err != nil {
+		t.Fatalf("merge --squash: %v", err)
+	}
+	if _, err := gitcli.RunGit(ctx, root, "commit", "-m", "docs: 合并核对"); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	check, err = mgr.VerifyTaskMerged(ctx, root, task.ID)
+	if err != nil || !check.Merged {
+		t.Fatalf("squash-merged draft: got %+v, err=%v", check, err)
+	}
+	tasks, err := mgr.ListTasks(ctx, repo.Path)
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	for _, tk := range tasks {
+		if tk.ID == task.ID && tk.Status != "merged" {
+			t.Fatalf("expected task status merged after verification, got %q", tk.Status)
 		}
 	}
 }

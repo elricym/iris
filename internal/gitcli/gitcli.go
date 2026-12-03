@@ -257,6 +257,58 @@ func RepoRoot(ctx context.Context, dir string) (string, error) {
 	return resolved, nil
 }
 
+// MainRepoRoot returns the main checkout of the repository dir belongs to. Unlike RepoRoot,
+// a linked worktree resolves to the checkout that owns the shared .git directory.
+func MainRepoRoot(ctx context.Context, dir string) (string, error) {
+	out, err := RunGit(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", errors.New("所选目录不是有效的 Git 仓库")
+	}
+	if filepath.Base(out) != ".git" {
+		// Bare or non-standard layout: fall back to the current worktree's top level.
+		return RepoRoot(ctx, dir)
+	}
+	root := filepath.Dir(out)
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		return resolved, nil
+	}
+	return root, nil
+}
+
+// BranchMergedInto reports whether the changes on branch have landed on target, either via a
+// regular or fast-forward merge (branch tip is an ancestor of target) or via a squash merge
+// (every file the branch touched since its merge base is identical on target).
+func BranchMergedInto(ctx context.Context, repoRoot, branch, target string) (bool, error) {
+	if _, err := RunGit(ctx, repoRoot, "rev-parse", "--verify", "--quiet", target+"^{commit}"); err != nil {
+		return false, fmt.Errorf("找不到目标分支 %s", target)
+	}
+	if _, err := RunGit(ctx, repoRoot, "merge-base", "--is-ancestor", branch, target); err == nil {
+		return true, nil
+	}
+	base, err := RunGit(ctx, repoRoot, "merge-base", branch, target)
+	if err != nil {
+		return false, err
+	}
+	// -z keeps non-ASCII (e.g. Chinese) file names unquoted.
+	out, err := runCmdRaw(ctx, repoRoot, "git", "diff", "--name-only", "-z", "--no-renames", base, branch)
+	if err != nil {
+		return false, err
+	}
+	var files []string
+	for _, f := range strings.Split(out, "\x00") {
+		if f != "" {
+			files = append(files, f)
+		}
+	}
+	if len(files) == 0 {
+		return false, nil
+	}
+	args := append([]string{"--literal-pathspecs", "diff", "--quiet", target, branch, "--"}, files...)
+	// `git diff --quiet` exits 1 when the files still differ.
+	_, err = RunGit(ctx, repoRoot, args...)
+	return err == nil, nil
+}
+
 // HasCommits reports whether the repository has at least one commit (HEAD resolves).
 func HasCommits(ctx context.Context, dir string) bool {
 	_, err := RunGit(ctx, dir, "rev-parse", "--verify", "HEAD")

@@ -12,19 +12,16 @@ import (
 	"iris/internal/gitcli"
 )
 
-// PromptInput carries all context needed to construct a safe, structured merge prompt.
+// PromptInput carries the context needed to build a merge prompt.
 type PromptInput struct {
-	RepoPath     string   `json:"repoPath"`
-	RepoName     string   `json:"repoName"`
-	WorktreePath string   `json:"worktreePath"`
-	BranchName   string   `json:"branchName"`
-	BaseBranch   string   `json:"baseBranch"`
-	TaskTitle    string   `json:"taskTitle"`
-	UserNote     string   `json:"userNote"`
-	PRNumber     int      `json:"prNumber"`
-	PRURL        string   `json:"prUrl"`
-	ChangedFiles []string `json:"changedFiles"`
-	HasRemotePR  bool     `json:"hasRemotePr"`
+	RepoPath     string `json:"repoPath"`
+	WorktreePath string `json:"worktreePath"`
+	BranchName   string `json:"branchName"`
+	BaseBranch   string `json:"baseBranch"`
+	TaskTitle    string `json:"taskTitle"`
+	UserNote     string `json:"userNote"`
+	PRNumber     int    `json:"prNumber"`
+	HasRemotePR  bool   `json:"hasRemotePr"`
 }
 
 // EditPromptInput carries context for invoking an AI agent to directly edit files in a Task worktree.
@@ -45,52 +42,34 @@ type LogEvent struct {
 	Timestamp string `json:"timestamp"`
 }
 
-// BuildMergePrompt generates a structured Chinese prompt instructing an AI Agent
-// to review, resolve mechanical conflicts, escalate semantic conflicts, and merge cleanly.
+// BuildMergePrompt generates a short, action-first Chinese prompt: merge right away, resolve
+// mechanical conflicts, and only stop when both sides changed the same content differently.
 func BuildMergePrompt(in PromptInput) string {
 	var b strings.Builder
 
-	b.WriteString("你正在协助一位非工程师用户将文档草稿任务安全地合并回知识库主分支。请严格按以下规范执行：\n\n")
-	b.WriteString("## 任务上下文\n")
-	fmt.Fprintf(&b, "- **知识库**：%s (`%s`)\n", in.RepoName, in.RepoPath)
-	fmt.Fprintf(&b, "- **任务名称**：%s\n", in.TaskTitle)
-	fmt.Fprintf(&b, "- **草稿分支**：`%s` → 目标主分支 `%s`\n", in.BranchName, in.BaseBranch)
-	if in.WorktreePath != "" {
-		fmt.Fprintf(&b, "- **任务 Worktree 路径**：`%s`\n", in.WorktreePath)
-	}
-	if in.HasRemotePR && in.PRNumber > 0 {
-		fmt.Fprintf(&b, "- **GitHub PR**：#%d (%s)\n", in.PRNumber, in.PRURL)
-	} else {
-		b.WriteString("- **合并模式**：本地分支合并（当前仓库未创建远端 PR）\n")
-	}
-	if strings.TrimSpace(in.UserNote) != "" {
-		fmt.Fprintf(&b, "- **作者修改说明**：%s\n", strings.TrimSpace(in.UserNote))
-	}
-	if len(in.ChangedFiles) > 0 {
-		b.WriteString("- **涉及改动文件**：\n")
-		for _, f := range in.ChangedFiles {
-			fmt.Fprintf(&b, "  - `%s`\n", f)
-		}
+	fmt.Fprintf(&b, "把文档草稿「%s」squash 合并到 `%s`。直接执行，不需要额外审查文档内容。\n", in.TaskTitle, in.BaseBranch)
+	fmt.Fprintf(&b, "- 草稿分支：`%s`（目录 `%s`）\n", in.BranchName, in.WorktreePath)
+	fmt.Fprintf(&b, "- 正式版目录：`%s`\n", in.RepoPath)
+	if note := strings.TrimSpace(in.UserNote); note != "" {
+		fmt.Fprintf(&b, "- 作者说明：%s\n", note)
 	}
 
-	b.WriteString("\n## 执行步骤与安全守则\n")
+	b.WriteString("\n步骤：\n")
 	if in.HasRemotePR && in.PRNumber > 0 {
-		fmt.Fprintf(&b, "1. 在 `%s` 中执行 `git fetch origin`，检查分支 `%s` 与最新 `origin/%s` 的差异。\n", in.WorktreePath, in.BranchName, in.BaseBranch)
+		// No --delete-branch: the draft branch is checked out in its worktree, so gh's local
+		// cleanup (switching to the base branch) fails there. Iris removes the worktree later.
+		fmt.Fprintf(&b, "1. 执行 `gh pr merge %d --squash`。\n", in.PRNumber)
+		fmt.Fprintf(&b, "2. 若因冲突失败：`git -C %s fetch origin`，`git -C %s merge origin/%s`，解决冲突后提交并 `git -C %s push`，再重试第 1 步。\n",
+			in.WorktreePath, in.WorktreePath, in.BaseBranch, in.WorktreePath)
 	} else {
-		fmt.Fprintf(&b, "1. 检查分支 `%s` 与主分支 `%s` 的差异。\n", in.BranchName, in.BaseBranch)
+		fmt.Fprintf(&b, "1. 用 `git -C %s status` 确认正式版目录位于 `%s` 且没有未提交改动；否则停止并说明，不要切换分支或丢弃改动。\n", in.RepoPath, in.BaseBranch)
+		fmt.Fprintf(&b, "2. 执行 `git -C %s merge --squash %s`，再执行 `git -C %s commit -m \"docs: %s\"`。\n", in.RepoPath, in.BranchName, in.RepoPath, in.TaskTitle)
 	}
-	b.WriteString("2. **文档质量检查**：\n")
-	b.WriteString("   - 确认 Markdown 标题层级、代码块闭合与列表格式无损坏。\n")
-	b.WriteString("   - 检查图片引用是否均为有效相对路径，检查 `[[双链]]` 指向的文档是否存在。\n")
-	b.WriteString("3. **冲突处理原则（关键）**：\n")
-	b.WriteString("   - 若无冲突，或仅涉及不同段落、空行、排版等**机械冲突**：直接完成合并并推送更新。\n")
-	b.WriteString("   - 若与主分支最新内容存在**语义冲突**（同一段落、数据、结论被并行修改为不同含义）：**严禁擅自覆盖**！请立刻停止合并，用通俗中文给出「主分支版本」与「本次草稿版本」的简明对比，并提出推荐合并方案等待用户确认。\n")
-	if in.HasRemotePR && in.PRNumber > 0 {
-		fmt.Fprintf(&b, "4. 通过检查且无未决语义冲突后，执行 `gh pr merge %d --squash --delete-branch` 完成合并。\n", in.PRNumber)
-	} else {
-		fmt.Fprintf(&b, "4. 通过检查且无未决语义冲突后，在 `%s` 中将 `%s` 以 Squash 方式合并回 `%s`（注意确认主目录干净后再操作）。\n", in.RepoPath, in.BranchName, in.BaseBranch)
-	}
-	b.WriteString("5. 最后用 **3 句通俗易懂的中文**向用户汇报：合并结果、主要改了什么、是否需要注意的事项（不要输出晦涩的 git 日志）。\n")
+
+	b.WriteString("\n规则：\n")
+	b.WriteString("- 冲突只涉及排版、空行或不同段落时，直接解决并继续；同一段内容被两边改成不同意思时停下，不要覆盖，用两三句中文对比两个版本并给出建议。\n")
+	b.WriteString("- 只用 `git` / `gh` 命令，用 `git -C <目录>` 指定目录，不要用 `cd ... &&`。\n")
+	b.WriteString("- 最后用一句中文说明结果。命令失败就如实说明，Iris 会自动核对是否真的合并。\n")
 
 	return b.String()
 }
@@ -191,24 +170,83 @@ func (r *Runner) Stop(taskID, mode string) bool {
 	return cancelled
 }
 
+// RunOptions tunes a single Agent CLI run started with StartWithOptions.
+type RunOptions struct {
+	// ExtraDirs are additional directories the agent may work in besides workDir
+	// (for merges: the main checkout that the draft is merged back into).
+	ExtraDirs []string
+	// Verify, when set, runs after the CLI exits and decides the final status. An exit code of 0
+	// is not proof of success: a headless agent whose commands were auto-denied still exits 0.
+	Verify func(ctx context.Context) VerifyResult
+}
+
+// VerifyResult is the outcome of RunOptions.Verify.
+type VerifyResult struct {
+	OK      bool
+	Message string
+}
+
+// buildRunArgs returns the CLI arguments for a one-shot run of runnerName.
+//
+// Headless runs cannot answer permission prompts, so anything not pre-approved is auto-denied.
+// Edit runs only need file edits. Merge runs must also execute git/gh, so they pre-approve
+// exactly those two commands (or, for codex, whose sandbox keeps .git read-only and blocks the
+// network, run without the sandbox) and get access to the main checkout in extraDirs.
+func buildRunArgs(runnerName, mode, prompt string, extraDirs []string) ([]string, error) {
+	merge := mode == "merge"
+	switch runnerName {
+	case "agy":
+		args := []string{"-p", prompt, "--mode", "accept-edits"}
+		if merge {
+			for _, d := range extraDirs {
+				args = append(args, "--add-dir", d)
+			}
+			args = append(args, "--settings", `{"permissions":{"allow":["command(git)","command(gh)"]}}`)
+		}
+		return args, nil
+	case "claude":
+		args := []string{"-p", prompt, "--permission-mode", "acceptEdits"}
+		if merge {
+			for _, d := range extraDirs {
+				args = append(args, "--add-dir", d)
+			}
+			// Variadic flag: keep it last so it cannot swallow other arguments.
+			args = append(args, "--allowedTools", "Bash(git:*)", "Bash(gh:*)")
+		}
+		return args, nil
+	case "codex":
+		if merge {
+			return []string{"exec", "--sandbox", "danger-full-access", prompt}, nil
+		}
+		return []string{"exec", prompt}, nil
+	case "gemini":
+		args := []string{"-p", prompt}
+		if merge {
+			for _, d := range extraDirs {
+				args = append(args, "--include-directories", d)
+			}
+			args = append(args, "--allowed-tools", "run_shell_command(git)", "--allowed-tools", "run_shell_command(gh)")
+		}
+		return args, nil
+	default:
+		return nil, fmt.Errorf("暂不支持的 Agent CLI: %s", runnerName)
+	}
+}
+
 // Start launches the requested local Agent CLI asynchronously and streams logs to emit.
 func (r *Runner) Start(taskID, mode, runnerName, workDir, prompt string, emit func(LogEvent)) error {
+	return r.StartWithOptions(taskID, mode, runnerName, workDir, prompt, RunOptions{}, emit)
+}
+
+// StartWithOptions is Start with extra directories and an optional post-run verification.
+func (r *Runner) StartWithOptions(taskID, mode, runnerName, workDir, prompt string, opts RunOptions, emit func(LogEvent)) error {
 	if mode == "" {
 		mode = "merge"
 	}
 
-	var args []string
-	switch runnerName {
-	case "agy":
-		args = []string{"-p", prompt, "--mode", "accept-edits"}
-	case "claude":
-		args = []string{"-p", prompt, "--permission-mode", "acceptEdits"}
-	case "codex":
-		args = []string{"exec", prompt}
-	case "gemini":
-		args = []string{"-p", prompt}
-	default:
-		return fmt.Errorf("暂不支持的 Agent CLI: %s", runnerName)
+	args, err := buildRunArgs(runnerName, mode, prompt, opts.ExtraDirs)
+	if err != nil {
+		return err
 	}
 
 	startMsg := fmt.Sprintf("已启动本机 %s Agent，正在执行合并流程...\n", runnerName)
@@ -218,7 +256,7 @@ func (r *Runner) Start(taskID, mode, runnerName, workDir, prompt string, emit fu
 		doneMsg = "\nAgent 文档修改已完成，已自动刷新内容。\n"
 	}
 
-	return r.startCommand(taskID, mode, runnerName, workDir, args, startMsg, doneMsg, emit)
+	return r.startCommand(taskID, mode, runnerName, workDir, args, startMsg, doneMsg, opts.Verify, emit)
 }
 
 // ResumeSession continues an existing local Agent CLI session (agy, claude, codex, gemini)
@@ -246,10 +284,10 @@ func (r *Runner) ResumeSession(sessionKey, runnerName, sessionID, workDir, messa
 		return fmt.Errorf("暂不支持继续此 Agent 的会话: %s", runnerName)
 	}
 
-	return r.startCommand(sessionKey, "session", runnerName, workDir, args, "", "", emit)
+	return r.startCommand(sessionKey, "session", runnerName, workDir, args, "", "", nil, emit)
 }
 
-func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []string, startMsg, doneMsg string, emit func(LogEvent)) error {
+func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []string, startMsg, doneMsg string, verify func(context.Context) VerifyResult, emit func(LogEvent)) error {
 	r.Stop(taskID, mode)
 
 	bin := gitcli.LookBinary(runnerName)
@@ -327,6 +365,21 @@ func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []s
 				Chunk:     "\n已手动停止 Agent 执行。\n",
 				Timestamp: time.Now().Format(time.RFC3339),
 			})
+			return
+		}
+		if verify != nil {
+			emit(LogEvent{TaskID: taskID, Mode: mode, Runner: runnerName, Status: "running", Chunk: "\n正在核对合并结果…\n", Timestamp: time.Now().Format(time.RFC3339)})
+			vctx, vcancel := context.WithTimeout(context.Background(), 30*time.Second)
+			res := verify(vctx)
+			vcancel()
+			status, chunk := "done", "\n"+res.Message+"\n"
+			if !res.OK {
+				status = "error"
+				if waitErr != nil {
+					chunk = fmt.Sprintf("\nAgent 退出并返回错误: %v", waitErr) + chunk
+				}
+			}
+			emit(LogEvent{TaskID: taskID, Mode: mode, Runner: runnerName, Status: status, Chunk: chunk, Timestamp: time.Now().Format(time.RFC3339)})
 			return
 		}
 		if waitErr != nil {
