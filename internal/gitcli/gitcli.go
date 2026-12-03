@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -52,11 +53,31 @@ type ChangedFile struct {
 
 // PRInfo describes a GitHub Pull Request.
 type PRInfo struct {
-	Number    int    `json:"number"`
-	URL       string `json:"url"`
-	Title     string `json:"title"`
-	State     string `json:"state"` // OPEN, MERGED, CLOSED
-	Mergeable string `json:"mergeable"`
+	Number         int    `json:"number"`
+	URL            string `json:"url"`
+	Title          string `json:"title"`
+	State          string `json:"state"` // OPEN, MERGED, CLOSED
+	Mergeable      string `json:"mergeable"`
+	IsDraft        bool   `json:"isDraft,omitempty"`
+	ReviewDecision string `json:"reviewDecision,omitempty"` // APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED
+	HeadRefName    string `json:"headRefName,omitempty"`
+	BaseRefName    string `json:"baseRefName,omitempty"`
+	UpdatedAt      string `json:"updatedAt,omitempty"`
+	MergedAt       string `json:"mergedAt,omitempty"`
+	ClosedAt       string `json:"closedAt,omitempty"`
+}
+
+// WorktreeGitStats captures local Git commit/push/merge telemetry for a single worktree.
+type WorktreeGitStats struct {
+	HeadSHA           string `json:"headSha"`
+	CommitsAhead      int    `json:"commitsAhead"`
+	CommitsBehind     int    `json:"commitsBehind"`
+	HasRemoteBranch   bool   `json:"hasRemoteBranch"`
+	UnpushedCommits   int    `json:"unpushedCommits"`
+	IsAncestorOfBase  bool   `json:"isAncestorOfBase"`
+	LastCommitSHA     string `json:"lastCommitSha"`
+	LastCommitMessage string `json:"lastCommitMessage"`
+	LastCommitAt      string `json:"lastCommitAt"`
 }
 
 // SyncResult describes the result of synchronizing the main repository view.
@@ -424,8 +445,42 @@ func CreateWorktree(ctx context.Context, repoRoot, worktreePath, branchName, sta
 	return err
 }
 
+// ResolveRefSHA resolves ref to a full commit SHA inside dir, or empty string if unavailable.
+func ResolveRefSHA(ctx context.Context, dir, ref string) string {
+	if strings.TrimSpace(ref) == "" {
+		return ""
+	}
+	out, err := RunGit(ctx, dir, "rev-parse", "--verify", ref)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// PruneWorktrees cleans stale Git worktree administrative metadata.
+func PruneWorktrees(ctx context.Context, repoRoot string) error {
+	_, err := RunGit(ctx, repoRoot, "worktree", "prune")
+	return err
+}
+
 // RemoveWorktree removes a worktree directory and deletes its local branch.
 func RemoveWorktree(ctx context.Context, repoRoot, worktreePath, branchName string, force bool) error {
+	return RemoveWorktreeWithOptions(ctx, repoRoot, worktreePath, branchName, force, true)
+}
+
+// RemoveWorktreeWithOptions removes a worktree directory and optionally deletes its local branch.
+func RemoveWorktreeWithOptions(ctx context.Context, repoRoot, worktreePath, branchName string, force, deleteBranch bool) error {
+	cleanRoot, _ := filepath.Abs(repoRoot)
+	cleanWT, _ := filepath.Abs(worktreePath)
+	if cleanRoot != "" && cleanWT == cleanRoot {
+		return errors.New("安全保护：不能删除主仓库根目录")
+	}
+	if realRoot, err1 := filepath.EvalSymlinks(cleanRoot); err1 == nil {
+		if realWT, err2 := filepath.EvalSymlinks(cleanWT); err2 == nil && realRoot == realWT {
+			return errors.New("安全保护：不能删除主仓库根目录")
+		}
+	}
+
 	args := []string{"worktree", "remove"}
 	if force {
 		args = append(args, "--force")
@@ -440,10 +495,107 @@ func RemoveWorktree(ctx context.Context, repoRoot, worktreePath, branchName stri
 		}
 	}
 	_, _ = RunGit(ctx, repoRoot, "worktree", "prune")
-	if branchName != "" {
+	if deleteBranch && branchName != "" {
 		_, _ = RunGit(ctx, repoRoot, "branch", "-D", branchName)
 	}
 	return nil
+}
+
+// InspectWorktreeGitStatus gathers local ahead/behind, push, ancestor-merge, and latest commit telemetry.
+func InspectWorktreeGitStatus(ctx context.Context, repoRoot, worktreePath, branchName, baseBranch string) WorktreeGitStats {
+	var stats WorktreeGitStats
+	if _, err := os.Stat(worktreePath); err != nil {
+		return stats
+	}
+
+	// 1. Latest commit metadata inside the worktree
+	if out, err := RunGit(ctx, worktreePath, "log", "-1", "--format=%H%x1f%h%x1f%s%x1f%cI"); err == nil && out != "" {
+		parts := strings.Split(out, "\x1f")
+		if len(parts) >= 4 {
+			stats.HeadSHA = strings.TrimSpace(parts[0])
+			stats.LastCommitSHA = strings.TrimSpace(parts[1])
+			stats.LastCommitMessage = strings.TrimSpace(parts[2])
+			stats.LastCommitAt = strings.TrimSpace(parts[3])
+		}
+	}
+
+	// 2. Resolve available base refs (both origin/<base> and local <base>)
+	var remoteBase, localBase string
+	if baseBranch != "" {
+		if _, err := RunGit(ctx, repoRoot, "show-ref", "--verify", "--quiet", "refs/remotes/origin/"+baseBranch); err == nil {
+			remoteBase = "origin/" + baseBranch
+		}
+		if _, err := RunGit(ctx, repoRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+baseBranch); err == nil {
+			localBase = baseBranch
+		}
+	}
+
+	compareBase := remoteBase
+	if compareBase == "" {
+		compareBase = localBase
+	}
+	if compareBase != "" {
+		if out, err := RunGit(ctx, worktreePath, "rev-list", "--left-right", "--count", compareBase+"...HEAD"); err == nil {
+			fields := strings.Fields(out)
+			if len(fields) == 2 {
+				stats.CommitsBehind, _ = strconv.Atoi(fields[0])
+				stats.CommitsAhead, _ = strconv.Atoi(fields[1])
+			}
+		}
+	}
+
+	// 3. Check whether HEAD is already reachable from remote or local base branch
+	for _, ref := range []string{remoteBase, localBase} {
+		if ref == "" {
+			continue
+		}
+		if _, err := RunGit(ctx, worktreePath, "merge-base", "--is-ancestor", "HEAD", ref); err == nil {
+			stats.IsAncestorOfBase = true
+			break
+		}
+	}
+
+	// 4. Remote tracking branch and unpushed commit count
+	if branchName != "" {
+		remoteRef := "refs/remotes/origin/" + branchName
+		if _, err := RunGit(ctx, repoRoot, "show-ref", "--verify", "--quiet", remoteRef); err == nil {
+			stats.HasRemoteBranch = true
+			if out, err := RunGit(ctx, worktreePath, "rev-list", "--count", "origin/"+branchName+"..HEAD"); err == nil {
+				stats.UnpushedCommits, _ = strconv.Atoi(strings.TrimSpace(out))
+			}
+		}
+	}
+
+	return stats
+}
+
+// RecentMergedTipSHAs returns commit SHAs that were merged as non-first parents into baseBranch (local or origin).
+// This reliably identifies merged branches without false-positiving on untouched worktrees created from older base commits.
+func RecentMergedTipSHAs(ctx context.Context, repoRoot, baseBranch string) map[string]bool {
+	merged := make(map[string]bool)
+	if baseBranch == "" {
+		return merged
+	}
+	refs := make([]string, 0, 2)
+	if _, err := RunGit(ctx, repoRoot, "show-ref", "--verify", "--quiet", "refs/remotes/origin/"+baseBranch); err == nil {
+		refs = append(refs, "origin/"+baseBranch)
+	}
+	if _, err := RunGit(ctx, repoRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+baseBranch); err == nil {
+		refs = append(refs, baseBranch)
+	}
+	for _, ref := range refs {
+		out, err := RunGit(ctx, repoRoot, "log", "--first-parent", "--merges", "-n", "80", "--format=%P", ref)
+		if err != nil || out == "" {
+			continue
+		}
+		for _, line := range strings.Split(out, "\n") {
+			parents := strings.Fields(line)
+			for i := 1; i < len(parents); i++ {
+				merged[parents[i]] = true
+			}
+		}
+	}
+	return merged
 }
 
 // WorktreeChangedFiles lists both committed (relative to baseRef) and uncommitted changes in a worktree.
@@ -566,9 +718,11 @@ func PushBranch(ctx context.Context, worktreePath, branchName string) error {
 	return err
 }
 
+const prJSONFields = "number,url,title,state,mergeable,isDraft,reviewDecision,headRefName,baseRefName,updatedAt,mergedAt,closedAt"
+
 // GetPRStatus fetches PR metadata for branchName using `gh pr view`.
 func GetPRStatus(ctx context.Context, dir, branchName string) (*PRInfo, error) {
-	out, err := RunGH(ctx, dir, "pr", "view", branchName, "--json", "number,url,title,state,mergeable")
+	out, err := RunGH(ctx, dir, "pr", "view", branchName, "--json", prJSONFields)
 	if err != nil {
 		return nil, err
 	}
@@ -577,6 +731,61 @@ func GetPRStatus(ctx context.Context, dir, branchName string) (*PRInfo, error) {
 		return nil, err
 	}
 	return &pr, nil
+}
+
+func prStatePriority(state string) int {
+	switch strings.ToUpper(state) {
+	case "OPEN":
+		return 3
+	case "MERGED":
+		return 2
+	case "CLOSED":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func shouldPreferPR(cand, cur *PRInfo) bool {
+	if cur == nil {
+		return true
+	}
+	pCand := prStatePriority(cand.State)
+	pCur := prStatePriority(cur.State)
+	if pCand != pCur {
+		return pCand > pCur
+	}
+	if cand.UpdatedAt != cur.UpdatedAt {
+		return cand.UpdatedAt > cur.UpdatedAt
+	}
+	return cand.Number > cur.Number
+}
+
+// ListPRsByBranch fetches up to 100 recent PRs (open, merged, closed) in a single `gh pr list` call
+// and indexes the best PR per headRefName.
+func ListPRsByBranch(ctx context.Context, dir string) (map[string]*PRInfo, error) {
+	out, err := RunGH(ctx, dir, "pr", "list", "--state", "all", "--limit", "100", "--json", prJSONFields)
+	if err != nil {
+		return nil, err
+	}
+	var list []PRInfo
+	if strings.TrimSpace(out) != "" {
+		if err := json.Unmarshal([]byte(out), &list); err != nil {
+			return nil, err
+		}
+	}
+	byBranch := make(map[string]*PRInfo, len(list))
+	for i := range list {
+		pr := list[i]
+		if pr.HeadRefName == "" {
+			continue
+		}
+		if cur, ok := byBranch[pr.HeadRefName]; !ok || shouldPreferPR(&pr, cur) {
+			cp := pr
+			byBranch[pr.HeadRefName] = &cp
+		}
+	}
+	return byBranch, nil
 }
 
 // CreateOrGetPR ensures a GitHub PR exists for branchName and returns its PRInfo.

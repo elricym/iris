@@ -120,14 +120,16 @@ func BuildEditPrompt(in EditPromptInput) string {
 
 // Runner manages running local Agent CLIs (agy, claude, codex, gemini) with cancellation.
 type Runner struct {
-	mu      sync.Mutex
-	cancels map[string]context.CancelFunc
+	mu       sync.Mutex
+	cancels  map[string]context.CancelFunc
+	workDirs map[string]string
 }
 
 // NewRunner creates a Runner instance.
 func NewRunner() *Runner {
 	return &Runner{
-		cancels: make(map[string]context.CancelFunc),
+		cancels:  make(map[string]context.CancelFunc),
+		workDirs: make(map[string]string),
 	}
 }
 
@@ -136,6 +138,22 @@ func (r *Runner) ActiveCount() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.cancels)
+}
+
+// HasActiveWorkDir reports whether any running Agent CLI process is operating inside workDir.
+func (r *Runner) HasActiveWorkDir(workDir string) bool {
+	target := strings.TrimSpace(workDir)
+	if target == "" {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, dir := range r.workDirs {
+		if dir == target {
+			return true
+		}
+	}
+	return false
 }
 
 func runKey(taskID, mode string) string {
@@ -151,6 +169,7 @@ func (r *Runner) Stop(taskID, mode string) bool {
 			k := runKey(taskID, m)
 			if cancel, ok := r.cancels[k]; ok {
 				delete(r.cancels, k)
+				delete(r.workDirs, k)
 				if cancel != nil {
 					cancel()
 					cancelled = true
@@ -161,6 +180,7 @@ func (r *Runner) Stop(taskID, mode string) bool {
 		k := runKey(taskID, mode)
 		if cancel, ok := r.cancels[k]; ok {
 			delete(r.cancels, k)
+			delete(r.workDirs, k)
 			if cancel != nil {
 				cancel()
 				cancelled = true
@@ -241,6 +261,7 @@ func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []s
 	key := runKey(taskID, mode)
 	r.mu.Lock()
 	r.cancels[key] = cancel
+	r.workDirs[key] = workDir
 	r.mu.Unlock()
 
 	emit(LogEvent{
@@ -257,6 +278,7 @@ func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []s
 			cancel()
 			r.mu.Lock()
 			delete(r.cancels, key)
+			delete(r.workDirs, key)
 			r.mu.Unlock()
 		}()
 

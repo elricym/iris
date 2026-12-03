@@ -1,5 +1,7 @@
 import type {
   AgentSession,
+  BatchCleanupResult,
+  CleanupItem,
   EnvStatus,
   FileNode,
   FileStat,
@@ -12,6 +14,8 @@ import type {
   State as UpdateState,
   SubmitResult,
   TaskInfo,
+  WorktreeStatus,
+  WorktreeStatusReport,
 } from "./mygo";
 
 function classifyPreviewFile(name: string): { kind: string; ext: string } {
@@ -383,6 +387,292 @@ func (s *Server) Search(query string) ([]string, error) {
       createdAt: "2026-11-30T17:05:00+08:00",
       updatedAt: "2026-11-30T17:05:00+08:00",
       changedFiles: [{ path: "团队笔记/每周同步纪要.md", status: "modified", committed: false }],
+    },
+  ];
+
+  let extraMockStatuses: WorktreeStatus[] = [
+    {
+      id: "task-docs-merged-clean",
+      title: "重构入职指南与 FAQ 章节",
+      note: "已按评审意见补充常见问题与双链",
+      owner: "user",
+      worktreePath: "/.iris/worktrees/demo/task-docs-merged-clean",
+      branch: "task/1129-onboarding-faq",
+      baseBranch: "main",
+      isManaged: true,
+      isDirty: false,
+      isDetached: false,
+      isLocked: false,
+      isPrunable: false,
+      uncommittedCount: 0,
+      committedFileCount: 3,
+      changedFiles: [
+        { path: "README.md", status: "modified", committed: true },
+        { path: "团队笔记/人机协作规范.md", status: "modified", committed: true },
+      ],
+      commitsAhead: 0,
+      commitsBehind: 0,
+      hasRemoteBranch: true,
+      unpushedCommits: 0,
+      isMergedLocally: true,
+      lastCommitSha: "a91f42c",
+      lastCommitMessage: "docs: 重构入职指南与 FAQ 章节",
+      lastActivityAt: new Date(Date.now() - 45 * 60 * 1000).toISOString(),
+      createdAt: new Date(Date.now() - 6 * 3600 * 1000).toISOString(),
+      pr: {
+        number: 39,
+        url: "https://github.com/example/team-knowledge/pull/39",
+        title: "重构入职指南与 FAQ 章节",
+        state: "MERGED",
+        mergeable: "UNKNOWN",
+        reviewDecision: "APPROVED",
+        headRefName: "task/1129-onboarding-faq",
+        baseRefName: "main",
+        mergedAt: new Date(Date.now() - 45 * 60 * 1000).toISOString(),
+      },
+      stage: "cleanable",
+      progressPercent: 100,
+      statusSummary: "PR #39 已合并 · 工作区干净，可安全清理",
+      steps: [
+        { key: "created", label: "已创建", state: "done", detail: "已创建" },
+        { key: "edited", label: "已编辑", state: "done", detail: "已完成编辑" },
+        { key: "pr", label: "已提 PR", state: "done", detail: "PR #39" },
+        { key: "merged", label: "已合并", state: "done", detail: "PR #39 已合并" },
+        { key: "cleanable", label: "可清理", state: "active", detail: "可安全清理" },
+      ],
+      canCleanSafely: true,
+      cleanReason: "PR #39 已合并且工作区干净，可安全清理",
+    },
+    {
+      id: "wt-ext-codex-merged",
+      title: "feat/api-changelog-auto",
+      note: "",
+      owner: "external",
+      worktreePath: "/Users/ming/.codex/worktrees/team-knowledge/api-changelog",
+      branch: "feat/api-changelog-auto",
+      baseBranch: "main",
+      isManaged: false,
+      isDirty: false,
+      isDetached: false,
+      isLocked: false,
+      isPrunable: false,
+      uncommittedCount: 0,
+      committedFileCount: 2,
+      changedFiles: [{ path: "项目规划/里程碑排期.csv", status: "modified", committed: true }],
+      commitsAhead: 0,
+      commitsBehind: 0,
+      hasRemoteBranch: true,
+      unpushedCommits: 0,
+      isMergedLocally: true,
+      lastCommitSha: "3e7b11a",
+      lastCommitMessage: "chore: automate api changelog table",
+      lastActivityAt: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+      pr: {
+        number: 36,
+        url: "https://github.com/example/team-knowledge/pull/36",
+        title: "chore: automate api changelog table",
+        state: "MERGED",
+        mergeable: "UNKNOWN",
+        headRefName: "feat/api-changelog-auto",
+        baseRefName: "main",
+        mergedAt: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+      },
+      stage: "cleanable",
+      progressPercent: 100,
+      statusSummary: "PR #36 已合并 · 工作区干净，可安全清理",
+      steps: [
+        { key: "created", label: "已创建", state: "done", detail: "已创建" },
+        { key: "edited", label: "已编辑", state: "done", detail: "已完成编辑" },
+        { key: "pr", label: "已提 PR", state: "done", detail: "PR #36" },
+        { key: "merged", label: "已合并", state: "done", detail: "PR #36 已合并" },
+        { key: "cleanable", label: "可清理", state: "active", detail: "可安全清理" },
+      ],
+      canCleanSafely: true,
+      cleanReason: "PR #36 已合并且工作区干净，可安全清理",
+    },
+    {
+      id: "task-pr-review",
+      title: "更新桌面端快捷键与无障碍说明",
+      note: "补充 ⌘K 与 ⌘⇧G 快捷键速查表",
+      owner: "user",
+      worktreePath: "/.iris/worktrees/demo/task-shortcuts-guide",
+      branch: "task/1202-shortcuts-guide",
+      baseBranch: "main",
+      isManaged: true,
+      isDirty: false,
+      isDetached: false,
+      isLocked: false,
+      isPrunable: false,
+      uncommittedCount: 0,
+      committedFileCount: 2,
+      changedFiles: [
+        { path: "README.md", status: "modified", committed: true },
+        { path: "项目规划/产品路线图.md", status: "modified", committed: true },
+      ],
+      commitsAhead: 2,
+      commitsBehind: 0,
+      hasRemoteBranch: true,
+      unpushedCommits: 0,
+      isMergedLocally: false,
+      lastCommitSha: "8c2d94e",
+      lastCommitMessage: "docs: 更新快捷键与无障碍说明",
+      lastActivityAt: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
+      createdAt: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
+      pr: {
+        number: 42,
+        url: "https://github.com/example/team-knowledge/pull/42",
+        title: "更新桌面端快捷键与无障碍说明",
+        state: "OPEN",
+        mergeable: "MERGEABLE",
+        reviewDecision: "APPROVED",
+        headRefName: "task/1202-shortcuts-guide",
+        baseRefName: "main",
+        updatedAt: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
+      },
+      stage: "pr_open",
+      progressPercent: 74,
+      statusSummary: "PR #42 已批准 · 无冲突 · 等待合并",
+      steps: [
+        { key: "created", label: "已创建", state: "done", detail: "已创建" },
+        { key: "edited", label: "已编辑", state: "done", detail: "已编辑" },
+        { key: "pr", label: "已提 PR", state: "active", detail: "PR #42 已批准" },
+        { key: "merged", label: "已合并", state: "pending", detail: "待合并" },
+        { key: "cleanable", label: "可清理", state: "pending", detail: "合并后可清理" },
+      ],
+      canCleanSafely: false,
+      cleanBlockReason: "PR #42 仍在审核中，尚未合并",
+    },
+    {
+      id: "wt-ext-conflict-pr",
+      title: "claude/architecture-diagram-v2",
+      note: "",
+      owner: "external",
+      worktreePath: "/tmp/claude-arch-diagram-v2",
+      branch: "claude/architecture-diagram-v2",
+      baseBranch: "main",
+      isManaged: false,
+      isDirty: false,
+      isDetached: false,
+      isLocked: false,
+      isPrunable: false,
+      uncommittedCount: 0,
+      committedFileCount: 1,
+      changedFiles: [{ path: "设计稿/架构示意图.svg", status: "modified", committed: true }],
+      commitsAhead: 3,
+      commitsBehind: 2,
+      hasRemoteBranch: true,
+      unpushedCommits: 0,
+      isMergedLocally: false,
+      lastCommitSha: "5f09ab1",
+      lastCommitMessage: "docs: refresh architecture diagram svg",
+      lastActivityAt: new Date(Date.now() - 35 * 60 * 1000).toISOString(),
+      pr: {
+        number: 41,
+        url: "https://github.com/example/team-knowledge/pull/41",
+        title: "docs: refresh architecture diagram svg",
+        state: "OPEN",
+        mergeable: "CONFLICTING",
+        headRefName: "claude/architecture-diagram-v2",
+        baseRefName: "main",
+        updatedAt: new Date(Date.now() - 35 * 60 * 1000).toISOString(),
+      },
+      stage: "pr_open",
+      progressPercent: 65,
+      statusSummary: "PR #41 有冲突 · 等待合并",
+      steps: [
+        { key: "created", label: "已创建", state: "done", detail: "已创建" },
+        { key: "edited", label: "已编辑", state: "done", detail: "已编辑" },
+        { key: "pr", label: "已提 PR", state: "warning", detail: "PR #41 有冲突" },
+        { key: "merged", label: "已合并", state: "pending", detail: "待合并" },
+        { key: "cleanable", label: "可清理", state: "pending", detail: "合并后可清理" },
+      ],
+      canCleanSafely: false,
+      cleanBlockReason: "PR #41 仍在审核中，尚未合并",
+      warnings: ["PR 存在合并冲突，需处理后再合并", "落后 main 2 次提交"],
+    },
+    {
+      id: "task-merged-dirty",
+      title: "补充发布回滚预案",
+      note: "合并后又临时记了几条排查笔记",
+      owner: "user",
+      worktreePath: "/.iris/worktrees/demo/task-rollback-plan",
+      branch: "task/1128-rollback-plan",
+      baseBranch: "main",
+      isManaged: true,
+      isDirty: true,
+      isDetached: false,
+      isLocked: false,
+      isPrunable: false,
+      uncommittedCount: 1,
+      committedFileCount: 1,
+      changedFiles: [{ path: "团队笔记/每周同步纪要.md", status: "modified", committed: false }],
+      commitsAhead: 0,
+      commitsBehind: 1,
+      hasRemoteBranch: true,
+      unpushedCommits: 0,
+      isMergedLocally: true,
+      lastCommitSha: "91ac02e",
+      lastCommitMessage: "docs: 补充发布回滚预案",
+      lastActivityAt: new Date(Date.now() - 95 * 60 * 1000).toISOString(),
+      createdAt: new Date(Date.now() - 24 * 3600 * 1000).toISOString(),
+      pr: {
+        number: 35,
+        url: "https://github.com/example/team-knowledge/pull/35",
+        title: "补充发布回滚预案",
+        state: "MERGED",
+        mergeable: "UNKNOWN",
+        headRefName: "task/1128-rollback-plan",
+        baseRefName: "main",
+        mergedAt: new Date(Date.now() - 5 * 3600 * 1000).toISOString(),
+      },
+      stage: "merged",
+      progressPercent: 85,
+      statusSummary: "PR #35 已合并 · 但有 1 个未提交改动",
+      steps: [
+        { key: "created", label: "已创建", state: "done", detail: "已创建" },
+        { key: "edited", label: "已编辑", state: "done", detail: "已完成编辑" },
+        { key: "pr", label: "已提 PR", state: "done", detail: "PR #35" },
+        { key: "merged", label: "已合并", state: "done", detail: "PR #35 已合并" },
+        { key: "cleanable", label: "可清理", state: "warning", detail: "存在未提交改动" },
+      ],
+      canCleanSafely: false,
+      cleanBlockReason: "工作区仍有 1 个未提交改动，清理前请确认",
+      warnings: ["工作区仍有 1 个未提交改动，清理前请确认"],
+    },
+    {
+      id: "wt-prunable-old",
+      title: "experiment/search-v1",
+      note: "",
+      owner: "external",
+      worktreePath: "/tmp/removed-search-v1-wt",
+      branch: "experiment/search-v1",
+      baseBranch: "main",
+      isManaged: false,
+      isDirty: false,
+      isDetached: false,
+      isLocked: false,
+      isPrunable: true,
+      uncommittedCount: 0,
+      committedFileCount: 0,
+      changedFiles: [],
+      commitsAhead: 0,
+      commitsBehind: 0,
+      hasRemoteBranch: false,
+      unpushedCommits: 0,
+      isMergedLocally: false,
+      lastActivityAt: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString(),
+      stage: "cleanable",
+      progressPercent: 100,
+      statusSummary: "目录已失效 · 可一键修剪",
+      steps: [
+        { key: "created", label: "已创建", state: "done", detail: "已创建" },
+        { key: "edited", label: "已编辑", state: "skipped", detail: "目录已丢失" },
+        { key: "pr", label: "已提 PR", state: "skipped", detail: "无关联 PR" },
+        { key: "merged", label: "已合并", state: "skipped", detail: "已失效" },
+        { key: "cleanable", label: "可清理", state: "active", detail: "可修剪残影" },
+      ],
+      canCleanSafely: true,
+      cleanReason: "目录已不存在，可安全修剪 Git 残留记录",
     },
   ];
 
@@ -1244,8 +1534,239 @@ index 0000000..c51f0a2
       if (repoPath === plainRoot) {
         plainTasks = plainTasks.filter((t) => t.id !== taskId);
       } else {
+        const target = tasks.find((t) => t.id === taskId);
         tasks = tasks.filter((t) => t.id !== taskId);
+        if (target) {
+          extraMockStatuses = extraMockStatuses.filter((s) => s.worktreePath !== target.worktreePath);
+        }
       }
+    },
+    "AppService.GetWorktreeStatuses": (repoPath: string, refreshRemote: boolean): WorktreeStatusReport => {
+      const nowIso = new Date().toISOString();
+      if (repoPath === plainRoot) {
+        if (!plainRepoInfo.isGitRepo) {
+          return {
+            repoPath: plainRoot,
+            defaultBranch: "",
+            hasRemote: false,
+            ghAvailable: true,
+            remoteSynced: false,
+            syncedAt: nowIso,
+            items: [],
+          };
+        }
+        return {
+          repoPath: plainRoot,
+          defaultBranch: "main",
+          hasRemote: false,
+          ghAvailable: true,
+          remoteSynced: false,
+          syncedAt: nowIso,
+          items: plainTasks.map((t) => ({
+            id: t.id,
+            title: t.title,
+            note: t.note,
+            owner: t.owner,
+            worktreePath: t.worktreePath,
+            branch: t.branch,
+            baseBranch: t.baseBranch,
+            isManaged: true,
+            isDirty: t.changedFiles.length > 0,
+            isDetached: false,
+            isLocked: false,
+            isPrunable: false,
+            uncommittedCount: t.changedFiles.length,
+            committedFileCount: 0,
+            changedFiles: t.changedFiles,
+            commitsAhead: 0,
+            commitsBehind: 0,
+            hasRemoteBranch: false,
+            unpushedCommits: 0,
+            isMergedLocally: false,
+            lastActivityAt: t.updatedAt,
+            createdAt: t.createdAt,
+            stage: t.changedFiles.length > 0 ? "edited" : "created",
+            progressPercent: t.changedFiles.length > 0 ? 40 : 20,
+            statusSummary: t.changedFiles.length > 0 ? `${t.changedFiles.length} 个文件未提交` : "暂无改动 · 基于 main",
+            steps: [
+              { key: "created", label: "已创建", state: t.changedFiles.length > 0 ? "done" : "active", detail: "干净副本" },
+              { key: "edited", label: "已编辑", state: t.changedFiles.length > 0 ? "active" : "pending", detail: t.changedFiles.length > 0 ? `${t.changedFiles.length} 未提交` : "待编辑" },
+              { key: "committed", label: "已提交", state: "pending", detail: "待提交" },
+              { key: "cleanable", label: "已合并 / 可清理", state: "pending", detail: "合并后可清理" },
+            ],
+            canCleanSafely: false,
+            cleanBlockReason: "存在尚未合并的本地改动",
+          })),
+        };
+      }
+
+      const items: WorktreeStatus[] = [
+        ...tasks.map((t): WorktreeStatus => {
+          const isExternal = t.owner === "external";
+          if (t.pr && t.pr.state === "OPEN") {
+            return {
+              id: t.id,
+              title: t.title,
+              note: t.note,
+              owner: t.owner,
+              worktreePath: t.worktreePath,
+              branch: t.branch,
+              baseBranch: t.baseBranch,
+              isManaged: !isExternal,
+              isDirty: false,
+              isDetached: false,
+              isLocked: false,
+              isPrunable: false,
+              uncommittedCount: 0,
+              committedFileCount: t.changedFiles.length,
+              changedFiles: t.changedFiles,
+              commitsAhead: 2,
+              commitsBehind: 0,
+              hasRemoteBranch: true,
+              unpushedCommits: 0,
+              isMergedLocally: false,
+              lastCommitSha: "d94f301",
+              lastCommitMessage: `docs: ${t.title}`,
+              lastActivityAt: t.updatedAt,
+              createdAt: t.createdAt,
+              pr: t.pr,
+              stage: "pr_open",
+              progressPercent: 65,
+              statusSummary: `PR #${t.pr.number} 审核中 · 无冲突 · 等待合并`,
+              steps: [
+                { key: "created", label: "已创建", state: "done", detail: "已创建" },
+                { key: "edited", label: "已编辑", state: "done", detail: "已编辑" },
+                { key: "pr", label: "已提 PR", state: "active", detail: `PR #${t.pr.number} 审核中` },
+                { key: "merged", label: "已合并", state: "pending", detail: "待合并" },
+                { key: "cleanable", label: "可清理", state: "pending", detail: "合并后可清理" },
+              ],
+              canCleanSafely: false,
+              cleanBlockReason: `PR #${t.pr.number} 仍在审核中，尚未合并`,
+            };
+          }
+          const uncommitted = t.changedFiles.filter((f) => !f.committed).length;
+          const hasEdits = t.changedFiles.length > 0;
+          return {
+            id: t.id,
+            title: t.title,
+            note: t.note,
+            owner: t.owner,
+            worktreePath: t.worktreePath,
+            branch: t.branch,
+            baseBranch: t.baseBranch,
+            isManaged: !isExternal,
+            isDirty: uncommitted > 0,
+            isDetached: false,
+            isLocked: false,
+            isPrunable: false,
+            uncommittedCount: uncommitted,
+            committedFileCount: t.changedFiles.length - uncommitted,
+            changedFiles: t.changedFiles,
+            commitsAhead: hasEdits ? 1 : 0,
+            commitsBehind: isExternal ? 1 : 0,
+            hasRemoteBranch: false,
+            unpushedCommits: 0,
+            isMergedLocally: false,
+            lastCommitSha: isExternal ? "7a1c0b2" : "c51f0a2",
+            lastCommitMessage: isExternal ? "docs: sync weekly competitor digest" : "docs: add multi-format checklist",
+            lastActivityAt: t.updatedAt,
+            createdAt: t.createdAt,
+            stage: hasEdits ? "edited" : "created",
+            progressPercent: hasEdits ? 40 : 20,
+            statusSummary: hasEdits
+              ? `${uncommitted} 个文件未提交 · 领先 main 1 次提交`
+              : "暂无改动 · 基于 main",
+            steps: [
+              { key: "created", label: "已创建", state: hasEdits ? "done" : "active", detail: "已创建" },
+              { key: "edited", label: "已编辑", state: hasEdits ? "active" : "pending", detail: hasEdits ? `${uncommitted} 未提交` : "待编辑" },
+              { key: "pr", label: "已提 PR", state: "pending", detail: "待提交" },
+              { key: "merged", label: "已合并", state: "pending", detail: "待合并" },
+              { key: "cleanable", label: "可清理", state: "pending", detail: "合并后可清理" },
+            ],
+            canCleanSafely: false,
+            cleanBlockReason: hasEdits ? "存在尚未合并的本地改动" : "暂无改动（干净副本，如不再需要可随时放弃）",
+            warnings: isExternal ? ["落后 main 1 次提交"] : undefined,
+          };
+        }),
+        ...extraMockStatuses,
+      ];
+
+      items.sort((a, b) => {
+        if (a.canCleanSafely !== b.canCleanSafely) return a.canCleanSafely ? -1 : 1;
+        return (b.lastActivityAt ?? "").localeCompare(a.lastActivityAt ?? "");
+      });
+
+      return {
+        repoPath: mainRoot,
+        defaultBranch: "main",
+        hasRemote: true,
+        ghAvailable: true,
+        remoteSynced: refreshRemote,
+        syncedAt: nowIso,
+        items,
+      };
+    },
+    "AppService.CleanupWorktree": (
+      repoPath: string,
+      worktreePath: string,
+      _branchName: string,
+      allowExternal: boolean,
+      _deleteBranch: boolean,
+      force: boolean
+    ) => {
+      if (repoPath === plainRoot) {
+        plainTasks = plainTasks.filter((t) => t.worktreePath !== worktreePath);
+        return;
+      }
+      const extFound = extraMockStatuses.find((s) => s.worktreePath === worktreePath);
+      if (extFound) {
+        if (!extFound.isManaged && !allowExternal) {
+          throw new Error("安全保护：该 Worktree 由外部工具创建，需明确确认后才能清理");
+        }
+        if (extFound.isDirty && !force) {
+          throw new Error("该 Worktree 存在未提交改动，如需丢弃未提交内容请勾选强制清理");
+        }
+        extraMockStatuses = extraMockStatuses.filter((s) => s.worktreePath !== worktreePath);
+        return;
+      }
+      const taskFound = tasks.find((t) => t.worktreePath === worktreePath);
+      if (taskFound) {
+        if (taskFound.owner === "external" && !allowExternal) {
+          throw new Error("安全保护：该 Worktree 由外部工具创建，需明确确认后才能清理");
+        }
+        if (taskFound.changedFiles.some((f) => !f.committed) && !force) {
+          throw new Error("该 Worktree 存在未提交改动，如需丢弃未提交内容请勾选强制清理");
+        }
+        tasks = tasks.filter((t) => t.worktreePath !== worktreePath);
+      }
+    },
+    "AppService.CleanupWorktreesBatch": (repoPath: string, items: CleanupItem[]): BatchCleanupResult => {
+      const results: BatchCleanupResult["results"] = [];
+      let cleanedCount = 0;
+      let failedCount = 0;
+      for (const it of items) {
+        try {
+          handlers["AppService.CleanupWorktree"]!(
+            repoPath,
+            it.worktreePath,
+            it.branch,
+            it.allowExternal,
+            it.deleteBranch,
+            it.force
+          );
+          cleanedCount++;
+          results.push({ worktreePath: it.worktreePath, branch: it.branch, success: true });
+        } catch (e) {
+          failedCount++;
+          results.push({
+            worktreePath: it.worktreePath,
+            branch: it.branch,
+            success: false,
+            error: e instanceof Error ? e.message : String(e),
+          });
+        }
+      }
+      return { cleanedCount, failedCount, results };
     },
     "AppService.RunEditAgent": (taskId: string, runner: string) => {
       const send = (status: string, chunk: string) =>

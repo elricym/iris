@@ -11,6 +11,7 @@ import {
   FolderPlus,
   GitBranch,
   GitPullRequest,
+  Layers,
   ListTree,
   MessageSquareCode,
   Monitor,
@@ -38,8 +39,11 @@ import {
   type State as UpdateState,
   type SubmitResult,
   type TaskInfo,
+  type WorktreeStatus,
+  type WorktreeStatusReport,
 } from "./mygo";
 import { AgentSessionList } from "./components/AgentSessionList";
+import { WorktreeStatusPage } from "./components/WorktreeStatusPage";
 import { FileTree, type InlineCreateState } from "./components/FileTree";
 import { IrisLogo } from "./components/IrisLogo";
 import { MarkdownEditor } from "./components/MarkdownEditor";
@@ -63,7 +67,8 @@ import { prStateLabel } from "./lib/labels";
 
 type ActiveContext =
   | { kind: "main" }
-  | { kind: "task"; taskId: string };
+  | { kind: "task"; taskId: string }
+  | { kind: "worktrees" };
 
 interface SavedRepoSession {
   activeFile?: string;
@@ -319,8 +324,14 @@ export function App() {
   const [initGitOpen, setInitGitOpen] = useState(false);
   const [initializingGit, setInitializingGit] = useState(false);
 
+  // Worktree status tracker state
+  const [worktreeReport, setWorktreeReport] = useState<WorktreeStatusReport | null>(null);
+  const [loadingWorktrees, setLoadingWorktrees] = useState(false);
+  const [refreshingWorktreesRemote, setRefreshingWorktreesRemote] = useState(false);
+
   // Auxiliary modals
   const [diffOpen, setDiffOpen] = useState(false);
+  const [diffTarget, setDiffTarget] = useState<TaskInfo | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState("");
@@ -470,6 +481,29 @@ export function App() {
       return [];
     } finally {
       setLoadingSessions(false);
+    }
+  }, []);
+
+  // Refresh full Worktree lifecycle report (fast local pass or remote batch PR sync)
+  const refreshWorktreeStatuses = useCallback(async (repoPath: string, refreshRemote: boolean) => {
+    if (!repoPath) return null;
+    if (refreshRemote) {
+      setRefreshingWorktreesRemote(true);
+    } else {
+      setLoadingWorktrees(true);
+    }
+    try {
+      const rep = await AppService.getWorktreeStatuses(repoPath, refreshRemote);
+      setWorktreeReport(rep ?? null);
+      return rep ?? null;
+    } catch {
+      return null;
+    } finally {
+      if (refreshRemote) {
+        setRefreshingWorktreesRemote(false);
+      } else {
+        setLoadingWorktrees(false);
+      }
     }
   }, []);
 
@@ -664,12 +698,20 @@ export function App() {
     setInlineCreate(null);
   }, [activeRootDir]);
 
-  // Global keyboard shortcuts (Cmd+K search, Cmd+N new file, Cmd+\ sidebar, Cmd+I AI Edit panel, Cmd+W hide window on macOS)
+  // Global keyboard shortcuts (Cmd+K search, Cmd+N new file, Cmd+\ sidebar, Cmd+I AI Edit panel, Cmd+Shift+G worktree tracker, Cmd+W hide window on macOS)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         if (repo) setSearchOpen(true);
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        if (repo) {
+          void switchContext(
+            activeCtx.kind === "worktrees" ? { kind: "main" } : { kind: "worktrees" },
+            false
+          );
+        }
       } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
         if (repo) {
@@ -682,6 +724,9 @@ export function App() {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "i") {
         e.preventDefault();
         if (repo) {
+          if (activeCtx.kind === "worktrees") {
+            void switchContext({ kind: "main" }, false);
+          }
           setRightPanelTab("ai");
           setRightPanelOpen(true);
         }
@@ -694,7 +739,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeFile, flushSave, repo, startInlineCreate]);
+  }, [activeCtx.kind, activeFile, flushSave, repo, startInlineCreate, switchContext]);
 
   const openRightTab = (tab: RightPanelTab) => {
     if (rightPanelOpen && rightPanelTab === tab) {
@@ -767,6 +812,7 @@ export function App() {
 
         setTasks(taskList);
         setRepo(info);
+        setWorktreeReport(null);
         setActiveCtx(restoredTaskId ? { kind: "task", taskId: restoredTaskId } : { kind: "main" });
         setActiveFile(saved?.activeFile ?? "");
         setActiveSessionKey(null);
@@ -775,6 +821,9 @@ export function App() {
 
         void AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
         void refreshSessions(info.path);
+        if (info.isGitRepo) {
+          void refreshWorktreeStatuses(info.path, false);
+        }
 
         if (info.isGitRepo) {
           if (info.hasRemote) {
@@ -795,8 +844,23 @@ export function App() {
         return false;
       }
     },
-    [notify, refreshSessions, runBackgroundSync]
+    [notify, refreshSessions, refreshWorktreeStatuses, runBackgroundSync]
   );
+
+  // When entering the Worktree Status Tracking page, load local Git state immediately then batch-sync remote PRs
+  useEffect(() => {
+    if (activeCtx.kind !== "worktrees" || !repo?.path || !repo.isGitRepo) return;
+    let cancelled = false;
+    void (async () => {
+      await refreshWorktreeStatuses(repo.path, false);
+      if (!cancelled && repo.hasRemote) {
+        await refreshWorktreeStatuses(repo.path, true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCtx.kind, refreshWorktreeStatuses, repo?.hasRemote, repo?.isGitRepo, repo?.path]);
 
   // Initial environment check + auto-restore last opened session repository
   useEffect(() => {
@@ -895,6 +959,7 @@ export function App() {
     void flushSave().finally(() => {
       setActiveSessionKey(null);
       setAgentSessions([]);
+      setWorktreeReport(null);
       setRepo(null);
     });
   };
@@ -910,12 +975,14 @@ export function App() {
       if (openSeqRef.current !== seq) return;
       setTasks(taskList);
       setRepo(info);
+      setWorktreeReport(null);
       setActiveCtx({ kind: "main" });
       setActiveFile("");
       setActiveSessionKey(null);
       setAgentSessions([]);
       setOpeningTarget(null);
       void refreshSessions(info.path);
+      void refreshWorktreeStatuses(info.path, false);
       void AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
       notify("已打开示例知识库，试试右上角的「开始编辑」或「AI 修改」");
     } catch (err) {
@@ -1248,15 +1315,21 @@ export function App() {
 
   const handleSelectFileClick = useCallback(
     (relPath: string) => {
+      if (activeCtx.kind === "worktrees") {
+        setActiveCtx({ kind: "main" });
+      }
       void switchFile(relPath);
     },
-    [switchFile]
+    [activeCtx.kind, switchFile]
   );
 
   const handleClearSession = useCallback(() => setActiveSessionKey(null), []);
   const handleCloseRightPanel = useCallback(() => setRightPanelOpen(false), []);
   const handleRequestInitGit = useCallback(() => setInitGitOpen(true), []);
-  const handleOpenDiffModal = useCallback(() => setDiffOpen(true), []);
+  const handleOpenDiffModal = useCallback(() => {
+    setDiffTarget(null);
+    setDiffOpen(true);
+  }, []);
   const handleSelectTaskFromPanel = useCallback(
     (taskId: string) => {
       void switchContext({ kind: "task", taskId }, true);
@@ -1264,6 +1337,80 @@ export function App() {
     [switchContext]
   );
   const handleFlushSave = useCallback(() => flushSave(), [flushSave]);
+
+  const handleOpenWorktreeFromTracker = useCallback(
+    async (item: WorktreeStatus, filePath?: string) => {
+      if (!repo) return;
+      let list = tasks;
+      if (!list.some((t) => t.id === item.id)) {
+        list = await refreshTasks(repo.path);
+      }
+      const matched = list.find((t) => t.id === item.id || t.worktreePath === item.worktreePath);
+      if (matched) {
+        if (filePath) setActiveFile(filePath);
+        await switchContext({ kind: "task", taskId: matched.id }, false);
+      } else {
+        notify("未能在当前任务列表中定位该 Worktree，已刷新状态");
+        void refreshWorktreeStatuses(repo.path, false);
+      }
+    },
+    [notify, refreshTasks, refreshWorktreeStatuses, repo, switchContext, tasks]
+  );
+
+  const handleOpenSubmitFromTracker = useCallback(
+    async (item: WorktreeStatus) => {
+      await handleOpenWorktreeFromTracker(item);
+      setRightPanelTab("submit");
+      setRightPanelOpen(true);
+      if (window.innerWidth < 1080) setSidebarOpen(false);
+    },
+    [handleOpenWorktreeFromTracker]
+  );
+
+  const handleOpenDiffFromTracker = useCallback((item: WorktreeStatus) => {
+    setDiffTarget({
+      id: item.id,
+      title: item.title,
+      note: item.note,
+      owner: item.owner,
+      branch: item.branch,
+      baseBranch: item.baseBranch,
+      worktreePath: item.worktreePath,
+      status: item.stage,
+      createdAt: item.createdAt ?? "",
+      updatedAt: item.lastActivityAt ?? "",
+      changedFiles: item.changedFiles,
+      pr: item.pr,
+    });
+    setDiffOpen(true);
+  }, []);
+
+  const handleWorktreeCleanupDone = useCallback(
+    async (summary: string) => {
+      if (!repo) return;
+      const synced = await AppService.syncRepo(repo.path).catch(() => null);
+      if (synced) setRepo(synced);
+      await Promise.all([
+        refreshTasks(repo.path),
+        refreshSessions(repo.path),
+        refreshWorktreeStatuses(repo.path, false),
+      ]);
+      notify(summary);
+    },
+    [notify, refreshSessions, refreshTasks, refreshWorktreeStatuses, repo]
+  );
+
+  const handleRefreshWorktreesFromPage = useCallback(
+    async (refreshRemote: boolean) => {
+      if (!repo) return;
+      await Promise.all([
+        refreshTasks(repo.path),
+        refreshSessions(repo.path),
+        refreshWorktreeStatuses(repo.path, refreshRemote),
+      ]);
+    },
+    [refreshSessions, refreshTasks, refreshWorktreeStatuses, repo]
+  );
 
   // Subscribe to native auto-updater state transitions
   useEffect(() => {
@@ -1366,8 +1513,9 @@ export function App() {
     async (_res: SubmitResult) => {
       if (!repo) return;
       await refreshTasks(repo.path);
+      void refreshWorktreeStatuses(repo.path, false);
     },
-    [refreshTasks, repo]
+    [refreshTasks, refreshWorktreeStatuses, repo]
   );
 
   const handleDiscardConfirm = async () => {
@@ -1379,6 +1527,7 @@ export function App() {
       }
       setDiscardTarget(null);
       await refreshTasks(repo.path);
+      void refreshWorktreeStatuses(repo.path, false);
       notify("已删除草稿并清理临时副本");
     } catch (err) {
       notify(`清理失败：${err instanceof Error ? err.message : String(err)}`);
@@ -1394,6 +1543,7 @@ export function App() {
       const info = await AppService.syncRepo(repo.path);
       setRepo(info);
       await refreshTasks(repo.path);
+      void refreshWorktreeStatuses(repo.path, false);
       await refreshTree(info.path);
       if (activeFile) {
         await loadFileContent(info.path, activeFile);
@@ -2004,7 +2154,7 @@ export function App() {
             {/* Primary Library View */}
             <div className="nav-section">
               <div className="nav-section-header">
-                <span>阅读</span>
+                <span>工作区</span>
               </div>
               <button
                 type="button"
@@ -2020,6 +2170,34 @@ export function App() {
                   只读
                 </span>
               </button>
+              {isGitRepo ? (
+                <button
+                  type="button"
+                  className={`nav-item ${activeCtx.kind === "worktrees" ? "active" : ""}`}
+                  onClick={() => void switchContext({ kind: "worktrees" }, false)}
+                  title="查看全部 Worktree 生命周期进度与清理状态 (⌘⇧G)"
+                >
+                  <Layers size={14} className="nav-item-icon" aria-hidden="true" />
+                  <span className="nav-item-label">Worktree 状态</span>
+                  {(() => {
+                    const cleanableCount = (worktreeReport?.items ?? []).filter(
+                      (it) => it.canCleanSafely
+                    ).length;
+                    const totalCount = worktreeReport?.items.length ?? tasks.length;
+                    if (cleanableCount > 0) {
+                      return (
+                        <span className="count-pill success" title={`${cleanableCount} 个可安全清理`}>
+                          {cleanableCount} 可清理
+                        </span>
+                      );
+                    }
+                    if (totalCount > 0) {
+                      return <span className="count-pill">{totalCount}</span>;
+                    }
+                    return null;
+                  })()}
+                </button>
+              ) : null}
             </div>
 
             {/* User Draft Tasks (Worktrees) */}
@@ -2204,10 +2382,20 @@ export function App() {
 
             <span
               className={`mode-badge ${
-                isEditableTask ? "task" : isExternalAgent ? "external" : isGitRepo ? "main" : "plain"
+                activeCtx.kind === "worktrees"
+                  ? "task"
+                  : isEditableTask
+                  ? "task"
+                  : isExternalAgent
+                  ? "external"
+                  : isGitRepo
+                  ? "main"
+                  : "plain"
               }`}
             >
-              {isEditableTask
+              {activeCtx.kind === "worktrees"
+                ? "状态追踪"
+                : isEditableTask
                 ? "草稿"
                 : isExternalAgent
                 ? "外部 Agent"
@@ -2216,112 +2404,171 @@ export function App() {
                 : "本地文件夹"}
             </span>
 
-            <div className="breadcrumb" title={activeFile}>
-              <strong>{activeFile ? fileBaseName(activeFile) : "未打开文件"}</strong>
-              {activeFile.includes("/") ? (
+            {activeCtx.kind === "worktrees" ? (
+              <div className="breadcrumb" title={`${repo.name} · ${repo.path}`}>
+                <strong>Worktree 进度总览</strong>
                 <span style={{ marginLeft: 8, color: "var(--text-muted)", fontSize: "12px" }}>
-                  {activeFile}
+                  {repo.name}
+                  {repo.defaultBranch ? ` · ${repo.defaultBranch}` : ""}
                 </span>
-              ) : null}
-            </div>
+              </div>
+            ) : (
+              <div className="breadcrumb" title={activeFile}>
+                <strong>{activeFile ? fileBaseName(activeFile) : "未打开文件"}</strong>
+                {activeFile.includes("/") ? (
+                  <span style={{ marginLeft: 8, color: "var(--text-muted)", fontSize: "12px" }}>
+                    {activeFile}
+                  </span>
+                ) : null}
+              </div>
+            )}
           </div>
 
           <div className="topbar-right">
-            {isEditableTask ? (
-              <span style={{ fontSize: "12px", color: "var(--text-muted)", marginRight: 2 }}>
-                {saveState === "saving"
-                  ? "正在保存…"
-                  : saveState === "dirty"
-                  ? "未保存"
-                  : "已保存"}
-              </span>
-            ) : null}
-
-            {!sidebarOpen ? (
-              <UpdateButton
-                compact
-                state={updateState}
-                relaunching={relaunchingUpdate}
-                onDownload={() => void handleStartUpdateDownload()}
-                onRelaunch={() => void handleRequestRelaunchUpdate()}
-              />
-            ) : null}
-
-            {/* Direct AI Edit Sidebar Launcher — uses soft active style so only 1 solid btn-primary exists */}
-            <button
-              type="button"
-              className={`btn ${rightPanelOpen && rightPanelTab === "ai" ? "btn-soft-active" : ""}`}
-              onClick={() => openRightTab("ai")}
-              title={hasAnyRunningAgent ? "AI 正在修改，点击查看进度 (⌘I)" : "让 agy / Claude / Codex 修改当前文档 (⌘I)"}
-            >
-              {hasAnyRunningAgent ? <span className="pulse-dot" aria-hidden="true" /> : <MessageSquareCode size={14} aria-hidden="true" />}
-              AI 修改
-            </button>
-
-            {activeCtx.kind === "main" && !isGitRepo ? (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setInitGitOpen(true)}
-                disabled={initializingGit}
-              >
-                {initializingGit ? (
-                  <>
-                    <RefreshCw size={14} className="icon-spin" />
-                    正在初始化…
-                  </>
+            {activeCtx.kind === "worktrees" ? (
+              <>
+                {!sidebarOpen ? (
+                  <UpdateButton
+                    compact
+                    state={updateState}
+                    relaunching={relaunchingUpdate}
+                    onDownload={() => void handleStartUpdateDownload()}
+                    onRelaunch={() => void handleRequestRelaunchUpdate()}
+                  />
+                ) : null}
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={loadingWorktrees || refreshingWorktreesRemote}
+                  onClick={() => void handleRefreshWorktreesFromPage(true)}
+                  title="重新扫描本地 Git 并批量同步 GitHub PR 状态"
+                >
+                  <RefreshCw
+                    size={14}
+                    className={loadingWorktrees || refreshingWorktreesRemote ? "icon-spin" : ""}
+                    aria-hidden="true"
+                  />
+                  {refreshingWorktreesRemote ? "同步 PR 中…" : "刷新状态"}
+                </button>
+                {isGitRepo ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setNewTaskOpen(true)}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                    新建草稿
+                  </button>
                 ) : (
-                  <>
-                    <GitBranch size={14} />
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setInitGitOpen(true)}
+                  >
+                    <GitBranch size={14} aria-hidden="true" />
                     初始化 Git
-                  </>
+                  </button>
                 )}
-              </button>
-            ) : activeCtx.kind === "main" ? (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={handleQuickStartEdit}
-                disabled={creatingTask}
-              >
-                <Edit3 size={14} />
-                {creatingTask ? "正在创建草稿…" : "开始编辑"}
-              </button>
-            ) : isEditableTask && activeTask ? (
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={async () => {
-                  await flushSave();
-                  setRightPanelTab("submit");
-                  setRightPanelOpen(true);
-                  if (window.innerWidth < 1080) setSidebarOpen(false);
-                }}
-              >
-                <GitPullRequest size={14} />
-                {activeTask.status === "submitted" || activeTask.pr
-                  ? "审核进度"
-                  : "提交审核"}
-              </button>
-            ) : null}
+              </>
+            ) : (
+              <>
+                {isEditableTask ? (
+                  <span style={{ fontSize: "12px", color: "var(--text-muted)", marginRight: 2 }}>
+                    {saveState === "saving"
+                      ? "正在保存…"
+                      : saveState === "dirty"
+                      ? "未保存"
+                      : "已保存"}
+                  </span>
+                ) : null}
 
-            <button
-              type="button"
-              className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
-              onClick={() => openRightTab("outline")}
-              title="大纲"
-              aria-label={rightPanelOpen && rightPanelTab === "outline" ? "隐藏大纲" : "显示大纲"}
-              aria-pressed={rightPanelOpen && rightPanelTab === "outline"}
-            >
-              <ListTree size={16} />
-            </button>
+                {!sidebarOpen ? (
+                  <UpdateButton
+                    compact
+                    state={updateState}
+                    relaunching={relaunchingUpdate}
+                    onDownload={() => void handleStartUpdateDownload()}
+                    onRelaunch={() => void handleRequestRelaunchUpdate()}
+                  />
+                ) : null}
+
+                {/* Direct AI Edit Sidebar Launcher — uses soft active style so only 1 solid btn-primary exists */}
+                <button
+                  type="button"
+                  className={`btn ${rightPanelOpen && rightPanelTab === "ai" ? "btn-soft-active" : ""}`}
+                  onClick={() => openRightTab("ai")}
+                  title={hasAnyRunningAgent ? "AI 正在修改，点击查看进度 (⌘I)" : "让 agy / Claude / Codex 修改当前文档 (⌘I)"}
+                >
+                  {hasAnyRunningAgent ? <span className="pulse-dot" aria-hidden="true" /> : <MessageSquareCode size={14} aria-hidden="true" />}
+                  AI 修改
+                </button>
+
+                {activeCtx.kind === "main" && !isGitRepo ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setInitGitOpen(true)}
+                    disabled={initializingGit}
+                  >
+                    {initializingGit ? (
+                      <>
+                        <RefreshCw size={14} className="icon-spin" />
+                        正在初始化…
+                      </>
+                    ) : (
+                      <>
+                        <GitBranch size={14} />
+                        初始化 Git
+                      </>
+                    )}
+                  </button>
+                ) : activeCtx.kind === "main" ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={handleQuickStartEdit}
+                    disabled={creatingTask}
+                  >
+                    <Edit3 size={14} />
+                    {creatingTask ? "正在创建草稿…" : "开始编辑"}
+                  </button>
+                ) : isEditableTask && activeTask ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={async () => {
+                      await flushSave();
+                      setRightPanelTab("submit");
+                      setRightPanelOpen(true);
+                      if (window.innerWidth < 1080) setSidebarOpen(false);
+                    }}
+                  >
+                    <GitPullRequest size={14} />
+                    {activeTask.status === "submitted" || activeTask.pr
+                      ? "审核进度"
+                      : "提交审核"}
+                  </button>
+                ) : null}
+
+                <button
+                  type="button"
+                  className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
+                  onClick={() => openRightTab("outline")}
+                  title="大纲"
+                  aria-label={rightPanelOpen && rightPanelTab === "outline" ? "隐藏大纲" : "显示大纲"}
+                  aria-pressed={rightPanelOpen && rightPanelTab === "outline"}
+                >
+                  <ListTree size={16} />
+                </button>
+              </>
+            )}
           </div>
         </header>
 
         {/* Smooth Grid-Animated Task / External Agent Context Banner */}
-        <div className={`context-banner-wrap ${activeTask ? "open" : ""}`}>
+        <div className={`context-banner-wrap ${activeTask && activeCtx.kind === "task" ? "open" : ""}`}>
           <div className="context-banner-inner">
-            {activeTask ? (
+            {activeTask && activeCtx.kind === "task" ? (
               <div className={`context-banner ${isEditableTask ? "task" : "external"}`}>
                 <div className="context-banner-info">
                   <GitBranch size={14} />
@@ -2382,7 +2629,27 @@ export function App() {
           </div>
         </div>
 
-        {/* Document Body + Non-Blocking Right Panel */}
+        {/* Main Body: Full-Page Worktree Status Tracker OR Document Body + Non-Blocking Right Panel */}
+        {activeCtx.kind === "worktrees" ? (
+          <WorktreeStatusPage
+            repo={repo}
+            report={worktreeReport}
+            loading={loadingWorktrees}
+            refreshingRemote={refreshingWorktreesRemote}
+            runningTaskIds={runningSet}
+            runningSessionKeys={runningSessionSet}
+            agentSessions={agentSessions}
+            onRefresh={handleRefreshWorktreesFromPage}
+            onCreateTask={() => setNewTaskOpen(true)}
+            onInitGit={() => setInitGitOpen(true)}
+            onOpenWorktree={(item, filePath) => void handleOpenWorktreeFromTracker(item, filePath)}
+            onOpenSubmit={(item) => void handleOpenSubmitFromTracker(item)}
+            onOpenDiff={handleOpenDiffFromTracker}
+            onSelectSession={handleSelectSessionClick}
+            onCleanupDone={handleWorktreeCleanupDone}
+            onNotify={notify}
+          />
+        ) : (
         <div
           ref={documentBodyRef}
           className={`${bodyGridClass} ${resizingRightPanel ? "is-resizing-right-panel" : ""}`}
@@ -2522,13 +2789,17 @@ export function App() {
             onNotify={notify}
           />
         </div>
+        )}
       </main>
 
       {/* Auxiliary Light-Dismiss Modals */}
       <DiffModal
         open={diffOpen}
-        onClose={() => setDiffOpen(false)}
-        task={activeTask}
+        onClose={() => {
+          setDiffOpen(false);
+          setDiffTarget(null);
+        }}
+        task={diffTarget ?? activeTask}
       />
 
       <SearchModal
