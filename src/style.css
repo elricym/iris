@@ -2450,26 +2450,211 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-size: 12px;
 }
 
-.diff-file-tabs {
+/* Two-pane layout: fixed file navigator on the left, diff on the right; each scrolls independently */
+.diff-layout {
+  display: flex;
+  gap: 12px;
+  height: min(720px, calc(100vh - 210px));
+  height: min(720px, calc(100dvh - 210px));
+  min-height: 280px;
+}
+
+.diff-nav {
+  display: flex;
+  flex-direction: column;
+  width: 248px;
+  flex-shrink: 0;
+  min-height: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-sidebar);
+  overflow: hidden;
+}
+
+.diff-nav-head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  max-height: 82px;
-  overflow-y: auto;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 12px;
   flex-shrink: 0;
 }
 
-.diff-file-tab {
-  max-width: 100%;
+.diff-nav-title {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.diff-nav-count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+}
+
+.diff-nav-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.diff-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 6px;
+}
+
+.diff-nav-dir {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px 2px;
+  color: var(--text-muted);
+  font-size: 11px;
   min-width: 0;
 }
 
-.diff-tab-path {
+.diff-nav-dir svg {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.diff-nav-dir span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 260px;
+}
+
+.diff-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.diff-nav-item.is-nested {
+  padding-left: 18px;
+}
+
+.diff-nav-item:hover:not(.is-active) {
+  background: var(--bg-hover);
+}
+
+.diff-nav-item:focus-visible:not(.is-active) {
+  border-color: var(--border-strong);
+}
+
+.diff-nav-item.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.diff-nav-all-icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.diff-nav-item.is-active .diff-nav-all-icon {
+  color: inherit;
+}
+
+.diff-nav-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diff-nav-stat {
+  display: inline-flex;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.diff-nav-stat .diff-stat {
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.diff-file-select {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1;
+  padding: 3px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.diff-file-select:focus {
+  border-color: var(--border-strong);
+}
+
+.diff-toolbar-file {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.diff-toolbar-file .diff-status-badge,
+.diff-toolbar-file .diff-toolbar-icon {
+  align-self: center;
+}
+
+.diff-toolbar-dir {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.diff-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.diff-pager-pos {
+  min-width: 44px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-pager button:disabled {
+  opacity: 0.35;
+  cursor: default;
 }
 
 .diff-tab-dot {
@@ -2507,18 +2692,14 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--warning);
 }
 
-.diff-tab-dot.is-active {
-  background: rgba(255, 255, 255, 0.22);
-  color: inherit;
-}
-
 .diff-card {
   container-type: inline-size;
   container-name: diff-viewer;
   display: flex;
   flex-direction: column;
   flex: 1;
-  min-height: 220px;
+  min-width: 0;
+  min-height: 0;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--console-bg);
@@ -2557,6 +2738,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex-shrink: 0;
+  max-width: 60%;
 }
 
 .diff-toolbar-actions {
@@ -2999,7 +3182,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
     display: none;
   }
 
-  .diff-toolbar-left .diff-stat-group {
+  .diff-toolbar-left .diff-stat-group,
+  .diff-toolbar-dir,
+  .diff-pager-pos {
     display: none;
   }
 

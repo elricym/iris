@@ -1,5 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Columns2, FileDiff, Rows3, WrapText } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronUp,
+  Columns2,
+  FileDiff,
+  Folder,
+  Layers,
+  Rows3,
+  WrapText,
+} from "lucide-react";
 import { AppService, type TaskInfo } from "../mygo";
 import {
   parseUnifiedDiff,
@@ -227,6 +236,38 @@ function FileDiffSection({
   );
 }
 
+type FileStat = { additions: number; deletions: number };
+
+type FileGroup = {
+  dir: string;
+  files: { path: string; name: string; status: string; committed: boolean }[];
+};
+
+function splitPath(path: string): { dir: string; name: string } {
+  const idx = path.lastIndexOf("/");
+  return idx < 0 ? { dir: "", name: path } : { dir: path.slice(0, idx), name: path.slice(idx + 1) };
+}
+
+/** Groups changed files by directory (root first, then alphabetical) so long paths stay scannable. */
+function groupChangedFiles(files: TaskInfo["changedFiles"]): FileGroup[] {
+  const byDir = new Map<string, FileGroup>();
+  for (const f of files) {
+    const { dir, name } = splitPath(f.path);
+    let group = byDir.get(dir);
+    if (!group) {
+      group = { dir, files: [] };
+      byDir.set(dir, group);
+    }
+    group.files.push({ path: f.path, name, status: f.status, committed: f.committed });
+  }
+  const groups = [...byDir.values()];
+  groups.sort((a, b) => (a.dir === "" ? -1 : b.dir === "" ? 1 : a.dir.localeCompare(b.dir)));
+  for (const g of groups) g.files.sort((a, b) => a.name.localeCompare(b.name));
+  return groups;
+}
+
+const SIDEBAR_MIN_WIDTH = 760;
+
 export function DiffModal({ open, onClose, task }: DiffModalProps) {
   const [selectedFile, setSelectedFile] = useState("");
   const [diffText, setDiffText] = useState("");
@@ -235,12 +276,41 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
   const [wrap, setWrap] = useState(true);
   const [preferredMode, setPreferredMode] = useState<DiffViewMode>("split");
   const [isCompact, setIsCompact] = useState(false);
+  const [hideSidebar, setHideSidebar] = useState(false);
+  const [fileStats, setFileStats] = useState<Record<string, FileStat>>({});
   const cardRef = useRef<HTMLDivElement>(null);
+  const layoutRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const groups = useMemo(() => groupChangedFiles(task?.changedFiles ?? []), [task]);
+  const orderedPaths = useMemo(() => groups.flatMap((g) => g.files.map((f) => f.path)), [groups]);
 
   useEffect(() => {
     if (!open || !task) return;
-    const first = task.changedFiles[0]?.path ?? "";
-    setSelectedFile(first);
+    setSelectedFile(orderedPaths[0] ?? "");
+    setFileStats({});
+  }, [open, task, orderedPaths]);
+
+  // Prefetch the combined diff once so every file in the list can show its +/− counts up front.
+  useEffect(() => {
+    if (!open || !task) return;
+    let cancelled = false;
+    AppService.getTaskDiff(task.worktreePath, task.baseBranch, "")
+      .then((d) => {
+        if (cancelled) return;
+        const all = parseUnifiedDiff(d || "");
+        if (!all.isStructured) return;
+        setFileStats((prev) => {
+          const next = { ...prev };
+          for (const f of all.files) next[f.displayPath] = { additions: f.additions, deletions: f.deletions };
+          return next;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [open, task]);
 
   useEffect(() => {
@@ -261,31 +331,33 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
+    viewportRef.current?.scrollTo({ top: 0 });
     return () => {
       cancelled = true;
     };
   }, [open, task, selectedFile]);
 
-  // Adaptively switch between side-by-side and single-column unified view based on container width
+  // Adaptively switch between side-by-side and single-column unified view based on container width,
+  // and fold the file list into a dropdown when the dialog itself gets narrow.
   useEffect(() => {
     if (!open) return;
-    const el = cardRef.current;
-    if (!el) return;
+    const card = cardRef.current;
+    const layout = layoutRef.current;
+    if (!card || !layout) return;
 
-    const updateCompact = (width: number) => {
-      if (width <= 0) return;
-      setIsCompact(width < SPLIT_MIN_WIDTH);
+    const measure = () => {
+      const cardWidth = card.getBoundingClientRect().width;
+      const layoutWidth = layout.getBoundingClientRect().width;
+      if (cardWidth > 0) setIsCompact(cardWidth < SPLIT_MIN_WIDTH);
+      if (layoutWidth > 0) setHideSidebar(layoutWidth < SIDEBAR_MIN_WIDTH);
     };
 
-    updateCompact(el.getBoundingClientRect().width);
+    measure();
 
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        updateCompact(entry.contentRect.width);
-      }
-    });
-    observer.observe(el);
+    const observer = new ResizeObserver(measure);
+    observer.observe(card);
+    observer.observe(layout);
     return () => observer.disconnect();
   }, [open]);
 
@@ -294,13 +366,65 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
     [diffText, selectedFile]
   );
 
+  // Fill in stats learned from per-file loads (e.g. untracked files missing from the combined diff).
+  useEffect(() => {
+    if (loading || !selectedFile || !parsed.isStructured) return;
+    const match =
+      parsed.files.find((f) => f.displayPath === selectedFile) ??
+      (parsed.files.length === 1 ? parsed.files[0] : undefined);
+    if (!match) return;
+    const stat = { additions: match.additions, deletions: match.deletions };
+    setFileStats((prev) => {
+      const cur = prev[selectedFile];
+      if (cur && cur.additions === stat.additions && cur.deletions === stat.deletions) return prev;
+      return { ...prev, [selectedFile]: stat };
+    });
+  }, [loading, selectedFile, parsed]);
+
+  // Keep the active row visible when navigating with prev/next.
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const active = list.querySelector<HTMLElement>('[aria-current="true"]');
+    active?.scrollIntoView({ block: "nearest" });
+  }, [selectedFile, hideSidebar]);
+
   if (!task) return null;
 
   const effectiveMode: DiffViewMode = isCompact ? "unified" : preferredMode;
   const autoCollapsed = preferredMode === "split" && isCompact;
-  const blockTitle = selectedFile || `全部变更 (${task.changedFiles.length} 个文件)`;
   const baseLabel = task.baseBranch || "main";
   const draftLabel = task.branch || "当前草稿";
+  const fileCount = task.changedFiles.length;
+  const currentIndex = selectedFile ? orderedPaths.indexOf(selectedFile) : -1;
+  const selectedMeta = task.changedFiles.find((f) => f.path === selectedFile);
+  const selectedStatus = STATUS_META[selectedMeta?.status ?? ""] ?? STATUS_META.modified!;
+  const selectedParts = splitPath(selectedFile);
+
+  const goTo = (offset: number) => {
+    if (orderedPaths.length === 0) return;
+    const nextIndex =
+      currentIndex < 0
+        ? offset > 0
+          ? 0
+          : orderedPaths.length - 1
+        : Math.min(orderedPaths.length - 1, Math.max(0, currentIndex + offset));
+    setSelectedFile(orderedPaths[nextIndex]!);
+  };
+
+  const handleListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const items = Array.from(
+      e.currentTarget.querySelectorAll<HTMLButtonElement>("button.diff-nav-item")
+    );
+    const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+    const target = items[Math.min(items.length - 1, Math.max(0, idx + (e.key === "ArrowDown" ? 1 : -1)))];
+    if (target) {
+      target.focus();
+      target.click();
+    }
+  };
 
   return (
     <NativeDialog
@@ -335,143 +459,227 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
         </div>
       }
     >
-      {task.changedFiles.length > 0 ? (
-        <div className="diff-file-tabs scroller" role="tablist" aria-label="变更文件切换">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={selectedFile === ""}
-            className={`btn btn-sm diff-file-tab ${selectedFile === "" ? "btn-primary" : ""}`}
-            onClick={() => setSelectedFile("")}
-          >
-            全部文件 ({task.changedFiles.length})
-          </button>
-          {task.changedFiles.map((f) => {
-            const meta = STATUS_META[f.status] ?? STATUS_META.modified!;
-            const active = selectedFile === f.path;
-            return (
+      <div ref={layoutRef} className="diff-layout" data-sidebar={hideSidebar ? "hidden" : "shown"}>
+        {!hideSidebar && fileCount > 0 ? (
+          <nav className="diff-nav" aria-label="变更文件">
+            <div className="diff-nav-head">
+              <span className="diff-nav-title">变更文件</span>
+              <span className="diff-nav-count">{fileCount}</span>
+            </div>
+            <div ref={listRef} className="diff-nav-list scroller" onKeyDown={handleListKeyDown}>
               <button
-                key={f.path}
                 type="button"
-                role="tab"
-                aria-selected={active}
-                className={`btn btn-sm diff-file-tab ${active ? "btn-primary" : ""}`}
-                onClick={() => setSelectedFile(f.path)}
-                title={`${meta.label} · ${f.path}`}
+                className={`diff-nav-item diff-nav-item--all${selectedFile === "" ? " is-active" : ""}`}
+                aria-current={selectedFile === "" ? "true" : undefined}
+                onClick={() => setSelectedFile("")}
               >
-                <span
-                  className={`diff-tab-dot diff-tab-dot--${meta.tone}${active ? " is-active" : ""}`}
-                  aria-hidden="true"
+                <Layers size={13} aria-hidden="true" className="diff-nav-all-icon" />
+                <span className="diff-nav-name">全部变更</span>
+              </button>
+              {groups.map((group) => (
+                <div key={group.dir || "/"} className="diff-nav-group">
+                  {group.dir ? (
+                    <div className="diff-nav-dir" title={group.dir}>
+                      <Folder size={12} aria-hidden="true" />
+                      <span>{group.dir}</span>
+                    </div>
+                  ) : null}
+                  {group.files.map((f) => {
+                    const meta = STATUS_META[f.status] ?? STATUS_META.modified!;
+                    const active = selectedFile === f.path;
+                    const stat = fileStats[f.path];
+                    return (
+                      <button
+                        key={f.path}
+                        type="button"
+                        className={`diff-nav-item${active ? " is-active" : ""}${group.dir ? " is-nested" : ""}`}
+                        aria-current={active ? "true" : undefined}
+                        onClick={() => setSelectedFile(f.path)}
+                        title={`${meta.label} · ${f.path}`}
+                      >
+                        <span
+                          className={`diff-tab-dot diff-tab-dot--${meta.tone}`}
+                          aria-label={meta.label}
+                        >
+                          {meta.short}
+                        </span>
+                        <span className="diff-nav-name">{f.name}</span>
+                        {stat && (stat.additions > 0 || stat.deletions > 0) ? (
+                          <span className="diff-nav-stat" aria-hidden="true">
+                            {stat.additions > 0 ? (
+                              <span className="diff-stat diff-stat--add">+{stat.additions}</span>
+                            ) : null}
+                            {stat.deletions > 0 ? (
+                              <span className="diff-stat diff-stat--del">−{stat.deletions}</span>
+                            ) : null}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </nav>
+        ) : null}
+
+        <div
+          ref={cardRef}
+          className="diff-card"
+          data-mode={effectiveMode}
+          data-wrap={wrap ? "true" : "false"}
+        >
+          <div className="diff-toolbar">
+            <div className="diff-toolbar-left">
+              {hideSidebar && fileCount > 0 ? (
+                <select
+                  className="diff-file-select"
+                  aria-label="切换变更文件"
+                  value={selectedFile}
+                  onChange={(e) => setSelectedFile(e.target.value)}
                 >
-                  {meta.short}
-                </span>
-                <span className="diff-tab-path">{f.path}</span>
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-
-      <div
-        ref={cardRef}
-        className="diff-card"
-        data-mode={effectiveMode}
-        data-wrap={wrap ? "true" : "false"}
-      >
-        <div className="diff-toolbar">
-          <div className="diff-toolbar-left">
-            <FileDiff size={14} aria-hidden="true" className="diff-toolbar-icon" />
-            <span className="diff-toolbar-title" title={blockTitle}>
-              {blockTitle}
-            </span>
-            {parsed.isStructured ? (
-              <div className="diff-stat-group">
-                {parsed.totalAdditions > 0 ? (
-                  <span className="diff-stat diff-stat--add">+{parsed.totalAdditions}</span>
-                ) : null}
-                {parsed.totalDeletions > 0 ? (
-                  <span className="diff-stat diff-stat--del">−{parsed.totalDeletions}</span>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-
-          <div className="diff-toolbar-actions">
-            <div className="diff-mode-switch" role="group" aria-label="对比视图布局">
-              <button
-                type="button"
-                className={`diff-mode-btn ${preferredMode === "split" ? "is-active" : ""}`}
-                aria-pressed={preferredMode === "split"}
-                onClick={() => setPreferredMode("split")}
-                title={
-                  autoCollapsed
-                    ? "双栏对比（当前窗口较窄，拉宽后自动恢复双栏）"
-                    : "左右双栏对比"
-                }
-              >
-                <Columns2 size={13} aria-hidden="true" />
-                <span className="diff-mode-label">双栏</span>
-              </button>
-              <button
-                type="button"
-                className={`diff-mode-btn ${preferredMode === "unified" ? "is-active" : ""}`}
-                aria-pressed={preferredMode === "unified"}
-                onClick={() => setPreferredMode("unified")}
-                title="单栏合并对比"
-              >
-                <Rows3 size={13} aria-hidden="true" />
-                <span className="diff-mode-label">单栏</span>
-              </button>
-            </div>
-
-            <CodeBlockActionButton
-              aria-label="切换自动换行"
-              aria-pressed={wrap}
-              title={wrap ? "关闭自动换行（横向滚动）" : "开启自动换行"}
-              onClick={() => setWrap((v) => !v)}
-            >
-              <WrapText size={14} aria-hidden="true" />
-            </CodeBlockActionButton>
-
-            <CodeBlockCopyButton value={diffText} label="复制差异内容" />
-          </div>
-        </div>
-
-        <div className="diff-viewport scroller" tabIndex={0}>
-          {loading ? (
-            <div className="diff-empty-note">正在计算差异…</div>
-          ) : errorText ? (
-            <div className="diff-empty-note diff-empty-note--error">{errorText}</div>
-          ) : !parsed.isStructured ? (
-            <div className="diff-empty-note">
-              {diffText.trim() || "暂无可显示的文本差异。"}
-            </div>
-          ) : (
-            <>
-              {effectiveMode === "split" ? (
-                <div className="diff-col-headers" aria-hidden="true">
-                  <div className="diff-col-header diff-col-header--left">
-                    <span className="diff-col-label">修改前</span>
-                    <span className="diff-col-branch">{baseLabel}</span>
-                  </div>
-                  <div className="diff-col-header diff-col-header--right">
-                    <span className="diff-col-label">修改后</span>
-                    <span className="diff-col-branch">{draftLabel}</span>
-                  </div>
+                  <option value="">全部变更（{fileCount} 个文件）</option>
+                  {orderedPaths.map((path) => {
+                    const meta =
+                      STATUS_META[task.changedFiles.find((f) => f.path === path)?.status ?? ""] ??
+                      STATUS_META.modified!;
+                    return (
+                      <option key={path} value={path}>
+                        {meta.short} · {path}
+                      </option>
+                    );
+                  })}
+                </select>
+              ) : selectedFile ? (
+                <div className="diff-toolbar-file" title={`${selectedStatus.label} · ${selectedFile}`}>
+                  <span className={`diff-status-badge diff-status-badge--${selectedStatus.tone}`}>
+                    {selectedStatus.label}
+                  </span>
+                  <span className="diff-toolbar-title">{selectedParts.name}</span>
+                  {selectedParts.dir ? (
+                    <span className="diff-toolbar-dir">{selectedParts.dir}</span>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="diff-toolbar-file">
+                  <Layers size={14} aria-hidden="true" className="diff-toolbar-icon" />
+                  <span className="diff-toolbar-title">全部变更</span>
+                  <span className="diff-toolbar-dir">{fileCount} 个文件</span>
+                </div>
+              )}
+              {parsed.isStructured && !loading ? (
+                <div className="diff-stat-group">
+                  {parsed.totalAdditions > 0 ? (
+                    <span className="diff-stat diff-stat--add">+{parsed.totalAdditions}</span>
+                  ) : null}
+                  {parsed.totalDeletions > 0 ? (
+                    <span className="diff-stat diff-stat--del">−{parsed.totalDeletions}</span>
+                  ) : null}
                 </div>
               ) : null}
+            </div>
 
-              {parsed.files.map((file) => (
-                <FileDiffSection
-                  key={file.id}
-                  file={file}
-                  showHeader={parsed.files.length > 1 || selectedFile === ""}
-                  mode={effectiveMode}
-                  wrap={wrap}
-                />
-              ))}
-            </>
-          )}
+            {fileCount > 1 ? (
+              <div className="diff-pager" role="group" aria-label="逐个文件浏览">
+                <CodeBlockActionButton
+                  aria-label="上一个文件"
+                  title="上一个文件"
+                  disabled={currentIndex === 0}
+                  onClick={() => goTo(-1)}
+                >
+                  <ChevronUp size={14} aria-hidden="true" />
+                </CodeBlockActionButton>
+                <span className="diff-pager-pos" aria-live="polite">
+                  {currentIndex >= 0 ? `${currentIndex + 1} / ${fileCount}` : `— / ${fileCount}`}
+                </span>
+                <CodeBlockActionButton
+                  aria-label="下一个文件"
+                  title="下一个文件"
+                  disabled={currentIndex === fileCount - 1}
+                  onClick={() => goTo(1)}
+                >
+                  <ChevronDown size={14} aria-hidden="true" />
+                </CodeBlockActionButton>
+              </div>
+            ) : null}
+
+            <div className="diff-toolbar-actions">
+              <div className="diff-mode-switch" role="group" aria-label="对比视图布局">
+                <button
+                  type="button"
+                  className={`diff-mode-btn ${preferredMode === "split" ? "is-active" : ""}`}
+                  aria-pressed={preferredMode === "split"}
+                  onClick={() => setPreferredMode("split")}
+                  title={
+                    autoCollapsed
+                      ? "双栏对比（当前窗口较窄，拉宽后自动恢复双栏）"
+                      : "左右双栏对比"
+                  }
+                >
+                  <Columns2 size={13} aria-hidden="true" />
+                  <span className="diff-mode-label">双栏</span>
+                </button>
+                <button
+                  type="button"
+                  className={`diff-mode-btn ${preferredMode === "unified" ? "is-active" : ""}`}
+                  aria-pressed={preferredMode === "unified"}
+                  onClick={() => setPreferredMode("unified")}
+                  title="单栏合并对比"
+                >
+                  <Rows3 size={13} aria-hidden="true" />
+                  <span className="diff-mode-label">单栏</span>
+                </button>
+              </div>
+
+              <CodeBlockActionButton
+                aria-label="切换自动换行"
+                aria-pressed={wrap}
+                title={wrap ? "关闭自动换行（横向滚动）" : "开启自动换行"}
+                onClick={() => setWrap((v) => !v)}
+              >
+                <WrapText size={14} aria-hidden="true" />
+              </CodeBlockActionButton>
+
+              <CodeBlockCopyButton value={diffText} label="复制差异内容" />
+            </div>
+          </div>
+
+          <div ref={viewportRef} className="diff-viewport scroller" tabIndex={0}>
+            {loading ? (
+              <div className="diff-empty-note">正在计算差异…</div>
+            ) : errorText ? (
+              <div className="diff-empty-note diff-empty-note--error">{errorText}</div>
+            ) : !parsed.isStructured ? (
+              <div className="diff-empty-note">
+                {diffText.trim() || "暂无可显示的文本差异。"}
+              </div>
+            ) : (
+              <>
+                {effectiveMode === "split" ? (
+                  <div className="diff-col-headers" aria-hidden="true">
+                    <div className="diff-col-header diff-col-header--left">
+                      <span className="diff-col-label">修改前</span>
+                      <span className="diff-col-branch">{baseLabel}</span>
+                    </div>
+                    <div className="diff-col-header diff-col-header--right">
+                      <span className="diff-col-label">修改后</span>
+                      <span className="diff-col-branch">{draftLabel}</span>
+                    </div>
+                  </div>
+                ) : null}
+
+                {parsed.files.map((file) => (
+                  <FileDiffSection
+                    key={file.id}
+                    file={file}
+                    showHeader={parsed.files.length > 1 || selectedFile === ""}
+                    mode={effectiveMode}
+                    wrap={wrap}
+                  />
+                ))}
+              </>
+            )}
+          </div>
         </div>
       </div>
     </NativeDialog>
