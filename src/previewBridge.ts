@@ -314,7 +314,7 @@ func (s *Server) Search(query string) ([]string, error) {
     [plainRoot]: {
       "README.md": `# 本地灵感笔记
 
-这是一个尚未初始化 Git 的普通本地文件夹，可以直接在 Iris 中阅读、检索与大纲跳转。
+这是一个尚未初始化 Git 的普通本地文件夹，可以直接在 Iris 中阅读与检索。
 
 ## 为什么可以直接打开？
 

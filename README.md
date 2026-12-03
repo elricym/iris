@@ -27,7 +27,7 @@ In practice, though, a few things get in the way:
 
 | The situation | What you'd usually do | In Iris |
 | --- | --- | --- |
-| You just want to **read** a doc, but you get raw Markdown with no outline and links you can't click | Switch editors, install plugins, or read it on GitHub | The default view is a formatted **read-only reader** with an outline, `[[wiki links]]`, code highlighting, and previews for PDFs, images and tables |
+| You just want to **read** a doc, but you get raw Markdown and links you can't click | Switch editors, install plugins, or read it on GitHub | The default view is a formatted **read-only reader** with `[[wiki links]]`, code highlighting, and previews for PDFs, images and tables |
 | You want to change one sentence but are afraid of messing up the main branch, and `branch` / `worktree` mean nothing to you | Learn Git first, or edit the main folder and hope for the best | Click **Start editing**. Iris quietly creates an **isolated draft** (a Git worktree). The main version doesn't change at all |
 | Several agents are editing the same repo, overwriting each other, and you can't tell who is changing what | Create worktrees by hand, open a terminal per agent, keep track of paths | Every draft is isolated by design. Iris also **finds** worktrees and sessions that outside agents are already using and shows them in the sidebar |
 | You ask an AI to edit a doc, and a chat dialog takes over the whole screen | Switch to a terminal and wait | The right panel runs your local `claude` / `codex` / `agy` / `gemini` **in the background**. You keep reading and writing while its output streams in |
@@ -70,7 +70,6 @@ flowchart LR
 
 - Open any local folder or Git repo. Folders without Git can still be browsed; when you want to edit, one click initializes Git.
 - Formatted Markdown, `[[wiki link]]` navigation, relative links, and `#heading` / `#L42` anchors.
-- A clickable outline in the right panel: headings for docs, and functions / classes / types and other symbols for code (parsed with Lezer), with a filter.
 - Previews for many formats: Markdown, HTML (in a sandboxed iframe), PDF, images, audio and video, CSV / TSV tables, and Shiki syntax highlighting for dozens of languages.
 - `⌘K` searches the whole repo: VS Code-style fuzzy matching on file names and paths, followed by full-text hits. `filename:42` jumps straight to a line.
 - First time? The welcome screen can open a sample knowledge base (`~/.iris/demo-vault`) in one click.

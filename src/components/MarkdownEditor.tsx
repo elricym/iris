@@ -15,12 +15,7 @@ import { languages } from "@codemirror/language-data";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { searchKeymap } from "@codemirror/search";
-import {
-  extractOutline,
-  slugifyHeading,
-  type DocumentScrollHandle,
-  type OutlineHeading,
-} from "./MarkdownReader";
+import { extractHeadings, slugifyHeading, type DocumentScrollHandle } from "./MarkdownReader";
 import { formatLanguageLabel, parseFenceInfo } from "../lib/codeIcons";
 
 // Custom editorial highlight style without CodeMirror's default heading underlines,
@@ -588,7 +583,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
       }
       const trimmedFrag = frag.trim();
       if (!trimmedFrag) return;
-      const headings = extractOutline(view.state.doc.toString());
+      const headings = extractHeadings(view.state.doc.toString());
       const targetSlug = slugifyHeading(trimmedFrag);
       const lowerFrag = trimmedFrag.toLowerCase();
       const matched = headings.find(
@@ -603,9 +598,6 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
     };
 
     useImperativeHandle(ref, () => ({
-      scrollToHeading(heading: OutlineHeading) {
-        jumpToLine(heading.lineNumber, true);
-      },
       scrollToAnchor(fragment: string) {
         jumpToAnchor(fragment);
       },

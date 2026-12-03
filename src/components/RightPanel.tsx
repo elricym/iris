@@ -7,11 +7,9 @@ import {
   FileDiff,
   GitBranch,
   GitPullRequest,
-  ListTree,
   MessageSquare,
   MessageSquareCode,
   RefreshCw,
-  Search,
   Send,
   Square,
   Terminal,
@@ -28,7 +26,6 @@ import {
   type SubmitResult,
   type TaskInfo,
 } from "../mygo";
-import type { OutlineHeading, OutlineSymbolKind } from "./MarkdownReader";
 import { ChatMarkdown } from "./ChatMarkdown";
 import {
   CodeBlock,
@@ -95,7 +92,7 @@ function AgentLogCodeBlock({
   );
 }
 
-export type RightPanelTab = "ai" | "submit" | "outline";
+export type RightPanelTab = "ai" | "submit";
 type RunnerName = "agy" | "claude" | "codex" | "gemini";
 
 interface TaskRunState {
@@ -116,10 +113,6 @@ interface RightPanelProps {
   activeTask: TaskInfo | null;
   userTasks: TaskInfo[];
   activeFile: string;
-  outline: OutlineHeading[];
-  outlineMode?: "markdown" | "code";
-  outlineEmptyHint?: string;
-  activeOutlineId?: string | null;
   env: EnvStatus | null;
   activeSession: AgentSession | null;
   onClearSession: () => void;
@@ -129,7 +122,6 @@ interface RightPanelProps {
   onSelectFile: (relPath: string) => void;
   onWikiLink: (target: string) => void;
   onRelativeLink?: (href: string) => void;
-  onJumpHeading: (heading: OutlineHeading) => void;
   onEnsureTaskForAI: () => Promise<TaskInfo | null>;
   onFlushSave: () => Promise<void>;
   onSubmitted: (res: SubmitResult) => void;
@@ -139,22 +131,6 @@ interface RightPanelProps {
   onOpenDiff: () => void;
   onNotify: (msg: string) => void;
 }
-
-const OUTLINE_KIND_META: Record<
-  OutlineSymbolKind,
-  { glyph: string; label: string }
-> = {
-  heading: { glyph: "H", label: "标题" },
-  function: { glyph: "ƒ", label: "函数" },
-  method: { glyph: "m", label: "方法" },
-  class: { glyph: "C", label: "类 / 结构体" },
-  interface: { glyph: "I", label: "接口" },
-  type: { glyph: "T", label: "类型" },
-  enum: { glyph: "E", label: "枚举" },
-  const: { glyph: "K", label: "常量" },
-  section: { glyph: "#", label: "区块" },
-  property: { glyph: "·", label: "属性" },
-};
 
 const QUICK_EDIT_PRESETS = [
   { label: "润色文字", text: "请润色当前文档的语言表达，使其更清晰自然、适合非技术人员阅读，保留原有结构与全部信息。" },
@@ -196,10 +172,6 @@ export const RightPanel = React.memo(function RightPanel({
   activeTask,
   userTasks,
   activeFile,
-  outline,
-  outlineMode = "markdown",
-  outlineEmptyHint,
-  activeOutlineId = null,
   env,
   activeSession,
   onClearSession,
@@ -209,7 +181,6 @@ export const RightPanel = React.memo(function RightPanel({
   onSelectFile,
   onWikiLink,
   onRelativeLink,
-  onJumpHeading,
   onEnsureTaskForAI,
   onFlushSave,
   onSubmitted,
@@ -222,41 +193,6 @@ export const RightPanel = React.memo(function RightPanel({
   const [selectedRunner, setSelectedRunner] = useState<RunnerName>("agy");
   const [instruction, setInstruction] = useState("");
   const instructionRef = useRef<HTMLTextAreaElement>(null);
-  const [outlineQuery, setOutlineQuery] = useState("");
-  const outlineBodyRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    setOutlineQuery("");
-  }, [activeFile]);
-
-  const filteredOutline = useMemo(() => {
-    const q = outlineQuery.trim().toLowerCase();
-    if (!q) return outline;
-    return outline.filter(
-      (h) =>
-        h.text.toLowerCase().includes(q) ||
-        (h.detail ? h.detail.toLowerCase().includes(q) : false)
-    );
-  }, [outline, outlineQuery]);
-
-  // Keep the active outline symbol gently visible inside the outline scroller
-  useEffect(() => {
-    if (!open || tab !== "outline" || !activeOutlineId) return;
-    const container = outlineBodyRef.current;
-    if (!container) return;
-    const activeEl = container.querySelector<HTMLElement>(
-      `[data-outline-id="${CSS.escape(activeOutlineId)}"]`
-    );
-    if (!activeEl) return;
-    const cRect = container.getBoundingClientRect();
-    const eRect = activeEl.getBoundingClientRect();
-    if (eRect.top < cRect.top + 36) {
-      container.scrollTop -= cRect.top + 36 - eRect.top;
-    } else if (eRect.bottom > cRect.bottom - 12) {
-      container.scrollTop += eRect.bottom - (cRect.bottom - 12);
-    }
-  }, [activeOutlineId, open, tab]);
-
   // Per-task isolated Agent run states (fixes cross-task log bleed)
   const [editRuns, setEditRuns] = useState<Record<string, TaskRunState>>({});
   const [mergeRuns, setMergeRuns] = useState<Record<string, TaskRunState>>({});
@@ -775,7 +711,7 @@ export const RightPanel = React.memo(function RightPanel({
   return (
     <aside
       ref={panelRef}
-      className={`right-panel ${open ? "is-open" : "is-closed"} ${tab === "outline" ? "compact" : ""}`}
+      className={`right-panel ${open ? "is-open" : "is-closed"}`}
       aria-label="右侧协作栏"
       aria-hidden={!open}
     >
@@ -807,16 +743,6 @@ export const RightPanel = React.memo(function RightPanel({
               <GitPullRequest size={13} />
               <span>提交审核</span>
               {mergeRunning ? <span className="pulse-dot" /> : null}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "outline"}
-              className={`rp-tab ${tab === "outline" ? "active" : ""}`}
-              onClick={() => onTabChange("outline")}
-            >
-              <ListTree size={13} />
-              <span>大纲</span>
             </button>
           </div>
 
@@ -1372,111 +1298,6 @@ export const RightPanel = React.memo(function RightPanel({
                   </button>
                 </div>
               </div>
-            )}
-          </div>
-        ) : null}
-
-        {/* TAB 3: Clickable Document / Code Symbol Outline */}
-        {tab === "outline" ? (
-          <div ref={outlineBodyRef} className="right-panel-body scroller panel-fade">
-            {outline.length === 0 ? (
-              <div style={{ fontSize: "12.5px", color: "var(--text-muted)", lineHeight: 1.55 }}>
-                {outlineEmptyHint ||
-                  (outlineMode === "code" ? "这个文件里没有可显示的符号" : "这篇文档还没有标题")}
-              </div>
-            ) : (
-              <>
-                {outlineMode === "code" && outline.length >= 6 ? (
-                  <div className="outline-filter-bar">
-                    <div className="outline-filter-input-wrap">
-                      <Search size={12} className="outline-filter-icon" aria-hidden="true" />
-                      <input
-                        type="text"
-                        className="outline-filter-input"
-                        value={outlineQuery}
-                        onChange={(e) => setOutlineQuery(e.target.value)}
-                        placeholder={`筛选 ${outline.length} 个符号…`}
-                        aria-label="筛选代码符号大纲"
-                      />
-                      {outlineQuery ? (
-                        <button
-                          type="button"
-                          className="outline-filter-clear"
-                          onClick={() => setOutlineQuery("")}
-                          aria-label="清空符号筛选"
-                        >
-                          <X size={11} />
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                ) : null}
-
-                {filteredOutline.length === 0 ? (
-                  <div style={{ fontSize: "12.5px", color: "var(--text-muted)", padding: "6px 2px" }}>
-                    未找到匹配的符号
-                  </div>
-                ) : (
-                  <nav
-                    aria-label={outlineMode === "code" ? "代码符号大纲" : "文档章节大纲"}
-                    className="outline-list"
-                  >
-                    {filteredOutline.map((h) => {
-                      const symKind =
-                        outlineMode === "code"
-                          ? h.kind ?? "section"
-                          : h.kind && h.kind !== "heading"
-                          ? h.kind
-                          : null;
-                      const symMeta = symKind ? OUTLINE_KIND_META[symKind] : null;
-                      const isActive = activeOutlineId !== null && activeOutlineId === h.id;
-                      const showLineNum = outlineMode === "code" || Boolean(symKind);
-                      const tooltip = [
-                        symMeta ? symMeta.label : null,
-                        h.detail ? `${h.detail}.${h.text}` : h.text,
-                        showLineNum ? `第 ${h.lineNumber} 行` : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ");
-
-                      return (
-                        <button
-                          key={h.id}
-                          type="button"
-                          data-outline-id={h.id}
-                          aria-current={isActive ? "location" : undefined}
-                          className={`outline-item ${symKind ? "is-code-symbol" : ""} ${
-                            isActive ? "is-active" : ""
-                          }`}
-                          style={{ paddingLeft: `${(h.level - 1) * 12 + 8}px` }}
-                          title={tooltip}
-                          onClick={() => onJumpHeading(h)}
-                        >
-                          {symMeta ? (
-                            <span
-                              className={`outline-sym-badge kind-${symKind}`}
-                              aria-hidden="true"
-                            >
-                              {symMeta.glyph}
-                            </span>
-                          ) : null}
-                          <span className="outline-item-text">
-                            <span className="outline-item-label">{h.text}</span>
-                            {h.detail ? (
-                              <span className="outline-item-detail">{h.detail}</span>
-                            ) : null}
-                          </span>
-                          {showLineNum ? (
-                            <span className="outline-item-line" aria-hidden="true">
-                              {h.lineNumber}
-                            </span>
-                          ) : null}
-                        </button>
-                      );
-                    })}
-                  </nav>
-                )}
-              </>
             )}
           </div>
         ) : null}
