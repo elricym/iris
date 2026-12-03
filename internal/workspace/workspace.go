@@ -851,6 +851,75 @@ func (m *Manager) GenerateMergePrompt(ctx context.Context, repoPath, taskID stri
 	return "", errors.New("未找到任务")
 }
 
+// MergeCheck reports whether a draft task's changes have actually landed on its base branch.
+type MergeCheck struct {
+	Merged  bool   `json:"merged"`
+	Message string `json:"message"`
+}
+
+// VerifyTaskMerged inspects the real GitHub PR / Git state after a merge agent finishes,
+// instead of trusting the agent's exit code, and marks the task merged once its changes landed.
+func (m *Manager) VerifyTaskMerged(ctx context.Context, repoRoot, taskID string) (MergeCheck, error) {
+	m.mu.RLock()
+	meta, ok := m.state.Tasks[taskID]
+	m.mu.RUnlock()
+	if !ok {
+		return MergeCheck{}, errors.New("未找到任务")
+	}
+	base := firstNonEmpty(meta.BaseBranch, gitcli.DefaultBranch(ctx, repoRoot))
+	hint := "常见原因：Agent 遇到需要你确认的冲突而主动停下，或合并命令执行失败。请查看上方日志后再试。"
+
+	prNote := ""
+	hasRemote := gitcli.RemoteURL(ctx, repoRoot) != ""
+	if hasRemote && meta.PR != nil && meta.PR.Number > 0 {
+		pr, err := gitcli.GetPRStatus(ctx, repoRoot, meta.Branch)
+		switch {
+		case err != nil:
+			prNote = fmt.Sprintf("无法读取 PR #%d 的状态（%v）。", meta.PR.Number, err)
+		case pr.State == "MERGED":
+			m.markTaskMerged(taskID, pr)
+			return MergeCheck{Merged: true, Message: fmt.Sprintf("已确认 GitHub PR #%d 已合并到 %s。", pr.Number, base)}, nil
+		default:
+			prNote = fmt.Sprintf("GitHub PR #%d 仍未合并（当前状态：%s）。", pr.Number, pr.State)
+		}
+	}
+
+	tip := gitcli.ResolveRefSHA(ctx, repoRoot, meta.Branch)
+	if tip == "" {
+		return MergeCheck{Message: prNote + fmt.Sprintf("找不到草稿分支 %s，无法确认合并结果。", meta.Branch)}, nil
+	}
+	if meta.BaseHead != "" && tip == meta.BaseHead {
+		return MergeCheck{Message: "这份草稿还没有任何已提交的改动，没有可合并的内容。"}, nil
+	}
+	targets := []string{base}
+	if hasRemote {
+		targets = append(targets, "origin/"+base)
+	}
+	for _, target := range targets {
+		if merged, _ := gitcli.BranchMergedInto(ctx, repoRoot, meta.Branch, target); merged {
+			m.markTaskMerged(taskID, nil)
+			return MergeCheck{Merged: true, Message: fmt.Sprintf("已确认草稿改动已合并到 %s。", target)}, nil
+		}
+	}
+	return MergeCheck{Message: prNote + fmt.Sprintf("Agent 已结束，但草稿改动还没有合并到 %s。", base) + hint}, nil
+}
+
+func (m *Manager) markTaskMerged(taskID string, pr *gitcli.PRInfo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	meta, ok := m.state.Tasks[taskID]
+	if !ok {
+		return
+	}
+	if pr != nil {
+		meta.PR = pr
+	}
+	meta.Status = "merged"
+	meta.UpdatedAt = time.Now().Format(time.RFC3339)
+	m.state.Tasks[taskID] = meta
+	_ = m.saveStateLocked()
+}
+
 // DiscardTask deletes a worktree and its branch and removes its metadata.
 func (m *Manager) DiscardTask(ctx context.Context, repoPath, taskID string) error {
 	root, err := gitcli.RepoRoot(ctx, repoPath)

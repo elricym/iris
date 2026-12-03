@@ -332,7 +332,21 @@ func (s *AppService) RunMergeAgent(taskID, runnerName, workDir, prompt string) e
 	if workDir == "" || prompt == "" {
 		return errors.New("缺少任务目录或合并 Prompt")
 	}
-	return s.runner.Start(taskID, "merge", runnerName, workDir, prompt, func(ev agent.LogEvent) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	repoRoot, _ := gitcli.MainRepoRoot(ctx, workDir)
+	cancel()
+	var opts agent.RunOptions
+	if repoRoot != "" {
+		opts.ExtraDirs = []string{repoRoot}
+		opts.Verify = func(ctx context.Context) agent.VerifyResult {
+			res, err := s.wm.VerifyTaskMerged(ctx, repoRoot, taskID)
+			if err != nil {
+				return agent.VerifyResult{Message: fmt.Sprintf("Agent 已结束，但无法核对合并结果：%v", err)}
+			}
+			return agent.VerifyResult{OK: res.Merged, Message: res.Message}
+		}
+	}
+	return s.runner.StartWithOptions(taskID, "merge", runnerName, workDir, prompt, opts, func(ev agent.LogEvent) {
 		if win := s.getWindow(); win != nil {
 			_ = AgentLog.Emit(win, ev)
 		}

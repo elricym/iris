@@ -135,6 +135,7 @@ interface RightPanelProps {
   onSubmitted: (res: SubmitResult) => void;
   onRequestCleanup: (task: TaskInfo) => void;
   onAgentEditFinished: (taskId: string) => void;
+  onMergeFinished: (taskId: string) => void;
   onRunningTasksChange: (taskIds: string[]) => void;
   onOpenDiff: () => void;
   onNotify: (msg: string) => void;
@@ -215,6 +216,7 @@ export const RightPanel = React.memo(function RightPanel({
   onSubmitted,
   onRequestCleanup,
   onAgentEditFinished,
+  onMergeFinished,
   onRunningTasksChange,
   onOpenDiff,
   onNotify,
@@ -414,6 +416,8 @@ export const RightPanel = React.memo(function RightPanel({
   onEditDoneRef.current = onAgentEditFinished;
   const onSessionDoneRef = useRef(onSessionFinished);
   onSessionDoneRef.current = onSessionFinished;
+  const onMergeDoneRef = useRef(onMergeFinished);
+  onMergeDoneRef.current = onMergeFinished;
   const sessionStreamAccumRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
@@ -569,6 +573,10 @@ export const RightPanel = React.memo(function RightPanel({
             },
           };
         });
+        // "done" is only emitted after the backend has confirmed the draft actually landed.
+        if (ev.status === "done") {
+          onMergeDoneRef.current(tid);
+        }
       }
     });
     return () => {
@@ -1347,7 +1355,7 @@ export const RightPanel = React.memo(function RightPanel({
                         ? "合并完成"
                         : curMergeRun?.status === "stopped"
                         ? "已停止合并"
-                        : "合并失败"
+                        : "未完成合并"
                     }
                     runner={curMergeRun?.runner}
                     running={mergeRunning}

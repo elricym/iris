@@ -1518,6 +1518,18 @@ export function App() {
     [refreshTasks, refreshWorktreeStatuses, repo]
   );
 
+  // Merge confirmed by the backend: pull the merged result into the read-only main view.
+  const handleMergeFinished = useCallback(
+    async (_taskId: string) => {
+      if (!repo) return;
+      notify("已确认合并完成");
+      await refreshTasks(repo.path);
+      void refreshWorktreeStatuses(repo.path, false);
+      void runBackgroundSync(repo.path, true);
+    },
+    [notify, refreshTasks, refreshWorktreeStatuses, repo, runBackgroundSync]
+  );
+
   const handleDiscardConfirm = async () => {
     if (!repo || !discardTarget) return;
     try {
@@ -2784,6 +2796,7 @@ export function App() {
             onSubmitted={handleSubmitted}
             onRequestCleanup={setCleanupTarget}
             onAgentEditFinished={handleAgentEditFinished}
+            onMergeFinished={handleMergeFinished}
             onRunningTasksChange={setRunningTaskIds}
             onOpenDiff={handleOpenDiffModal}
             onNotify={notify}
