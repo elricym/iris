@@ -19,10 +19,31 @@ export interface AgentSession {
   updatedAt: string;
 }
 
+export interface BatchCleanupResult {
+  cleanedCount: number;
+  failedCount: number;
+  results: CleanupItemResult[];
+}
+
 export interface ChangedFile {
   path: string;
   status: string;
   committed: boolean;
+}
+
+export interface CleanupItem {
+  worktreePath: string;
+  branch: string;
+  allowExternal: boolean;
+  deleteBranch: boolean;
+  force: boolean;
+}
+
+export interface CleanupItemResult {
+  worktreePath: string;
+  branch: string;
+  success: boolean;
+  error?: string;
 }
 
 export interface EnvStatus {
@@ -55,6 +76,13 @@ export interface FileStat {
   isBinary: boolean;
 }
 
+export interface LifecycleStep {
+  key: string;
+  label: string;
+  state: string;
+  detail?: string;
+}
+
 export interface LogEvent {
   taskId: string;
   mode: string;
@@ -75,6 +103,13 @@ export interface PRInfo {
   title: string;
   state: string;
   mergeable: string;
+  isDraft?: boolean;
+  reviewDecision?: string;
+  headRefName?: string;
+  baseRefName?: string;
+  updatedAt?: string;
+  mergedAt?: string;
+  closedAt?: string;
 }
 
 export interface RecentRepo {
@@ -175,6 +210,53 @@ export interface ToolStatus {
   version: string;
 }
 
+export interface WorktreeStatus {
+  id: string;
+  title: string;
+  note: string;
+  owner: string;
+  worktreePath: string;
+  branch: string;
+  baseBranch: string;
+  isManaged: boolean;
+  isDirty: boolean;
+  isDetached: boolean;
+  isLocked: boolean;
+  isPrunable: boolean;
+  uncommittedCount: number;
+  committedFileCount: number;
+  changedFiles: ChangedFile[];
+  commitsAhead: number;
+  commitsBehind: number;
+  hasRemoteBranch: boolean;
+  unpushedCommits: number;
+  isMergedLocally: boolean;
+  lastCommitSha?: string;
+  lastCommitMessage?: string;
+  lastActivityAt?: string;
+  createdAt?: string;
+  pr?: PRInfo;
+  stage: string;
+  progressPercent: number;
+  statusSummary: string;
+  steps: LifecycleStep[];
+  canCleanSafely: boolean;
+  cleanReason?: string;
+  cleanBlockReason?: string;
+  warnings?: string[];
+}
+
+export interface WorktreeStatusReport {
+  repoPath: string;
+  defaultBranch: string;
+  hasRemote: boolean;
+  ghAvailable: boolean;
+  remoteSynced: boolean;
+  remoteError?: string;
+  syncedAt: string;
+  items: WorktreeStatus[];
+}
+
 // ---- Services ----
 
 /** AppService exposes repository, worktree task, file, and Agent merge operations to the frontend. */
@@ -183,6 +265,10 @@ export const AppService = {
   checkEnv: bind<[], EnvStatus>("AppService.CheckEnv", () => []),
   /** CheckForUpdates checks GitHub Releases for a newer signed Iris release. */
   checkForUpdates: bind<[boolean], State>("AppService.CheckForUpdates", (manual: boolean) => [manual]),
+  /** CleanupWorktree safely removes a worktree (and optionally its local branch), refusing active Agent directories. */
+  cleanupWorktree: bind<[string, string, string, boolean, boolean, boolean], void>("AppService.CleanupWorktree", (repoPath: string, worktreePath: string, branchName: string, allowExternal: boolean, deleteBranch: boolean, force: boolean) => [repoPath, worktreePath, branchName, allowExternal, deleteBranch, force]),
+  /** CleanupWorktreesBatch cleans multiple worktrees and reports per-item outcomes. */
+  cleanupWorktreesBatch: bind<[string, CleanupItem[]], BatchCleanupResult>("AppService.CleanupWorktreesBatch", (repoPath: string, items: CleanupItem[]) => [repoPath, items]),
   /** CopyText copies text to the native system clipboard. */
   copyText: bind<[string], void>("AppService.CopyText", (text: string) => [text]),
   /** CreateDemoRepo initializes or opens the built-in sample Git knowledge base. */
@@ -209,6 +295,11 @@ export const AppService = {
   getTaskDiff: bind<[string, string, string], string>("AppService.GetTaskDiff", (worktreePath: string, baseBranch: string, relPath: string) => [worktreePath, baseBranch, relPath]),
   /** GetUpdateState returns the latest snapshot of the in-app updater state. */
   getUpdateState: bind<[], State>("AppService.GetUpdateState", () => []),
+  /**
+   * GetWorktreeStatuses inspects all Git worktrees (user drafts, external Agent worktrees, and prunable entries)
+   * and computes their lifecycle progress bar states, optionally batch-refreshing GitHub PR statuses.
+   */
+  getWorktreeStatuses: bind<[string, boolean], WorktreeStatusReport>("AppService.GetWorktreeStatuses", (repoPath: string, refreshRemote: boolean) => [repoPath, refreshRemote]),
   /** InitRepo initializes a Git repository (branch main + initial baseline commit) inside dir. */
   initRepo: bind<[string], RepoInfo>("AppService.InitRepo", (dir: string) => [dir]),
   /**

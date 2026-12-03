@@ -80,6 +80,7 @@ type TaskMeta struct {
 	Note         string         `json:"note"`
 	Branch       string         `json:"branch"`
 	BaseBranch   string         `json:"baseBranch"`
+	BaseHead     string         `json:"baseHead,omitempty"`
 	WorktreePath string         `json:"worktreePath"`
 	Status       string         `json:"status"` // draft, submitted, merged, closed
 	CreatedAt    string         `json:"createdAt"`
@@ -115,8 +116,9 @@ type SubmitResult struct {
 }
 
 type persistedState struct {
-	RecentRepos []RecentRepo        `json:"recentRepos"`
-	Tasks       map[string]TaskMeta `json:"tasks"` // keyed by task ID
+	RecentRepos []RecentRepo             `json:"recentRepos"`
+	Tasks       map[string]TaskMeta      `json:"tasks"` // keyed by task ID
+	CachedPRs   map[string]gitcli.PRInfo `json:"cachedPrs,omitempty"`
 }
 
 // Manager coordinates repositories, worktree tasks, files, and persisted metadata.
@@ -140,6 +142,7 @@ func NewManager(baseDir string) (*Manager, error) {
 		state: persistedState{
 			RecentRepos: []RecentRepo{},
 			Tasks:       make(map[string]TaskMeta),
+			CachedPRs:   make(map[string]gitcli.PRInfo),
 		},
 	}
 	_ = m.loadState()
@@ -165,6 +168,9 @@ func (m *Manager) loadState() error {
 	}
 	if st.Tasks == nil {
 		st.Tasks = make(map[string]TaskMeta)
+	}
+	if st.CachedPRs == nil {
+		st.CachedPRs = make(map[string]gitcli.PRInfo)
 	}
 	m.state = st
 	return nil
@@ -472,10 +478,23 @@ func (m *Manager) CreateTask(ctx context.Context, repoPath, title string) (TaskI
 	now := time.Now()
 	stamp := now.Format("0102-150405")
 	slug := makeSlug(title)
-	taskID := fmt.Sprintf("task-%s-%s", stamp, slug)
-	branchName := fmt.Sprintf("task/%s-%s", stamp, slug)
+	baseSuffix := fmt.Sprintf("%s-%s", stamp, slug)
+	taskID := "task-" + baseSuffix
+	branchName := "task/" + baseSuffix
 	wtPath := filepath.Join(m.worktreesRoot(repoHash), taskID)
+	for n := 2; n < 100; n++ {
+		_, branchErr := gitcli.RunGit(ctx, root, "show-ref", "--verify", "--quiet", "refs/heads/"+branchName)
+		_, statErr := os.Stat(wtPath)
+		if branchErr != nil && os.IsNotExist(statErr) {
+			break
+		}
+		suffix := fmt.Sprintf("%s-%d", baseSuffix, n)
+		taskID = "task-" + suffix
+		branchName = "task/" + suffix
+		wtPath = filepath.Join(m.worktreesRoot(repoHash), taskID)
+	}
 	startPoint := gitcli.ResolveStartPoint(ctx, root, defBranch)
+	baseHead := gitcli.ResolveRefSHA(ctx, root, startPoint)
 
 	if err := gitcli.CreateWorktree(ctx, root, wtPath, branchName, startPoint); err != nil {
 		return TaskInfo{}, err
@@ -491,6 +510,7 @@ func (m *Manager) CreateTask(ctx context.Context, repoPath, title string) (TaskI
 		Title:        title,
 		Branch:       branchName,
 		BaseBranch:   defBranch,
+		BaseHead:     baseHead,
 		WorktreePath: wtPath,
 		Status:       "draft",
 		CreatedAt:    now.Format(time.RFC3339),

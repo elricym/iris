@@ -278,6 +278,55 @@ func (s *AppService) ReconcileTasks(repoPath string) ([]workspace.TaskInfo, erro
 	return s.wm.ReconcileTasks(ctx, repoPath)
 }
 
+// GetWorktreeStatuses inspects all Git worktrees (user drafts, external Agent worktrees, and prunable entries)
+// and computes their lifecycle progress bar states, optionally batch-refreshing GitHub PR statuses.
+func (s *AppService) GetWorktreeStatuses(repoPath string, refreshRemote bool) (workspace.WorktreeStatusReport, error) {
+	timeout := 15 * time.Second
+	if refreshRemote {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return s.wm.GetWorktreeStatuses(ctx, repoPath, refreshRemote)
+}
+
+// CleanupWorktree safely removes a worktree (and optionally its local branch), refusing active Agent directories.
+func (s *AppService) CleanupWorktree(repoPath, worktreePath, branchName string, allowExternal, deleteBranch, force bool) error {
+	if s.runner != nil && s.runner.HasActiveWorkDir(worktreePath) {
+		return errors.New("当前目录有正在运行的 AI Agent 任务，请先停止后再清理")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return s.wm.CleanupWorktree(ctx, repoPath, worktreePath, branchName, allowExternal, deleteBranch, force)
+}
+
+// CleanupWorktreesBatch cleans multiple worktrees and reports per-item outcomes.
+func (s *AppService) CleanupWorktreesBatch(repoPath string, items []workspace.CleanupItem) (workspace.BatchCleanupResult, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	var runnable []workspace.CleanupItem
+	var skipped []workspace.CleanupItemResult
+	for _, it := range items {
+		if s.runner != nil && s.runner.HasActiveWorkDir(it.WorktreePath) {
+			skipped = append(skipped, workspace.CleanupItemResult{
+				WorktreePath: it.WorktreePath,
+				Branch:       it.Branch,
+				Success:      false,
+				Error:        "当前目录有正在运行的 AI Agent 任务，已跳过清理",
+			})
+			continue
+		}
+		runnable = append(runnable, it)
+	}
+	res, err := s.wm.CleanupWorktreesBatch(ctx, repoPath, runnable)
+	if err != nil {
+		return res, err
+	}
+	res.FailedCount += len(skipped)
+	res.Results = append(res.Results, skipped...)
+	return res, nil
+}
+
 // RunMergeAgent launches a local AI Agent CLI (agy, claude, codex, gemini) to execute the merge prompt.
 func (s *AppService) RunMergeAgent(taskID, runnerName, workDir, prompt string) error {
 	if workDir == "" || prompt == "" {
