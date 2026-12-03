@@ -1,10 +1,9 @@
 package agent
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"os/exec"
 	"strings"
 	"sync"
@@ -262,49 +261,41 @@ func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []s
 		}()
 
 		cmd := exec.CommandContext(ctx, bin, args...)
+		configureCmdProcessGroup(cmd)
 		cmd.Dir = workDir
 		cmd.Env = gitcli.AugmentedEnv()
 
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			emit(LogEvent{TaskID: taskID, Mode: mode, Runner: runnerName, Status: "error", Chunk: err.Error(), Timestamp: time.Now().Format(time.RFC3339)})
-			return
-		}
-		stderr, err := cmd.StderrPipe()
-		if err != nil {
-			emit(LogEvent{TaskID: taskID, Mode: mode, Runner: runnerName, Status: "error", Chunk: err.Error(), Timestamp: time.Now().Format(time.RFC3339)})
-			return
-		}
+		stdoutW := newLineEmitterWriter(func(line string) {
+			emit(LogEvent{
+				TaskID:    taskID,
+				Mode:      mode,
+				Runner:    runnerName,
+				Status:    "running",
+				Chunk:     line,
+				Timestamp: time.Now().Format(time.RFC3339),
+			})
+		})
+		stderrW := newLineEmitterWriter(func(line string) {
+			emit(LogEvent{
+				TaskID:    taskID,
+				Mode:      mode,
+				Runner:    runnerName,
+				Status:    "running",
+				Chunk:     line,
+				Timestamp: time.Now().Format(time.RFC3339),
+			})
+		})
+		cmd.Stdout = stdoutW
+		cmd.Stderr = stderrW
 
 		if err := cmd.Start(); err != nil {
 			emit(LogEvent{TaskID: taskID, Mode: mode, Runner: runnerName, Status: "error", Chunk: fmt.Sprintf("启动失败: %v", err), Timestamp: time.Now().Format(time.RFC3339)})
 			return
 		}
 
-		var wg sync.WaitGroup
-		streamPipe := func(rd io.Reader) {
-			defer wg.Done()
-			scanner := bufio.NewScanner(rd)
-			buf := make([]byte, 0, 64*1024)
-			scanner.Buffer(buf, 1024*1024)
-			for scanner.Scan() {
-				emit(LogEvent{
-					TaskID:    taskID,
-					Mode:      mode,
-					Runner:    runnerName,
-					Status:    "running",
-					Chunk:     scanner.Text() + "\n",
-					Timestamp: time.Now().Format(time.RFC3339),
-				})
-			}
-		}
-
-		wg.Add(2)
-		go streamPipe(stdout)
-		go streamPipe(stderr)
-		wg.Wait()
-
 		waitErr := cmd.Wait()
+		stdoutW.Flush()
+		stderrW.Flush()
 		if ctx.Err() == context.Canceled {
 			emit(LogEvent{
 				TaskID:    taskID,
@@ -339,4 +330,44 @@ func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []s
 	}()
 
 	return nil
+}
+
+type lineEmitterWriter struct {
+	mu   sync.Mutex
+	buf  bytes.Buffer
+	emit func(string)
+}
+
+func newLineEmitterWriter(emit func(string)) *lineEmitterWriter {
+	return &lineEmitterWriter{emit: emit}
+}
+
+func (w *lineEmitterWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	w.buf.Write(p)
+	for {
+		data := w.buf.Bytes()
+		idx := bytes.IndexByte(data, '\n')
+		if idx < 0 {
+			break
+		}
+		line := strings.TrimSuffix(string(data[:idx]), "\r")
+		w.buf.Next(idx + 1)
+		w.emit(line + "\n")
+	}
+	return len(p), nil
+}
+
+func (w *lineEmitterWriter) Flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if w.buf.Len() == 0 {
+		return
+	}
+	line := strings.TrimSuffix(w.buf.String(), "\r")
+	w.buf.Reset()
+	w.emit(line + "\n")
 }

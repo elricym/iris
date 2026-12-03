@@ -101,10 +101,12 @@ echo "stderr-note" >&2
 echo "boom" >&2
 exit 2
 `)
-	// Fake codex CLI sleeps until cancelled
+	// Fake codex CLI spawns a child process that inherits stdout/stderr pipes,
+	// exercising process-group termination on both Linux (dash) and macOS.
 	writeExecScript(t, binDir, "codex", `#!/bin/sh
 echo "started"
-sleep 30
+sleep 30 &
+wait
 `)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
