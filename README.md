@@ -1,49 +1,203 @@
-# Iris
+<p align="center">
+  <img src="src/assets/iris-logo.png" alt="Iris" width="88" />
+</p>
 
-基于 [MyGo](https://github.com/egoist/mygo)（纯 Go 零 CGO + 系统原生 WebView）、React 19、TypeScript 与 CodeMirror 6 构建的轻量桌面端文档协作空间。
+<h1 align="center">Iris</h1>
 
-核心工作模型：**只读正式版 + 自动隔离 Git Worktree 草稿沙盒 + 非阻塞本地 AI Agent 协作与审核合并**。
+<p align="center">
+  <b>A desktop workspace for writing docs with people and multiple AI agents.</b><br />
+  You always read a clean main version. Editing opens an isolated draft automatically. AI edits beside you, you review, and the draft merges back only when you approve.
+</p>
 
-## 核心特性
+<p align="center">
+  macOS (Apple Silicon) · Pure Go, zero CGO + native system WebView · React 19 · CodeMirror 6 · MIT
+</p>
 
-- **只读正式主视图**：打开任意本地文件夹或 Git 知识库，默认以干净的只读排版模式浏览（支持 Markdown、Shiki 代码高亮、`[[双链]]`、大纲跳转，以及 PDF / HTML / 图像 / 音视频 / CSV 预览）。
-- **自动隔离草稿沙盒**：点击编辑即可在后台自动创建独立 Git Worktree 草稿（存于 `~/.iris/worktrees/<repo-hash>/`），同时支持自动发现外部 AI Agent 正在工作的 Worktree 与本地会话，避免互相覆盖。
-- **CodeMirror 6 行内实时编辑**：支持 Markdown Live Preview、自动防抖保存与 Diff 对比视图。
-- **本机 AI Agent 协作与合并**：右侧非阻塞协作栏支持直接调用本机已安装的 `agy`、`claude`、`codex`、`gemini` CLI 在草稿沙盒内修改文档、续聊历史会话，或生成结构化 Merge Prompt / GitHub PR 审核合并。
-- **原生体验与自动更新**：macOS 原生沉浸式标题栏、深浅双色主题、全键盘快捷流（`⌘K` 搜索、`⌘\` 侧栏、`⌘I` AI 修改）以及 Ed25519 签名校验的应用内更新。
+<p align="center">
+  <b>English</b> · <a href="./README.zh-CN.md">简体中文</a>
+</p>
 
-## 本地开发
+---
 
-### 环境要求
+## Why Iris
+
+More and more teams keep their knowledge base, product docs, proposals and weekly reports in a Git repository. The reason is simple: **AI agents (Claude Code, Codex, Gemini CLI…) work best inside a Git repo**. They can read the whole repo for context, edit files directly and open PRs.
+
+In practice, though, a few things get in the way:
+
+| The situation | What you'd usually do | In Iris |
+| --- | --- | --- |
+| You just want to **read** a doc, but you get raw Markdown with no outline and links you can't click | Switch editors, install plugins, or read it on GitHub | The default view is a formatted **read-only reader** with an outline, `[[wiki links]]`, code highlighting, and previews for PDFs, images and tables |
+| You want to change one sentence but are afraid of messing up the main branch, and `branch` / `worktree` mean nothing to you | Learn Git first, or edit the main folder and hope for the best | Click **Start editing**. Iris quietly creates an **isolated draft** (a Git worktree). The main version doesn't change at all |
+| Several agents are editing the same repo, overwriting each other, and you can't tell who is changing what | Create worktrees by hand, open a terminal per agent, keep track of paths | Every draft is isolated by design. Iris also **finds** worktrees and sessions that outside agents are already using and shows them in the sidebar |
+| You ask an AI to edit a doc, and a chat dialog takes over the whole screen | Switch to a terminal and wait | The right panel runs your local `claude` / `codex` / `agy` / `gemini` **in the background**. You keep reading and writing while its output streams in |
+| You're done, and now you need to commit, push, open a PR and resolve conflicts | A string of Git commands, and deciding yourself which version wins in a conflict | **Submit for review** commits, pushes and opens a PR in one step. Then one more click has an AI merge it using **structured merge instructions**: it resolves mechanical conflicts itself and **stops to ask you** about real disagreements |
+
+In short: **Iris uses Git as a safety net you never have to see.** Non-engineers can edit with confidence without learning Git. Heavy users can run many agents at once, each in its own space, then review and merge in order.
+
+### Who it's for
+
+- **Non-engineers who are afraid of breaking the repo** (product managers, operators, researchers, writers): three steps, *read → start editing → submit for review*, cover the whole workflow. Every risky action (deleting a draft, merging) asks for confirmation, and worktrees created by outside agents are protected from deletion.
+- **Heavy users running several agents at once**: one window shows every draft, every external worktree and every agent session, plus which files each draft changed and how it differs from the main version.
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["📖 Main version (read-only)<br/>your repo folder"] -- "Start editing / ⌘I" --> B["✏️ Isolated draft<br/>~/.iris/worktrees/…"]
+    B -- "you edit" --> B
+    B -- "AI edit in the right panel<br/>claude / codex / agy / gemini" --> B
+    B -- "Submit for review<br/>commit + push + PR" --> C["🔍 In review"]
+    C -- "Let AI merge<br/>no conflict: merge<br/>real conflict: ask you first" --> A
+    X["🤖 Outside agents' worktrees / sessions"] -. "auto-discovered, read-only preview, resumable" .-> B
+```
+
+**Three core ideas:**
+
+1. **Main version**: the contents of your repo folder. In Iris it is always read-only. If the repo has a remote, Iris syncs it safely in the background: only `fetch` plus a `--ff-only` fast-forward, and never when the main folder has uncommitted changes.
+2. **Draft**: every time you start editing, Iris creates a Git worktree on its own branch (`task/<time>-<title>`) under `~/.iris/worktrees/<repo-hash>/`. It is fully isolated from the main version and from other drafts. Changes save automatically as you type, and you can view the diff at any time.
+3. **Review and merge**: when you submit, Iris pushes and opens a PR if the repo has a GitHub remote. For a local-only repo, it commits to the draft branch. You can then have a local agent merge it using the instructions Iris generates, or copy those instructions to any agent you like.
+
+> The app's interface is currently in Chinese. Button names in this README are translated; the on-screen labels are: Start editing = 开始编辑, AI edit = AI 修改, Submit for review = 提交审核, Main version = 正式版, Draft = 草稿.
+
+---
+
+## Features
+
+### Reading: open and read
+
+- Open any local folder or Git repo. Folders without Git can still be browsed; when you want to edit, one click initializes Git.
+- Formatted Markdown, `[[wiki link]]` navigation, relative links, and `#heading` / `#L42` anchors.
+- A clickable outline in the right panel: headings for docs, and functions / classes / types and other symbols for code (parsed with Lezer), with a filter.
+- Previews for many formats: Markdown, HTML (in a sandboxed iframe), PDF, images, audio and video, CSV / TSV tables, and Shiki syntax highlighting for dozens of languages.
+- `⌘K` searches the whole repo: VS Code-style fuzzy matching on file names and paths, followed by full-text hits. `filename:42` jumps straight to a line.
+- First time? The welcome screen can open a sample knowledge base (`~/.iris/demo-vault`) in one click.
+
+### Editing: change things without worry
+
+- CodeMirror 6 inline live preview: what you see is close to the rendered result, but the file stays plain Markdown.
+- Debounced autosave. Changes are written to disk before you switch files or close the window (`⌘W`).
+- A per-file diff of each draft against the main version.
+- Creating a file or folder from the main version (`⌘N`) opens a draft for you first, so the main version stays untouched.
+
+### AI collaboration: edits beside you, no interruptions
+
+- **AI edit** in the right panel runs an agent CLI already installed on your machine, editing files **inside the current draft folder**. If there is no draft yet, Iris creates one first.
+- Built-in prompt templates: polish the writing, summarize key points, check formatting and wiki links, translate to English. Templates only fill in the input box; they never run on their own.
+- Several drafts can each run their own agent at the same time. Status is tracked per draft, and you can stop any run.
+- Iris finds past `claude` / `codex` / `agy` sessions for this repo and its worktrees, so you can read their history and **continue the conversation**.
+
+### Review and merge: finish cleanly
+
+- **Submit for review** has two steps: ① give it a title and a note and commit (with a remote, Iris also pushes and opens a PR); ② let an AI merge it, or copy the merge instructions.
+- The merge instructions Iris generates tell the agent to check that Markdown structure, image paths and wiki links are intact, and to **resolve only mechanical conflicts** on its own. If the same passage was changed to mean different things, the agent must **stop, show both versions side by side in plain language, suggest a resolution, and wait for you**.
+- PR status (in review / merged / closed) refreshes each time the repo syncs. After a merge you can delete the draft (with a confirmation).
+
+### Native feel
+
+- Immersive macOS title bar, light and dark themes, and left and right sidebars you can resize (widths are remembered).
+- In a narrow window, opening the right panel collapses the left sidebar so the text keeps a comfortable width.
+- In-app updates, verified with Ed25519 signatures, with delta patches.
+
+---
+
+## Getting started
+
+### Install
+
+Download the latest `iris-<version>-arm64.dmg` from [GitHub Releases](https://github.com/elricym/iris/releases) and drag it into Applications. Only macOS on Apple Silicon is available for now.
+
+### Requirements
+
+| Tool | Required? | Used for |
+| --- | --- | --- |
+| `git` | **Yes** (for editing) | Draft worktrees, commits, sync |
+| `gh` | Optional | Pushing and creating / tracking GitHub PRs (run `gh auth login` first) |
+| `claude` / `codex` / `agy` / `gemini` | Optional; any one is enough | AI edit, AI merge, continuing sessions |
+
+> Iris adds Homebrew and other common install paths automatically, so these commands are found even when you launch the `.app` from Finder. The welcome screen shows what it detected.
+
+### First run
+
+1. Open Iris and pick a folder (or open the sample knowledge base).
+2. Browse the file tree on the left. What you see is the read-only main version.
+3. To make changes, click **Start editing** in the top-right corner, or press `⌘I` to have an AI make them.
+4. When you're done: right panel → **Submit for review** → commit → let AI merge.
+
+### Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `⌘K` | Search files and full text (`↑` / `↓` / `Enter` to pick) |
+| `⌘N` | New file in the current folder |
+| `⌘I` | Open **AI edit** in the right panel |
+| `⌘\` | Show / hide the left sidebar |
+| `⌘W` | Save, then close the window |
+
+---
+
+## Data and security
+
+**What Iris stores, and where:**
+
+| Path | Contents |
+| --- | --- |
+| `~/.iris/state.json` | Recently opened repos and draft metadata (title, branch, PR status) |
+| `~/.iris/worktrees/<repo-hash>/` | One Git worktree per draft |
+| `~/.iris/demo-vault/` | The sample knowledge base (only created if you open it) |
+
+**What Iris never does:**
+
+- Rewrite the main version's folder: sync only fast-forwards, and leaves the folder alone if it has uncommitted changes.
+- Delete worktrees created by outside agents: cleanup only applies to drafts Iris created.
+- Upload your documents: every AI call goes through a CLI already installed and signed in on your machine. Iris has no server of its own.
+
+**Security boundaries:**
+
+- The local file preview server binds only to a random port on `127.0.0.1`, uses a random per-session token, and checks that symlinks don't escape the repo root. HTML previews run in a `sandbox` iframe.
+- When the right panel runs an agent, it runs in edit-allowed mode (for example `claude --permission-mode acceptEdits`), with its working directory set to the current draft worktree. Be careful with repos from unknown sources: their documents may contain prompt injection.
+
+---
+
+## Development
+
+### Requirements
 
 - Go 1.27+
 - [Bun](https://bun.sh/)
-- 系统 `git`（可选安装 `gh` 及本机 AI Agent CLI：`agy` / `claude` / `codex` / `gemini`）
+- System `git`
 
-### 常用命令
+### Common commands
 
 ```bash
-# 安装前端依赖
+# Install frontend dependencies
 bun install
 
-# 启动完整桌面端热重载开发模式
+# Full desktop dev mode with hot reload (MyGo + Vite)
 bun run dev
 
-# 仅启动前端预览服务（自动启用开发态 Mock）
+# Frontend only (http://localhost:5173), with a dev-only mock that injects
+# a sample knowledge base, drafts, outside agents and streaming logs for UI work in the browser
 bun run dev:web
 
-# 运行 Go 单元测试与前端类型检查
+# Regenerate the typed TS client src/mygo.ts after changing Go bindings
+bun run generate
+
+# Tests and type checks (same as CI)
+go vet ./...
 go test -v ./...
+bun run test
 bun run typecheck
 
-# 打包 macOS .app（跳过 DMG）
+# Build the macOS .app (skips the DMG, fast)
 bun run build:app
 ```
 
-## 安全说明
+See [AGENTS.md](./AGENTS.md) (Chinese) for detailed development and UI review guidelines.
 
-- 本地文件预览服务仅绑定 `127.0.0.1` 随机端口并启用单会话随机 Token 与符号链接边界校验；HTML 预览 iframe 运行在 `sandbox` 模式下。
-- 在右侧协作栏使用本机 AI Agent 执行编辑或合并时，Iris 会以允许编辑模式调用对应 CLI 在当前草稿 Worktree 中修改文件；打开来源不明的仓库时请注意防范文档中的 Prompt Injection。
+---
 
 ## License
 
