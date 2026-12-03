@@ -195,7 +195,7 @@ bun run typecheck
 bun run build:app
 ```
 
-See [AGENTS.md](./AGENTS.md) (Chinese) for detailed development and UI review guidelines.
+See [AGENTS.md](./AGENTS.md) for detailed development and UI review guidelines.
 
 ---
 
