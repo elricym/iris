@@ -413,3 +413,96 @@ func TestCreateFile(t *testing.T) {
 		}
 	}
 }
+
+func TestClassifyStatFileAndListFilesFiltering(t *testing.T) {
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	root := t.TempDir()
+
+	// Verify ClassifyFile across representative kinds
+	cases := []struct {
+		name     string
+		wantKind string
+	}{
+		{"README.md", "markdown"},
+		{"index.html", "html"},
+		{"manual.pdf", "pdf"},
+		{"diagram.svg", "image"},
+		{"demo.mp4", "media"},
+		{"metrics.csv", "table"},
+		{"main.go", "code"},
+		{"Dockerfile", "code"},
+		{"Makefile", "code"},
+		{".gitignore", "code"},
+		{"archive.bin", "binary"},
+	}
+	for _, tc := range cases {
+		kind, _ := ClassifyFile(tc.name)
+		if kind != tc.wantKind {
+			t.Fatalf("ClassifyFile(%q) = %q, want %q", tc.name, kind, tc.wantKind)
+		}
+	}
+
+	// Create files for StatFile & ListFiles
+	mustWriteBytes := func(rel string, data []byte) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWriteBytes("NOTES", []byte("plain UTF-8 text without extension\n"))
+	mustWriteBytes("blob.dat", []byte{0x89, 0x50, 0x4e, 0x00, 0x01, 0x02})
+	mustWriteBytes("b-dir/inside.md", []byte("# Inside\n"))
+	mustWriteBytes("a-dir/first.ts", []byte("export const x = 1;\n"))
+	mustWriteBytes(".hidden.md", []byte("hidden"))
+	mustWriteBytes("node_modules/pkg/index.js", []byte("ignored"))
+	mustWriteBytes("dist/bundle.js", []byte("ignored"))
+
+	// Extensionless UTF-8 text file is sniffed as viewable code
+	stText, err := mgr.StatFile(root, "NOTES")
+	if err != nil {
+		t.Fatalf("StatFile NOTES: %v", err)
+	}
+	if stText.Kind != "code" || stText.IsBinary {
+		t.Fatalf("expected extensionless UTF-8 file to sniff as code, got %+v", stText)
+	}
+
+	// File containing NUL bytes stays binary
+	stBin, err := mgr.StatFile(root, "blob.dat")
+	if err != nil {
+		t.Fatalf("StatFile blob.dat: %v", err)
+	}
+	if stBin.Kind != "binary" || !stBin.IsBinary {
+		t.Fatalf("expected NUL-byte file to stay binary, got %+v", stBin)
+	}
+
+	// ResolveFullPath blocks traversal
+	if _, err := mgr.ResolveFullPath(root, "../../etc/passwd"); err == nil {
+		t.Fatalf("expected ResolveFullPath to reject path traversal")
+	}
+
+	// ListFiles skips dotfiles/ignoredDirs and sorts directories before files
+	nodes, err := mgr.ListFiles(root)
+	if err != nil {
+		t.Fatalf("ListFiles: %v", err)
+	}
+	var names []string
+	for _, n := range nodes {
+		names = append(names, n.Name)
+	}
+	wantNames := []string{"a-dir", "b-dir", "blob.dat", "NOTES"}
+	if len(names) != len(wantNames) {
+		t.Fatalf("ListFiles names = %v, want %v", names, wantNames)
+	}
+	for i := range wantNames {
+		if names[i] != wantNames[i] {
+			t.Fatalf("ListFiles[%d] = %q, want %q (all=%v)", i, names[i], wantNames[i], names)
+		}
+	}
+}
