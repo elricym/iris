@@ -10,7 +10,6 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
-  Eye,
   GitPullRequest,
   Inbox,
   Layers,
@@ -69,7 +68,8 @@ import { findActiveOutlineId } from "./lib/codeOutline";
 import { RightPanel, type RightPanelTab } from "./components/RightPanel";
 import { InboxCapture, type InboxCaptureHandle, type InboxJob } from "./components/InboxCapture";
 import { FilePreviewDialog } from "./components/FilePreviewDialog";
-import { isInInboxDropZone, payloadFromDrop, resolveDroppedFile, splitPath, INBOX_DROP_ZONE_ATTR } from "./lib/inbox";
+import { FileDropOverlay } from "./components/FileDropOverlay";
+import { decideDropAction, isInInboxDropZone, payloadFromDrop, resolveDroppedFile, splitPath, INBOX_DROP_ZONE_ATTR, type DropZone } from "./lib/inbox";
 import { DiffModal } from "./components/DiffModal";
 import { SearchModal } from "./components/SearchModal";
 import { NativeDialog } from "./components/NativeDialog";
@@ -366,6 +366,10 @@ export function App() {
   const [previewPath, setPreviewPath] = useState<string | null>(null);
   const [fileDragging, setFileDragging] = useState(false);
   const [inboxDropHover, setInboxDropHover] = useState(false);
+  const [dropHoverZone, setDropHoverZone] = useState<DropZone | null>(null);
+  const [dragItemCount, setDragItemCount] = useState(0);
+  // The overlay half the user let go on; MyGo's native paths arrive a moment after the DOM drop.
+  const lastDropZoneRef = useRef<{ zone: DropZone; at: number } | null>(null);
   const ingestTaskIdsRef = useRef<Set<string>>(new Set());
 
   const [toast, setToast] = useState<string>("");
@@ -1642,14 +1646,43 @@ export function App() {
 
   const dropRouterRef = useRef<(paths: string[], x: number, y: number) => void>(() => {});
   dropRouterRef.current = (paths, x, y) => {
+    const picked = lastDropZoneRef.current;
+    lastDropZoneRef.current = null;
     if (!repo || paths.length === 0) return;
     const inbox = inboxRef.current;
-    if (inbox && (inbox.isOpen() || isInInboxDropZone(document.elementFromPoint(x, y)))) {
+    const action = decideDropAction({
+      sheetOpen: Boolean(inbox?.isOpen()),
+      zone: picked?.zone ?? null,
+      zoneAgeMs: picked ? Date.now() - picked.at : Infinity,
+      onInboxTarget: isInInboxDropZone(document.elementFromPoint(x, y)),
+    });
+    if (action === "import" && inbox) {
       inbox.add({ paths });
       return;
     }
     void viewDroppedPaths(paths);
   };
+
+  const handleOverlayDragOver = useCallback((zone: DropZone, e: React.DragEvent) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    setDropHoverZone((prev) => (prev === zone ? prev : zone));
+  }, []);
+
+  const handleOverlayDrop = useCallback(
+    (zone: DropZone, e: React.DragEvent) => {
+      e.preventDefault();
+      lastDropZoneRef.current = { zone, at: Date.now() };
+      if (isMyGo()) return; // the native router takes it from here, with real paths
+      // Browser preview: no paths, only in-memory files.
+      const files = Array.from(e.dataTransfer.files ?? []);
+      lastDropZoneRef.current = null;
+      if (files.length === 0) return;
+      if (zone === "import") inboxRef.current?.add({ files });
+      else notify("浏览器预览模式拿不到本地文件路径，无法查看；在 Iris 桌面版里可以");
+    },
+    [notify]
+  );
 
   // MyGo delivers the real paths of files dropped from Finder (folders included) with the drop point.
   useEffect(() => {
@@ -1675,16 +1708,19 @@ export function App() {
     const onOver = (e: DragEvent) => {
       if (!isFileDrag(e)) return;
       setFileDragging(true);
+      setDragItemCount(e.dataTransfer?.items?.length ?? 0);
       if (hideTimer) window.clearTimeout(hideTimer);
       hideTimer = window.setTimeout(() => {
         setFileDragging(false);
         setInboxDropHover(false);
+        setDropHoverZone(null);
       }, 220);
     };
     const onDrop = () => {
       if (hideTimer) window.clearTimeout(hideTimer);
       setFileDragging(false);
       setInboxDropHover(false);
+      setDropHoverZone(null);
     };
     // Outside MyGo (browser preview) nothing stops the browser from navigating to a dropped file.
     const keepPage = (e: DragEvent) => {
@@ -1692,6 +1728,7 @@ export function App() {
     };
     document.addEventListener("dragstart", onStart, true);
     document.addEventListener("dragend", onEnd, true);
+    window.addEventListener("dragenter", onOver, true);
     window.addEventListener("dragover", onOver, true);
     window.addEventListener("drop", onDrop, true);
     window.addEventListener("dragover", keepPage);
@@ -1700,6 +1737,7 @@ export function App() {
       if (hideTimer) window.clearTimeout(hideTimer);
       document.removeEventListener("dragstart", onStart, true);
       document.removeEventListener("dragend", onEnd, true);
+      window.removeEventListener("dragenter", onOver, true);
       window.removeEventListener("dragover", onOver, true);
       window.removeEventListener("drop", onDrop, true);
       window.removeEventListener("dragover", keepPage);
@@ -2777,7 +2815,7 @@ export function App() {
 
                 <button
                   type="button"
-                  className={`btn inbox-topbar-btn ${fileDragging ? "is-drop-target" : ""} ${inboxDropHover ? "is-drop-hover" : ""} ${inboxOpen ? "btn-soft-active" : ""}`}
+                  className={`btn inbox-topbar-btn ${inboxDropHover ? "is-drop-hover" : ""} ${inboxOpen ? "btn-soft-active" : ""}`}
                   onClick={() => inboxRef.current?.open()}
                   title="把文件、文件夹、链接或文字拖到这里（或在空白处 ⌘V），让 Agent 自动整理进项目"
                   {...{ [INBOX_DROP_ZONE_ATTR]: "" }}
@@ -3090,19 +3128,13 @@ export function App() {
       </main>
 
       {fileDragging && !inboxOpen && !previewPath ? (
-        <div className={`file-drag-hint ${inboxDropHover ? "is-inbox" : ""}`} aria-hidden="true">
-          {inboxDropHover ? (
-            <>
-              <Inbox size={14} />
-              松手，交给收件 Agent 整理进项目
-            </>
-          ) : (
-            <>
-              <Eye size={14} />
-              松手查看文件 · 拖到右上角「收件」可交给 Agent 整理
-            </>
-          )}
-        </div>
+        <FileDropOverlay
+          hoverZone={dropHoverZone}
+          itemCount={dragItemCount}
+          isGitRepo={isGitRepo}
+          onDragOverZone={handleOverlayDragOver}
+          onDropZone={handleOverlayDrop}
+        />
       ) : null}
 
       <FilePreviewDialog

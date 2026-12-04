@@ -145,3 +145,16 @@ describe("payloadFromDrop", () => {
     expect(payloadFromDrop(null, true)).toEqual({});
   });
 });
+
+import { decideDropAction } from "../src/lib/inbox";
+
+test("decideDropAction", () => {
+  const base = { sheetOpen: false, zone: null, zoneAgeMs: 0, onInboxTarget: false };
+  expect(decideDropAction(base)).toBe("view");
+  expect(decideDropAction({ ...base, zone: "import", zoneAgeMs: 120 })).toBe("import");
+  expect(decideDropAction({ ...base, zone: "view", zoneAgeMs: 120, onInboxTarget: true })).toBe("view");
+  // A stale zone from an earlier drag is ignored.
+  expect(decideDropAction({ ...base, zone: "import", zoneAgeMs: 10_000 })).toBe("view");
+  expect(decideDropAction({ ...base, sheetOpen: true, zone: "view", zoneAgeMs: 50 })).toBe("import");
+  expect(decideDropAction({ ...base, onInboxTarget: true })).toBe("import");
+});

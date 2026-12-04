@@ -193,3 +193,24 @@ export function payloadFromDrop(
   if (uris.length > 0) return { urls: uris };
   return splitPastedText(dt.getData("text/plain") ?? "");
 }
+
+/** The two halves of the full-window drop overlay. */
+export type DropZone = "view" | "import";
+
+/** How long a zone picked in the overlay stays valid while MyGo delivers the native paths. */
+export const DROP_ZONE_TTL_MS = 3000;
+
+/**
+ * Decides what a native file drop does. The overlay zone the user let go on wins; with the inbox
+ * sheet open (no overlay is shown over a dialog) files join the sheet; otherwise they are viewed.
+ */
+export function decideDropAction(opts: {
+  sheetOpen: boolean;
+  zone: DropZone | null;
+  zoneAgeMs: number;
+  onInboxTarget: boolean;
+}): DropZone {
+  if (opts.sheetOpen) return "import";
+  if (opts.zone && opts.zoneAgeMs <= DROP_ZONE_TTL_MS) return opts.zone;
+  return opts.onInboxTarget ? "import" : "view";
+}

@@ -6197,48 +6197,93 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--accent);
 }
 
-/* The 收件 button becomes a drop target while a file is dragged over the window. */
-.inbox-topbar-btn.is-drop-target {
-  border-style: dashed;
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
+/* The 收件 button accepts links and text dragged onto it. */
 .inbox-topbar-btn.is-drop-hover {
-  border-style: solid;
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
 }
 
-.file-drag-hint {
+/* Full-window drop target while files are dragged in: left views, right imports. */
+.file-drop-overlay {
   position: fixed;
-  left: 50%;
-  bottom: 22px;
-  translate: -50% 0;
+  inset: 0;
   z-index: 60;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  box-shadow: 0 12px 32px rgba(18, 12, 34, 0.2);
-  pointer-events: none;
-  animation: fr-toast-in 160ms var(--ease-out);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  padding: 56px 24px 24px;
+  background: color-mix(in srgb, var(--bg-canvas) 86%, transparent);
+  backdrop-filter: blur(6px);
+  animation: fr-fade-in 120ms var(--ease-out);
 }
 
-.file-drag-hint svg {
+.file-drop-zone {
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-lg);
+  border: 1.5px dashed var(--border-strong);
+  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.file-drop-zone.is-hover {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.file-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 320px;
+  padding: 24px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.file-drop-card svg {
+  color: var(--text-muted);
+  transition: color 120ms ease;
+}
+
+.file-drop-zone.is-hover .file-drop-card svg {
   color: var(--accent);
 }
 
-.file-drag-hint.is-inbox {
-  border-color: var(--accent);
+.file-drop-card strong {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--text-primary);
+}
+
+.file-drop-card span {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+.file-drop-card em {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--warning);
+}
+
+.file-drop-card small {
+  margin-top: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--text-muted);
+  background: var(--bg-hover);
+}
+
+.file-drop-zone.is-hover .file-drop-card small {
+  color: var(--accent-text);
+  background: var(--accent);
 }
 
 /* Read-only preview of a file dropped from outside the project. */
