@@ -7,18 +7,19 @@ import (
 	"log"
 	"net/url"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo"
 	"iris/internal/agent"
 	"iris/internal/assetserver"
 	"iris/internal/gitcli"
 	"iris/internal/updater"
 	"iris/internal/workspace"
-	"github.com/egoist/mygo"
 )
 
 // AgentLog streams stdout/stderr chunks and lifecycle status from a local Agent CLI merge run.
@@ -372,6 +373,147 @@ func (s *AppService) RunEditAgent(taskID, runnerName, workDir, taskTitle, active
 			_ = AgentLog.Emit(win, ev)
 		}
 	})
+}
+
+// IngestResult is returned by IngestToProject once the inbox agent has started.
+type IngestResult struct {
+	Task    workspace.TaskInfo `json:"task"`
+	BatchID string             `json:"batchId"`
+	Items   []string           `json:"items"`
+	URLs    []string           `json:"urls"`
+	Skipped []string           `json:"skipped"`
+}
+
+// IngestToProject is the global inbox agent: it creates a fresh isolated draft, stages the dropped
+// or pasted material (files, folders, links, text) inside it, and launches a local Agent CLI that
+// decides where everything belongs. Iris then applies the Agent's move plan; anything unplaced
+// lands in inbox/. Progress streams as "edit" AgentLog events for the new draft's task ID.
+func (s *AppService) IngestToProject(repoPath, runnerName string, input workspace.IngestInput) (IngestResult, error) {
+	if input.IsEmpty() {
+		return IngestResult{}, errors.New("没有可整理的内容")
+	}
+	if gitcli.LookBinary(runnerName) == "" {
+		return IngestResult{}, fmt.Errorf("未在本机检测到 `%s` CLI，请先安装或换一个 Agent", runnerName)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	task, err := s.wm.CreateTask(ctx, repoPath, ingestTitle(input))
+	cancel()
+	if err != nil {
+		return IngestResult{}, err
+	}
+
+	batch, err := s.wm.StageInbox(task.WorktreePath, input)
+	if err != nil {
+		dctx, dcancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_ = s.wm.DiscardTask(dctx, repoPath, task.ID)
+		dcancel()
+		return IngestResult{}, err
+	}
+
+	prompt := agent.BuildIngestPrompt(agent.IngestPromptInput{
+		WorktreePath: task.WorktreePath,
+		BatchDir:     batch.Dir,
+		PlanPath:     batch.PlanPath(),
+		FallbackDir:  workspace.InboxFallbackDir,
+		Items:        batch.Items,
+		URLs:         batch.URLs,
+		Note:         input.Note,
+	})
+
+	// The plan is applied exactly once: after the CLI exits (Verify), or when the run is stopped
+	// or fails to start, so staged files always end up somewhere visible.
+	var once sync.Once
+	var applied workspace.InboxApplyResult
+	var applyErr error
+	apply := func() {
+		once.Do(func() { applied, applyErr = s.wm.ApplyInboxPlan(task.WorktreePath, batch.ID) })
+	}
+
+	opts := agent.RunOptions{
+		AllowWebFetch: len(batch.URLs) > 0,
+		StartMessage:  fmt.Sprintf("已启动本机 %s 收件整理 Agent，正在分析 %d 个文件、%d 个链接…\n", runnerName, len(batch.Items), len(batch.URLs)),
+		VerifyMessage: "\n正在按整理方案移动文件…\n",
+		Verify: func(context.Context) agent.VerifyResult {
+			apply()
+			if applyErr != nil {
+				return agent.VerifyResult{Message: fmt.Sprintf("移动文件失败：%v", applyErr)}
+			}
+			return agent.VerifyResult{OK: true, Message: describeInboxResult(applied)}
+		},
+	}
+	emit := func(ev agent.LogEvent) {
+		if ev.Status == "stopped" || (ev.Status == "error" && strings.HasPrefix(ev.Chunk, "启动失败")) {
+			apply()
+			ev.Chunk += fmt.Sprintf("已把暂存文件放进 %s/，没有丢失。\n", workspace.InboxFallbackDir)
+		}
+		if win := s.getWindow(); win != nil {
+			_ = AgentLog.Emit(win, ev)
+		}
+	}
+	if err := s.runner.StartWithOptions(task.ID, "edit", runnerName, task.WorktreePath, prompt, opts, emit); err != nil {
+		dctx, dcancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_ = s.wm.DiscardTask(dctx, repoPath, task.ID)
+		dcancel()
+		return IngestResult{}, err
+	}
+
+	return IngestResult{Task: task, BatchID: batch.ID, Items: batch.Items, URLs: batch.URLs, Skipped: batch.Skipped}, nil
+}
+
+func ingestTitle(in workspace.IngestInput) string {
+	var first string
+	switch {
+	case len(in.Paths) > 0:
+		first = filepath.Base(in.Paths[0])
+	case len(in.Blobs) > 0:
+		first = in.Blobs[0].Name
+	case len(in.URLs) > 0:
+		if u, err := url.Parse(strings.TrimSpace(in.URLs[0])); err == nil && u.Host != "" {
+			first = u.Host
+		}
+	}
+	total := len(in.Paths) + len(in.Blobs) + len(in.URLs)
+	for _, t := range in.Texts {
+		if strings.TrimSpace(t) != "" {
+			total++
+		}
+	}
+	if first == "" {
+		return "整理收件：粘贴内容"
+	}
+	if r := []rune(first); len(r) > 24 {
+		first = string(r[:24]) + "…"
+	}
+	if total > 1 {
+		return fmt.Sprintf("整理收件：%s 等 %d 项", first, total)
+	}
+	return "整理收件：" + first
+}
+
+func describeInboxResult(r workspace.InboxApplyResult) string {
+	var b strings.Builder
+	b.WriteString("收件整理完成。")
+	if r.Summary != "" {
+		b.WriteString(r.Summary)
+	}
+	b.WriteString("\n")
+	for _, mv := range r.Placed {
+		fmt.Fprintf(&b, "  ✓ %s\n", mv.To)
+	}
+	if n := len(r.Consumed); n > 0 {
+		fmt.Fprintf(&b, "  ✓ %d 段粘贴内容已整理进笔记\n", n)
+	}
+	if !r.HadPlan && len(r.Leftovers) > 0 {
+		fmt.Fprintf(&b, "Agent 没有给出移动方案，原始文件已放进 %s/。\n", workspace.InboxFallbackDir)
+	}
+	for _, l := range r.Leftovers {
+		fmt.Fprintf(&b, "  • %s（待你确认位置）\n", l)
+	}
+	for _, rej := range r.Rejected {
+		fmt.Fprintf(&b, "  ! 已忽略：%s\n", rej)
+	}
+	b.WriteString("所有改动都在独立草稿里，确认无误后再提交审核。")
+	return b.String()
 }
 
 // StopMergeAgent cancels an active Agent CLI run for taskID (mode: "merge", "edit", "session", or "" for all).

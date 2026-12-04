@@ -355,3 +355,54 @@ func TestRunnerVerifyDecidesMergeOutcome(t *testing.T) {
 		t.Fatalf("verified merge must be reported as done even if the CLI exited non-zero, got %+v", ev)
 	}
 }
+
+func TestWithWebFetch(t *testing.T) {
+	cases := []struct {
+		runner string
+		in     []string
+		want   []string
+	}{
+		{"claude", []string{"-p", "P", "--permission-mode", "acceptEdits"}, []string{"-p", "P", "--permission-mode", "acceptEdits", "--allowedTools", "WebFetch"}},
+		{"claude", []string{"-p", "P", "--allowedTools", "Bash(git:*)"}, []string{"-p", "P", "--allowedTools", "Bash(git:*)", "WebFetch"}},
+		{"gemini", []string{"-p", "P"}, []string{"-p", "P", "--allowed-tools", "web_fetch"}},
+		{"agy", []string{"-p", "P"}, []string{"-p", "P"}},
+		{"codex", []string{"exec", "P"}, []string{"exec", "P"}},
+	}
+	for _, c := range cases {
+		got := withWebFetch(c.runner, append([]string(nil), c.in...))
+		if strings.Join(got, "\x00") != strings.Join(c.want, "\x00") {
+			t.Fatalf("%s: got %q want %q", c.runner, got, c.want)
+		}
+	}
+}
+
+func TestBuildIngestPrompt(t *testing.T) {
+	p := BuildIngestPrompt(IngestPromptInput{
+		WorktreePath: "/wt/task-1",
+		BatchDir:     ".iris-inbox/b1",
+		PlanPath:     ".iris-inbox/b1/plan.json",
+		FallbackDir:  "inbox",
+		Items:        []string{".iris-inbox/b1/files/report.pdf"},
+		URLs:         []string{"https://example.com/post"},
+		Note:         "放到调研目录",
+	})
+	for _, want := range []string{
+		"`/wt/task-1`",
+		"`.iris-inbox/b1/files/report.pdf`",
+		"https://example.com/post",
+		"放到调研目录",
+		"`.iris-inbox/b1/plan.json`",
+		"\"from\": \".iris-inbox/b1/files/",
+		"`inbox/`",
+		"6. 最后把移动方案写入",
+		"\"consumed\"",
+	} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("prompt missing %q:\n%s", want, p)
+		}
+	}
+	noLinks := BuildIngestPrompt(IngestPromptInput{BatchDir: "b", PlanPath: "b/plan.json", FallbackDir: "inbox", Items: []string{"b/files/x.md"}})
+	if strings.Contains(noLinks, "待收录链接") || !strings.Contains(noLinks, "5. 最后把移动方案写入") {
+		t.Fatalf("prompt without links should skip the link step:\n%s", noLinks)
+	}
+}

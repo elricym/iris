@@ -74,6 +74,29 @@ export interface FileStat {
   kind: string;
   size: number;
   isBinary: boolean;
+  isDir: boolean;
+}
+
+export interface IngestBlob {
+  name: string;
+  base64: string;
+}
+
+export interface IngestInput {
+  paths: string[];
+  blobs: IngestBlob[];
+  urls: string[];
+  texts: string[];
+  note: string;
+}
+
+/** IngestResult is returned by IngestToProject once the inbox agent has started. */
+export interface IngestResult {
+  task: TaskInfo;
+  batchId: string;
+  items: string[];
+  urls: string[];
+  skipped: string[];
 }
 
 export interface LifecycleStep {
@@ -300,6 +323,13 @@ export const AppService = {
    * and computes their lifecycle progress bar states, optionally batch-refreshing GitHub PR statuses.
    */
   getWorktreeStatuses: bind<[string, boolean], WorktreeStatusReport>("AppService.GetWorktreeStatuses", (repoPath: string, refreshRemote: boolean) => [repoPath, refreshRemote]),
+  /**
+   * IngestToProject is the global inbox agent: it creates a fresh isolated draft, stages the dropped
+   * or pasted material (files, folders, links, text) inside it, and launches a local Agent CLI that
+   * decides where everything belongs. Iris then applies the Agent's move plan; anything unplaced
+   * lands in inbox/. Progress streams as "edit" AgentLog events for the new draft's task ID.
+   */
+  ingestToProject: bind<[string, string, IngestInput], IngestResult>("AppService.IngestToProject", (repoPath: string, runnerName: string, input: IngestInput) => [repoPath, runnerName, input]),
   /** InitRepo initializes a Git repository (branch main + initial baseline commit) inside dir. */
   initRepo: bind<[string], RepoInfo>("AppService.InitRepo", (dir: string) => [dir]),
   /**

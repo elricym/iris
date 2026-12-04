@@ -73,7 +73,13 @@ export function installBrowserPreviewMock() {
   const task1Root = "/.iris/worktrees/demo/task-roadmap";
   const extRoot = "/tmp/claude-agent-wt";
 
+  const downloadsRoot = "/Users/demo/Downloads";
   const filesByRoot: Record<string, Record<string, string>> = {
+    [downloadsRoot]: {
+      "竞品访谈纪要.md": "# 竞品访谈纪要\n\n> 2026-11-28 · 与 3 家团队的访谈汇总\n\n## 关键发现\n\n- 团队普遍用网盘 + 聊天群收集资料，**整理成本高**\n- 希望拖进来就能自动归档，并能在正式版前审核\n- 对 AI 直接改正式文档仍有顾虑\n\n## 下一步\n\n1. 做一个收件整理的原型\n2. 和设计确认拖放交互\n",
+      "报价对比.csv": "厂商,年费(万元),席位,备注\nA 公司,18,50,含私有化\nB 公司,12,30,仅 SaaS\nC 公司,25,100,含培训\n",
+      "调研素材/截图说明.md": "# 截图说明\n",
+    },
     [mainRoot]: {
       "README.md": `# 欢迎来到 Iris 知识库
 
@@ -1012,6 +1018,10 @@ func (s *Server) Search(query string) ([]string, error) {
     "AppService.ListFiles": (rootDir: string) => buildTree(rootDir),
     "AppService.StatFile": (rootDir: string, relPath: string): FileStat => {
       const map = filesByRoot[rootDir] ?? {};
+      if (!(relPath in map) && Object.keys(map).some((k) => k.startsWith(relPath + "/"))) {
+        const dirName = relPath.split("/").pop() ?? relPath;
+        return { path: relPath, name: dirName, ext: "", kind: "folder", size: 0, isBinary: false, isDir: true };
+      }
       if (!(relPath in map)) throw new Error("文件不存在");
       const name = relPath.split("/").pop() ?? relPath;
       const { kind, ext } = classifyPreviewFile(name);
@@ -1023,6 +1033,7 @@ func (s *Server) Search(query string) ([]string, error) {
         kind,
         size: kind === "pdf" ? SAMPLE_PDF_BYTES.length : new Blob([text]).size,
         isBinary: kind === "pdf" || (kind === "image" && ext !== ".svg") || kind === "media",
+        isDir: false,
       };
     },
     "AppService.GetFileURL": (rootDir: string, relPath: string): string => {
@@ -1781,6 +1792,42 @@ index 0000000..c51f0a2
       send("running", `\x1b[36m▸\x1b[39m 已启动本机 ${runner} Agent，正在修改文件...\n`);
       window.setTimeout(() => send("done", `\x1b[32m✓\x1b[39m Agent 修改已完成，已自动刷新内容。\n`), 900);
     },
+    "AppService.IngestToProject": (
+      repoPath: string,
+      runner: string,
+      input: { paths: string[]; blobs: { name: string }[]; urls: string[]; texts: string[]; note: string }
+    ) => {
+      const names = [
+        ...input.paths.map((p) => p.split("/").pop() || p),
+        ...input.blobs.map((b) => b.name),
+        ...input.urls.map((u) => new URL(u).host),
+        ...input.texts.map((_, i) => `pasted-${i + 1}.md`),
+      ];
+      if (names.length === 0) throw new Error("没有可整理的内容");
+      const title = names.length > 1 ? `整理收件：${names[0]} 等 ${names.length} 项` : `整理收件：${names[0] ?? "粘贴内容"}`;
+      const task = handlers["AppService.CreateTask"]!(repoPath, title) as TaskInfo;
+      const send = (status: string, chunk: string) =>
+        emit("agent:log", { taskId: task.id, mode: "edit", runner, status, chunk, timestamp: new Date().toISOString() } satisfies LogEvent);
+      window.setTimeout(() => {
+        send("running", `\x1b[36m▸\x1b[39m 已启动本机 ${runner} 收件整理 Agent，正在分析 ${names.length} 项…\n`);
+        window.setTimeout(() => {
+          const files = filesByRoot[task.worktreePath] ?? (filesByRoot[task.worktreePath] = {});
+          for (const n of names) {
+            files[`收件整理/${n.endsWith(".md") ? n : n + ".md"}`] = `# ${n}\n\n（预览模式：模拟整理结果）\n`;
+          }
+          task.changedFiles = names.map((n) => ({ path: `收件整理/${n}`, status: "A", committed: false }));
+          send("running", "\n正在按整理方案移动文件…\n");
+          send("done", `\n\x1b[32m✓\x1b[39m 收件整理完成。${names.map((n) => `\n  ✓ 收件整理/${n}`).join("")}\n`);
+        }, 1400);
+      }, 50);
+      return {
+        task,
+        batchId: "preview",
+        items: names.filter((_, i) => i < input.paths.length + input.blobs.length + input.texts.length),
+        urls: input.urls,
+        skipped: [],
+      };
+    },
     "AppService.RunMergeAgent": (taskId: string, runner: string) => {
       const send = (status: string, chunk: string) =>
         emit("agent:log", {
@@ -1990,6 +2037,10 @@ git status --short
     mockUpdateState = buildMockUpdateState(mode);
     emit("update:state", { ...mockUpdateState });
   };
+
+  // Dev-only stand-in for a Finder drop: fires the same event MyGo sends with real paths.
+  (globalThis as any).__irisMockFileDrop = (paths: string[], x = innerWidth / 2, y = innerHeight / 2) =>
+    emit("mygo:file-drop", { paths, x, y });
 
   (globalThis as any).mygo = {
     platform: "darwin",

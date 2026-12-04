@@ -67,9 +67,10 @@ type FileStat struct {
 	Path     string `json:"path"`
 	Name     string `json:"name"`
 	Ext      string `json:"ext"`
-	Kind     string `json:"kind"` // markdown, code, html, pdf, image, media, table, binary
+	Kind     string `json:"kind"` // markdown, code, html, pdf, image, media, table, binary, folder
 	Size     int64  `json:"size"`
 	IsBinary bool   `json:"isBinary"`
+	IsDir    bool   `json:"isDir"`
 }
 
 // TaskMeta is persisted locally in ~/.iris/state.json.
@@ -1142,6 +1143,14 @@ func (m *Manager) StatFile(rootDir, relPath string) (FileStat, error) {
 	info, err := os.Stat(full)
 	if err != nil {
 		return FileStat{}, err
+	}
+	if info.IsDir() {
+		return FileStat{
+			Path:  filepath.ToSlash(filepath.Clean(filepath.FromSlash(relPath))),
+			Name:  info.Name(),
+			Kind:  "folder",
+			IsDir: true,
+		}, nil
 	}
 	kind, ext := ClassifyFile(info.Name())
 	isBin := kind == "pdf" || kind == "image" || kind == "media" || kind == "binary"

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { currentWindow, isMyGo } from "mygo-runtime";
+import { currentWindow, isMyGo, onFileDrop } from "mygo-runtime";
 import {
   Asterisk,
   CheckCircle2,
@@ -11,6 +11,7 @@ import {
   FolderPlus,
   GitBranch,
   GitPullRequest,
+  Inbox,
   Layers,
   ListTree,
   MessageSquareCode,
@@ -34,6 +35,7 @@ import {
   type EnvStatus,
   type FileNode,
   type FileStat,
+  type IngestResult,
   type RecentRepo,
   type RepoInfo,
   type State as UpdateState,
@@ -64,6 +66,10 @@ import {
 } from "./components/MarkdownReader";
 import { findActiveOutlineId } from "./lib/codeOutline";
 import { RightPanel, type RightPanelTab } from "./components/RightPanel";
+import { InboxCapture, type InboxCaptureHandle, type InboxJob } from "./components/InboxCapture";
+import { FilePreviewDialog } from "./components/FilePreviewDialog";
+import { FileDropOverlay } from "./components/FileDropOverlay";
+import { decideDropAction, isInInboxDropZone, payloadFromDrop, resolveDroppedFile, splitPath, INBOX_DROP_ZONE_ATTR, type DropZone } from "./lib/inbox";
 import { DiffModal } from "./components/DiffModal";
 import { SearchModal } from "./components/SearchModal";
 import { NativeDialog } from "./components/NativeDialog";
@@ -353,6 +359,18 @@ export function App() {
   const [relaunchingUpdate, setRelaunchingUpdate] = useState(false);
   const [relaunchConfirmCount, setRelaunchConfirmCount] = useState<number | null>(null);
   const prevUpdateStatusRef = useRef<string | null>(null);
+
+  const [ingestJobs, setIngestJobs] = useState<InboxJob[]>([]);
+  const inboxRef = useRef<InboxCaptureHandle>(null);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
+  const [fileDragging, setFileDragging] = useState(false);
+  const [inboxDropHover, setInboxDropHover] = useState(false);
+  const [dropHoverZone, setDropHoverZone] = useState<DropZone | null>(null);
+  const [dragItemCount, setDragItemCount] = useState(0);
+  // The overlay half the user let go on; MyGo's native paths arrive a moment after the DOM drop.
+  const lastDropZoneRef = useRef<{ zone: DropZone; at: number } | null>(null);
+  const ingestTaskIdsRef = useRef<Set<string>>(new Set());
 
   const [toast, setToast] = useState<string>("");
   const toastTimerRef = useRef<number | null>(null);
@@ -1125,7 +1143,10 @@ export function App() {
           await loadFileContent(t.worktreePath, activeFile);
         }
       }
-      notify("AI 修改已完成，已自动刷新文档内容");
+      // Inbox runs report their own outcome (see the inbox agent log listener).
+      if (!ingestTaskIdsRef.current.has(taskId)) {
+        notify("AI 修改已完成，已自动刷新文档内容");
+      }
     },
     [activeCtx, activeFile, loadFileContent, notify, refreshSessions, refreshTasks, refreshTree, repo]
   );
@@ -1542,6 +1563,240 @@ export function App() {
     }
     await executeRelaunchToUpdate();
   }, [executeRelaunchToUpdate, runningSessionKeys.length, runningTaskIds.length]);
+
+  // --- Global inbox agent (drag & drop / paste → organized into a fresh draft) ---
+  const handleIngestStarted = useCallback(
+    (res: IngestResult, runner: string) => {
+      ingestTaskIdsRef.current.add(res.task.id);
+      setIngestJobs((prev) => [
+        {
+          taskId: res.task.id,
+          title: res.task.title,
+          runner,
+          status: "running",
+          itemCount: res.items.length + res.urls.length,
+          startedAt: new Date().toISOString(),
+        },
+        ...prev.filter((j) => j.taskId !== res.task.id),
+      ]);
+      if (repo) void refreshTasks(repo.path);
+      const skipped = res.skipped.length > 0 ? `（${res.skipped.length} 项无法读取已跳过）` : "";
+      notify(`已交给 ${runner} 整理，结果会放进草稿「${res.task.title}」${skipped}`);
+    },
+    [notify, refreshTasks, repo]
+  );
+
+  const handleOpenIngestJob = useCallback(
+    async (taskId: string) => {
+      if (!repo) return;
+      let list = tasks;
+      if (!list.some((t) => t.id === taskId)) {
+        list = await refreshTasks(repo.path);
+      }
+      if (!list.some((t) => t.id === taskId)) {
+        notify("这份整理草稿已不存在（可能已合并或清理）");
+        return;
+      }
+      await switchContext({ kind: "task", taskId }, false);
+      setRightPanelTab("ai");
+      setRightPanelOpen(true);
+      if (window.innerWidth < 1080) setSidebarOpen(false);
+    },
+    [notify, refreshTasks, repo, switchContext, tasks]
+  );
+
+  // --- Dropped files: view them, unless they land on the inbox (its sheet or the 收件 button) ---
+  const viewDroppedPaths = useCallback(
+    async (paths: string[]) => {
+      if (!repo || paths.length === 0) return;
+      const first = paths[0]!;
+      const target = resolveDroppedFile(first, activeRootDir, repo.path);
+      const hidden = (rel: string) => rel.split("/").some((seg) => seg.startsWith(".") || seg === "node_modules");
+      if (paths.length > 1) {
+        notify(`一次只能查看一个文件，已打开「${splitPath(first).name}」；想一起整理可以拖到「收件」按钮`);
+      }
+      if (target.kind === "external" || hidden(target.rel)) {
+        setPreviewPath(first);
+        return;
+      }
+      const root = target.kind === "active" ? activeRootDir : repo.path;
+      try {
+        const st = await AppService.statFile(root, target.rel);
+        if (st.isDir) {
+          notify(`「${target.rel}」是当前项目里的文件夹，可以在左侧文件树中展开`);
+          return;
+        }
+      } catch (err) {
+        notify(`无法打开：${err instanceof Error ? err.message : String(err)}`);
+        return;
+      }
+      if (target.kind === "active" && activeCtx.kind !== "worktrees") {
+        await switchFile(target.rel);
+        return;
+      }
+      // In the main version (from a draft or the drafts overview): switch there and open it.
+      setActiveFile(target.rel);
+      await switchContext({ kind: "main" }, false);
+      if (target.kind === "main" && activeCtx.kind === "task") {
+        notify(`「${splitPath(first).name}」在正式版里，已切换到正式版查看`);
+      }
+    },
+    [activeCtx.kind, activeRootDir, notify, repo, switchContext, switchFile]
+  );
+
+  const dropRouterRef = useRef<(paths: string[], x: number, y: number) => void>(() => {});
+  dropRouterRef.current = (paths, x, y) => {
+    const picked = lastDropZoneRef.current;
+    lastDropZoneRef.current = null;
+    if (!repo || paths.length === 0) return;
+    const inbox = inboxRef.current;
+    const action = decideDropAction({
+      sheetOpen: Boolean(inbox?.isOpen()),
+      zone: picked?.zone ?? null,
+      zoneAgeMs: picked ? Date.now() - picked.at : Infinity,
+      onInboxTarget: isInInboxDropZone(document.elementFromPoint(x, y)),
+    });
+    if (action === "import" && inbox) {
+      inbox.add({ paths });
+      return;
+    }
+    void viewDroppedPaths(paths);
+  };
+
+  const handleOverlayDragOver = useCallback((zone: DropZone, e: React.DragEvent) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    setDropHoverZone((prev) => (prev === zone ? prev : zone));
+  }, []);
+
+  const handleOverlayDrop = useCallback(
+    (zone: DropZone, e: React.DragEvent) => {
+      e.preventDefault();
+      lastDropZoneRef.current = { zone, at: Date.now() };
+      if (isMyGo()) return; // the native router takes it from here, with real paths
+      // Browser preview: no paths, only in-memory files.
+      const files = Array.from(e.dataTransfer.files ?? []);
+      lastDropZoneRef.current = null;
+      if (files.length === 0) return;
+      if (zone === "import") inboxRef.current?.add({ files });
+      else notify("浏览器预览模式拿不到本地文件路径，无法查看；在 Iris 桌面版里可以");
+    },
+    [notify]
+  );
+
+  // MyGo delivers the real paths of files dropped from Finder (folders included) with the drop point.
+  useEffect(() => {
+    if (!isMyGo()) return;
+    const off = onFileDrop(({ paths, x, y }) => dropRouterRef.current(paths ?? [], x, y));
+    return () => {
+      off?.();
+    };
+  }, []);
+
+  // Track external file drags for the drop hint; never take the drop here (the native router does).
+  useEffect(() => {
+    let hideTimer: number | null = null;
+    let internal = false;
+    const isFileDrag = (e: DragEvent) => !internal && Array.from(e.dataTransfer?.types ?? []).includes("Files");
+    const onStart = () => {
+      internal = true;
+    };
+    const onEnd = () => {
+      internal = false;
+      setFileDragging(false);
+    };
+    const onOver = (e: DragEvent) => {
+      if (!isFileDrag(e)) return;
+      setFileDragging(true);
+      setDragItemCount(e.dataTransfer?.items?.length ?? 0);
+      if (hideTimer) window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        setFileDragging(false);
+        setInboxDropHover(false);
+        setDropHoverZone(null);
+      }, 220);
+    };
+    const onDrop = () => {
+      if (hideTimer) window.clearTimeout(hideTimer);
+      setFileDragging(false);
+      setInboxDropHover(false);
+      setDropHoverZone(null);
+    };
+    // Outside MyGo (browser preview) nothing stops the browser from navigating to a dropped file.
+    const keepPage = (e: DragEvent) => {
+      if (isFileDrag(e) && !e.defaultPrevented) e.preventDefault();
+    };
+    document.addEventListener("dragstart", onStart, true);
+    document.addEventListener("dragend", onEnd, true);
+    window.addEventListener("dragenter", onOver, true);
+    window.addEventListener("dragover", onOver, true);
+    window.addEventListener("drop", onDrop, true);
+    window.addEventListener("dragover", keepPage);
+    window.addEventListener("drop", keepPage);
+    return () => {
+      if (hideTimer) window.clearTimeout(hideTimer);
+      document.removeEventListener("dragstart", onStart, true);
+      document.removeEventListener("dragend", onEnd, true);
+      window.removeEventListener("dragenter", onOver, true);
+      window.removeEventListener("dragover", onOver, true);
+      window.removeEventListener("drop", onDrop, true);
+      window.removeEventListener("dragover", keepPage);
+      window.removeEventListener("drop", keepPage);
+    };
+  }, []);
+
+  const inboxButtonDropHandlers = {
+    onDragOver: (e: React.DragEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      if (!inboxDropHover) setInboxDropHover(true);
+    },
+    onDragLeave: () => setInboxDropHover(false),
+    onDrop: (e: React.DragEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      setInboxDropHover(false);
+      // Files arrive through the native router (it sees the drop point is on this button).
+      const incoming = payloadFromDrop(e.dataTransfer, !isMyGo());
+      if (Object.values(incoming).some((v) => Array.isArray(v) && v.length > 0)) inboxRef.current?.add(incoming);
+    },
+  };
+
+  // Inbox jobs belong to the open knowledge base.
+  useEffect(() => {
+    setIngestJobs([]);
+  }, [repo?.path]);
+
+  const inboxCtxRef = useRef({ repo, activeCtx, tasks, refreshTasks, refreshTree, notify });
+  inboxCtxRef.current = { repo, activeCtx, tasks, refreshTasks, refreshTree, notify };
+  useEffect(() => {
+    const off = events.agentLog.on((ev) => {
+      if (ev.mode !== "edit" || ev.status === "running" || !ingestTaskIdsRef.current.has(ev.taskId)) return;
+      const status = ev.status as InboxJob["status"];
+      let title = "";
+      setIngestJobs((prev) =>
+        prev.map((j) => {
+          if (j.taskId !== ev.taskId) return j;
+          title = j.title;
+          return { ...j, status };
+        })
+      );
+      const ctx = inboxCtxRef.current;
+      if (!ctx.repo) return;
+      void ctx.refreshTasks(ctx.repo.path).then((latest) => {
+        const t = latest.find((item) => item.id === ev.taskId);
+        if (t && ctx.activeCtx.kind === "task" && ctx.activeCtx.taskId === ev.taskId && status !== "done") {
+          void ctx.refreshTree(t.worktreePath);
+        }
+        const name = title || t?.title || "收件整理";
+        if (status === "done") {
+          ctx.notify(`「${name}」整理完成，点顶部「收件」查看结果`);
+        } else if (status === "error") {
+          ctx.notify(`「${name}」整理出错，原始文件已放进草稿的 inbox/ 目录`);
+        }
+      });
+    });
+    return off;
+  }, []);
 
   const handleSubmitted = useCallback(
     async (_res: SubmitResult) => {
@@ -2123,6 +2378,7 @@ export function App() {
     : "document-body with-right-wide";
 
   const hasAnyRunningAgent = runningTaskIds.length > 0 || runningSessionKeys.length > 0;
+  const runningIngestCount = ingestJobs.filter((j) => j.status === "running").length;
 
   // --- Main App Shell ---
   return (
@@ -2557,6 +2813,18 @@ export function App() {
                   />
                 ) : null}
 
+                <button
+                  type="button"
+                  className={`btn inbox-topbar-btn ${inboxDropHover ? "is-drop-hover" : ""} ${inboxOpen ? "btn-soft-active" : ""}`}
+                  onClick={() => inboxRef.current?.open()}
+                  title="把文件、文件夹、链接或文字拖到这里（或在空白处 ⌘V），让 Agent 自动整理进项目"
+                  {...{ [INBOX_DROP_ZONE_ATTR]: "" }}
+                  {...inboxButtonDropHandlers}
+                >
+                  {runningIngestCount > 0 ? <span className="pulse-dot" aria-hidden="true" /> : <Inbox size={14} aria-hidden="true" />}
+                  收件
+                </button>
+
                 {/* Direct AI Edit Sidebar Launcher — uses soft active style so only 1 solid btn-primary exists */}
                 <button
                   type="button"
@@ -2858,6 +3126,44 @@ export function App() {
         </div>
         )}
       </main>
+
+      {fileDragging && !inboxOpen && !previewPath ? (
+        <FileDropOverlay
+          hoverZone={dropHoverZone}
+          itemCount={dragItemCount}
+          isGitRepo={isGitRepo}
+          onDragOverZone={handleOverlayDragOver}
+          onDropZone={handleOverlayDrop}
+        />
+      ) : null}
+
+      <FilePreviewDialog
+        path={previewPath}
+        onClose={() => setPreviewPath(null)}
+        onSendToInbox={(p) => {
+          setPreviewPath(null);
+          inboxRef.current?.add({ paths: [p] });
+        }}
+        onOpenAsRepo={(p) => {
+          setPreviewPath(null);
+          void handleOpenRepoPath(p);
+        }}
+        onNotify={notify}
+      />
+
+      <InboxCapture
+        ref={inboxRef}
+        enabled={Boolean(repo)}
+        repoPath={repo.path}
+        isGitRepo={isGitRepo}
+        env={env}
+        onOpenChange={setInboxOpen}
+        jobs={ingestJobs}
+        onRequestInitGit={handleRequestInitGit}
+        onStarted={handleIngestStarted}
+        onOpenJob={(taskId) => void handleOpenIngestJob(taskId)}
+        onNotify={notify}
+      />
 
       {/* Auxiliary Light-Dismiss Modals */}
       <DiffModal
