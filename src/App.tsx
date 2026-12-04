@@ -11,6 +11,7 @@ import {
   FolderPlus,
   GitBranch,
   GitPullRequest,
+  Inbox,
   Layers,
   ListTree,
   MessageSquareCode,
@@ -34,6 +35,7 @@ import {
   type EnvStatus,
   type FileNode,
   type FileStat,
+  type IngestResult,
   type RecentRepo,
   type RepoInfo,
   type State as UpdateState,
@@ -64,6 +66,7 @@ import {
 } from "./components/MarkdownReader";
 import { findActiveOutlineId } from "./lib/codeOutline";
 import { RightPanel, type RightPanelTab } from "./components/RightPanel";
+import { InboxCapture, type InboxJob } from "./components/InboxCapture";
 import { DiffModal } from "./components/DiffModal";
 import { SearchModal } from "./components/SearchModal";
 import { NativeDialog } from "./components/NativeDialog";
@@ -353,6 +356,10 @@ export function App() {
   const [relaunchingUpdate, setRelaunchingUpdate] = useState(false);
   const [relaunchConfirmCount, setRelaunchConfirmCount] = useState<number | null>(null);
   const prevUpdateStatusRef = useRef<string | null>(null);
+
+  const [ingestJobs, setIngestJobs] = useState<InboxJob[]>([]);
+  const [inboxOpenSignal, setInboxOpenSignal] = useState(0);
+  const ingestTaskIdsRef = useRef<Set<string>>(new Set());
 
   const [toast, setToast] = useState<string>("");
   const toastTimerRef = useRef<number | null>(null);
@@ -1125,7 +1132,10 @@ export function App() {
           await loadFileContent(t.worktreePath, activeFile);
         }
       }
-      notify("AI 修改已完成，已自动刷新文档内容");
+      // Inbox runs report their own outcome (see the inbox agent log listener).
+      if (!ingestTaskIdsRef.current.has(taskId)) {
+        notify("AI 修改已完成，已自动刷新文档内容");
+      }
     },
     [activeCtx, activeFile, loadFileContent, notify, refreshSessions, refreshTasks, refreshTree, repo]
   );
@@ -1542,6 +1552,84 @@ export function App() {
     }
     await executeRelaunchToUpdate();
   }, [executeRelaunchToUpdate, runningSessionKeys.length, runningTaskIds.length]);
+
+  // --- Global inbox agent (drag & drop / paste → organized into a fresh draft) ---
+  const handleIngestStarted = useCallback(
+    (res: IngestResult, runner: string) => {
+      ingestTaskIdsRef.current.add(res.task.id);
+      setIngestJobs((prev) => [
+        {
+          taskId: res.task.id,
+          title: res.task.title,
+          runner,
+          status: "running",
+          itemCount: res.items.length + res.urls.length,
+          startedAt: new Date().toISOString(),
+        },
+        ...prev.filter((j) => j.taskId !== res.task.id),
+      ]);
+      if (repo) void refreshTasks(repo.path);
+      const skipped = res.skipped.length > 0 ? `（${res.skipped.length} 项无法读取已跳过）` : "";
+      notify(`已交给 ${runner} 整理，结果会放进草稿「${res.task.title}」${skipped}`);
+    },
+    [notify, refreshTasks, repo]
+  );
+
+  const handleOpenIngestJob = useCallback(
+    async (taskId: string) => {
+      if (!repo) return;
+      let list = tasks;
+      if (!list.some((t) => t.id === taskId)) {
+        list = await refreshTasks(repo.path);
+      }
+      if (!list.some((t) => t.id === taskId)) {
+        notify("这份整理草稿已不存在（可能已合并或清理）");
+        return;
+      }
+      await switchContext({ kind: "task", taskId }, false);
+      setRightPanelTab("ai");
+      setRightPanelOpen(true);
+      if (window.innerWidth < 1080) setSidebarOpen(false);
+    },
+    [notify, refreshTasks, repo, switchContext, tasks]
+  );
+
+  // Inbox jobs belong to the open knowledge base.
+  useEffect(() => {
+    setIngestJobs([]);
+  }, [repo?.path]);
+
+  const inboxCtxRef = useRef({ repo, activeCtx, tasks, refreshTasks, refreshTree, notify });
+  inboxCtxRef.current = { repo, activeCtx, tasks, refreshTasks, refreshTree, notify };
+  useEffect(() => {
+    const off = events.agentLog.on((ev) => {
+      if (ev.mode !== "edit" || ev.status === "running" || !ingestTaskIdsRef.current.has(ev.taskId)) return;
+      const status = ev.status as InboxJob["status"];
+      let title = "";
+      setIngestJobs((prev) =>
+        prev.map((j) => {
+          if (j.taskId !== ev.taskId) return j;
+          title = j.title;
+          return { ...j, status };
+        })
+      );
+      const ctx = inboxCtxRef.current;
+      if (!ctx.repo) return;
+      void ctx.refreshTasks(ctx.repo.path).then((latest) => {
+        const t = latest.find((item) => item.id === ev.taskId);
+        if (t && ctx.activeCtx.kind === "task" && ctx.activeCtx.taskId === ev.taskId && status !== "done") {
+          void ctx.refreshTree(t.worktreePath);
+        }
+        const name = title || t?.title || "收件整理";
+        if (status === "done") {
+          ctx.notify(`「${name}」整理完成，点顶部「收件」查看结果`);
+        } else if (status === "error") {
+          ctx.notify(`「${name}」整理出错，原始文件已放进草稿的 inbox/ 目录`);
+        }
+      });
+    });
+    return off;
+  }, []);
 
   const handleSubmitted = useCallback(
     async (_res: SubmitResult) => {
@@ -2123,6 +2211,7 @@ export function App() {
     : "document-body with-right-wide";
 
   const hasAnyRunningAgent = runningTaskIds.length > 0 || runningSessionKeys.length > 0;
+  const runningIngestCount = ingestJobs.filter((j) => j.status === "running").length;
 
   // --- Main App Shell ---
   return (
@@ -2557,6 +2646,16 @@ export function App() {
                   />
                 ) : null}
 
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setInboxOpenSignal((n) => n + 1)}
+                  title="把文件、文件夹、链接或文字拖进窗口（或在空白处 ⌘V），让 Agent 自动整理进项目"
+                >
+                  {runningIngestCount > 0 ? <span className="pulse-dot" aria-hidden="true" /> : <Inbox size={14} aria-hidden="true" />}
+                  收件
+                </button>
+
                 {/* Direct AI Edit Sidebar Launcher — uses soft active style so only 1 solid btn-primary exists */}
                 <button
                   type="button"
@@ -2858,6 +2957,19 @@ export function App() {
         </div>
         )}
       </main>
+
+      <InboxCapture
+        enabled={Boolean(repo)}
+        repoPath={repo.path}
+        isGitRepo={isGitRepo}
+        env={env}
+        openSignal={inboxOpenSignal}
+        jobs={ingestJobs}
+        onRequestInitGit={handleRequestInitGit}
+        onStarted={handleIngestStarted}
+        onOpenJob={(taskId) => void handleOpenIngestJob(taskId)}
+        onNotify={notify}
+      />
 
       {/* Auxiliary Light-Dismiss Modals */}
       <DiffModal

@@ -1781,6 +1781,42 @@ index 0000000..c51f0a2
       send("running", `\x1b[36m▸\x1b[39m 已启动本机 ${runner} Agent，正在修改文件...\n`);
       window.setTimeout(() => send("done", `\x1b[32m✓\x1b[39m Agent 修改已完成，已自动刷新内容。\n`), 900);
     },
+    "AppService.IngestToProject": (
+      repoPath: string,
+      runner: string,
+      input: { paths: string[]; blobs: { name: string }[]; urls: string[]; texts: string[]; note: string }
+    ) => {
+      const names = [
+        ...input.paths.map((p) => p.split("/").pop() || p),
+        ...input.blobs.map((b) => b.name),
+        ...input.urls.map((u) => new URL(u).host),
+        ...input.texts.map((_, i) => `pasted-${i + 1}.md`),
+      ];
+      if (names.length === 0) throw new Error("没有可整理的内容");
+      const title = names.length > 1 ? `整理收件：${names[0]} 等 ${names.length} 项` : `整理收件：${names[0] ?? "粘贴内容"}`;
+      const task = handlers["AppService.CreateTask"]!(repoPath, title) as TaskInfo;
+      const send = (status: string, chunk: string) =>
+        emit("agent:log", { taskId: task.id, mode: "edit", runner, status, chunk, timestamp: new Date().toISOString() } satisfies LogEvent);
+      window.setTimeout(() => {
+        send("running", `\x1b[36m▸\x1b[39m 已启动本机 ${runner} 收件整理 Agent，正在分析 ${names.length} 项…\n`);
+        window.setTimeout(() => {
+          const files = filesByRoot[task.worktreePath] ?? (filesByRoot[task.worktreePath] = {});
+          for (const n of names) {
+            files[`收件整理/${n.endsWith(".md") ? n : n + ".md"}`] = `# ${n}\n\n（预览模式：模拟整理结果）\n`;
+          }
+          task.changedFiles = names.map((n) => ({ path: `收件整理/${n}`, status: "A", committed: false }));
+          send("running", "\n正在按整理方案移动文件…\n");
+          send("done", `\n\x1b[32m✓\x1b[39m 收件整理完成。${names.map((n) => `\n  ✓ 收件整理/${n}`).join("")}\n`);
+        }, 1400);
+      }, 50);
+      return {
+        task,
+        batchId: "preview",
+        items: names.filter((_, i) => i < input.paths.length + input.blobs.length + input.texts.length),
+        urls: input.urls,
+        skipped: [],
+      };
+    },
     "AppService.RunMergeAgent": (taskId: string, runner: string) => {
       const send = (status: string, chunk: string) =>
         emit("agent:log", {

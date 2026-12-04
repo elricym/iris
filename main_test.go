@@ -1,6 +1,15 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"iris/internal/agent"
+	"iris/internal/workspace"
+)
 
 func TestParseExternalURL(t *testing.T) {
 	valid := []struct {
@@ -53,5 +62,109 @@ func TestShouldInterceptNavigation(t *testing.T) {
 	}
 	if _, ok := shouldInterceptNavigation("mygo://app/index.html", true, false); ok {
 		t.Fatalf("expected internal app scheme not to be intercepted")
+	}
+}
+
+func TestIngestTitle(t *testing.T) {
+	cases := []struct {
+		in   workspace.IngestInput
+		want string
+	}{
+		{workspace.IngestInput{Paths: []string{"/Users/a/Downloads/季度报告.pdf"}}, "整理收件：季度报告.pdf"},
+		{workspace.IngestInput{Paths: []string{"/x/a.md", "/x/b.md"}, URLs: []string{"https://e.com"}}, "整理收件：a.md 等 3 项"},
+		{workspace.IngestInput{URLs: []string{"https://docs.example.com/p"}}, "整理收件：docs.example.com"},
+		{workspace.IngestInput{Texts: []string{"hi"}}, "整理收件：粘贴内容"},
+	}
+	for _, c := range cases {
+		if got := ingestTitle(c.in); got != c.want {
+			t.Errorf("ingestTitle(%+v) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestIngestToProjectEndToEnd drives the whole inbox chain against a real Git repo with a fake
+// agent CLI: draft creation, staging, the agent writing a plan, and Iris applying it.
+func TestIngestToProjectEndToEnd(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	for k, v := range map[string]string{
+		"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+		"GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
+	} {
+		t.Setenv(k, v)
+	}
+
+	binDir := t.TempDir()
+	script := `#!/bin/sh
+b=$(ls -d .iris-inbox/*/ | head -1); b=${b%/}
+cat > "$b/plan.json" <<J
+{"moves":[{"from":"$b/files/report.pdf","to":"docs/report.pdf"}],"consumed":["$b/files/pasted-1.md"],"summary":"ok"}
+J
+echo "# 会议纪要" > meeting.md
+case "$*" in *WebFetch*) echo "webfetch-allowed" > webfetch.txt ;; esac
+echo organized
+`
+	if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("# KB\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", repo, "init", "-b", "main").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "report.pdf"), []byte("%PDF-1.4"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	wm, err := workspace.NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &AppService{wm: wm, runner: agent.NewRunner()}
+	res, err := svc.IngestToProject(repo, "claude", workspace.IngestInput{
+		Paths: []string{filepath.Join(src, "report.pdf")},
+		URLs:  []string{"https://example.com/post"},
+		Texts: []string{"会议纪要：周五发布"},
+	})
+	if err != nil {
+		t.Fatalf("IngestToProject: %v", err)
+	}
+	if res.Task.Title != "整理收件：report.pdf 等 3 项" || len(res.Items) != 2 || len(res.URLs) != 1 {
+		t.Fatalf("unexpected result %+v", res)
+	}
+
+	wt := res.Task.WorktreePath
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		_, stagingErr := os.Stat(filepath.Join(wt, workspace.InboxStagingDir))
+		if os.IsNotExist(stagingErr) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("staging area was never applied")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if b, err := os.ReadFile(filepath.Join(wt, "docs", "report.pdf")); err != nil || string(b) != "%PDF-1.4" {
+		t.Fatalf("report.pdf not placed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "meeting.md")); err != nil {
+		t.Fatalf("agent note missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(wt, "webfetch.txt")); err != nil {
+		t.Fatal("links must pre-approve WebFetch for claude")
+	}
+	if _, err := os.Stat(filepath.Join(wt, workspace.InboxFallbackDir)); !os.IsNotExist(err) {
+		t.Fatal("consumed paste should not be dumped into inbox/")
+	}
+	if _, err := os.Stat(filepath.Join(repo, "docs")); !os.IsNotExist(err) {
+		t.Fatal("the main checkout must stay untouched")
 	}
 }

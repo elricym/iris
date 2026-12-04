@@ -97,6 +97,74 @@ func BuildEditPrompt(in EditPromptInput) string {
 	return b.String()
 }
 
+// IngestPromptInput carries context for the inbox agent that files dropped or pasted material
+// into the project.
+type IngestPromptInput struct {
+	WorktreePath string   `json:"worktreePath"`
+	BatchDir     string   `json:"batchDir"`
+	PlanPath     string   `json:"planPath"`
+	FallbackDir  string   `json:"fallbackDir"`
+	Items        []string `json:"items"`
+	URLs         []string `json:"urls"`
+	Note         string   `json:"note"`
+}
+
+// BuildIngestPrompt asks the Agent to decide where each staged item belongs, turn links into
+// notes, and write a JSON move plan that Iris applies afterwards.
+func BuildIngestPrompt(in IngestPromptInput) string {
+	var b strings.Builder
+
+	b.WriteString("你是 Iris 的「收件整理」Agent：用户刚把一批资料拖进或粘贴到知识库，请把它们整理进项目合适的位置。\n\n")
+	b.WriteString("## 工作目录\n")
+	fmt.Fprintf(&b, "- 草稿沙盒：`%s`（独立 Git Worktree，只在这里读写，不要 git commit / push）\n", in.WorktreePath)
+	fmt.Fprintf(&b, "- 暂存区：`%s/files/`（用户投递的原始文件，已复制到这里）\n", in.BatchDir)
+
+	if len(in.Items) > 0 {
+		b.WriteString("\n## 待整理文件（路径相对沙盒根目录）\n")
+		for _, it := range in.Items {
+			fmt.Fprintf(&b, "- `%s`\n", it)
+		}
+	}
+	if len(in.URLs) > 0 {
+		b.WriteString("\n## 待收录链接\n")
+		for _, u := range in.URLs {
+			fmt.Fprintf(&b, "- %s\n", u)
+		}
+	}
+	if note := strings.TrimSpace(in.Note); note != "" {
+		b.WriteString("\n## 用户说明（优先遵循）\n")
+		b.WriteString(note)
+		b.WriteString("\n")
+	}
+
+	b.WriteString("\n## 步骤\n")
+	steps := []string{
+		"先浏览沙盒现有的目录结构、命名习惯和 README / 索引文档，理解项目是怎么组织的。",
+		"阅读每个待整理文件的内容（`pasted-*.md` 是用户粘贴的文本），判断它属于哪个已有目录；确实没有合适目录时才新建，目录名沿用项目现有的语言和风格。",
+		"给文件起一个能看出内容的文件名（保留原扩展名）；粘贴的文本按内容整理成规范的 Markdown 笔记。",
+	}
+	if len(in.URLs) > 0 {
+		steps = append(steps, "对每个链接：尝试读取网页，在合适目录新建一篇 Markdown 笔记，包含标题、原始链接、摘要和要点；读取失败也要建一篇只含标题和链接的书签笔记。")
+	}
+	steps = append(steps,
+		"如果项目里有相关的索引、目录页或 README，顺手补上指向新文件的链接（用相对路径或 `[[双链]]`），不要改动无关内容。",
+		fmt.Sprintf("最后把移动方案写入 `%s`，格式如下（from 为上面列出的暂存路径，to 为目标路径，均相对沙盒根目录）：", in.PlanPath),
+	)
+	for i, st := range steps {
+		fmt.Fprintf(&b, "%d. %s\n", i+1, st)
+	}
+	fmt.Fprintf(&b, "```json\n{\n  \"moves\": [{\"from\": \"%s/files/原文件名.pdf\", \"to\": \"目标目录/新文件名.pdf\"}],\n  \"consumed\": [\"%s/files/pasted-1.md\"],\n  \"summary\": \"一两句话说明整理结果\"\n}\n```\n", in.BatchDir, in.BatchDir)
+
+	b.WriteString("\n## 规则\n")
+	b.WriteString("- 不要自己移动、删除或改写暂存区里的原始文件，Iris 会按 plan.json 移动（二进制文件也一样）；你可以直接新建或编辑项目里的 Markdown 文件。\n")
+	b.WriteString("- 内容已经完整写进新笔记的暂存文件（例如整理过的 `pasted-*.md`），列进 `consumed`，Iris 会删掉暂存副本；不要同时出现在 `moves` 里。\n")
+	fmt.Fprintf(&b, "- 拿不准放哪里的文件可以不写进 plan.json，Iris 会把它们放进 `%s/` 目录。\n", in.FallbackDir)
+	b.WriteString("- 目标路径不能覆盖已有文件，也不能放进 `.git` 或暂存区。\n")
+	b.WriteString("- 完成后用简明中文列出每个文件放到了哪里、为什么。\n")
+
+	return b.String()
+}
+
 // Runner manages running local Agent CLIs (agy, claude, codex, gemini) with cancellation.
 type Runner struct {
 	mu       sync.Mutex
@@ -178,6 +246,12 @@ type RunOptions struct {
 	// Verify, when set, runs after the CLI exits and decides the final status. An exit code of 0
 	// is not proof of success: a headless agent whose commands were auto-denied still exits 0.
 	Verify func(ctx context.Context) VerifyResult
+	// AllowWebFetch pre-approves the CLI's web fetch tool (inbox runs that must read links).
+	AllowWebFetch bool
+	// StartMessage, DoneMessage and VerifyMessage override the default console lines.
+	StartMessage  string
+	DoneMessage   string
+	VerifyMessage string
 }
 
 // VerifyResult is the outcome of RunOptions.Verify.
@@ -249,14 +323,47 @@ func (r *Runner) StartWithOptions(taskID, mode, runnerName, workDir, prompt stri
 		return err
 	}
 
+	if opts.AllowWebFetch {
+		args = withWebFetch(runnerName, args)
+	}
+
 	startMsg := fmt.Sprintf("已启动本机 %s Agent，正在执行合并流程...\n", runnerName)
 	doneMsg := "\nAgent 合并流程执行完成。\n"
 	if mode == "edit" {
 		startMsg = fmt.Sprintf("已启动本机 %s Agent，正在修改文档...\n", runnerName)
 		doneMsg = "\nAgent 文档修改已完成，已自动刷新内容。\n"
 	}
+	if opts.StartMessage != "" {
+		startMsg = opts.StartMessage
+	}
+	if opts.DoneMessage != "" {
+		doneMsg = opts.DoneMessage
+	}
+	verifyMsg := "\n正在核对合并结果…\n"
+	if opts.VerifyMessage != "" {
+		verifyMsg = opts.VerifyMessage
+	}
 
-	return r.startCommand(taskID, mode, runnerName, workDir, args, startMsg, doneMsg, opts.Verify, emit)
+	return r.startCommand(taskID, mode, runnerName, workDir, args, startMsg, doneMsg, verifyMsg, opts.Verify, emit)
+}
+
+// withWebFetch pre-approves the web fetch tool for CLIs that gate it behind a permission prompt.
+// Others (agy, codex) keep their defaults; the inbox prompt tells the agent to fall back to a
+// bookmark note when a link cannot be read.
+func withWebFetch(runnerName string, args []string) []string {
+	switch runnerName {
+	case "claude":
+		// Variadic flag: keep it last so it cannot swallow other arguments.
+		for _, a := range args {
+			if a == "--allowedTools" {
+				return append(args, "WebFetch")
+			}
+		}
+		return append(args, "--allowedTools", "WebFetch")
+	case "gemini":
+		return append(args, "--allowed-tools", "web_fetch")
+	}
+	return args
 }
 
 // ResumeSession continues an existing local Agent CLI session (agy, claude, codex, gemini)
@@ -284,10 +391,10 @@ func (r *Runner) ResumeSession(sessionKey, runnerName, sessionID, workDir, messa
 		return fmt.Errorf("暂不支持继续此 Agent 的会话: %s", runnerName)
 	}
 
-	return r.startCommand(sessionKey, "session", runnerName, workDir, args, "", "", nil, emit)
+	return r.startCommand(sessionKey, "session", runnerName, workDir, args, "", "", "", nil, emit)
 }
 
-func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []string, startMsg, doneMsg string, verify func(context.Context) VerifyResult, emit func(LogEvent)) error {
+func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []string, startMsg, doneMsg, verifyMsg string, verify func(context.Context) VerifyResult, emit func(LogEvent)) error {
 	r.Stop(taskID, mode)
 
 	bin := gitcli.LookBinary(runnerName)
@@ -368,7 +475,7 @@ func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []s
 			return
 		}
 		if verify != nil {
-			emit(LogEvent{TaskID: taskID, Mode: mode, Runner: runnerName, Status: "running", Chunk: "\n正在核对合并结果…\n", Timestamp: time.Now().Format(time.RFC3339)})
+			emit(LogEvent{TaskID: taskID, Mode: mode, Runner: runnerName, Status: "running", Chunk: verifyMsg, Timestamp: time.Now().Format(time.RFC3339)})
 			vctx, vcancel := context.WithTimeout(context.Background(), 30*time.Second)
 			res := verify(vctx)
 			vcancel()

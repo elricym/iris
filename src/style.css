@@ -6007,3 +6007,206 @@ dialog[open]:where(:not([data-closing]))::backdrop {
     transform: none;
   }
 }
+
+/* ---- Global inbox (drag & drop / paste → inbox agent) ---- */
+.inbox-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg-elevated) 62%, transparent);
+  backdrop-filter: blur(3px);
+  pointer-events: none;
+  animation: fr-fade-in 120ms var(--ease-out);
+}
+
+.inbox-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 420px;
+  padding: 28px 32px;
+  border-radius: var(--radius-md);
+  border: 1.5px dashed var(--accent);
+  background: var(--bg-elevated);
+  color: var(--accent);
+  text-align: center;
+  box-shadow: 0 18px 48px rgba(18, 12, 34, 0.18);
+}
+
+.inbox-drop-card strong {
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.inbox-drop-card span {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.inbox-paste-zone {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 16px;
+  border-radius: var(--radius-sm);
+  border: 1.5px dashed var(--border-strong);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.65;
+  cursor: text;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.inbox-paste-zone:hover,
+.inbox-paste-zone:focus {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.inbox-paste-zone svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.inbox-paste-zone kbd {
+  font-family: inherit;
+  font-size: 11.5px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+}
+
+.inbox-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.inbox-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+}
+
+.inbox-item:hover {
+  background: var(--bg-hover);
+}
+
+.inbox-item-icon {
+  display: inline-flex;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.inbox-item-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.inbox-item-label,
+.inbox-item-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inbox-item-label {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.inbox-item-detail {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.inbox-item-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 100ms ease, background-color 100ms ease;
+}
+
+.inbox-item:hover .inbox-item-remove,
+.inbox-item-remove:focus-visible {
+  opacity: 1;
+}
+
+.inbox-item-remove:hover {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.inbox-jobs {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.inbox-jobs ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.inbox-job {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.inbox-job:hover,
+.inbox-job:focus-visible {
+  background: var(--bg-hover);
+}
+
+.inbox-job-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inbox-job-status {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.inbox-job-status.is-running { color: var(--accent); }
+.inbox-job-status.is-done { color: var(--success); }
+.inbox-job-status.is-error { color: var(--danger); }
