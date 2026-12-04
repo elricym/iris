@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { currentWindow, isMyGo } from "mygo-runtime";
+import { currentWindow, isMyGo, onFileDrop } from "mygo-runtime";
 import {
   Asterisk,
   CheckCircle2,
@@ -10,6 +10,7 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
+  Eye,
   GitPullRequest,
   Inbox,
   Layers,
@@ -66,7 +67,9 @@ import {
 } from "./components/MarkdownReader";
 import { findActiveOutlineId } from "./lib/codeOutline";
 import { RightPanel, type RightPanelTab } from "./components/RightPanel";
-import { InboxCapture, type InboxJob } from "./components/InboxCapture";
+import { InboxCapture, type InboxCaptureHandle, type InboxJob } from "./components/InboxCapture";
+import { FilePreviewDialog } from "./components/FilePreviewDialog";
+import { isInInboxDropZone, payloadFromDrop, resolveDroppedFile, splitPath, INBOX_DROP_ZONE_ATTR } from "./lib/inbox";
 import { DiffModal } from "./components/DiffModal";
 import { SearchModal } from "./components/SearchModal";
 import { NativeDialog } from "./components/NativeDialog";
@@ -358,7 +361,11 @@ export function App() {
   const prevUpdateStatusRef = useRef<string | null>(null);
 
   const [ingestJobs, setIngestJobs] = useState<InboxJob[]>([]);
-  const [inboxOpenSignal, setInboxOpenSignal] = useState(0);
+  const inboxRef = useRef<InboxCaptureHandle>(null);
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const [previewPath, setPreviewPath] = useState<string | null>(null);
+  const [fileDragging, setFileDragging] = useState(false);
+  const [inboxDropHover, setInboxDropHover] = useState(false);
   const ingestTaskIdsRef = useRef<Set<string>>(new Set());
 
   const [toast, setToast] = useState<string>("");
@@ -1594,6 +1601,128 @@ export function App() {
     [notify, refreshTasks, repo, switchContext, tasks]
   );
 
+  // --- Dropped files: view them, unless they land on the inbox (its sheet or the 收件 button) ---
+  const viewDroppedPaths = useCallback(
+    async (paths: string[]) => {
+      if (!repo || paths.length === 0) return;
+      const first = paths[0]!;
+      const target = resolveDroppedFile(first, activeRootDir, repo.path);
+      const hidden = (rel: string) => rel.split("/").some((seg) => seg.startsWith(".") || seg === "node_modules");
+      if (paths.length > 1) {
+        notify(`一次只能查看一个文件，已打开「${splitPath(first).name}」；想一起整理可以拖到「收件」按钮`);
+      }
+      if (target.kind === "external" || hidden(target.rel)) {
+        setPreviewPath(first);
+        return;
+      }
+      const root = target.kind === "active" ? activeRootDir : repo.path;
+      try {
+        const st = await AppService.statFile(root, target.rel);
+        if (st.isDir) {
+          notify(`「${target.rel}」是当前项目里的文件夹，可以在左侧文件树中展开`);
+          return;
+        }
+      } catch (err) {
+        notify(`无法打开：${err instanceof Error ? err.message : String(err)}`);
+        return;
+      }
+      if (target.kind === "active" && activeCtx.kind !== "worktrees") {
+        await switchFile(target.rel);
+        return;
+      }
+      // In the main version (from a draft or the drafts overview): switch there and open it.
+      setActiveFile(target.rel);
+      await switchContext({ kind: "main" }, false);
+      if (target.kind === "main" && activeCtx.kind === "task") {
+        notify(`「${splitPath(first).name}」在正式版里，已切换到正式版查看`);
+      }
+    },
+    [activeCtx.kind, activeRootDir, notify, repo, switchContext, switchFile]
+  );
+
+  const dropRouterRef = useRef<(paths: string[], x: number, y: number) => void>(() => {});
+  dropRouterRef.current = (paths, x, y) => {
+    if (!repo || paths.length === 0) return;
+    const inbox = inboxRef.current;
+    if (inbox && (inbox.isOpen() || isInInboxDropZone(document.elementFromPoint(x, y)))) {
+      inbox.add({ paths });
+      return;
+    }
+    void viewDroppedPaths(paths);
+  };
+
+  // MyGo delivers the real paths of files dropped from Finder (folders included) with the drop point.
+  useEffect(() => {
+    if (!isMyGo()) return;
+    const off = onFileDrop(({ paths, x, y }) => dropRouterRef.current(paths ?? [], x, y));
+    return () => {
+      off?.();
+    };
+  }, []);
+
+  // Track external file drags for the drop hint; never take the drop here (the native router does).
+  useEffect(() => {
+    let hideTimer: number | null = null;
+    let internal = false;
+    const isFileDrag = (e: DragEvent) => !internal && Array.from(e.dataTransfer?.types ?? []).includes("Files");
+    const onStart = () => {
+      internal = true;
+    };
+    const onEnd = () => {
+      internal = false;
+      setFileDragging(false);
+    };
+    const onOver = (e: DragEvent) => {
+      if (!isFileDrag(e)) return;
+      setFileDragging(true);
+      if (hideTimer) window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => {
+        setFileDragging(false);
+        setInboxDropHover(false);
+      }, 220);
+    };
+    const onDrop = () => {
+      if (hideTimer) window.clearTimeout(hideTimer);
+      setFileDragging(false);
+      setInboxDropHover(false);
+    };
+    // Outside MyGo (browser preview) nothing stops the browser from navigating to a dropped file.
+    const keepPage = (e: DragEvent) => {
+      if (isFileDrag(e) && !e.defaultPrevented) e.preventDefault();
+    };
+    document.addEventListener("dragstart", onStart, true);
+    document.addEventListener("dragend", onEnd, true);
+    window.addEventListener("dragover", onOver, true);
+    window.addEventListener("drop", onDrop, true);
+    window.addEventListener("dragover", keepPage);
+    window.addEventListener("drop", keepPage);
+    return () => {
+      if (hideTimer) window.clearTimeout(hideTimer);
+      document.removeEventListener("dragstart", onStart, true);
+      document.removeEventListener("dragend", onEnd, true);
+      window.removeEventListener("dragover", onOver, true);
+      window.removeEventListener("drop", onDrop, true);
+      window.removeEventListener("dragover", keepPage);
+      window.removeEventListener("drop", keepPage);
+    };
+  }, []);
+
+  const inboxButtonDropHandlers = {
+    onDragOver: (e: React.DragEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      if (!inboxDropHover) setInboxDropHover(true);
+    },
+    onDragLeave: () => setInboxDropHover(false),
+    onDrop: (e: React.DragEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      setInboxDropHover(false);
+      // Files arrive through the native router (it sees the drop point is on this button).
+      const incoming = payloadFromDrop(e.dataTransfer, !isMyGo());
+      if (Object.values(incoming).some((v) => Array.isArray(v) && v.length > 0)) inboxRef.current?.add(incoming);
+    },
+  };
+
   // Inbox jobs belong to the open knowledge base.
   useEffect(() => {
     setIngestJobs([]);
@@ -2648,9 +2777,11 @@ export function App() {
 
                 <button
                   type="button"
-                  className="btn"
-                  onClick={() => setInboxOpenSignal((n) => n + 1)}
-                  title="把文件、文件夹、链接或文字拖进窗口（或在空白处 ⌘V），让 Agent 自动整理进项目"
+                  className={`btn inbox-topbar-btn ${fileDragging ? "is-drop-target" : ""} ${inboxDropHover ? "is-drop-hover" : ""} ${inboxOpen ? "btn-soft-active" : ""}`}
+                  onClick={() => inboxRef.current?.open()}
+                  title="把文件、文件夹、链接或文字拖到这里（或在空白处 ⌘V），让 Agent 自动整理进项目"
+                  {...{ [INBOX_DROP_ZONE_ATTR]: "" }}
+                  {...inboxButtonDropHandlers}
                 >
                   {runningIngestCount > 0 ? <span className="pulse-dot" aria-hidden="true" /> : <Inbox size={14} aria-hidden="true" />}
                   收件
@@ -2958,12 +3089,43 @@ export function App() {
         )}
       </main>
 
+      {fileDragging && !inboxOpen && !previewPath ? (
+        <div className={`file-drag-hint ${inboxDropHover ? "is-inbox" : ""}`} aria-hidden="true">
+          {inboxDropHover ? (
+            <>
+              <Inbox size={14} />
+              松手，交给收件 Agent 整理进项目
+            </>
+          ) : (
+            <>
+              <Eye size={14} />
+              松手查看文件 · 拖到右上角「收件」可交给 Agent 整理
+            </>
+          )}
+        </div>
+      ) : null}
+
+      <FilePreviewDialog
+        path={previewPath}
+        onClose={() => setPreviewPath(null)}
+        onSendToInbox={(p) => {
+          setPreviewPath(null);
+          inboxRef.current?.add({ paths: [p] });
+        }}
+        onOpenAsRepo={(p) => {
+          setPreviewPath(null);
+          void handleOpenRepoPath(p);
+        }}
+        onNotify={notify}
+      />
+
       <InboxCapture
+        ref={inboxRef}
         enabled={Boolean(repo)}
         repoPath={repo.path}
         isGitRepo={isGitRepo}
         env={env}
-        openSignal={inboxOpenSignal}
+        onOpenChange={setInboxOpen}
         jobs={ingestJobs}
         onRequestInitGit={handleRequestInitGit}
         onStarted={handleIngestStarted}

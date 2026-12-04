@@ -216,3 +216,20 @@ func TestSanitizeFileName(t *testing.T) {
 		}
 	}
 }
+
+func TestStatFileReportsFolders(t *testing.T) {
+	m := newTestManager(t)
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "notes", "a.md"), "# A")
+	st, err := m.StatFile(root, "notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.IsDir || st.Kind != "folder" || st.Name != "notes" {
+		t.Fatalf("folder stat = %+v", st)
+	}
+	st, err = m.StatFile(root, "notes/a.md")
+	if err != nil || st.IsDir || st.Kind != "markdown" {
+		t.Fatalf("file stat = %+v, %v", st, err)
+	}
+}

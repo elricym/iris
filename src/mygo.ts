@@ -74,6 +74,7 @@ export interface FileStat {
   kind: string;
   size: number;
   isBinary: boolean;
+  isDir: boolean;
 }
 
 export interface IngestBlob {

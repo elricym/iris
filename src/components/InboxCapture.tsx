@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isMyGo, onFileDrop } from "mygo-runtime";
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { isMyGo } from "mygo-runtime";
 import { ArrowRight, File as FileIcon, FileText, Folder, GitBranch, Inbox, Link2, RefreshCw, X } from "lucide-react";
 import { AppService, type EnvStatus, type IngestBlob, type IngestResult } from "../mygo";
 import { NativeDialog } from "./NativeDialog";
 import { getRunnerIcon } from "../lib/codeIcons";
 import {
+  INBOX_DROP_ZONE_ATTR,
   INBOX_RUNNERS,
   MAX_INBOX_BLOB_BYTES,
   basename,
@@ -15,8 +16,8 @@ import {
   isExternalDragTypes,
   isPayloadEmpty,
   mergePayload,
-  parseUriList,
   payloadCount,
+  payloadFromDrop,
   pickDefaultRunner,
   splitPastedText,
   type InboxPayload,
@@ -32,15 +33,22 @@ export interface InboxJob {
   startedAt: string;
 }
 
+/** Imperative entry points used by the top-bar button and the window's native file-drop router. */
+export interface InboxCaptureHandle {
+  open: () => void;
+  /** Adds material and opens the sheet. */
+  add: (incoming: Partial<InboxPayload>) => void;
+  isOpen: () => boolean;
+}
+
 interface InboxCaptureProps {
-  /** Capture drops and pastes only while a knowledge base is open. */
+  /** Take pastes only while a knowledge base is open. */
   enabled: boolean;
   repoPath: string;
   isGitRepo: boolean;
   env: EnvStatus | null;
-  /** Bumped by the top-bar button to open the sheet without a payload. */
-  openSignal: number;
   jobs: InboxJob[];
+  onOpenChange?: (open: boolean) => void;
   onRequestInitGit: () => void;
   onStarted: (res: IngestResult, runner: InboxRunner) => void;
   onOpenJob: (taskId: string) => void;
@@ -55,29 +63,18 @@ const JOB_STATUS_LABEL: Record<InboxJob["status"], string> = {
   stopped: "已停止",
 };
 
-/** How long to wait for MyGo's native file-drop paths after the DOM drop event. */
-const NATIVE_PATHS_WAIT_MS = 900;
-const SETTLE_MS = 120;
-
 /**
- * Global inbox: files, folders, links, or text dropped anywhere on the window (or pasted while no
- * input has focus) are collected into one sheet; confirming hands them to the inbox agent, which
- * files everything into a fresh isolated draft.
+ * The inbox sheet. Material reaches it only on purpose: dropped on the sheet or on the 收件 button
+ * (files arrive as native paths through the window's onFileDrop router, see App), pasted outside
+ * text fields, or pasted into the sheet. Dropping a file anywhere else views it instead.
+ * Confirming hands everything to the inbox agent, which files it into a fresh isolated draft.
  */
-export function InboxCapture({
-  enabled,
-  repoPath,
-  isGitRepo,
-  env,
-  openSignal,
-  jobs,
-  onRequestInitGit,
-  onStarted,
-  onOpenJob,
-  onNotify,
-}: InboxCaptureProps) {
-  const [dragging, setDragging] = useState(false);
+export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(function InboxCapture(
+  { enabled, repoPath, isGitRepo, env, jobs, onOpenChange, onRequestInitGit, onStarted, onOpenJob, onNotify },
+  ref
+) {
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [zoneActive, setZoneActive] = useState(false);
   const [payload, setPayload] = useState<InboxPayload>(() => emptyPayload());
   const [note, setNote] = useState("");
   const [runner, setRunner] = useState<InboxRunner>(() => pickDefaultRunner(env));
@@ -88,121 +85,35 @@ export function InboxCapture({
   enabledRef.current = enabled;
   const submittingRef = useRef(false);
   submittingRef.current = submitting;
-  const internalDragRef = useRef(false);
-  const dragHideTimerRef = useRef<number | null>(null);
-  const pendingRef = useRef<{ payload: InboxPayload; awaitingPaths: boolean; timer: number | null } | null>(null);
+  const sheetOpenRef = useRef(false);
+  sheetOpenRef.current = sheetOpen && enabled;
   const startButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!runnerTouched) setRunner(pickDefaultRunner(env));
   }, [env, runnerTouched]);
 
-  const openWith = useCallback((incoming: InboxPayload) => {
-    if (isPayloadEmpty(incoming)) return;
+  useEffect(() => {
+    onOpenChange?.(sheetOpen && enabled);
+  }, [enabled, onOpenChange, sheetOpen]);
+
+  const add = useCallback((incoming: Partial<InboxPayload>) => {
+    if (!enabledRef.current || submittingRef.current) return;
     setPayload((prev) => mergePayload(prev, incoming));
     setSheetOpen(true);
   }, []);
 
-  // Drops arrive in two parts on MyGo: the DOM drop (links, text, File objects without paths)
-  // and, right after, the native file drop with real paths. Gather both, then open the sheet.
-  const flushPending = useCallback(() => {
-    const pending = pendingRef.current;
-    pendingRef.current = null;
-    if (!pending) return;
-    if (pending.timer !== null) window.clearTimeout(pending.timer);
-    const p = pending.payload;
-    // With native paths, the File objects are the same files: keep only the paths.
-    openWith(p.paths.length > 0 ? { ...p, files: [] } : p);
-  }, [openWith]);
-
-  const collect = useCallback(
-    (partial: Partial<InboxPayload>, opts: { awaitPaths?: boolean; gotPaths?: boolean } = {}) => {
-      const cur = pendingRef.current ?? { payload: emptyPayload(), awaitingPaths: false, timer: null };
-      if (cur.timer !== null) window.clearTimeout(cur.timer);
-      cur.payload = mergePayload(cur.payload, partial);
-      if (opts.awaitPaths) cur.awaitingPaths = true;
-      if (opts.gotPaths) cur.awaitingPaths = false;
-      cur.timer = window.setTimeout(flushPending, cur.awaitingPaths ? NATIVE_PATHS_WAIT_MS : SETTLE_MS);
-      pendingRef.current = cur;
-    },
-    [flushPending]
+  useImperativeHandle(
+    ref,
+    () => ({
+      open: () => {
+        if (enabledRef.current) setSheetOpen(true);
+      },
+      add,
+      isOpen: () => sheetOpenRef.current,
+    }),
+    [add]
   );
-
-  // Native file drop with absolute paths (folders included).
-  useEffect(() => {
-    if (!isMyGo()) return;
-    const off = onFileDrop(({ paths }) => {
-      if (!enabledRef.current || submittingRef.current || !paths?.length) return;
-      collect({ paths }, { gotPaths: true });
-    });
-    return () => {
-      off?.();
-    };
-  }, [collect]);
-
-  // DOM drag & drop: overlay while dragging, then collect links / text / in-memory files.
-  useEffect(() => {
-    const hideSoon = () => {
-      if (dragHideTimerRef.current) window.clearTimeout(dragHideTimerRef.current);
-      dragHideTimerRef.current = window.setTimeout(() => setDragging(false), 160);
-    };
-    const onDragStart = () => {
-      internalDragRef.current = true;
-    };
-    const onDragEnd = () => {
-      internalDragRef.current = false;
-      setDragging(false);
-    };
-    const accepts = (e: DragEvent) => {
-      if (!enabledRef.current || submittingRef.current || internalDragRef.current) return false;
-      const types = e.dataTransfer?.types;
-      if (!isExternalDragTypes(types)) return false;
-      // Text or links dragged onto an editor or input keep their native insert behavior.
-      if (!types?.includes("Files") && isEditableTarget(e.target)) return false;
-      return true;
-    };
-
-    const onDragOver = (e: DragEvent) => {
-      if (!accepts(e)) return;
-      e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
-      setDragging(true);
-      hideSoon();
-    };
-    const onDrop = (e: DragEvent) => {
-      if (internalDragRef.current) {
-        internalDragRef.current = false;
-        return;
-      }
-      if (!accepts(e)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      setDragging(false);
-      const dt = e.dataTransfer;
-      if (!dt) return;
-      const files = Array.from(dt.files ?? []);
-      const uriList = dt.types.includes("text/uri-list") ? parseUriList(dt.getData("text/uri-list")) : [];
-      const fromText = uriList.length === 0 && files.length === 0 ? splitPastedText(dt.getData("text/plain")) : { urls: [], texts: [] };
-      collect(
-        { files, urls: [...uriList, ...fromText.urls], texts: fromText.texts },
-        { awaitPaths: files.length > 0 && isMyGo() }
-      );
-    };
-
-    document.addEventListener("dragstart", onDragStart, true);
-    document.addEventListener("dragend", onDragEnd, true);
-    window.addEventListener("dragenter", onDragOver, true);
-    window.addEventListener("dragover", onDragOver, true);
-    window.addEventListener("drop", onDrop, true);
-    return () => {
-      document.removeEventListener("dragstart", onDragStart, true);
-      document.removeEventListener("dragend", onDragEnd, true);
-      window.removeEventListener("dragenter", onDragOver, true);
-      window.removeEventListener("dragover", onDragOver, true);
-      window.removeEventListener("drop", onDrop, true);
-      if (dragHideTimerRef.current) window.clearTimeout(dragHideTimerRef.current);
-    };
-  }, [collect]);
 
   // Paste anywhere that is not a text field (or into the sheet's paste zone).
   useEffect(() => {
@@ -212,20 +123,35 @@ export function InboxCapture({
       const cd = e.clipboardData;
       if (!cd) return;
       const files = Array.from(cd.files ?? []);
-      const text = files.length > 0 ? "" : cd.getData("text/plain");
-      const split = splitPastedText(text);
+      const split = splitPastedText(files.length > 0 ? "" : cd.getData("text/plain"));
       const incoming = { ...emptyPayload(), files, urls: split.urls, texts: split.texts };
       if (isPayloadEmpty(incoming)) return;
       e.preventDefault();
-      openWith(incoming);
+      add(incoming);
     };
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);
-  }, [openWith]);
+  }, [add]);
 
-  useEffect(() => {
-    if (openSignal > 0 && enabledRef.current) setSheetOpen(true);
-  }, [openSignal]);
+  // DOM drops on the sheet: links and text (and files in the browser preview).
+  const zoneHandlers = {
+    onDragOver: (e: React.DragEvent) => {
+      if (submitting || !isExternalDragTypes(e.dataTransfer?.types ? Array.from(e.dataTransfer.types) : null)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      if (!zoneActive) setZoneActive(true);
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setZoneActive(false);
+    },
+    onDrop: (e: React.DragEvent) => {
+      setZoneActive(false);
+      if (submitting) return;
+      e.preventDefault();
+      const incoming = payloadFromDrop(e.dataTransfer, !isMyGo());
+      if (!isPayloadEmpty(mergePayload(emptyPayload(), incoming))) add(incoming);
+    },
+  };
 
   const closeSheet = useCallback(() => {
     if (submittingRef.current) return;
@@ -291,16 +217,6 @@ export function InboxCapture({
 
   return (
     <>
-      {dragging && enabled ? (
-        <div className="inbox-drop-overlay" aria-hidden="true">
-          <div className="inbox-drop-card">
-            <Inbox size={28} strokeWidth={1.6} />
-            <strong>松手，交给收件 Agent 整理</strong>
-            <span>文件、文件夹、网页链接或文字都可以，会放进一份新草稿，正式版不受影响</span>
-          </div>
-        </div>
-      ) : null}
-
       <NativeDialog
         open={sheetOpen && enabled}
         onClose={closeSheet}
@@ -346,112 +262,134 @@ export function InboxCapture({
           </>
         }
       >
-        {!isGitRepo ? (
-          <div className="notice-banner warn">整理结果会放进独立草稿，需要先初始化 Git。</div>
-        ) : null}
-        {!anyRunner ? (
-          <div className="notice-banner warn">
-            本机没有检测到 agy / Claude / Codex / Gemini CLI，安装其中一个后才能自动整理。
-          </div>
-        ) : null}
+        <div className="inbox-sheet-body" {...{ [INBOX_DROP_ZONE_ATTR]: "" }} {...zoneHandlers}>
+          {!isGitRepo ? (
+            <div className="notice-banner warn">整理结果会放进独立草稿，需要先初始化 Git。</div>
+          ) : null}
+          {!anyRunner ? (
+            <div className="notice-banner warn">
+              本机没有检测到 agy / Claude / Codex / Gemini CLI，安装其中一个后才能自动整理。
+            </div>
+          ) : null}
 
-        {count === 0 ? (
-          <div className="inbox-paste-zone" data-inbox-paste-zone="" tabIndex={0} data-autofocus="">
-            <Inbox size={22} strokeWidth={1.6} aria-hidden="true" />
-            <span>
-              把文件、文件夹或网页链接拖到窗口任意位置，
-              <br />
-              或者点这里后按 <kbd>⌘V</kbd> 粘贴链接、文字或截图
-            </span>
-          </div>
-        ) : (
-          <ul className="inbox-items" aria-label="待整理内容">
-            {payload.paths.map((p, i) => (
-              <InboxItemRow key={`p-${p}`} icon={/\.[^/\\]+$/.test(p) ? <FileIcon size={14} /> : <Folder size={14} />} label={basename(p)} detail={p} onRemove={() => removeItem("paths", i)} />
-            ))}
-            {payload.files.map((f, i) => (
-              <InboxItemRow key={`f-${f.name}-${f.size}-${i}`} icon={<FileIcon size={14} />} label={blobDisplayName(f, i)} detail={formatBytes(f.size)} onRemove={() => removeItem("files", i)} />
-            ))}
-            {payload.urls.map((u, i) => (
-              <InboxItemRow key={`u-${u}`} icon={<Link2 size={14} />} label={u} detail="读取网页并整理成笔记" onRemove={() => removeItem("urls", i)} />
-            ))}
-            {payload.texts.map((t, i) => (
-              <InboxItemRow key={`t-${i}`} icon={<FileText size={14} />} label={t.trim().split(/\r?\n/)[0]!.slice(0, 80)} detail={`粘贴的文字 · ${t.length} 字`} onRemove={() => removeItem("texts", i)} />
-            ))}
-          </ul>
-        )}
-
-        <label className="rp-label" htmlFor="inbox-note" style={{ display: "block", marginTop: 14 }}>
-          整理要求（可选）
-        </label>
-        <textarea
-          id="inbox-note"
-          className="textarea"
-          style={{ minHeight: 56, marginTop: 6 }}
-          value={note}
-          placeholder="例如：都放到「调研/竞品」下，并在 README 里加索引"
-          onChange={(e) => setNote(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              void handleStart();
-            }
-          }}
-        />
-
-        <div className="runner-pills" style={{ marginTop: 12 }} role="radiogroup" aria-label="选择整理用的 Agent">
-          {INBOX_RUNNERS.map((r) => {
-            const RunnerIcon = getRunnerIcon(r);
-            const available = Boolean(env?.[r]?.available);
-            return (
-              <button
-                key={r}
-                type="button"
-                role="radio"
-                aria-checked={runner === r}
-                className={`runner-pill ${runner === r ? "active" : ""} ${!available ? "unavail" : ""}`}
-                disabled={!available}
-                onClick={() => {
-                  setRunner(r);
-                  setRunnerTouched(true);
-                }}
-                title={available ? `${RUNNER_LABEL[r]} (${env?.[r]?.path})` : `本机未检测到 ${RUNNER_LABEL[r]}`}
-              >
-                <RunnerIcon size={12.5} strokeWidth={1.9} aria-hidden="true" />
-                {RUNNER_LABEL[r]}
-              </button>
-            );
-          })}
-        </div>
-
-        {recentJobs.length > 0 ? (
-          <div className="inbox-jobs">
-            <span className="rp-label">最近整理</span>
-            <ul>
-              {recentJobs.map((job) => (
-                <li key={job.taskId}>
-                  <button
-                    type="button"
-                    className="inbox-job"
-                    onClick={() => {
-                      setSheetOpen(false);
-                      onOpenJob(job.taskId);
-                    }}
-                    title="打开这份草稿查看整理过程和结果"
-                  >
-                    {job.status === "running" ? <span className="pulse-dot" aria-hidden="true" /> : null}
-                    <span className="inbox-job-title">{job.title}</span>
-                    <span className={`inbox-job-status is-${job.status}`}>{JOB_STATUS_LABEL[job.status]}</span>
-                  </button>
-                </li>
+          {count === 0 ? (
+            <div
+              className={`inbox-paste-zone ${zoneActive ? "is-drop-active" : ""}`}
+              data-inbox-paste-zone=""
+              tabIndex={0}
+              data-autofocus=""
+            >
+              <Inbox size={22} strokeWidth={1.6} aria-hidden="true" />
+              <span>
+                {zoneActive ? (
+                  "松手，加入这次整理"
+                ) : (
+                  <>
+                    把文件、文件夹或网页链接拖到这里，
+                    <br />
+                    或者点这里后按 <kbd>⌘V</kbd> 粘贴链接、文字或截图
+                  </>
+                )}
+              </span>
+            </div>
+          ) : (
+            <ul className="inbox-items" aria-label="待整理内容">
+              {payload.paths.map((p, i) => (
+                <InboxItemRow key={`p-${p}`} icon={/\.[^/\\]+$/.test(p) ? <FileIcon size={14} /> : <Folder size={14} />} label={basename(p)} detail={p} onRemove={() => removeItem("paths", i)} />
+              ))}
+              {payload.files.map((f, i) => (
+                <InboxItemRow key={`f-${f.name}-${f.size}-${i}`} icon={<FileIcon size={14} />} label={blobDisplayName(f, i)} detail={formatBytes(f.size)} onRemove={() => removeItem("files", i)} />
+              ))}
+              {payload.urls.map((u, i) => (
+                <InboxItemRow key={`u-${u}`} icon={<Link2 size={14} />} label={u} detail="读取网页并整理成笔记" onRemove={() => removeItem("urls", i)} />
+              ))}
+              {payload.texts.map((t, i) => (
+                <InboxItemRow key={`t-${i}`} icon={<FileText size={14} />} label={t.trim().split(/\r?\n/)[0]!.slice(0, 80)} detail={`粘贴的文字 · ${t.length} 字`} onRemove={() => removeItem("texts", i)} />
               ))}
             </ul>
+          )}
+          {count > 0 ? (
+            <div
+              className={`inbox-drop-strip ${zoneActive ? "is-drop-active" : ""}`}
+              data-inbox-paste-zone=""
+              tabIndex={0}
+            >
+              {zoneActive ? "松手，加入这次整理" : "继续拖入文件，或点这里按 ⌘V 粘贴更多"}
+            </div>
+          ) : null}
+
+          <label className="rp-label" htmlFor="inbox-note" style={{ display: "block", marginTop: 14 }}>
+            整理要求（可选）
+          </label>
+          <textarea
+            id="inbox-note"
+            className="textarea"
+            style={{ minHeight: 56, marginTop: 6 }}
+            value={note}
+            placeholder="例如：都放到「调研/竞品」下，并在 README 里加索引"
+            onChange={(e) => setNote(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                e.preventDefault();
+                void handleStart();
+              }
+            }}
+          />
+
+          <div className="runner-pills" style={{ marginTop: 12 }} role="radiogroup" aria-label="选择整理用的 Agent">
+            {INBOX_RUNNERS.map((r) => {
+              const RunnerIcon = getRunnerIcon(r);
+              const available = Boolean(env?.[r]?.available);
+              return (
+                <button
+                  key={r}
+                  type="button"
+                  role="radio"
+                  aria-checked={runner === r}
+                  className={`runner-pill ${runner === r ? "active" : ""} ${!available ? "unavail" : ""}`}
+                  disabled={!available}
+                  onClick={() => {
+                    setRunner(r);
+                    setRunnerTouched(true);
+                  }}
+                  title={available ? `${RUNNER_LABEL[r]} (${env?.[r]?.path})` : `本机未检测到 ${RUNNER_LABEL[r]}`}
+                >
+                  <RunnerIcon size={12.5} strokeWidth={1.9} aria-hidden="true" />
+                  {RUNNER_LABEL[r]}
+                </button>
+              );
+            })}
           </div>
-        ) : null}
+
+          {recentJobs.length > 0 ? (
+            <div className="inbox-jobs">
+              <span className="rp-label">最近整理</span>
+              <ul>
+                {recentJobs.map((job) => (
+                  <li key={job.taskId}>
+                    <button
+                      type="button"
+                      className="inbox-job"
+                      onClick={() => {
+                        setSheetOpen(false);
+                        onOpenJob(job.taskId);
+                      }}
+                      title="打开这份草稿查看整理过程和结果"
+                    >
+                      {job.status === "running" ? <span className="pulse-dot" aria-hidden="true" /> : null}
+                      <span className="inbox-job-title">{job.title}</span>
+                      <span className={`inbox-job-status is-${job.status}`}>{JOB_STATUS_LABEL[job.status]}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
       </NativeDialog>
     </>
   );
-}
+});
 
 function InboxItemRow({
   icon,

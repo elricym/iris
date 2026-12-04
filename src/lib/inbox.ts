@@ -129,3 +129,67 @@ export function basename(p: string): string {
   const parts = p.replace(/[\\/]+$/, "").split(/[\\/]/);
   return parts[parts.length - 1] || p;
 }
+
+/** Elements marked with this attribute take dropped files for the inbox (the sheet, the 收件 button). */
+export const INBOX_DROP_ZONE_ATTR = "data-inbox-drop-zone";
+
+export function isInInboxDropZone(el: Element | null): boolean {
+  return Boolean(el && typeof el.closest === "function" && el.closest(`[${INBOX_DROP_ZONE_ATTR}]`));
+}
+
+function trimSlashes(p: string): string {
+  return p.replace(/\\/g, "/").replace(/\/+$/, "");
+}
+
+/** Path of abs relative to root (slash-separated), "" for root itself, or null when outside. */
+export function relativeInside(root: string, abs: string): string | null {
+  if (!root || !abs) return null;
+  const r = trimSlashes(root);
+  const a = trimSlashes(abs);
+  if (a === r) return "";
+  return a.startsWith(r + "/") ? a.slice(r.length + 1) : null;
+}
+
+export function splitPath(abs: string): { dir: string; name: string } {
+  const a = trimSlashes(abs);
+  const idx = a.lastIndexOf("/");
+  if (idx < 0) return { dir: "", name: a };
+  return { dir: idx === 0 ? "/" : a.slice(0, idx), name: a.slice(idx + 1) };
+}
+
+export type DroppedFileTarget =
+  | { kind: "active"; rel: string }
+  | { kind: "main"; rel: string }
+  | { kind: "external"; path: string; dir: string; name: string };
+
+/**
+ * Where a file dropped for viewing should open: in place when it lives in the open draft (or the
+ * main version), otherwise in the read-only preview.
+ */
+export function resolveDroppedFile(path: string, activeRoot: string, repoRoot: string): DroppedFileTarget {
+  const inActive = relativeInside(activeRoot, path);
+  if (inActive) return { kind: "active", rel: inActive };
+  const inRepo = relativeInside(repoRoot, path);
+  if (inRepo) return { kind: "main", rel: inRepo };
+  const { dir, name } = splitPath(path);
+  return { kind: "external", path, dir, name };
+}
+
+/**
+ * Reads a DOM drop on an inbox drop zone. Dropped files only count when `takeFiles` is set (the
+ * browser preview): in MyGo their real paths arrive through onFileDrop instead, and a Finder drag
+ * also carries file:// URIs and path text that must not turn into links or notes.
+ */
+export function payloadFromDrop(
+  dt: Pick<DataTransfer, "types" | "files" | "getData"> | null,
+  takeFiles: boolean
+): Partial<InboxPayload> {
+  if (!dt) return {};
+  const types = Array.from(dt.types ?? []);
+  if (types.includes("Files")) {
+    return takeFiles ? { files: Array.from(dt.files ?? []) } : {};
+  }
+  const uris = types.includes("text/uri-list") ? parseUriList(dt.getData("text/uri-list")) : [];
+  if (uris.length > 0) return { urls: uris };
+  return splitPastedText(dt.getData("text/plain") ?? "");
+}

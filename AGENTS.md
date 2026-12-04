@@ -13,7 +13,8 @@
   - `internal/agent/`: structured merge/edit prompt builders and streaming process management for the local `agy` / `claude` / `codex` / `gemini` CLIs.
 - **Frontend**
   - `src/App.tsx`: main shell, safe debounced saving and context switching, keyboard shortcuts (`⌘K` search, `⌘\` sidebar, `⌘I` AI edit).
-  - `src/components/InboxCapture.tsx`: the global inbox. Files, folders, links, or text dropped anywhere on the window (or pasted outside text fields) go to an inbox agent that organizes them into a fresh draft; the agent writes `.iris-inbox/<batch>/plan.json` and Go (`internal/workspace/ingest.go`) applies the moves, with unplaced items landing in `inbox/`.
+  - Dropped files: `App.tsx` routes MyGo's native `onFileDrop` (real paths + drop point). Dropping on the inbox (its sheet or the top-bar 收件 button) adds the files to the inbox; anywhere else opens them for viewing (in place when inside the open draft / main version, else `src/components/FilePreviewDialog.tsx`). Do not add window-wide drop capture.
+  - `src/components/InboxCapture.tsx`: the inbox sheet. An agent organizes the material into a fresh draft; it writes `.iris-inbox/<batch>/plan.json` and Go (`internal/workspace/ingest.go`) applies the moves, with unplaced items landing in `inbox/`.
   - `src/components/RightPanel.tsx`: the non-blocking right panel (AI edit / Submit for review / clickable Outline). Running state for concurrent tasks is isolated by `taskId`.
   - `src/components/MarkdownEditor.tsx` & `MarkdownReader.tsx`: CodeMirror 6 inline Live Preview and the read-only reader.
   - `src/previewBridge.ts`: a **dev-only** browser mock of `globalThis.mygo` (guarded by `import.meta.env.DEV`, stripped from production builds).

@@ -73,7 +73,13 @@ export function installBrowserPreviewMock() {
   const task1Root = "/.iris/worktrees/demo/task-roadmap";
   const extRoot = "/tmp/claude-agent-wt";
 
+  const downloadsRoot = "/Users/demo/Downloads";
   const filesByRoot: Record<string, Record<string, string>> = {
+    [downloadsRoot]: {
+      "竞品访谈纪要.md": "# 竞品访谈纪要\n\n> 2026-11-28 · 与 3 家团队的访谈汇总\n\n## 关键发现\n\n- 团队普遍用网盘 + 聊天群收集资料，**整理成本高**\n- 希望拖进来就能自动归档，并能在正式版前审核\n- 对 AI 直接改正式文档仍有顾虑\n\n## 下一步\n\n1. 做一个收件整理的原型\n2. 和设计确认拖放交互\n",
+      "报价对比.csv": "厂商,年费(万元),席位,备注\nA 公司,18,50,含私有化\nB 公司,12,30,仅 SaaS\nC 公司,25,100,含培训\n",
+      "调研素材/截图说明.md": "# 截图说明\n",
+    },
     [mainRoot]: {
       "README.md": `# 欢迎来到 Iris 知识库
 
@@ -1012,6 +1018,10 @@ func (s *Server) Search(query string) ([]string, error) {
     "AppService.ListFiles": (rootDir: string) => buildTree(rootDir),
     "AppService.StatFile": (rootDir: string, relPath: string): FileStat => {
       const map = filesByRoot[rootDir] ?? {};
+      if (!(relPath in map) && Object.keys(map).some((k) => k.startsWith(relPath + "/"))) {
+        const dirName = relPath.split("/").pop() ?? relPath;
+        return { path: relPath, name: dirName, ext: "", kind: "folder", size: 0, isBinary: false, isDir: true };
+      }
       if (!(relPath in map)) throw new Error("文件不存在");
       const name = relPath.split("/").pop() ?? relPath;
       const { kind, ext } = classifyPreviewFile(name);
@@ -1023,6 +1033,7 @@ func (s *Server) Search(query string) ([]string, error) {
         kind,
         size: kind === "pdf" ? SAMPLE_PDF_BYTES.length : new Blob([text]).size,
         isBinary: kind === "pdf" || (kind === "image" && ext !== ".svg") || kind === "media",
+        isDir: false,
       };
     },
     "AppService.GetFileURL": (rootDir: string, relPath: string): string => {
@@ -2026,6 +2037,10 @@ git status --short
     mockUpdateState = buildMockUpdateState(mode);
     emit("update:state", { ...mockUpdateState });
   };
+
+  // Dev-only stand-in for a Finder drop: fires the same event MyGo sends with real paths.
+  (globalThis as any).__irisMockFileDrop = (paths: string[], x = innerWidth / 2, y = innerHeight / 2) =>
+    emit("mygo:file-drop", { paths, x, y });
 
   (globalThis as any).mygo = {
     platform: "darwin",

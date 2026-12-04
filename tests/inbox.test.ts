@@ -94,3 +94,54 @@ test("basename", () => {
   expect(basename("/Users/me/Downloads/报告.pdf")).toBe("报告.pdf");
   expect(basename("/Users/me/folder/")).toBe("folder");
 });
+
+import { relativeInside, resolveDroppedFile, splitPath } from "../src/lib/inbox";
+
+describe("dropped file routing", () => {
+  test("relativeInside", () => {
+    expect(relativeInside("/repo", "/repo/docs/a.md")).toBe("docs/a.md");
+    expect(relativeInside("/repo/", "/repo")).toBe("");
+    expect(relativeInside("/repo", "/repo2/a.md")).toBeNull();
+    expect(relativeInside("", "/repo/a.md")).toBeNull();
+  });
+  test("splitPath", () => {
+    expect(splitPath("/Users/me/Downloads/报告.pdf")).toEqual({ dir: "/Users/me/Downloads", name: "报告.pdf" });
+    expect(splitPath("/a.md")).toEqual({ dir: "/", name: "a.md" });
+  });
+  test("resolveDroppedFile prefers the open draft, then main, then external", () => {
+    const wt = "/home/.iris/worktrees/x/task-1";
+    expect(resolveDroppedFile(`${wt}/docs/a.md`, wt, "/repo")).toEqual({ kind: "active", rel: "docs/a.md" });
+    expect(resolveDroppedFile("/repo/docs/a.md", wt, "/repo")).toEqual({ kind: "main", rel: "docs/a.md" });
+    expect(resolveDroppedFile("/Users/me/x.pdf", wt, "/repo")).toEqual({
+      kind: "external",
+      path: "/Users/me/x.pdf",
+      dir: "/Users/me",
+      name: "x.pdf",
+    });
+    // Dropping the root folder itself is not "a file inside" it.
+    expect(resolveDroppedFile("/repo", "/repo", "/repo").kind).toBe("external");
+  });
+});
+
+import { payloadFromDrop } from "../src/lib/inbox";
+
+describe("payloadFromDrop", () => {
+  const dt = (data: Record<string, string>, files: File[] = []) => ({
+    types: [...(files.length ? ["Files"] : []), ...Object.keys(data)],
+    files: files as unknown as FileList,
+    getData: (k: string) => data[k] ?? "",
+  });
+  const f = new File(["x"], "a.pdf");
+  test("Finder drags yield nothing in MyGo (paths come natively), files in the browser", () => {
+    const finder = dt({ "text/uri-list": "file:///Users/me/a.pdf", "text/plain": "/Users/me/a.pdf" }, [f]);
+    expect(payloadFromDrop(finder, false)).toEqual({});
+    expect(payloadFromDrop(finder, true)).toEqual({ files: [f] });
+  });
+  test("links and text", () => {
+    expect(payloadFromDrop(dt({ "text/uri-list": "https://a.com/x", "text/plain": "https://a.com/x" }), false)).toEqual({
+      urls: ["https://a.com/x"],
+    });
+    expect(payloadFromDrop(dt({ "text/plain": "一段笔记" }), false)).toEqual({ urls: [], texts: ["一段笔记"] });
+    expect(payloadFromDrop(null, true)).toEqual({});
+  });
+});

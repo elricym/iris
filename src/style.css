@@ -6009,46 +6009,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 /* ---- Global inbox (drag & drop / paste → inbox agent) ---- */
-.inbox-drop-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: color-mix(in srgb, var(--bg-elevated) 62%, transparent);
-  backdrop-filter: blur(3px);
-  pointer-events: none;
-  animation: fr-fade-in 120ms var(--ease-out);
-}
-
-.inbox-drop-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  max-width: 420px;
-  padding: 28px 32px;
-  border-radius: var(--radius-md);
-  border: 1.5px dashed var(--accent);
-  background: var(--bg-elevated);
-  color: var(--accent);
-  text-align: center;
-  box-shadow: 0 18px 48px rgba(18, 12, 34, 0.18);
-}
-
-.inbox-drop-card strong {
-  color: var(--text-primary);
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.inbox-drop-card span {
-  color: var(--text-secondary);
-  font-size: 12.5px;
-  line-height: 1.6;
-}
-
 .inbox-paste-zone {
   display: flex;
   align-items: center;
@@ -6064,7 +6024,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .inbox-paste-zone:hover,
-.inbox-paste-zone:focus {
+.inbox-paste-zone:focus,
+.inbox-paste-zone.is-drop-active {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
@@ -6210,3 +6171,126 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .inbox-job-status.is-running { color: var(--accent); }
 .inbox-job-status.is-done { color: var(--success); }
 .inbox-job-status.is-error { color: var(--danger); }
+
+.inbox-sheet-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.inbox-drop-strip {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1.5px dashed var(--border-strong);
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+  cursor: text;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.inbox-drop-strip:hover,
+.inbox-drop-strip:focus,
+.inbox-drop-strip.is-drop-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* The 收件 button becomes a drop target while a file is dragged over the window. */
+.inbox-topbar-btn.is-drop-target {
+  border-style: dashed;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.inbox-topbar-btn.is-drop-hover {
+  border-style: solid;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.file-drag-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  translate: -50% 0;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  box-shadow: 0 12px 32px rgba(18, 12, 34, 0.2);
+  pointer-events: none;
+  animation: fr-toast-in 160ms var(--ease-out);
+}
+
+.file-drag-hint svg {
+  color: var(--accent);
+}
+
+.file-drag-hint.is-inbox {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+/* Read-only preview of a file dropped from outside the project. */
+.dialog-body.file-preview-body {
+  flex: none;
+  padding: 0;
+  height: min(72vh, 760px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.file-preview-body > * {
+  flex: 1;
+  min-height: 0;
+}
+
+.file-preview-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 32px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+.file-preview-state p {
+  margin: 0;
+  max-width: 420px;
+  line-height: 1.65;
+}
+
+.file-preview-state svg {
+  color: var(--accent);
+}
+
+.file-preview-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-preview-badge {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
