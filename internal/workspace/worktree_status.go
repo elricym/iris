@@ -54,6 +54,9 @@ type WorktreeStatus struct {
 	UnpushedCommits    int                  `json:"unpushedCommits"`
 	IsMergedLocally    bool                 `json:"isMergedLocally"`
 	LastCommitSHA      string               `json:"lastCommitSha,omitempty"`
+	// HeadSHA is the full commit the worktree had checked out at scan time; deleting an
+	// unmerged draft is refused if it moved since.
+	HeadSHA string `json:"headSha,omitempty"`
 	LastCommitMessage  string               `json:"lastCommitMessage,omitempty"`
 	LastActivityAt     string               `json:"lastActivityAt,omitempty"`
 	CreatedAt          string               `json:"createdAt,omitempty"`
@@ -686,6 +689,7 @@ func (m *Manager) GetWorktreeStatuses(ctx context.Context, repoPath string, refr
 		changed []gitcli.ChangedFile
 		stats   gitcli.WorktreeGitStats
 		dirtyAt string
+		subject string // first commit subject, only for worktrees an agent created outside Iris
 	}
 	inspectedByIdx := make([]inspected, len(candidates))
 	var wg sync.WaitGroup
@@ -701,8 +705,9 @@ func (m *Manager) GetWorktreeStatuses(ctx context.Context, repoPath string, refr
 			branch = firstNonEmpty(rw.Branch, meta.Branch)
 			baseBranch = firstNonEmpty(meta.BaseBranch, defBranch)
 		}
+		external := !hasMeta && !strings.HasPrefix(rw.Path, wtRootPrefix)
 		wg.Add(1)
-		go func(idx int, wtPath, br, base string) {
+		go func(idx int, wtPath, br, base string, external bool) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -719,7 +724,10 @@ func (m *Manager) GetWorktreeStatuses(ctx context.Context, repoPath string, refr
 				stats:   stats,
 				dirtyAt: dirtyAt,
 			}
-		}(i, rw.Path, branch, baseBranch)
+			if external {
+				inspectedByIdx[idx].subject = gitcli.FirstCommitSubject(ctx, wtPath, compareRef)
+			}
+		}(i, rw.Path, branch, baseBranch, external)
 	}
 	wg.Wait()
 
@@ -755,6 +763,9 @@ func (m *Manager) GetWorktreeStatuses(ctx context.Context, repoPath string, refr
 			note = meta.Note
 			createdAt = meta.CreatedAt
 			metaUpdatedAt = meta.UpdatedAt
+		}
+		if !isManaged {
+			title = agentDraftTitle(insp.subject, branch, rw.Path)
 		}
 		if title == "" {
 			title = filepath.Base(rw.Path)
@@ -840,6 +851,7 @@ func (m *Manager) GetWorktreeStatuses(ctx context.Context, repoPath string, refr
 			UnpushedCommits:    stats.UnpushedCommits,
 			IsMergedLocally:    isMergedLocally,
 			LastCommitSHA:      stats.LastCommitSHA,
+			HeadSHA:            stats.HeadSHA,
 			LastCommitMessage:  stats.LastCommitMessage,
 			LastActivityAt:     lastActivity,
 			CreatedAt:          createdAt,
@@ -871,13 +883,21 @@ func (m *Manager) GetWorktreeStatuses(ctx context.Context, repoPath string, refr
 }
 
 // CleanupWorktree removes a worktree (and optionally its local branch) with safety checks for main repo and external paths.
-func (m *Manager) CleanupWorktree(ctx context.Context, repoPath, worktreePath, branchName string, allowExternal, deleteBranch, force bool) error {
+// CleanupWorktree deletes a draft the person explicitly chose to delete even though it is not
+// merged (merged drafts go through CleanupWorktreeSafely). It refuses if the worktree's HEAD
+// moved since the scan the person saw (expectedHead), only discards uncommitted files when
+// force is set, and deletes the branch only at the commit that was checked.
+func (m *Manager) CleanupWorktree(ctx context.Context, repoPath, worktreePath, branchName, expectedHead string, allowExternal, deleteBranch, force bool) error {
 	root, err := gitcli.RepoRoot(ctx, repoPath)
 	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(worktreePath) == "" {
 		return errors.New("缺少 Worktree 目录路径")
+	}
+	// Fail closed: without the commit the person saw, there's nothing to compare against.
+	if strings.TrimSpace(expectedHead) == "" {
+		return errors.New("缺少这份草稿扫描时的提交信息，没有删除。请刷新后再试")
 	}
 
 	normWT := resolvePathAllowMissing(worktreePath)
@@ -921,7 +941,7 @@ func (m *Manager) CleanupWorktree(ctx context.Context, repoPath, worktreePath, b
 			isManagedMissing := matchedTaskID != "" || strings.HasPrefix(normWT, wtRootPrefix)
 			if isManagedMissing || allowExternal {
 				if deleteBranch && branchName != "" {
-					_, _ = gitcli.RunGit(ctx, root, "branch", "-D", branchName)
+					_, _ = gitcli.DeleteBranchAt(ctx, root, branchName, expectedHead)
 				}
 				if matchedTaskID != "" || branchName != "" {
 					m.mu.Lock()
@@ -949,19 +969,31 @@ func (m *Manager) CleanupWorktree(ctx context.Context, repoPath, worktreePath, b
 	}
 
 	effectiveBranch := firstNonEmpty(branchName, matched.Branch)
+	unlock := lockWorktree(matched.Path)
+	defer unlock()
 	if matched.IsPrunable {
 		if err := gitcli.PruneWorktrees(ctx, root); err != nil {
 			return err
 		}
-		if deleteBranch && effectiveBranch != "" {
-			_, _ = gitcli.RunGit(ctx, root, "branch", "-D", effectiveBranch)
+		if deleteBranch && effectiveBranch != "" && expectedHead != "" {
+			_, _ = gitcli.DeleteBranchAt(ctx, root, effectiveBranch, expectedHead)
 		}
 	} else {
+		head, _, err := gitcli.WorktreeHead(ctx, matched.Path)
+		if err != nil {
+			return err
+		}
+		if expectedHead != "" && head != expectedHead {
+			return errors.New("这份草稿在你查看之后又有了新的提交，没有删除。请刷新后再确认")
+		}
 		if !force && gitcli.IsDirty(ctx, matched.Path) {
 			return errors.New("该 Worktree 存在未提交改动，如需丢弃未提交内容请勾选强制清理")
 		}
-		if err := gitcli.RemoveWorktreeWithOptions(ctx, root, matched.Path, effectiveBranch, force, deleteBranch); err != nil {
+		if err := gitcli.RemoveWorktreeWithOptions(ctx, root, matched.Path, "", force, false); err != nil {
 			return err
+		}
+		if deleteBranch && effectiveBranch != "" {
+			_, _ = gitcli.DeleteBranchAt(ctx, root, effectiveBranch, head)
 		}
 	}
 
@@ -986,7 +1018,8 @@ func (m *Manager) CleanupWorktreesBatch(ctx context.Context, repoPath string, it
 		Results: make([]CleanupItemResult, 0, len(items)),
 	}
 	for _, it := range items {
-		err := m.CleanupWorktree(ctx, repoPath, it.WorktreePath, it.Branch, it.AllowExternal, it.DeleteBranch, it.Force)
+		// Batch cleanup only handles merged / stale drafts: each is re-verified on the spot.
+		err := m.CleanupWorktreeSafely(ctx, repoPath, it.WorktreePath, it.Branch, it.AllowExternal)
 		if err != nil {
 			res.FailedCount++
 			res.Results = append(res.Results, CleanupItemResult{

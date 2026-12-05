@@ -454,12 +454,29 @@ func makeSlug(title string) string {
 
 // CreateTask creates a new isolated git worktree under ~/.iris/worktrees/<repoHash>/<taskId>.
 func (m *Manager) CreateTask(ctx context.Context, repoPath, title string) (TaskInfo, error) {
+	return m.createTask(ctx, repoPath, title, "")
+}
+
+// createTask creates and publishes a user draft (see prepareTask / publishTask).
+func (m *Manager) createTask(ctx context.Context, repoPath, title, fromRef string) (TaskInfo, error) {
+	meta, err := m.prepareTask(ctx, repoPath, title, fromRef)
+	if err != nil {
+		return TaskInfo{}, err
+	}
+	return m.publishTask(meta), nil
+}
+
+// prepareTask creates the worktree and branch for a user draft without registering it, so a
+// half-made draft (e.g. while an agent draft is still being copied in) is never listed. The
+// worktree starts at fromRef when given, otherwise at the freshest main; BaseHead always
+// records main so merge verification still compares against the main version.
+func (m *Manager) prepareTask(ctx context.Context, repoPath, title, fromRef string) (TaskMeta, error) {
 	root, err := gitcli.RepoRoot(ctx, repoPath)
 	if err != nil {
-		return TaskInfo{}, errors.New("当前目录尚未初始化 Git，请先点击「初始化 Git」后再开启独立草稿")
+		return TaskMeta{}, errors.New("当前目录尚未初始化 Git，请先点击「初始化 Git」后再开启独立草稿")
 	}
 	if err := gitcli.EnsureInitialCommit(ctx, root, "chore: 初始化基线快照"); err != nil {
-		return TaskInfo{}, err
+		return TaskMeta{}, err
 	}
 	repoHash := hashRepoPath(root)
 	defBranch := gitcli.DefaultBranch(ctx, root)
@@ -496,16 +513,19 @@ func (m *Manager) CreateTask(ctx context.Context, repoPath, title string) (TaskI
 	}
 	startPoint := gitcli.ResolveStartPoint(ctx, root, defBranch)
 	baseHead := gitcli.ResolveRefSHA(ctx, root, startPoint)
+	if fromRef != "" {
+		startPoint = fromRef
+	}
 
 	if err := gitcli.CreateWorktree(ctx, root, wtPath, branchName, startPoint); err != nil {
-		return TaskInfo{}, err
+		return TaskMeta{}, err
 	}
 
 	if resolved, err := filepath.EvalSymlinks(wtPath); err == nil {
 		wtPath = resolved
 	}
 
-	meta := TaskMeta{
+	return TaskMeta{
 		ID:           taskID,
 		RepoHash:     repoHash,
 		Title:        title,
@@ -516,10 +536,13 @@ func (m *Manager) CreateTask(ctx context.Context, repoPath, title string) (TaskI
 		Status:       "draft",
 		CreatedAt:    now.Format(time.RFC3339),
 		UpdatedAt:    now.Format(time.RFC3339),
-	}
+	}, nil
+}
 
+// publishTask registers a prepared draft so it appears in the task list.
+func (m *Manager) publishTask(meta TaskMeta) TaskInfo {
 	m.mu.Lock()
-	m.state.Tasks[taskID] = meta
+	m.state.Tasks[meta.ID] = meta
 	_ = m.saveStateLocked()
 	m.mu.Unlock()
 
@@ -534,7 +557,7 @@ func (m *Manager) CreateTask(ctx context.Context, repoPath, title string) (TaskI
 		CreatedAt:    meta.CreatedAt,
 		UpdatedAt:    meta.UpdatedAt,
 		ChangedFiles: []gitcli.ChangedFile{},
-	}, nil
+	}
 }
 
 // ListWorktreeRefs returns lightweight active worktree metadata (Path, Branch, TaskID, Owner)
@@ -592,6 +615,21 @@ func (m *Manager) ListWorktreeRefs(ctx context.Context, repoPath string) ([]agen
 	return refs, nil
 }
 
+var conventionalPrefixRe = regexp.MustCompile(`^[A-Za-z]+(\([^)]*\))?!?:\s*`)
+
+// agentDraftTitle is the human title of a worktree an agent created outside Iris: the first
+// commit subject (without a "docs:" style prefix), falling back to the branch / folder name.
+// The branch name stays available as secondary information.
+func agentDraftTitle(firstSubject, branch, wtPath string) string {
+	if t := strings.TrimSpace(conventionalPrefixRe.ReplaceAllString(firstSubject, "")); t != "" {
+		return t
+	}
+	if branch != "" {
+		return branch
+	}
+	return filepath.Base(wtPath)
+}
+
 // ListTasks discovers all active worktrees for repoPath: both app-managed user Tasks
 // and external Agent worktrees created outside Iris.
 func (m *Manager) ListTasks(ctx context.Context, repoPath string) ([]TaskInfo, error) {
@@ -630,11 +668,14 @@ func (m *Manager) ListTasks(ctx context.Context, repoPath string) ([]TaskInfo, e
 
 	// Inspect changed files concurrently with a bounded semaphore to keep large multi-worktree repos snappy.
 	changedByIdx := make([][]gitcli.ChangedFile, len(active))
+	subjectByIdx := make([]string, len(active))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 6)
 	for i, rw := range active {
+		_, hasMeta := metaByPath[rw.Path]
+		external := !hasMeta && !strings.HasPrefix(rw.Path, wtRootPrefix)
 		wg.Add(1)
-		go func(idx int, wtPath string) {
+		go func(idx int, wtPath string, external bool) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -643,7 +684,10 @@ func (m *Manager) ListTasks(ctx context.Context, repoPath string) ([]TaskInfo, e
 				changed = []gitcli.ChangedFile{}
 			}
 			changedByIdx[idx] = changed
-		}(i, rw.Path)
+			if external {
+				subjectByIdx[idx] = gitcli.FirstCommitSubject(ctx, wtPath, defBranch)
+			}
+		}(i, rw.Path, external)
 	}
 	wg.Wait()
 
@@ -655,6 +699,11 @@ func (m *Manager) ListTasks(ctx context.Context, repoPath string) ([]TaskInfo, e
 		}
 
 		if meta, ok := metaByPath[rw.Path]; ok {
+			status := meta.Status
+			if status == "merged" && !headMergedInto(ctx, root, rw.Path, firstNonEmpty(meta.BaseBranch, defBranch)) {
+				// Merged once, but new commits were added since: it's a draft again.
+				status = "draft"
+			}
 			tasks = append(tasks, TaskInfo{
 				ID:           meta.ID,
 				Title:        meta.Title,
@@ -663,7 +712,7 @@ func (m *Manager) ListTasks(ctx context.Context, repoPath string) ([]TaskInfo, e
 				Branch:       firstNonEmpty(rw.Branch, meta.Branch),
 				BaseBranch:   firstNonEmpty(meta.BaseBranch, defBranch),
 				WorktreePath: rw.Path,
-				Status:       meta.Status,
+				Status:       status,
 				CreatedAt:    meta.CreatedAt,
 				UpdatedAt:    meta.UpdatedAt,
 				ChangedFiles: changed,
@@ -676,13 +725,11 @@ func (m *Manager) ListTasks(ctx context.Context, repoPath string) ([]TaskInfo, e
 		isManaged := strings.HasPrefix(rw.Path, wtRootPrefix)
 		owner := "external"
 		status := "external"
-		title := rw.Branch
-		if title == "" {
-			title = filepath.Base(rw.Path)
-		}
+		title := agentDraftTitle(subjectByIdx[i], rw.Branch, rw.Path)
 		if isManaged {
 			owner = "user"
 			status = "draft"
+			title = firstNonEmpty(rw.Branch, filepath.Base(rw.Path))
 		}
 
 		tasks = append(tasks, TaskInfo{
@@ -1205,16 +1252,11 @@ func (m *Manager) ReadFile(rootDir, relPath string) (string, error) {
 	return string(data), nil
 }
 
-// WriteFile writes content to relPath inside an active task worktree.
+// WriteFile writes content to relPath inside an active task worktree. It goes through the
+// same identity checks and per-worktree lock as SaveFile, but without a version check.
 func (m *Manager) WriteFile(worktreePath, relPath, content string) error {
-	full, err := safeJoin(worktreePath, relPath)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(full, []byte(content), 0o644)
+	_, err := m.writeDraftFile(worktreePath, relPath, content, "", false)
+	return err
 }
 
 // CreateFile creates a new file inside worktreePath.

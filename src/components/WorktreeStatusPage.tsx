@@ -15,6 +15,7 @@ import {
   GitPullRequest,
   Lock,
   MessageSquare,
+  MoreHorizontal,
   Plus,
   RefreshCw,
   Search,
@@ -33,6 +34,10 @@ import {
 import { WorktreeProgressBar, type ProgressTone } from "./WorktreeProgressBar";
 import { NativeDialog } from "./NativeDialog";
 import { prStateLabel } from "../lib/labels";
+import { overviewPhase, overviewPhaseLabel, phaseDotClass, phaseSteps } from "../lib/draftStatus";
+import { ActionMenu, type ActionMenuItem } from "./ActionMenu";
+import { draftDisplayTitle, draftTitlesFromSessions } from "../lib/drafts";
+import { errorMessage, type Notify } from "../lib/notify";
 
 type StageFilter = "all" | "in_progress" | "pr_open" | "merged" | "cleanable";
 type OwnerFilter = "all" | "user" | "external";
@@ -46,6 +51,8 @@ interface WorktreeStatusPageProps {
   runningTaskIds: Set<string>;
   runningSessionKeys: Set<string>;
   agentSessions: AgentSession[];
+  /** Latest AI merge run status per draft, so rows show 合并中 like the draft screen. */
+  mergeStatuses: Record<string, string>;
   onRefresh: (refreshRemote: boolean) => Promise<void>;
   onCreateTask: () => void;
   onInitGit: () => void;
@@ -54,7 +61,7 @@ interface WorktreeStatusPageProps {
   onOpenDiff: (item: WorktreeStatus) => void;
   onSelectSession: (session: AgentSession) => void;
   onCleanupDone: (summary: string) => Promise<void>;
-  onNotify: (msg: string) => void;
+  onNotify: Notify;
 }
 
 function formatRelativeTime(iso?: string): string {
@@ -99,39 +106,20 @@ function reviewDecisionLabel(decision?: string): string {
   }
 }
 
-function compactStageLabel(item: WorktreeStatus): string {
-  if (item.isPrunable) return item.isLocked ? "失效 · 已锁定" : "可修剪";
-  if (item.canCleanSafely) {
-    if (item.pr?.state?.toUpperCase() === "CLOSED") return "PR 已关闭 · 可清理";
-    return "已合并 · 可清理";
-  }
-  switch (item.stage) {
-    case "merged":
-      return item.isDirty ? `已合并 · ${item.uncommittedCount} 未提交` : "已合并 · 已锁定";
-    case "pr_open":
-      if (item.pr?.mergeable?.toUpperCase() === "CONFLICTING") return "PR 有冲突";
-      if (item.pr?.reviewDecision?.toUpperCase() === "APPROVED") return "PR 已批准";
-      if (item.pr?.reviewDecision?.toUpperCase() === "CHANGES_REQUESTED") return "PR 需修改";
-      if (item.pr?.isDraft) return "PR 草稿";
-      return "PR 审核中";
-    case "edited":
-      if (item.isDirty) return `已编辑 · ${item.uncommittedCount} 未提交`;
-      if (item.hasRemoteBranch && item.unpushedCommits === 0) return "已推送 · 待提 PR";
-      if (item.commitsAhead > 0) return `已提交 · ↑${item.commitsAhead}`;
-      return "已编辑";
-    default:
-      return "已创建 · 无改动";
-  }
+/** Small detail under the status label (unsaved edits, review decision); the label itself comes from lib/draftStatus. */
+function stageDetail(item: WorktreeStatus, mergeRun?: string): string {
+  if (item.isPrunable) return item.isLocked ? "目录已锁定" : "";
+  if (item.isDirty) return `${item.uncommittedCount} 个未提交改动`;
+  if (overviewPhase(item, mergeRun) !== "waiting") return "";
+  if (item.pr?.reviewDecision?.toUpperCase() === "APPROVED") return "GitHub 已批准";
+  if (item.pr?.isDraft) return "GitHub 草稿 PR";
+  return "";
 }
 
-function resolveTone(item: WorktreeStatus): ProgressTone {
-  if (item.canCleanSafely) return "success";
-  const hasConflictOrBlocked =
-    item.stage === "merged" ||
-    item.pr?.mergeable?.toUpperCase() === "CONFLICTING" ||
-    item.pr?.reviewDecision?.toUpperCase() === "CHANGES_REQUESTED" ||
-    item.isLocked;
-  if (hasConflictOrBlocked) return "warning";
+function resolveTone(item: WorktreeStatus, mergeRun?: string): ProgressTone {
+  const phase = overviewPhase(item, mergeRun);
+  if (phase === "stale" || (phase === "merged" && item.canCleanSafely)) return "success";
+  if (phase === "merged" || phase === "needs_you" || item.isLocked) return "warning";
   if (item.owner === "external") return "agent";
   return "accent";
 }
@@ -148,6 +136,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
   runningTaskIds,
   runningSessionKeys,
   agentSessions,
+  mergeStatuses,
   onRefresh,
   onCreateTask,
   onInitGit,
@@ -173,11 +162,13 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
   // Batch cleanup dialog state
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchSelectedPaths, setBatchSelectedPaths] = useState<Set<string>>(new Set());
-  const [batchDeleteBranch, setBatchDeleteBranch] = useState(true);
   const [cleaningBatch, setCleaningBatch] = useState(false);
 
   const items = useMemo(() => report?.items ?? [], [report?.items]);
   const hasRemote = report?.hasRemote ?? repo.hasRemote;
+
+  const sessionTitles = useMemo(() => draftTitlesFromSessions(agentSessions), [agentSessions]);
+  const titleOf = useCallback((item: WorktreeStatus) => draftDisplayTitle(item, sessionTitles), [sessionTitles]);
 
   const sessionByWorktree = useMemo(() => {
     const map = new Map<string, AgentSession>();
@@ -229,7 +220,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
       if (stageFilter === "cleanable" && !it.canCleanSafely) return false;
 
       if (q) {
-        const matchTitle = it.title.toLowerCase().includes(q);
+        const matchTitle = it.title.toLowerCase().includes(q) || titleOf(it).toLowerCase().includes(q);
         const matchBranch = it.branch.toLowerCase().includes(q);
         const matchPath = it.worktreePath.toLowerCase().includes(q);
         const matchPR = it.pr ? `#${it.pr.number} ${it.pr.title}`.toLowerCase().includes(q) : false;
@@ -253,7 +244,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
       return (b.lastActivityAt ?? "").localeCompare(a.lastActivityAt ?? "");
     });
     return sorted;
-  }, [items, ownerFilter, searchQuery, sortMode, stageFilter]);
+  }, [items, ownerFilter, searchQuery, sortMode, stageFilter, titleOf]);
 
   const toggleExpand = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -269,19 +260,27 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
     if (!singleTarget) return;
     setCleaningSingle(true);
     try {
-      await AppService.cleanupWorktree(
-        repo.path,
-        singleTarget.worktreePath,
-        singleTarget.branch,
-        !singleTarget.isManaged,
-        singleDeleteBranch,
-        singleTarget.isDirty ? singleForceDirty : true
-      );
-      const label = singleTarget.title || singleTarget.branch;
+      if (singleTarget.canCleanSafely) {
+        // Merged / stale: the one safe entry point re-checks the real HEAD and files and never forces.
+        await AppService.cleanupWorktreeSafely(repo.path, singleTarget.worktreePath, singleTarget.branch, !singleTarget.isManaged);
+      } else {
+        // Deleting an unmerged draft the person chose to throw away: refused if it got new
+        // commits since this scan; uncommitted files are only discarded with the checkbox.
+        await AppService.cleanupWorktree(
+          repo.path,
+          singleTarget.worktreePath,
+          singleTarget.branch,
+          singleTarget.headSha ?? "",
+          !singleTarget.isManaged,
+          singleDeleteBranch,
+          singleTarget.isDirty && singleForceDirty
+        );
+      }
+      const label = titleOf(singleTarget) || singleTarget.branch;
       setSingleTarget(null);
       await onCleanupDone(`已清理「${label}」并同步最新状态`);
     } catch (err) {
-      onNotify(`清理失败：${err instanceof Error ? err.message : String(err)}`);
+      onNotify({ level: "error", message: errorMessage("清理失败", err) });
     } finally {
       setCleaningSingle(false);
     }
@@ -293,7 +292,6 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
       if (it.isManaged || it.isPrunable) initial.add(it.worktreePath);
     }
     setBatchSelectedPaths(initial);
-    setBatchDeleteBranch(true);
     setBatchOpen(true);
   };
 
@@ -315,7 +313,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
         worktreePath: it.worktreePath,
         branch: it.branch,
         allowExternal: !it.isManaged,
-        deleteBranch: batchDeleteBranch,
+        deleteBranch: true,
         force: false,
       }));
       const res = await AppService.cleanupWorktreesBatch(repo.path, payload);
@@ -326,10 +324,119 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
         await onCleanupDone(`已批量清理 ${res.cleanedCount} 份草稿，正式版已同步到最新`);
       }
     } catch (err) {
-      onNotify(`批量清理失败：${err instanceof Error ? err.message : String(err)}`);
+      onNotify({ level: "error", message: errorMessage("批量清理失败", err) });
     } finally {
       setCleaningBatch(false);
     }
+  };
+
+  interface RowPrimary {
+    label: string;
+    tone?: "success" | "danger";
+    disabled?: boolean;
+    title?: string;
+    onSelect: () => void;
+  }
+
+  /** One fixed text action per row (继续编辑 / 合并 / 清理 / 查看 / 移除); the rest goes into 「⋯」. */
+  const rowActions = (
+    item: WorktreeStatus,
+    running: boolean,
+    expanded: boolean
+  ): { primary: RowPrimary | null; more: ActionMenuItem[] } => {
+    const phase = overviewPhase(item, mergeStatuses[item.id]);
+    const isUser = item.owner === "user";
+    const canSubmit = isUser && !item.isPrunable && (item.stage === "edited" || item.stage === "pr_open");
+    const cleanTitle = running
+      ? "AI 正在运行，无法清理"
+      : item.isLocked
+      ? "草稿目录已锁定"
+      : item.canCleanSafely
+      ? item.cleanReason
+      : item.cleanBlockReason || "放弃并删除这份草稿";
+    const clean: RowPrimary = {
+      label: item.isPrunable ? "移除" : item.canCleanSafely ? "清理" : "删除",
+      tone: item.canCleanSafely || item.isPrunable ? "success" : "danger",
+      disabled: running || item.isLocked,
+      title: cleanTitle,
+      onSelect: () => openSingleCleanup(item),
+    };
+    const open: RowPrimary = {
+      label: isUser ? "继续编辑" : "查看",
+      onSelect: () => onOpenWorktree(item),
+    };
+    const submit: RowPrimary = {
+      label: "合并",
+      title: item.stage === "pr_open" ? "查看合并进度" : "合并到正式版",
+      onSelect: () => onOpenSubmit(item),
+    };
+
+    let primary: RowPrimary | null;
+    // A merged draft with new, uncommitted edits is still being worked on: don't lead with 删除.
+    if (item.isPrunable || (phase === "merged" && (item.canCleanSafely || !item.isDirty))) primary = clean;
+    else if (canSubmit && (phase === "waiting" || phase === "needs_you")) primary = submit;
+    else primary = open;
+
+    const more: ActionMenuItem[] = [];
+    if (primary !== open && !item.isPrunable) {
+      more.push({ key: "open", label: open.label, icon: isUser ? <Edit3 size={13} /> : <FileText size={13} />, onSelect: open.onSelect });
+    }
+    if (!item.isPrunable && item.changedFiles.length > 0) {
+      more.push({
+        key: "diff",
+        label: `查看改动（${item.changedFiles.length} 个文件）`,
+        icon: <FileDiff size={13} />,
+        onSelect: () => onOpenDiff(item),
+      });
+    }
+    if (canSubmit && primary !== submit && phase !== "merged") {
+      more.push({ key: "submit", label: submit.title ?? "合并", icon: <GitMerge size={13} />, onSelect: submit.onSelect });
+    }
+    if (item.pr) {
+      const pr = item.pr;
+      more.push({
+        key: "pr",
+        label: `在 GitHub 打开 #${pr.number}`,
+        icon: <ExternalLink size={13} />,
+        onSelect: () => void AppService.openExternalURL(pr.url),
+      });
+    }
+    more.push({
+      key: "details",
+      label: expanded ? "收起详情" : "显示详情",
+      icon: <ChevronDown size={13} />,
+      onSelect: () => toggleExpand(item.id),
+    });
+    if (!item.isPrunable) {
+      more.push({
+        key: "finder",
+        label: "在 Finder 中显示",
+        icon: <FolderOpen size={13} />,
+        onSelect: () => void AppService.revealInFinder(item.worktreePath),
+      });
+    }
+    more.push({
+      key: "copy",
+      label: "复制目录路径",
+      icon: <Copy size={13} />,
+      onSelect: () => {
+        void AppService.copyText(item.worktreePath);
+        onNotify("已复制草稿目录路径");
+      },
+    });
+    if (primary !== clean) {
+      more.push({
+        key: "clean",
+        label: item.canCleanSafely ? "清理草稿…" : "删除草稿…",
+        icon: <Trash2 size={13} />,
+        danger: !item.canCleanSafely,
+        disabled: clean.disabled,
+        title: cleanTitle,
+        separatorBefore: true,
+        onSelect: clean.onSelect,
+      });
+    }
+    return { primary, more };
   };
 
   if (!repo.isGitRepo) {
@@ -359,8 +466,8 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
 
   const stageTabs: Array<{ key: StageFilter; label: string; count: number; accent?: "success" }> = [
     { key: "all", label: "全部", count: counts.all },
-    { key: "in_progress", label: "编辑中", count: counts.inProgress },
-    ...(hasRemote ? [{ key: "pr_open" as const, label: "PR 中", count: counts.prOpen }] : []),
+    { key: "in_progress", label: "草稿中", count: counts.inProgress },
+    ...(hasRemote ? [{ key: "pr_open" as const, label: "等待合并", count: counts.prOpen }] : []),
     { key: "merged", label: "已合并", count: counts.merged },
     { key: "cleanable", label: "可清理", count: counts.cleanable, accent: "success" as const },
   ];
@@ -388,25 +495,18 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
           </div>
 
           <div className="wt-controls-row">
-            <div className="wt-segmented" role="group" aria-label="按来源筛选">
-              {(
-                [
-                  ["all", "全部"],
-                  ["user", "我建的"],
-                  ["external", "Agent 建的"],
-                ] as const
-              ).map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  className={`wt-seg-btn ${ownerFilter === val ? "active" : ""}`}
-                  onClick={() => setOwnerFilter(val)}
-                  aria-pressed={ownerFilter === val}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <label className="wt-sort-select">
+              <span className="sr-only">按来源筛选</span>
+              <select
+                value={ownerFilter}
+                onChange={(e) => setOwnerFilter(e.target.value as OwnerFilter)}
+                aria-label="按来源筛选"
+              >
+                <option value="all">所有人的草稿</option>
+                <option value="user">我建的</option>
+                <option value="external">Agent 建的</option>
+              </select>
+            </label>
 
             <label className="wt-search-box">
               <Search size={13} aria-hidden="true" />
@@ -414,7 +514,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="筛选标题、分支或文件…"
+                placeholder="筛选草稿名或文件…"
                 aria-label="筛选草稿"
               />
               {searchQuery ? (
@@ -519,7 +619,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
             <div className="wt-table" role="table" aria-label="草稿状态列表">
               <div className="wt-thead" role="rowgroup">
                 <div className="wt-tr wt-head-row" role="row">
-                  <div className="wt-th col-name" role="columnheader">草稿 / 分支</div>
+                  <div className="wt-th col-name" role="columnheader">草稿</div>
                   <div className="wt-th col-progress" role="columnheader">进度</div>
                   {hasRemote ? <div className="wt-th col-pr" role="columnheader">PR</div> : null}
                   <div className="wt-th col-time" role="columnheader">更新</div>
@@ -531,16 +631,16 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                   const running = isRunningAgent(item);
                   const linkedSession =
                     sessionByWorktree.get(item.worktreePath) ?? sessionByWorktree.get(item.id) ?? null;
-                  const tone = resolveTone(item);
+                  const tone = resolveTone(item, mergeStatuses[item.id]);
                   const expanded = Boolean(expandedIds[item.id]);
                   const relTime = formatRelativeTime(item.lastActivityAt || item.createdAt);
-                  const dotClass = item.canCleanSafely
-                    ? "merged"
-                    : item.stage === "pr_open"
-                    ? "submitted"
-                    : item.owner === "external"
-                    ? "external"
-                    : "draft";
+                  const phase = overviewPhase(item, mergeStatuses[item.id]);
+                  const dotClass =
+                    phase === "stale"
+                      ? "merged"
+                      : item.owner === "external" && phase === "editing"
+                      ? "external"
+                      : phaseDotClass(phase);
                   const warningText = item.warnings?.join("；") ?? "";
                   const prState = item.pr?.state?.toUpperCase() ?? "";
                   const prConflict = item.pr?.mergeable?.toUpperCase() === "CONFLICTING";
@@ -560,13 +660,13 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                                 type="button"
                                 className="wt-row-title-btn"
                                 onClick={() => onOpenWorktree(item)}
-                                title={`点击进入：${item.title}`}
+                                title={`点击进入：${titleOf(item)}`}
                               >
-                                {item.title}
+                                {titleOf(item)}
                               </button>
                             ) : (
-                              <span className="wt-row-title-text" title={item.title}>
-                                {item.title}
+                              <span className="wt-row-title-text" title={titleOf(item)}>
+                                {titleOf(item)}
                               </span>
                             )}
 
@@ -594,10 +694,9 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                           </div>
 
                           <div className="wt-cell-sub">
-                            <span className="wt-sub-branch" title={item.worktreePath}>
+                            <span className="wt-sub-branch" title={`分支 ${item.branch || "（无）"} · ${item.worktreePath}`}>
                               <GitBranch size={10} aria-hidden="true" />
-                              <span>{item.branch || (item.isDetached ? "detached" : "—")}</span>
-                              <span className="wt-branch-base">→ {item.baseBranch}</span>
+                              <span>{item.branch || (item.isDetached ? "未关联分支" : "—")}</span>
                             </span>
 
                             {(item.commitsAhead > 0 || item.commitsBehind > 0) && !item.isPrunable ? (
@@ -633,9 +732,9 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                         {/* Col 2: Single Progress Bar */}
                         <div className="wt-td col-progress" role="cell">
                           <WorktreeProgressBar
-                            steps={item.steps}
-                            percent={item.progressPercent}
-                            stageLabel={compactStageLabel(item)}
+                            steps={phaseSteps(phase, { cleanable: item.canCleanSafely })}
+                            stageLabel={overviewPhaseLabel(item, mergeStatuses[item.id])}
+                            stageDetail={stageDetail(item, mergeStatuses[item.id])}
                             statusSummary={item.statusSummary}
                             tone={tone}
                             isAgentRunning={running}
@@ -666,107 +765,33 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                           {relTime}
                         </div>
 
-                        {/* Col 5: Iconized Main Actions */}
+                        {/* Col 5: one text action for the row, everything else in 「⋯」 */}
                         <div className="wt-td col-actions" role="cell">
-                          <div className="wt-action-icons">
-                            {!item.isPrunable ? (
-                              <button
-                                type="button"
-                                className="wt-icon-btn"
-                                onClick={() => onOpenWorktree(item)}
-                                title={item.owner === "user" ? "进入草稿编辑" : "查看文件"}
-                                aria-label={item.owner === "user" ? "进入草稿编辑" : "查看文件"}
-                              >
-                                {item.owner === "user" ? (
-                                  <Edit3 size={14} aria-hidden="true" />
-                                ) : (
-                                  <FileText size={14} aria-hidden="true" />
-                                )}
-                              </button>
-                            ) : null}
-
-                            {!item.isPrunable && item.changedFiles.length > 0 ? (
-                              <button
-                                type="button"
-                                className="wt-icon-btn"
-                                onClick={() => onOpenDiff(item)}
-                                title={`查看改动 (${item.changedFiles.length} 个文件)`}
-                                aria-label={`查看改动 (${item.changedFiles.length} 个文件)`}
-                              >
-                                <FileDiff size={14} aria-hidden="true" />
-                              </button>
-                            ) : null}
-
-                            {item.owner === "user" &&
-                            !item.isPrunable &&
-                            (item.stage === "edited" || item.stage === "pr_open") ? (
-                              <button
-                                type="button"
-                                className="wt-icon-btn"
-                                onClick={() => onOpenSubmit(item)}
-                                title={item.stage === "pr_open" ? "审核进度 / AI 合并" : "提交审核 / 创建 PR"}
-                                aria-label={item.stage === "pr_open" ? "审核进度 / AI 合并" : "提交审核 / 创建 PR"}
-                              >
-                                {item.stage === "pr_open" ? (
-                                  <GitMerge size={14} aria-hidden="true" />
-                                ) : (
-                                  <GitPullRequest size={14} aria-hidden="true" />
-                                )}
-                              </button>
-                            ) : null}
-
-                            {!item.isPrunable ? (
-                              <button
-                                type="button"
-                                className="wt-icon-btn wt-finder-icon"
-                                onClick={() => void AppService.revealInFinder(item.worktreePath)}
-                                title="在 Finder 中显示"
-                                aria-label="在 Finder 中显示"
-                              >
-                                <FolderOpen size={14} aria-hidden="true" />
-                              </button>
-                            ) : null}
-
-                            {!item.isLocked ? (
-                              <button
-                                type="button"
-                                className={`wt-icon-btn ${
-                                  item.canCleanSafely ? "is-cleanable" : "is-danger"
-                                }`}
-                                disabled={running}
-                                onClick={() => openSingleCleanup(item)}
-                                title={
-                                  running
-                                    ? "AI 正在运行，无法清理"
-                                    : item.canCleanSafely
-                                    ? item.isPrunable
-                                      ? "修剪失效记录"
-                                      : `安全清理：${item.cleanReason}`
-                                    : item.cleanBlockReason || "放弃并删除这份草稿"
-                                }
-                                aria-label={
-                                  item.canCleanSafely
-                                    ? item.isPrunable
-                                      ? "修剪失效记录"
-                                      : "安全清理"
-                                    : "删除草稿"
-                                }
-                              >
-                                <Trash2 size={14} aria-hidden="true" />
-                              </button>
-                            ) : null}
-
-                            <button
-                              type="button"
-                              className={`wt-icon-btn wt-expand-icon ${expanded ? "is-open" : ""}`}
-                              onClick={() => toggleExpand(item.id)}
-                              aria-expanded={expanded}
-                              title={expanded ? "收起详情" : "展开详情"}
-                              aria-label={expanded ? "收起详情" : "展开详情"}
-                            >
-                              <ChevronDown size={14} aria-hidden="true" />
-                            </button>
-                          </div>
+                          {(() => {
+                            const { primary, more } = rowActions(item, running, expanded);
+                            return (
+                              <div className="wt-row-actions">
+                                {primary ? (
+                                  <button
+                                    type="button"
+                                    className={`btn btn-sm wt-row-primary ${primary.tone ? `is-${primary.tone}` : ""}`}
+                                    disabled={primary.disabled}
+                                    title={primary.title}
+                                    onClick={primary.onSelect}
+                                  >
+                                    {primary.label}
+                                  </button>
+                                ) : null}
+                                <ActionMenu
+                                  label={`「${titleOf(item)}」的更多操作`}
+                                  triggerTitle="更多操作"
+                                  triggerClassName="wt-icon-btn"
+                                  trigger={<MoreHorizontal size={15} aria-hidden="true" />}
+                                  items={more}
+                                />
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
 
@@ -920,13 +945,13 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
               }}
             />
             {singleTarget?.isPrunable
-              ? "修剪失效的草稿记录？"
+              ? "移除已失效的草稿记录？"
               : singleTarget?.canCleanSafely
               ? "安全清理已完成的草稿？"
               : "确认删除未合并的草稿？"}
           </>
         }
-        subtitle={singleTarget?.branch || singleTarget?.worktreePath}
+        subtitle={singleTarget ? titleOf(singleTarget) : undefined}
         footer={
           <>
             <button
@@ -949,7 +974,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
               {cleaningSingle
                 ? "正在清理…"
                 : singleTarget?.isPrunable
-                ? "确认修剪"
+                ? "确认移除"
                 : singleTarget?.canCleanSafely
                 ? "确认安全清理"
                 : "确认删除"}
@@ -976,16 +1001,14 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
               </div>
             )}
 
-            {singleTarget.branch ? (
+            {singleTarget.branch && !singleTarget.canCleanSafely ? (
               <label className="wt-checkbox-row">
                 <input
                   type="checkbox"
                   checked={singleDeleteBranch}
                   onChange={(e) => setSingleDeleteBranch(e.target.checked)}
                 />
-                <span>
-                  同时删除本地分支 <code>{singleTarget.branch}</code>
-                </span>
+                <span title={`Git 分支 ${singleTarget.branch}`}>同时删除这份草稿的版本记录</span>
               </label>
             ) : null}
 
@@ -1053,10 +1076,8 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                     onChange={() => toggleBatchPath(it.worktreePath)}
                   />
                   <div className="wt-batch-item-info">
-                    <strong>{it.title}</strong>
-                    <span>
-                      {it.branch || "无分支"} · {it.cleanReason}
-                    </span>
+                    <strong>{titleOf(it)}</strong>
+                    <span title={it.branch ? `分支 ${it.branch}` : undefined}>{it.cleanReason}</span>
                   </div>
                 </label>
               ))}
@@ -1076,7 +1097,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                     onChange={() => toggleBatchPath(it.worktreePath)}
                   />
                   <div className="wt-batch-item-info">
-                    <strong>{it.title}</strong>
+                    <strong>{titleOf(it)}</strong>
                     <span>{it.cleanReason}</span>
                     <code>{it.worktreePath}</code>
                   </div>
@@ -1085,14 +1106,9 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
             </div>
           ) : null}
 
-          <label className="wt-checkbox-row" style={{ marginTop: 4 }}>
-            <input
-              type="checkbox"
-              checked={batchDeleteBranch}
-              onChange={(e) => setBatchDeleteBranch(e.target.checked)}
-            />
-            <span>同时删除所选草稿对应的本地分支</span>
-          </label>
+          <p className="u-hint wt-batch-note">
+            每一份都会在清理前重新确认：改动已在正式版里、没有未提交的文件；版本记录（Git 分支）只有停在已合并的那次提交时才一起删除。
+          </p>
         </div>
       </NativeDialog>
     </div>

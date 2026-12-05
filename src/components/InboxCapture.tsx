@@ -3,7 +3,8 @@ import { isMyGo } from "mygo-runtime";
 import { ArrowRight, File as FileIcon, FileText, Folder, GitBranch, Inbox, Link2, RefreshCw, X } from "lucide-react";
 import { AppService, type EnvStatus, type IngestBlob, type IngestResult } from "../mygo";
 import { NativeDialog } from "./NativeDialog";
-import { getRunnerIcon } from "../lib/codeIcons";
+import { RunnerPills } from "./RunnerPills";
+import type { RunnerPref } from "../lib/settings";
 import {
   INBOX_DROP_ZONE_ATTR,
   INBOX_RUNNERS,
@@ -23,6 +24,7 @@ import {
   type InboxPayload,
   type InboxRunner,
 } from "../lib/inbox";
+import { errorMessage, type Notify } from "../lib/notify";
 
 export interface InboxJob {
   taskId: string;
@@ -42,6 +44,8 @@ export interface InboxCaptureHandle {
 }
 
 interface InboxCaptureProps {
+  /** Default AI from settings ("auto" = first installed). */
+  preferredRunner?: RunnerPref;
   /** Take pastes only while a knowledge base is open. */
   enabled: boolean;
   repoPath: string;
@@ -52,7 +56,7 @@ interface InboxCaptureProps {
   onRequestInitGit: () => void;
   onStarted: (res: IngestResult, runner: InboxRunner) => void;
   onOpenJob: (taskId: string) => void;
-  onNotify: (msg: string) => void;
+  onNotify: Notify;
 }
 
 const RUNNER_LABEL: Record<InboxRunner, string> = { agy: "agy", claude: "Claude", codex: "Codex", gemini: "Gemini" };
@@ -64,20 +68,32 @@ const JOB_STATUS_LABEL: Record<InboxJob["status"], string> = {
 };
 
 /**
- * The inbox sheet. Material reaches it only on purpose: dropped on the sheet or on the 收件 button
+ * The inbox sheet. Material reaches it only on purpose: dropped on the sheet, the 文件「+」 button or the running-import button
  * (files arrive as native paths through the window's onFileDrop router, see App), pasted outside
  * text fields, or pasted into the sheet. Dropping a file anywhere else views it instead.
  * Confirming hands everything to the inbox agent, which files it into a fresh isolated draft.
  */
 export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(function InboxCapture(
-  { enabled, repoPath, isGitRepo, env, jobs, onOpenChange, onRequestInitGit, onStarted, onOpenJob, onNotify },
+  {
+    enabled,
+    repoPath,
+    isGitRepo,
+    env,
+    preferredRunner = "auto",
+    jobs,
+    onOpenChange,
+    onRequestInitGit,
+    onStarted,
+    onOpenJob,
+    onNotify,
+  },
   ref
 ) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [zoneActive, setZoneActive] = useState(false);
   const [payload, setPayload] = useState<InboxPayload>(() => emptyPayload());
   const [note, setNote] = useState("");
-  const [runner, setRunner] = useState<InboxRunner>(() => pickDefaultRunner(env));
+  const [runner, setRunner] = useState<InboxRunner>(() => pickDefaultRunner(env, preferredRunner));
   const [runnerTouched, setRunnerTouched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -90,8 +106,8 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
   const startButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (!runnerTouched) setRunner(pickDefaultRunner(env));
-  }, [env, runnerTouched]);
+    if (!runnerTouched) setRunner(pickDefaultRunner(env, preferredRunner));
+  }, [env, preferredRunner, runnerTouched]);
 
   useEffect(() => {
     onOpenChange?.(sheetOpen && enabled);
@@ -158,6 +174,7 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
     setSheetOpen(false);
     setPayload(emptyPayload());
     setNote("");
+    setRunnerTouched(false); // a manual pick only lasts for this batch
   }, []);
 
   const removeItem = useCallback((kind: keyof InboxPayload, index: number) => {
@@ -197,8 +214,10 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
       setSheetOpen(false);
       setPayload(emptyPayload());
       setNote("");
+      // The next batch starts from the 默认 AI again (review round 3, I).
+      setRunnerTouched(false);
     } catch (err) {
-      onNotify(`收件整理没有启动：${err instanceof Error ? err.message : String(err)}`);
+      onNotify({ level: "error", message: errorMessage("收件整理没有启动", err) });
     } finally {
       setSubmitting(false);
     }
@@ -336,30 +355,21 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
             }}
           />
 
-          <div className="runner-pills" style={{ marginTop: 12 }} role="radiogroup" aria-label="选择整理用的 Agent">
-            {INBOX_RUNNERS.map((r) => {
-              const RunnerIcon = getRunnerIcon(r);
-              const available = Boolean(env?.[r]?.available);
-              return (
-                <button
-                  key={r}
-                  type="button"
-                  role="radio"
-                  aria-checked={runner === r}
-                  className={`runner-pill ${runner === r ? "active" : ""} ${!available ? "unavail" : ""}`}
-                  disabled={!available}
-                  onClick={() => {
-                    setRunner(r);
-                    setRunnerTouched(true);
-                  }}
-                  title={available ? `${RUNNER_LABEL[r]} (${env?.[r]?.path})` : `本机未检测到 ${RUNNER_LABEL[r]}`}
-                >
-                  <RunnerIcon size={12.5} strokeWidth={1.9} aria-hidden="true" />
-                  {RUNNER_LABEL[r]}
-                </button>
-              );
-            })}
-          </div>
+          <RunnerPills
+            className="inbox-runner-pills"
+            options={INBOX_RUNNERS.map((r) => ({
+              id: r,
+              label: RUNNER_LABEL[r],
+              available: Boolean(env?.[r]?.available),
+              path: env?.[r]?.path,
+            }))}
+            selected={runner}
+            onSelect={(r) => {
+              setRunner(r);
+              setRunnerTouched(true);
+            }}
+            ariaLabel="选择整理用的 Agent"
+          />
 
           {recentJobs.length > 0 ? (
             <div className="inbox-jobs">

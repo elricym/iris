@@ -58,16 +58,76 @@ const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/;
 const INLINE_TOKEN_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[A-Za-z0-9_]+|\s+|[^\sA-Za-z0-9_\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu;
 
-function stripDiffPathPrefix(raw: string): string {
-  let value = raw.trim();
-  if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
-    value = value.slice(1, -1);
+const C_ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
+
+/**
+ * Decode a path as Git prints it: plain, or C-quoted ("a/\346\226\207.md") when it has
+ * non-ASCII or special characters and core.quotePath is on. Octal escapes are UTF-8 bytes.
+ */
+export function unquoteGitPath(raw: string): string {
+  // Git ends ---/+++ names that contain a space with one TAB; the name itself may end in
+  // spaces, so only that TAB (and a stray CR) is removed, nothing is trimmed.
+  const value = raw.replace(/\r$/, "").replace(/\t$/, "");
+  if (!(value.startsWith('"') && value.endsWith('"') && value.length >= 2)) return value;
+  const body = Array.from(value.slice(1, -1)); // code points: a raw emoji is one unit, not two
+  const bytes: number[] = [];
+  const enc = new TextEncoder();
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]!;
+    if (ch !== "\\") {
+      bytes.push(...enc.encode(ch));
+      continue;
+    }
+    const next = body[i + 1] ?? "";
+    if (/[0-7]/.test(next)) {
+      let oct = "";
+      while (oct.length < 3 && /[0-7]/.test(body[i + 1 + oct.length] ?? "")) oct += body[i + 1 + oct.length];
+      bytes.push(parseInt(oct, 8));
+      i += oct.length;
+    } else if (next in C_ESCAPES) {
+      bytes.push(C_ESCAPES[next]!);
+      i += 1;
+    } else {
+      bytes.push(...enc.encode(next));
+      i += 1;
+    }
   }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+/** One parser for every path in a diff header (---, +++, diff --git, rename from/to). */
+export function parseGitPath(raw: string, stripPrefix = true): string {
+  const value = unquoteGitPath(raw);
   if (value === "/dev/null") return "/dev/null";
-  if (value.startsWith("a/") || value.startsWith("b/")) {
-    return value.slice(2);
-  }
+  if (stripPrefix && (value.startsWith("a/") || value.startsWith("b/"))) return value.slice(2);
   return value;
+}
+
+/** Split the two paths of a `diff --git <a> <b>` header, quoted or not. */
+export function parseDiffGitPaths(rest: string): { oldPath: string; newPath: string } {
+  const readQuoted = (from: number): number => {
+    let i = from + 1;
+    while (i < rest.length) {
+      if (rest[i] === "\\") i += 2;
+      else if (rest[i] === '"') return i + 1;
+      else i += 1;
+    }
+    return rest.length;
+  };
+  if (rest.startsWith('"')) {
+    const end = readQuoted(0);
+    return { oldPath: parseGitPath(rest.slice(0, end)), newPath: parseGitPath(rest.slice(end).trim()) };
+  }
+  const quotedSecond = rest.indexOf(' "b/');
+  if (quotedSecond >= 0) {
+    return { oldPath: parseGitPath(rest.slice(0, quotedSecond)), newPath: parseGitPath(rest.slice(quotedSecond + 1)) };
+  }
+  const match = rest.match(/^a\/(.+?) b\/(.+)$/);
+  return match ? { oldPath: match[1]!, newPath: match[2]! } : { oldPath: "", newPath: "" };
+}
+
+function stripDiffPathPrefix(raw: string): string {
+  return parseGitPath(raw);
 }
 
 function mergeSegments(segments: DiffSegment[]): DiffSegment[] {
@@ -429,14 +489,7 @@ export function parseUnifiedDiff(diffText: string, fallbackPath = ""): ParsedDif
     if (line.startsWith("diff --git ")) {
       sawAnyDiffMarker = true;
       flushFile();
-      const rest = line.slice("diff --git ".length);
-      let oldPath = "";
-      let newPath = "";
-      const match = rest.match(/^a\/(.+?) b\/(.+)$/);
-      if (match) {
-        oldPath = match[1]!;
-        newPath = match[2]!;
-      }
+      const { oldPath, newPath } = parseDiffGitPaths(line.slice("diff --git ".length));
       currentFile = {
         oldPath,
         newPath,
@@ -491,7 +544,7 @@ export function parseUnifiedDiff(diffText: string, fallbackPath = ""): ParsedDif
       sawAnyDiffMarker = true;
       const file = ensureFile();
       file.status = "renamed";
-      file.oldPath = line.slice("rename from ".length).trim();
+      file.oldPath = parseGitPath(line.slice("rename from ".length), false);
       continue;
     }
 
@@ -499,7 +552,7 @@ export function parseUnifiedDiff(diffText: string, fallbackPath = ""): ParsedDif
       sawAnyDiffMarker = true;
       const file = ensureFile();
       file.status = "renamed";
-      file.newPath = line.slice("rename to ".length).trim();
+      file.newPath = parseGitPath(line.slice("rename to ".length), false);
       continue;
     }
 
@@ -602,4 +655,18 @@ export function parseUnifiedDiff(diffText: string, fallbackPath = ""): ParsedDif
     totalDeletions,
     isStructured: true,
   };
+}
+
+/**
+ * The parsed files that belong to the selected path. A diff for other files must never be
+ * shown under the selected one (L1): when nothing matches, the caller shows "no changes".
+ * Header-less diffs (no file paths at all) are kept, since they can only be the selection.
+ */
+export function filesForSelection(files: ParsedDiffFile[], selectedPath: string): ParsedDiffFile[] {
+  if (!selectedPath) return files;
+  const own = files.filter(
+    (f) => f.displayPath === selectedPath || f.newPath === selectedPath || f.oldPath === selectedPath
+  );
+  if (own.length > 0) return own;
+  return files.every((f) => !f.oldPath && !f.newPath) ? files : [];
 }

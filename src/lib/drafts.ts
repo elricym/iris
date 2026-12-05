@@ -88,6 +88,44 @@ export function visibleDrafts(
   return head;
 }
 
+const GENERIC_SESSION_TITLE = /(会话|session)\s+[0-9a-f-]{4,}$/i;
+
+/**
+ * Human titles for drafts from their conversations: the title of the oldest conversation
+ * in a draft is what the person asked the agent to do. Keyed by task ID and worktree path.
+ */
+export function draftTitlesFromSessions(
+  sessions: readonly Pick<AgentSession, "taskId" | "worktreePath" | "title" | "updatedAt">[]
+): Map<string, string> {
+  const oldest = new Map<string, { title: string; ts: number }>();
+  for (const s of sessions) {
+    const title = s.title.trim();
+    if (!title || GENERIC_SESSION_TITLE.test(title)) continue;
+    const ts = updatedAtMs(s);
+    for (const key of [s.taskId, s.worktreePath]) {
+      if (!key) continue;
+      const cur = oldest.get(key);
+      if (!cur || ts < cur.ts) oldest.set(key, { title, ts });
+    }
+  }
+  const out = new Map<string, string>();
+  for (const [k, v] of oldest) out.set(k, v.title);
+  return out;
+}
+
+/**
+ * Title to show for a draft. Drafts an agent created outside Iris are named after the task
+ * it was given (or, from the backend, its first commit) instead of a branch name; the
+ * branch stays available as secondary text.
+ */
+export function draftDisplayTitle(
+  draft: { id: string; owner: string; title: string; worktreePath: string },
+  sessionTitles: ReadonlyMap<string, string>
+): string {
+  if (draft.owner !== "external") return draft.title;
+  return sessionTitles.get(draft.id) ?? sessionTitles.get(draft.worktreePath) ?? draft.title;
+}
+
 export function agentLabel(agent: string): string {
   switch (agent) {
     case "claude":

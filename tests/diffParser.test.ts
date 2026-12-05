@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { computeInlineDiff, parseUnifiedDiff } from "../src/lib/diffParser";
+import { computeInlineDiff, filesForSelection, parseDiffGitPaths, parseUnifiedDiff, unquoteGitPath } from "../src/lib/diffParser";
 
 describe("computeInlineDiff", () => {
   test("returns null for identical, blank, oversized, or mostly dissimilar lines", () => {
@@ -187,5 +187,84 @@ describe("parseUnifiedDiff", () => {
     expect(parsed.files[0]!.hunks[0]!.oldCount).toBe(1);
     expect(parsed.files[0]!.hunks[0]!.newCount).toBe(0);
     expect(parsed.totalDeletions).toBe(1);
+  });
+});
+
+describe("filesForSelection", () => {
+  const two = parseUnifiedDiff(`diff --git a/a.md b/a.md
+--- a/a.md
++++ b/a.md
+@@ -1 +1 @@
+-old
++new
+diff --git a/b.md b/b.md
+--- a/b.md
++++ b/b.md
+@@ -1 +1 @@
+-x
++y
+`);
+
+  test("keeps only the selected file", () => {
+    expect(filesForSelection(two.files, "b.md").map((f) => f.displayPath)).toEqual(["b.md"]);
+  });
+
+  test("never shows another file's hunks for a file without changes", () => {
+    expect(filesForSelection(two.files, "README.md")).toEqual([]);
+  });
+
+  test("no selection shows everything", () => {
+    expect(filesForSelection(two.files, "")).toHaveLength(2);
+  });
+});
+
+describe("Git path quoting (review finding 10)", () => {
+  test("C-quoted Chinese paths decode to the real name", () => {
+    // `git diff` with core.quotePath=true prints 文件.md like this.
+    expect(unquoteGitPath('"a/\\346\\226\\207\\344\\273\\266.md"')).toBe("a/文件.md");
+    expect(unquoteGitPath('"a/tab\\there.md"')).toBe("a/tab\there.md");
+    expect(unquoteGitPath("plain.md")).toBe("plain.md");
+  });
+
+  test("diff --git headers with quoted, mixed and plain paths", () => {
+    expect(parseDiffGitPaths('"a/\\346\\226\\207.md" "b/\\346\\226\\207.md"')).toEqual({ oldPath: "文.md", newPath: "文.md" });
+    expect(parseDiffGitPaths('a/README.md "b/\\346\\226\\207.md"')).toEqual({ oldPath: "README.md", newPath: "文.md" });
+    expect(parseDiffGitPaths("a/项目规划/路线图.md b/项目规划/路线图.md")).toEqual({
+      oldPath: "项目规划/路线图.md",
+      newPath: "项目规划/路线图.md",
+    });
+  });
+
+  test("a quoted diff is matched to the selected (unquoted) file", () => {
+    const quoted = parseUnifiedDiff(`diff --git "a/\\346\\226\\207.md" "b/\\346\\226\\207.md"
+--- "a/\\346\\226\\207.md"
++++ "b/\\346\\226\\207.md"
+@@ -1 +1 @@
+-old
++new
+`);
+    expect(quoted.files[0]!.displayPath).toBe("文.md");
+    expect(filesForSelection(quoted.files, "文.md")).toHaveLength(1);
+  });
+});
+
+describe("odd file names from real Git output (review round 3, H)", () => {
+  // Captured from: git -c core.quotePath=false diff --no-index -- /dev/null <name>
+  test("names with spaces keep trailing spaces; only Git's TAB is dropped", () => {
+    const d = parseUnifiedDiff("diff --git a/trail .md b/trail .md\nnew file mode 100644\n--- /dev/null\n+++ b/trail .md\t\n@@ -0,0 +1 @@\n+x\n");
+    expect(d.files[0]!.displayPath).toBe("trail .md");
+    const t = parseUnifiedDiff("diff --git a/x  b/x \nnew file mode 100644\n--- /dev/null\n+++ b/x \t\n@@ -0,0 +1 @@\n+x\n");
+    expect(t.files[0]!.displayPath).toBe("x ");
+  });
+
+  test("a name with a newline is quoted by Git and decodes back", () => {
+    const d = parseUnifiedDiff('diff --git "a/new\\nline.md" "b/new\\nline.md"\nnew file mode 100644\n--- /dev/null\n+++ "b/new\\nline.md"\n@@ -0,0 +1 @@\n+y\n');
+    expect(d.files[0]!.displayPath).toBe("new\nline.md");
+    expect(filesForSelection(d.files, "new\nline.md")).toHaveLength(1);
+  });
+
+  test("raw emoji inside a quoted name is not split into replacement characters", () => {
+    expect(unquoteGitPath('"b/😀 tab\\there.md"')).toBe("b/😀 tab\there.md");
+    expect(unquoteGitPath('"a/\\360\\237\\230\\200 表情.md"')).toBe("a/😀 表情.md");
   });
 });

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currentWindow, isMyGo, onFileDrop } from "mygo-runtime";
 import {
+  ArrowRight,
   Asterisk,
   CheckCircle2,
   Compass,
@@ -10,21 +11,21 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
+  GitMerge,
   GitPullRequest,
   Inbox,
   Layers,
   ListTree,
+  Lock,
   MessageSquareCode,
-  Monitor,
-  Moon,
   Orbit,
   PanelLeft,
+  PanelRight,
   Plus,
   RefreshCw,
   RotateCw,
   Search,
   SquareTerminal,
-  Sun,
   Trash2,
   X,
 } from "lucide-react";
@@ -47,6 +48,8 @@ import {
 import {
   agentLabel,
   draftContextKey,
+  draftDisplayTitle,
+  draftTitlesFromSessions,
   sessionContextKey,
   sessionsForContext,
   summarizeDraftActivity,
@@ -77,6 +80,25 @@ import { UpdateButton } from "./components/UpdateButton";
 import { RepoMenu } from "./components/RepoMenu";
 import { SyncStatusButton } from "./components/SyncStatusButton";
 import { prStateLabel } from "./lib/labels";
+import { deriveDraftPhase, phaseDotClass, phaseMeta, phasePrimaryAction, type DraftPhase } from "./lib/draftStatus";
+import {
+  errorMessage,
+  pushNotice,
+  toNotice,
+  type Notice,
+  type NotifyInput,
+} from "./lib/notify";
+import { hiddenTaskIds as hiddenTaskIdsFor, pendingKey } from "./lib/pendingDeletes";
+import { PendingDeleteController, type DeleteOutcome, type PendingDeleteEntry } from "./lib/pendingDeleteController";
+import { SaveQueue, type SaveOutcome } from "./lib/saveQueue";
+import { currentCleanupCheck, requestCleanupCheck, type CleanupCheckState } from "./lib/cleanupCheck";
+import { decideSaveRetry, saveKey, type FailedSave } from "./lib/saveRetry";
+import { syncOutcome } from "./lib/sync";
+import { Toaster } from "./components/Toaster";
+import { ActionMenu } from "./components/ActionMenu";
+import { SettingsMenu } from "./components/SettingsMenu";
+import { PROSE_MEASURE, PROSE_SIZE_PX, loadSettings, saveSettings, type Settings } from "./lib/settings";
+import { initialRightPanelOpen, openRightTab as nextRightPanelState, shouldAutoCollapseSidebar } from "./lib/layout";
 
 type ActiveContext =
   | { kind: "main" }
@@ -96,6 +118,8 @@ const SIDEBAR_DEFAULT_WIDTH = 276;
 const SIDEBAR_NARROW_DEFAULT_WIDTH = 232;
 // Drafts listed in the sidebar before "show all" (the open draft always stays visible)
 const SIDEBAR_DRAFT_LIMIT = 8;
+// 「放弃草稿」 is soft for this long: the draft disappears at once but is only deleted afterwards.
+const DISCARD_UNDO_MS = 10000;
 
 type RightPanelSizeMode = "compact" | "wide";
 
@@ -321,19 +345,27 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState<number | null>(() => loadSavedSidebarWidth());
   const [resizingSidebar, setResizingSidebar] = useState(false);
-  const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [rightPanelOpen, setRightPanelOpen] = useState(() => initialRightPanelOpen(window.innerWidth));
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>("outline");
   const [rightPanelWidths, setRightPanelWidths] = useState<SavedRightPanelWidths>(() =>
     loadSavedRightPanelWidths()
   );
   const [resizingRightPanel, setResizingRightPanel] = useState(false);
   const [runningTaskIds, setRunningTaskIds] = useState<string[]>([]);
+  // Latest AI merge run status per draft, reported by the right panel (feeds the status chain)
+  const [mergeStatuses, setMergeStatuses] = useState<Record<string, string>>({});
   const [agentSessions, setAgentSessions] = useState<AgentSession[]>([]);
   // Selected conversation per draft (`task:<id>`) or main version (`main`), so each draft remembers its own
   const [sessionByContext, setSessionByContext] = useState<Record<string, string>>({});
   const [showAllDrafts, setShowAllDrafts] = useState(false);
   const [runningSessionKeys, setRunningSessionKeys] = useState<string[]>([]);
-  const [theme, setTheme] = useState<"auto" | "light" | "dark">("auto");
+  const [settings, setSettings] = useState<Settings>(() => loadSettings());
+  const theme = settings.theme;
+  const updateSettings = useCallback((next: Settings) => {
+    setSettings(next);
+    saveSettings(next);
+  }, []);
   const [syncing, setSyncing] = useState(false);
   const [openingTarget, setOpeningTarget] = useState<string | null>(null);
   const [creatingTask, setCreatingTask] = useState(false);
@@ -354,7 +386,26 @@ export function App() {
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(null);
   const pendingInlineCreateRef = useRef<InlineCreateState | null>(null);
   const [discardTarget, setDiscardTarget] = useState<TaskInfo | null>(null);
+  // Snapshot of the draft being discarded, taken when the dialog opens (the backend compares
+  // it at delete time; see DiscardTaskIfUnchanged).
+  const [discardToken, setDiscardToken] = useState<{ taskId: string; token?: string; error?: string } | null>(null);
+  // Drafts waiting out their undo window after 「放弃草稿」 (lib/pendingDeleteController).
+  // They are hidden and can't be reopened until undone, kept or deleted.
+  const [pendingDeletes, setPendingDeletes] = useState<ReadonlyMap<string, PendingDeleteEntry>>(() => new Map());
+  const onDeleteOutcomeRef = useRef<(entry: PendingDeleteEntry, outcome: DeleteOutcome) => void>(() => {});
+  const pendingCtlRef = useRef<PendingDeleteController | null>(null);
+  if (!pendingCtlRef.current) {
+    pendingCtlRef.current = new PendingDeleteController({
+      discard: (repoPath, taskId, token) => AppService.discardTaskIfUnchanged(repoPath, taskId, token),
+      onChange: (entries) => setPendingDeletes(entries),
+      onOutcome: (entry, outcome) => onDeleteOutcomeRef.current(entry, outcome),
+    });
+  }
+  const pendingCtl = pendingCtlRef.current;
   const [cleanupTarget, setCleanupTarget] = useState<TaskInfo | null>(null);
+  // Fresh backend check for the cleanup dialog: never trust a remembered "merged" (finding 4).
+  const [cleanupCheckState, setCleanupCheck] = useState<CleanupCheckState | null>(null);
+  const [cleaningUp, setCleaningUp] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const [relaunchingUpdate, setRelaunchingUpdate] = useState(false);
   const [relaunchConfirmCount, setRelaunchConfirmCount] = useState<number | null>(null);
@@ -372,17 +423,33 @@ export function App() {
   const lastDropZoneRef = useRef<{ zone: DropZone; at: number } | null>(null);
   const ingestTaskIdsRef = useRef<Set<string>>(new Set());
 
-  const [toast, setToast] = useState<string>("");
-  const toastTimerRef = useRef<number | null>(null);
-  const toastHoverRef = useRef(false);
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const noticeSeqRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
   const latestContentRef = useRef<string>("");
+  // Save bookkeeping (review finding 1): every edit gets a version; successful saves record
+  // the highest version written per file, so a retry can never overwrite newer content.
+  const editSeqRef = useRef(0);
+  const openEditVersionRef = useRef(0);
+  const saveQueueRef = useRef<SaveQueue | null>(null);
+  if (!saveQueueRef.current) {
+    saveQueueRef.current = new SaveQueue((worktreePath, relPath, body, baseVersion) =>
+      AppService.saveFile(worktreePath, relPath, body, baseVersion)
+    );
+  }
+  const saveQueue = saveQueueRef.current;
+  // Latest-request-wins counters for the file tree and the open file (review finding G).
+  const treeSeqRef = useRef(0);
+  const loadSeqRef = useRef(0);
+  const openSaveKeyRef = useRef<string | null>(null);
   const docScrollRef = useRef<DocumentScrollHandle | null>(null);
   const pendingScrollRatioRef = useRef<number | null>(null);
   const pendingLinkTargetRef = useRef<{ line?: number; fragment?: string } | null>(null);
   const openSeqRef = useRef(0);
   const appShellRef = useRef<HTMLDivElement | null>(null);
   const sidebarRef = useRef<HTMLElement | null>(null);
+  const sidebarToggleRef = useRef<HTMLButtonElement | null>(null);
+  const panelToggleRef = useRef<HTMLButtonElement | null>(null);
   const sidebarResizerRef = useRef<HTMLDivElement | null>(null);
   const sidebarDragRef = useRef<{
     pointerId: number;
@@ -403,22 +470,39 @@ export function App() {
     moved: boolean;
   } | null>(null);
 
-  const scheduleToastClear = useCallback(() => {
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => {
-      if (!toastHoverRef.current) setToast("");
-    }, 3600);
+  // Leveled toasts: errors stay (with 重试 / 查看日志), confirmations fade out.
+  const noticesRef = useRef<Notice[]>([]);
+  const commitNotices = useCallback((next: Notice[]) => {
+    noticesRef.current = next;
+    setNotices(next);
   }, []);
-
   const notify = useCallback(
-    (msg: string) => {
-      setToast(msg);
-      scheduleToastClear();
+    (input: NotifyInput) => {
+      noticeSeqRef.current += 1;
+      commitNotices(pushNotice(noticesRef.current, toNotice(input, noticeSeqRef.current)));
     },
-    [scheduleToastClear]
+    [commitNotices]
   );
+  // Closing or timing out a notice only removes the message; it never triggers anything.
+  const dismissNotice = useCallback(
+    (id: number) => commitNotices(noticesRef.current.filter((n) => n.id !== id)),
+    [commitNotices]
+  );
+  const removeNoticeByKey = useCallback(
+    (key: string) => commitNotices(noticesRef.current.filter((n) => n.key !== key)),
+    [commitNotices]
+  );
+  // Latest versions of a few loaders, so an error toast's 「重试」 runs them again.
+  const refreshTreeRef = useRef<(rootDir: string, preferredFile?: string) => Promise<void>>(async () => {});
+  const flushSaveRef = useRef<(textToSave?: string) => Promise<void>>(async () => {});
+  const runBackgroundSyncRef = useRef<(repoPath: string, silent?: boolean) => Promise<void>>(async () => {});
+  const handleOpenRepoPathRef = useRef<
+    (dir: string, options?: { sourceKey?: string; silent?: boolean }) => Promise<boolean>
+  >(async () => false);
+  // The undo action is defined further down; a ref lets early callbacks reach it.
+  const undoPendingDeleteRef = useRef<(key: string) => void>(() => {});
 
-  // Theme application
+  // Theme and document typography preferences (L2 settings)
   useEffect(() => {
     const root = document.documentElement;
     if (theme === "auto") {
@@ -427,19 +511,42 @@ export function App() {
       root.setAttribute("data-theme", theme);
     }
   }, [theme]);
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--prose-size", PROSE_SIZE_PX[settings.proseSize]);
+    root.style.setProperty("--prose-measure", PROSE_MEASURE[settings.proseWidth]);
+  }, [settings.proseSize, settings.proseWidth]);
 
+  const hiddenTaskIds = useMemo(() => hiddenTaskIdsFor(pendingDeletes, repo?.path), [pendingDeletes, repo?.path]);
+  const liveTasks = useMemo(
+    () => (hiddenTaskIds.size > 0 ? tasks.filter((t) => !hiddenTaskIds.has(t.id)) : tasks),
+    [hiddenTaskIds, tasks]
+  );
+  // A draft waiting to be deleted is never the active one (see the switchContext guard).
   const activeTask = useMemo(() => {
     if (activeCtx.kind !== "task") return null;
-    return tasks.find((t) => t.id === activeCtx.taskId) ?? null;
-  }, [activeCtx, tasks]);
+    return liveTasks.find((t) => t.id === activeCtx.taskId) ?? null;
+  }, [activeCtx, liveTasks]);
+  const liveWorktreeReport = useMemo(
+    () =>
+      worktreeReport && hiddenTaskIds.size > 0
+        ? { ...worktreeReport, items: worktreeReport.items.filter((it) => !hiddenTaskIds.has(it.id)) }
+        : worktreeReport,
+    [hiddenTaskIds, worktreeReport]
+  );
 
   const activeRootDir = useMemo(() => {
     if (activeTask) return activeTask.worktreePath;
     return repo?.path ?? "";
   }, [activeTask, repo]);
 
+  const activeRootDirRef = useRef(activeRootDir);
+  activeRootDirRef.current = activeRootDir;
   const isGitRepo = Boolean(repo?.isGitRepo);
   const isEditableTask = Boolean(activeTask && activeTask.owner === "user");
+  const repoRef = useRef(repo);
+  repoRef.current = repo;
+  openSaveKeyRef.current = isEditableTask && activeTask && activeFile ? saveKey(activeTask.worktreePath, activeFile) : null;
   const isExternalAgent = Boolean(activeTask && activeTask.owner === "external");
   const runningSet = useMemo(() => new Set(runningTaskIds), [runningTaskIds]);
   const runningSessionSet = useMemo(() => new Set(runningSessionKeys), [runningSessionKeys]);
@@ -461,6 +568,12 @@ export function App() {
     () => summarizeDraftActivity(agentSessions, runningSessionSet),
     [agentSessions, runningSessionSet]
   );
+  // Agent drafts are named after what they were asked to do, not their branch.
+  const sessionTitles = useMemo(() => draftTitlesFromSessions(agentSessions), [agentSessions]);
+  const titleOf = useCallback(
+    (t: { id: string; owner: string; title: string; worktreePath: string }) => draftDisplayTitle(t, sessionTitles),
+    [sessionTitles]
+  );
 
   const changedFileSet = useMemo(() => {
     const set = new Set<string>();
@@ -470,7 +583,25 @@ export function App() {
     return set;
   }, [activeTask]);
 
-  const userTasks = useMemo(() => tasks.filter((t) => t.owner === "user"), [tasks]);
+  const userTasks = useMemo(() => liveTasks.filter((t) => t.owner === "user"), [liveTasks]);
+  const mergedLocallyIds = useMemo(
+    () => new Set((worktreeReport?.items ?? []).filter((it) => it.isMergedLocally).map((it) => it.id)),
+    [worktreeReport]
+  );
+  const phaseOf = useCallback(
+    (t: TaskInfo): DraftPhase =>
+      deriveDraftPhase({
+        status: t.status,
+        prState: t.pr?.state,
+        prMergeable: t.pr?.mergeable,
+        prReviewDecision: t.pr?.reviewDecision,
+        mergeRun: mergeStatuses[t.id],
+        mergedLocally: mergedLocallyIds.has(t.id),
+        uncommittedCount: t.changedFiles.filter((f) => !f.committed).length,
+      }),
+    [mergeStatuses, mergedLocallyIds]
+  );
+  const activePhase: DraftPhase | null = activeTask && activeTask.owner === "user" ? phaseOf(activeTask) : null;
 
   const isMarkdownFile = !fileStat || fileStat.kind === "markdown";
 
@@ -504,7 +635,8 @@ export function App() {
   const refreshTasks = useCallback(async (repoPath: string) => {
     try {
       const list = await AppService.listTasks(repoPath);
-      setTasks(list ?? []);
+      // Background refreshes for a knowledge base that is no longer open must not land here.
+      if (repoRef.current?.path === repoPath) setTasks(list ?? []);
       return list ?? [];
     } catch {
       return [];
@@ -516,7 +648,7 @@ export function App() {
     if (!repoPath) return [];
     try {
       const list = await AppService.listAgentSessions(repoPath);
-      setAgentSessions(list ?? []);
+      if (repoRef.current?.path === repoPath) setAgentSessions(list ?? []);
       return list ?? [];
     } catch {
       return [];
@@ -533,7 +665,7 @@ export function App() {
     }
     try {
       const rep = await AppService.getWorktreeStatuses(repoPath, refreshRemote);
-      setWorktreeReport(rep ?? null);
+      if (repoRef.current?.path === repoPath) setWorktreeReport(rep ?? null);
       return rep ?? null;
     } catch {
       return null;
@@ -550,8 +682,11 @@ export function App() {
   const refreshTree = useCallback(
     async (rootDir: string, preferredFile?: string) => {
       if (!rootDir) return;
+      const seq = ++treeSeqRef.current;
       try {
         const tree = await AppService.listFiles(rootDir);
+        // A newer request (another folder, another draft) may have been made meanwhile.
+        if (seq !== treeSeqRef.current) return;
         const list = tree ?? [];
         setFiles(list);
         setActiveFile((prev) => {
@@ -560,14 +695,28 @@ export function App() {
           return findFirstMarkdown(list);
         });
       } catch (err) {
-        notify(`读取目录失败：${err instanceof Error ? err.message : String(err)}`);
+        if (seq !== treeSeqRef.current) return;
+        notify({
+          level: "error",
+          message: errorMessage("读取目录失败", err),
+          action: {
+            label: "重试",
+            run: () => {
+              // Only if that folder is still what's on screen.
+              if (activeRootDirRef.current === rootDir) void refreshTreeRef.current(rootDir, preferredFile);
+            },
+          },
+        });
       }
     },
     [notify]
   );
+  refreshTreeRef.current = refreshTree;
 
   // Load active file metadata, local asset URL (for PDF/HTML/Image/Media), and text content
   const loadFileContent = useCallback(async (rootDir: string, relPath: string) => {
+    const seq = ++loadSeqRef.current;
+    const stale = () => seq !== loadSeqRef.current;
     if (!rootDir || !relPath) {
       setFileStat(null);
       setFileUrl("");
@@ -577,6 +726,7 @@ export function App() {
     }
     try {
       const stat = await AppService.statFile(rootDir, relPath);
+      if (stale()) return;
       setFileStat(stat);
 
       const needsUrl =
@@ -587,6 +737,7 @@ export function App() {
 
       if (needsUrl) {
         const url = await AppService.getFileURL(rootDir, relPath).catch(() => "");
+        if (stale()) return;
         setFileUrl(url);
       } else {
         setFileUrl("");
@@ -594,12 +745,21 @@ export function App() {
 
       const readableText = !stat.isBinary || stat.ext === ".svg";
       if (readableText && stat.size <= 3 * 1024 * 1024) {
-        const text = await AppService.readFile(rootDir, relPath);
+        // Let this file's queued saves land first, then read content and its exact version.
+        const key = saveKey(rootDir, relPath);
+        await saveQueue.idle(key);
+        if (stale()) return;
+        const file = await AppService.readFileVersioned(rootDir, relPath);
+        if (stale()) return;
+        saveQueue.setBase(key, file.version);
+        const text = file.content;
         setContent(text);
         latestContentRef.current = text;
+        openEditVersionRef.current = 0;
       } else {
         setContent("");
         latestContentRef.current = "";
+        openEditVersionRef.current = 0;
       }
       setSaveState("saved");
 
@@ -624,7 +784,9 @@ export function App() {
         });
       }
     } catch {
+      if (stale()) return;
       const tree = await AppService.listFiles(rootDir);
+      if (stale()) return;
       setFiles(tree ?? []);
       const fallback = findFirstMarkdown(tree ?? []);
       if (fallback && fallback !== relPath) {
@@ -634,9 +796,10 @@ export function App() {
         setFileUrl("");
         setContent("");
         latestContentRef.current = "";
+        openEditVersionRef.current = 0;
       }
     }
-  }, []);
+  }, [saveQueue]);
 
   useEffect(() => {
     if (!activeRootDir) return;
@@ -648,31 +811,131 @@ export function App() {
     loadFileContent(activeRootDir, activeFile);
   }, [activeRootDir, activeFile, loadFileContent]);
 
-  // Auto-save inside active user Task worktree
+  // Auto-save inside the active user draft, through the per-file save queue (lib/saveQueue):
+  // one save per file at a time, each checked by the backend against the version it started from.
+  const handleSaveOutcomeRef = useRef<(failed: FailedSave, outcome: SaveOutcome) => void>(() => {});
+  handleSaveOutcomeRef.current = (failed: FailedSave, outcome: SaveOutcome) => {
+    const key = saveKey(failed.worktreePath, failed.relPath);
+    const isOpen = openSaveKeyRef.current === key;
+    const upToDate = () => openEditVersionRef.current <= saveQueue.savedVersion(key);
+    switch (outcome.kind) {
+      case "saved":
+      case "skipped-newer":
+        if (isOpen && upToDate()) setSaveState("saved");
+        if (outcome.kind === "saved" && repoRef.current?.path === failed.repoPath) void refreshTasks(failed.repoPath);
+        return;
+      case "conflict":
+        if (isOpen) setSaveState("dirty");
+        notify({
+          level: "error",
+          key: `save-conflict:${key}`,
+          message: `「${failed.relPath}」在你编辑时被改过（可能是 AI 或别的程序），没有覆盖。你的修改还在编辑器里`,
+          action: { label: "用我的版本覆盖", run: () => void overwriteWithMineRef.current(failed) },
+        });
+        return;
+      case "no-base":
+        if (isOpen) setSaveState("dirty");
+        notify({ level: "warning", message: `「${failed.relPath}」还没有从磁盘读到版本信息，暂时没有保存` });
+        return;
+      case "failed":
+        if (isOpen) setSaveState("dirty");
+        notify({
+          level: "error",
+          key: `save-failed:${key}`,
+          message: errorMessage(`保存「${failed.relPath}」失败`, outcome.error),
+          action: { label: "重试", run: () => void retryFailedSaveRef.current(failed) },
+        });
+    }
+  };
+
+  // Retry exactly the save that failed: same repo, worktree, file and edit version, through
+  // the same queue, so it can't overtake or overwrite a newer save.
+  const retryFailedSaveRef = useRef<(failed: FailedSave) => Promise<void>>(async () => {});
+  retryFailedSaveRef.current = async (failed: FailedSave) => {
+    const key = saveKey(failed.worktreePath, failed.relPath);
+    const decision = decideSaveRetry(failed, {
+      currentRepoPath: repoRef.current?.path,
+      savedVersion: saveQueue.savedVersion(key),
+      openKey: openSaveKeyRef.current,
+      openVersion: openEditVersionRef.current,
+    });
+    if (decision === "skip-other-repo") {
+      notify({ level: "warning", message: `已切换到别的知识库，没有重试保存「${failed.relPath}」` });
+      return;
+    }
+    if (decision === "skip-newer-saved") {
+      notify(`「${failed.relPath}」之后已经保存过更新的版本`);
+      return;
+    }
+    if (decision === "save-open-latest") {
+      await flushSaveRef.current();
+      return;
+    }
+    handleSaveOutcomeRef.current(failed, await saveQueue.save({ ...failed, key }));
+  };
+
+  // The person explicitly chose to replace what's on disk with their version.
+  const overwriteWithMineRef = useRef<(failed: FailedSave) => Promise<void>>(async () => {});
+  overwriteWithMineRef.current = async (failed: FailedSave) => {
+    if (repoRef.current?.path !== failed.repoPath) return;
+    const key = saveKey(failed.worktreePath, failed.relPath);
+    // Overwrite with the newest edit if this file is still open.
+    const body = openSaveKeyRef.current === key ? latestContentRef.current : failed.body;
+    const version = openSaveKeyRef.current === key ? Math.max(failed.version, openEditVersionRef.current) : failed.version;
+    try {
+      const disk = await AppService.readFileVersioned(failed.worktreePath, failed.relPath);
+      saveQueue.setBase(key, disk.version);
+    } catch (err) {
+      notify({ level: "error", message: errorMessage(`读取「${failed.relPath}」失败`, err) });
+      return;
+    }
+    const req = { ...failed, body, version };
+    handleSaveOutcomeRef.current(req, await saveQueue.save({ ...req, key }));
+  };
+
   const flushSave = useCallback(
-    async (textToSave?: string) => {
+    async (textToSave?: string, version?: number) => {
       if (saveTimerRef.current) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
       }
       if (!activeTask || activeTask.owner !== "user" || !activeFile || !repo) return;
-      const body = textToSave ?? latestContentRef.current;
-      setSaveState("saving");
-      try {
-        await AppService.writeFile(activeTask.worktreePath, activeFile, body);
-        setSaveState("saved");
-        await refreshTasks(repo.path);
-      } catch (err) {
-        setSaveState("dirty");
-        notify(`保存失败：${err instanceof Error ? err.message : String(err)}`);
-      }
+      const req: FailedSave = {
+        repoPath: repo.path,
+        worktreePath: activeTask.worktreePath,
+        relPath: activeFile,
+        body: textToSave ?? latestContentRef.current,
+        version: version ?? openEditVersionRef.current,
+      };
+      if (req.version === 0) return; // nothing edited since the file was read
+      const key = saveKey(req.worktreePath, req.relPath);
+      if (openSaveKeyRef.current === key) setSaveState("saving");
+      handleSaveOutcomeRef.current(req, await saveQueue.save({ ...req, key }));
     },
-    [activeFile, activeTask, notify, refreshTasks, repo]
+    [activeFile, activeTask, repo, saveQueue]
   );
+  flushSaveRef.current = flushSave;
 
   // Safe context & file switchers: always flush pending debounced edits before switching
   const switchContext = useCallback(
-    async (next: ActiveContext, preserveScroll = false) => {
+    async (next: ActiveContext, preserveScroll = false): Promise<boolean> => {
+      // Every way into a draft (sidebar, overview, 「查看日志」, inbox, conversations) passes
+      // here, so a draft waiting out its undo window can't be reopened and edited.
+      const repoPath = repoRef.current?.path;
+      if (next.kind === "task" && repoPath && pendingCtl.isBlocked(repoPath, next.taskId)) {
+        const key = pendingKey(repoPath, next.taskId);
+        const entry = pendingCtl.get(key);
+        notify(
+          entry?.state === "pending"
+            ? {
+                level: "warning",
+                message: "这份草稿正在等待删除，撤销后才能打开",
+                action: { label: "撤销", run: () => undoPendingDeleteRef.current(key) },
+              }
+            : { level: "warning", message: "这份草稿正在删除中" }
+        );
+        return false;
+      }
       if (saveTimerRef.current || saveState === "dirty") {
         await flushSave();
       }
@@ -682,8 +945,9 @@ export function App() {
         pendingScrollRatioRef.current = null;
       }
       setActiveCtx(next);
+      return true;
     },
-    [flushSave, saveState]
+    [flushSave, notify, pendingCtl, saveState]
   );
 
   const switchFile = useCallback(
@@ -766,11 +1030,11 @@ export function App() {
           if (activeCtx.kind === "worktrees") {
             void switchContext({ kind: "main" }, false);
           }
-          setRightPanelTab("ai");
-          setRightPanelOpen(true);
+          showRightTabRef.current("ai");
         }
       } else if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "w" && isMyGo()) {
         e.preventDefault();
+        // ⌘W only hides the window (like the red button); pending deletes keep their undo window.
         void flushSave().finally(() => {
           void currentWindow.close();
         });
@@ -780,17 +1044,66 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeCtx.kind, activeFile, flushSave, repo, startInlineCreate, switchContext]);
 
-  const openRightTab = (tab: RightPanelTab) => {
-    if (rightPanelOpen && rightPanelTab === tab) {
-      setRightPanelOpen(false);
-    } else {
-      setRightPanelTab(tab);
-      setRightPanelOpen(true);
-      if (tab !== "outline" && window.innerWidth < 1080) {
-        setSidebarOpen(false);
-      }
+  // Every way of showing a right-panel tab (⌘I, topbar buttons, tracker, inbox) goes through here,
+  // so narrow windows always collapse the sidebar instead of squeezing the document.
+  const rightPanelStateRef = useRef({ open: rightPanelOpen, tab: rightPanelTab });
+  rightPanelStateRef.current = { open: rightPanelOpen, tab: rightPanelTab };
+  const showRightTab = useCallback((tab: RightPanelTab, toggle = false) => {
+    const next = nextRightPanelState(rightPanelStateRef.current, tab, {
+      toggle,
+      viewportWidth: window.innerWidth,
+    });
+    setRightPanelTab(next.tab);
+    setRightPanelOpen(next.open);
+    if (next.collapseSidebar) setSidebarOpen(false);
+  }, []);
+  const showRightTabRef = useRef(showRightTab);
+  showRightTabRef.current = showRightTab;
+  const openRightTab = (tab: RightPanelTab) => showRightTab(tab, true);
+
+  // Re-check the layout when the window is resized or the right panel changes.
+  useEffect(() => {
+    let raf = 0;
+    const onResize = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => setViewportWidth(window.innerWidth));
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", onResize);
+    };
+  }, []);
+  const sidebarOpenRef = useRef(sidebarOpen);
+  sidebarOpenRef.current = sidebarOpen;
+  useEffect(() => {
+    if (
+      shouldAutoCollapseSidebar({
+        viewportWidth,
+        sidebarOpen: sidebarOpenRef.current,
+        rightPanelOpen,
+        rightPanelTab,
+        context: activeCtx.kind,
+      })
+    ) {
+      setSidebarOpen(false);
     }
+  }, [activeCtx.kind, rightPanelOpen, rightPanelTab, viewportWidth]);
+
+  // Collapsed panels are inert (no ghost Tab stops). If focus was inside one when it closed,
+  // hand it to the button that brings the panel back instead of dropping it on <body>.
+  const focusLostTo = (panel: HTMLElement | null) => {
+    const active = document.activeElement;
+    return !active || active === document.body || Boolean(panel?.contains(active));
   };
+  useEffect(() => {
+    if (sidebarOpen) return;
+    if (focusLostTo(sidebarRef.current)) requestAnimationFrame(() => sidebarToggleRef.current?.focus());
+  }, [sidebarOpen]);
+  useEffect(() => {
+    if (rightPanelOpen) return;
+    if (focusLostTo(rightPanelRef.current)) requestAnimationFrame(() => panelToggleRef.current?.focus());
+  }, [rightPanelOpen]);
 
   const handleJumpHeading = useCallback((heading: OutlineHeading) => {
     docScrollRef.current?.scrollToHeading(heading);
@@ -802,18 +1115,46 @@ export function App() {
       setSyncing(true);
       try {
         const synced = await AppService.syncRepo(repoPath);
+        if (repoRef.current?.path !== repoPath) return;
         setRepo((cur) => (cur && cur.path === synced.path ? synced : cur));
         const updatedTasks = await AppService.reconcileTasks(repoPath);
+        // The person may have switched knowledge bases while this ran in the background.
+        if (repoRef.current?.path !== repoPath) return;
         setTasks(updatedTasks ?? []);
-        if (synced.lastSync.updated) {
-          await refreshTree(synced.path);
-          notify(`已同步：${synced.lastSync.message}`);
+        const outcome = syncOutcome(synced.lastSync);
+        if (outcome.kind === "failed") {
+          if (!silent) {
+            notify({
+              level: "error",
+              key: `sync-failed:${repoPath}`,
+              message: outcome.message,
+              action: {
+                label: "重试",
+                run: () => {
+                  // Only if that knowledge base is still the one open.
+                  if (repoRef.current?.path === repoPath) void runBackgroundSyncRef.current(repoPath, false);
+                },
+              },
+            });
+          }
+        } else if (outcome.kind === "updated") {
+          if (activeRootDirRef.current === synced.path) await refreshTree(synced.path);
+          notify(outcome.message);
         } else if (!silent) {
-          notify(synced.lastSync.message || "已是最新版本");
+          notify(outcome.message);
         }
       } catch (err) {
-        if (!silent) {
-          notify(`同步失败：${err instanceof Error ? err.message : String(err)}`);
+        if (!silent && repoRef.current?.path === repoPath) {
+          notify({
+            level: "error",
+            message: errorMessage("同步失败", err),
+            action: {
+              label: "重试",
+              run: () => {
+                if (repoRef.current?.path === repoPath) void runBackgroundSyncRef.current(repoPath, false);
+              },
+            },
+          });
         }
       } finally {
         setSyncing(false);
@@ -821,6 +1162,7 @@ export function App() {
     },
     [notify, refreshTree]
   );
+  runBackgroundSyncRef.current = runBackgroundSync;
 
   // Open any local folder immediately (Git repository or plain directory; remote sync runs in background)
   const handleOpenRepoPath = useCallback(
@@ -850,6 +1192,7 @@ export function App() {
             : null;
 
         setTasks(taskList);
+        repoRef.current = info; // before the async refreshes below resolve
         setRepo(info);
         setWorktreeReport(null);
         setActiveCtx(restoredTaskId ? { kind: "task", taskId: restoredTaskId } : { kind: "main" });
@@ -878,13 +1221,18 @@ export function App() {
         if (openSeqRef.current !== seq) return false;
         setOpeningTarget(null);
         if (!silent) {
-          notify(`无法打开文件夹：${err instanceof Error ? err.message : String(err)}`);
+          notify({
+            level: "error",
+            message: errorMessage("无法打开文件夹", err),
+            action: { label: "重试", run: () => void handleOpenRepoPathRef.current(dir, options) },
+          });
         }
         return false;
       }
     },
     [notify, refreshSessions, refreshWorktreeStatuses, runBackgroundSync]
   );
+  handleOpenRepoPathRef.current = handleOpenRepoPath;
 
   // When entering the Worktree Status Tracking page, load local Git state immediately then batch-sync remote PRs
   useEffect(() => {
@@ -945,6 +1293,7 @@ export function App() {
     setInitializingGit(true);
     try {
       const initialized = await AppService.initRepo(repo.path);
+      repoRef.current = initialized;
       setRepo(initialized);
       setInitGitOpen(false);
       await refreshTasks(initialized.path);
@@ -963,7 +1312,7 @@ export function App() {
         notify(`已初始化 Git 仓库「${initialized.name}」，现在可以新建文件、开始编辑或使用 AI 修改`);
       }
     } catch (err) {
-      notify(`初始化 Git 失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("初始化 Git 失败", err) });
     } finally {
       setInitializingGit(false);
     }
@@ -984,7 +1333,7 @@ export function App() {
       }
     } catch (err) {
       setOpeningTarget(null);
-      notify(`选择目录失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("选择目录失败", err) });
     }
   };
 
@@ -999,6 +1348,7 @@ export function App() {
       setSessionByContext({});
       setAgentSessions([]);
       setWorktreeReport(null);
+      repoRef.current = null;
       setRepo(null);
     });
   };
@@ -1013,6 +1363,7 @@ export function App() {
       const taskList = (await AppService.listTasks(info.path).catch(() => [])) ?? [];
       if (openSeqRef.current !== seq) return;
       setTasks(taskList);
+      repoRef.current = info;
       setRepo(info);
       setWorktreeReport(null);
       setActiveCtx({ kind: "main" });
@@ -1027,7 +1378,7 @@ export function App() {
     } catch (err) {
       if (openSeqRef.current !== seq) return;
       setOpeningTarget(null);
-      notify(`创建示例库失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("创建示例库失败", err) });
     }
   };
 
@@ -1070,7 +1421,7 @@ export function App() {
       setActiveCtx({ kind: "task", taskId: created.id });
       notify(`已为你新建独立草稿「${created.title}」，所有修改与正式版隔离`);
     } catch (err) {
-      notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("创建草稿失败", err) });
     } finally {
       setCreatingTask(false);
     }
@@ -1087,17 +1438,50 @@ export function App() {
     try {
       const ratio = docScrollRef.current?.getScrollRatio() ?? 0;
       const suggested = activeFile ? `AI 修改 ${fileBaseName(activeFile)}` : "AI 协作草稿";
-      const created = await AppService.createTask(repo.path, suggested);
+      // An agent's draft is continued from a copy of it, not from a blank draft of main.
+      const created =
+        activeTask && activeTask.owner === "external"
+          ? await AppService.adoptAgentDraft(repo.path, activeTask.id, `继续 ${titleOf(activeTask)}`)
+          : await AppService.createTask(repo.path, suggested);
       await refreshTasks(repo.path);
       pendingScrollRatioRef.current = ratio;
       setActiveCtx({ kind: "task", taskId: created.id });
       notify(`已自动新建独立草稿「${created.title}」，正在调起 AI 修改`);
       return created;
     } catch (err) {
-      notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("创建草稿失败", err) });
       return null;
     }
-  }, [activeFile, activeTask, notify, refreshTasks, repo]);
+  }, [activeFile, activeTask, notify, refreshTasks, repo, titleOf]);
+
+  // Agent drafts are read-only in Iris: copy one into a user draft, then merge it like any other.
+  const handleAdoptAgentDraft = useCallback(
+    async (task: TaskInfo) => {
+      if (!repo) return;
+      try {
+        await flushSaveRef.current();
+        const created = await AppService.adoptAgentDraft(repo.path, task.id, `继续 ${titleOf(task)}`);
+        await refreshTasks(repo.path);
+        void refreshWorktreeStatuses(repo.path, false);
+        await switchContext({ kind: "task", taskId: created.id }, true);
+        showRightTab("submit");
+        notify({
+          level: "success",
+          message: `已复制为你的草稿「${created.title}」，原来的 Agent 草稿保持不变`,
+        });
+      } catch (err) {
+        notify({ level: "error", message: errorMessage("复制 Agent 草稿失败", err) });
+      }
+    },
+    [notify, refreshTasks, refreshWorktreeStatuses, repo, showRightTab, switchContext, titleOf]
+  );
+  const agentNameFor = useCallback(
+    (task: TaskInfo) => {
+      const activity = draftActivity.get(task.id);
+      return activity ? agentLabel(activity.latestAgent) : "Agent";
+    },
+    [draftActivity]
+  );
 
   const handleCreateNamedTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1111,7 +1495,7 @@ export function App() {
       await switchContext({ kind: "task", taskId: created.id });
       notify(`已创建独立草稿「${created.title}」`);
     } catch (err) {
-      notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("创建草稿失败", err) });
     } finally {
       setCreatingTask(false);
     }
@@ -1121,10 +1505,13 @@ export function App() {
     (next: string) => {
       setContent(next);
       latestContentRef.current = next;
+      editSeqRef.current += 1;
+      const version = editSeqRef.current;
+      openEditVersionRef.current = version;
       setSaveState("dirty");
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => {
-        void flushSave(next);
+        void flushSave(next, version);
       }, 450);
     },
     [flushSave]
@@ -1167,16 +1554,10 @@ export function App() {
       } else if (activeCtx.kind !== "main") {
         target = { kind: "main" };
       }
-      if (target) {
-        await switchContext(target, true);
-        if (window.innerWidth < 1080) {
-          setSidebarOpen(false);
-        }
-      }
-      setRightPanelTab("ai");
-      setRightPanelOpen(true);
+      if (target && !(await switchContext(target, true))) return;
+      showRightTab("ai");
     },
-    [activeCtx, switchContext, tasks]
+    [activeCtx, showRightTab, switchContext, tasks]
   );
 
   // Reload tasks, files, and sessions when a resumed Agent session finishes replying
@@ -1308,7 +1689,7 @@ export function App() {
         const resolved = await AppService.resolveWikiLink(activeRootDir, target);
         await switchFile(resolved);
       } catch {
-        notify(`未找到双链文档 [[${target}]]`);
+        notify({ level: "warning", message: `未找到双链文档 [[${target}]]` });
       }
     },
     [activeRootDir, notify, switchFile]
@@ -1317,7 +1698,7 @@ export function App() {
   const handleOpenExternalURL = useCallback(
     (url: string) => {
       void AppService.openExternalURL(url).catch((err) => {
-        notify(`打开链接失败：${err instanceof Error ? err.message : String(err)}`);
+        notify({ level: "error", message: errorMessage("打开链接失败", err) });
       });
     },
     [notify]
@@ -1345,7 +1726,7 @@ export function App() {
           fragment: resolved.fragment,
         });
       } catch (err) {
-        notify(err instanceof Error ? err.message : `未找到项目内文件：${rawHref}`);
+        notify({ level: "warning", message: err instanceof Error ? err.message : `未找到项目内文件：${rawHref}` });
       }
     },
     [activeFile, activeRootDir, notify, repo?.path, switchFile]
@@ -1394,32 +1775,33 @@ export function App() {
   const handleFlushSave = useCallback(() => flushSave(), [flushSave]);
 
   const handleOpenWorktreeFromTracker = useCallback(
-    async (item: WorktreeStatus, filePath?: string) => {
-      if (!repo) return;
+    async (item: WorktreeStatus, filePath?: string): Promise<boolean> => {
+      if (!repo) return false;
       let list = tasks;
       if (!list.some((t) => t.id === item.id)) {
         list = await refreshTasks(repo.path);
       }
       const matched = list.find((t) => t.id === item.id || t.worktreePath === item.worktreePath);
       if (matched) {
+        if (pendingCtl.isBlocked(repo.path, matched.id)) {
+          return switchContext({ kind: "task", taskId: matched.id }, false); // refuses and offers 撤销
+        }
         if (filePath) setActiveFile(filePath);
-        await switchContext({ kind: "task", taskId: matched.id }, false);
-      } else {
-        notify("没有找到这份草稿，已刷新状态");
-        void refreshWorktreeStatuses(repo.path, false);
+        return switchContext({ kind: "task", taskId: matched.id }, false);
       }
+      notify("没有找到这份草稿，已刷新状态");
+      void refreshWorktreeStatuses(repo.path, false);
+      return false;
     },
     [notify, refreshTasks, refreshWorktreeStatuses, repo, switchContext, tasks]
   );
 
   const handleOpenSubmitFromTracker = useCallback(
     async (item: WorktreeStatus) => {
-      await handleOpenWorktreeFromTracker(item);
-      setRightPanelTab("submit");
-      setRightPanelOpen(true);
-      if (window.innerWidth < 1080) setSidebarOpen(false);
+      if (!(await handleOpenWorktreeFromTracker(item))) return;
+      showRightTab("submit");
     },
-    [handleOpenWorktreeFromTracker]
+    [handleOpenWorktreeFromTracker, showRightTab]
   );
 
   const handleOpenDiffFromTracker = useCallback((item: WorktreeStatus) => {
@@ -1487,7 +1869,7 @@ export function App() {
       }
 
       if (next.status === "error" && prev === "downloading") {
-        notify(`更新下载失败：${next.error || "请检查网络后重试"}`);
+        notify({ level: "error", message: `更新下载失败：${next.error || "请检查网络后重试"}` });
         return;
       }
 
@@ -1504,7 +1886,7 @@ export function App() {
             notify("当前构建未启用自动更新通道");
           }
         } else if (next.status === "error") {
-          notify(`检查更新失败：${next.error || "请稍后重试"}`);
+          notify({ level: "error", message: `检查更新失败：${next.error || "请稍后重试"}` });
         }
       }
     };
@@ -1528,7 +1910,7 @@ export function App() {
     try {
       await AppService.startUpdateDownload();
     } catch (err) {
-      notify(`无法开始下载更新：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("无法开始下载更新", err) });
     }
   }, [notify]);
 
@@ -1544,7 +1926,7 @@ export function App() {
       }
     } catch (err) {
       setRelaunchingUpdate(false);
-      notify(`重启更新失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("重启更新失败", err) });
     }
   }, [flushSave, notify]);
 
@@ -1594,18 +1976,16 @@ export function App() {
         list = await refreshTasks(repo.path);
       }
       if (!list.some((t) => t.id === taskId)) {
-        notify("这份整理草稿已不存在（可能已合并或清理）");
+        notify({ level: "warning", message: "这份整理草稿已不存在（可能已合并或清理）" });
         return;
       }
-      await switchContext({ kind: "task", taskId }, false);
-      setRightPanelTab("ai");
-      setRightPanelOpen(true);
-      if (window.innerWidth < 1080) setSidebarOpen(false);
+      if (!(await switchContext({ kind: "task", taskId }, false))) return;
+      showRightTab("ai");
     },
-    [notify, refreshTasks, repo, switchContext, tasks]
+    [notify, refreshTasks, repo, showRightTab, switchContext, tasks]
   );
 
-  // --- Dropped files: view them, unless they land on the inbox (its sheet or the 收件 button) ---
+  // --- Dropped files: view them, unless they land on the inbox (its sheet, the 文件「+」 button or the running-import button) ---
   const viewDroppedPaths = useCallback(
     async (paths: string[]) => {
       if (!repo || paths.length === 0) return;
@@ -1613,7 +1993,7 @@ export function App() {
       const target = resolveDroppedFile(first, activeRootDir, repo.path);
       const hidden = (rel: string) => rel.split("/").some((seg) => seg.startsWith(".") || seg === "node_modules");
       if (paths.length > 1) {
-        notify(`一次只能查看一个文件，已打开「${splitPath(first).name}」；想一起整理可以拖到「收件」按钮`);
+        notify(`一次只能查看一个文件，已打开「${splitPath(first).name}」；想一起整理，拖进窗口时放到右半边「交给 Agent 整理导入」`);
       }
       if (target.kind === "external" || hidden(target.rel)) {
         setPreviewPath(first);
@@ -1627,7 +2007,7 @@ export function App() {
           return;
         }
       } catch (err) {
-        notify(`无法打开：${err instanceof Error ? err.message : String(err)}`);
+        notify({ level: "error", message: errorMessage("无法打开", err) });
         return;
       }
       if (target.kind === "active" && activeCtx.kind !== "worktrees") {
@@ -1679,7 +2059,7 @@ export function App() {
       lastDropZoneRef.current = null;
       if (files.length === 0) return;
       if (zone === "import") inboxRef.current?.add({ files });
-      else notify("浏览器预览模式拿不到本地文件路径，无法查看；在 Iris 桌面版里可以");
+      else notify({ level: "warning", message: "浏览器预览模式拿不到本地文件路径，无法查看；在 Iris 桌面版里可以" });
     },
     [notify]
   );
@@ -1789,9 +2169,13 @@ export function App() {
         }
         const name = title || t?.title || "收件整理";
         if (status === "done") {
-          ctx.notify(`「${name}」整理完成，点顶部「收件」查看结果`);
+          ctx.notify({
+            level: "success",
+            message: `「${name}」整理完成`,
+            action: { label: "查看结果", run: () => inboxRef.current?.open() },
+          });
         } else if (status === "error") {
-          ctx.notify(`「${name}」整理出错，原始文件已放进草稿的 inbox/ 目录`);
+          ctx.notify({ level: "error", message: `「${name}」整理出错，原始文件已放进草稿的 inbox/ 目录` });
         }
       });
     });
@@ -1809,36 +2193,124 @@ export function App() {
 
   // Merge confirmed by the backend: pull the merged result into the read-only main view.
   const handleMergeFinished = useCallback(
-    async (_taskId: string) => {
+    async (taskId: string) => {
       if (!repo) return;
-      notify("已确认合并完成");
+      const title = tasks.find((t) => t.id === taskId)?.title;
+      notify({ level: "success", message: title ? `「${title}」已合并到正式版` : "已合并到正式版" });
       await refreshTasks(repo.path);
       void refreshWorktreeStatuses(repo.path, false);
       void runBackgroundSync(repo.path, true);
     },
-    [notify, refreshTasks, refreshWorktreeStatuses, repo, runBackgroundSync]
+    [notify, refreshTasks, refreshWorktreeStatuses, repo, runBackgroundSync, tasks]
   );
 
-  const handleDiscardConfirm = async () => {
-    if (!repo || !discardTarget) return;
-    try {
-      await AppService.discardTask(repo.path, discardTarget.id);
-      if (activeCtx.kind === "task" && activeCtx.taskId === discardTarget.id) {
-        setActiveCtx({ kind: "main" });
-      }
-      setDiscardTarget(null);
-      await refreshTasks(repo.path);
-      void refreshWorktreeStatuses(repo.path, false);
-      notify("已删除草稿并清理临时副本");
-    } catch (err) {
-      notify(`清理失败：${err instanceof Error ? err.message : String(err)}`);
+  // M8: discarding is undoable. The draft disappears at once and can't be reopened. When its
+  // undo window ends (or the person leaves this knowledge base) the backend deletes it only if
+  // it is still exactly in the state confirmed in the dialog; otherwise it is kept.
+  onDeleteOutcomeRef.current = (entry, outcome) => {
+    removeNoticeByKey(`discard:${entry.key}`);
+    const sameRepo = repoRef.current?.path === entry.repoPath;
+    if (outcome.kind === "kept" && sameRepo) {
+      notify({ level: "warning", message: `「${entry.title}」：${outcome.reason}` });
+    } else if (outcome.kind === "failed" && sameRepo) {
+      notify({ level: "error", message: errorMessage(`删除草稿「${entry.title}」失败，已保留`, outcome.error) });
+    }
+    // Only refresh the knowledge base that is still open: never write A's drafts into B.
+    if (sameRepo) {
+      void refreshTasks(entry.repoPath);
+      void refreshWorktreeStatuses(entry.repoPath, false);
     }
   };
 
+  undoPendingDeleteRef.current = (key: string) => {
+    const entry = pendingCtl.get(key);
+    const result = pendingCtl.undo(key);
+    if (result === "too-late") {
+      notify({ level: "warning", message: "已经开始删除，来不及撤销了；如果它在确认后有改动，会被保留" });
+      return;
+    }
+    if (result === "unknown" || !entry) {
+      notify({ level: "warning", message: "这份草稿已经处理完了，无法撤销" });
+      return;
+    }
+    removeNoticeByKey(`discard:${key}`);
+    notify({ level: "success", message: `已恢复草稿「${entry.title}」` });
+    if (repoRef.current?.path === entry.repoPath) {
+      void switchContext({ kind: "task", taskId: entry.taskId }, false);
+    }
+  };
+
+  // Leaving a knowledge base (switch, picker, close) settles its pending deletes. Hiding the
+  // window doesn't; quitting or a crash drops them, so the draft is kept.
+  useEffect(() => {
+    void pendingCtl.settleOutside(repo?.path);
+  }, [pendingCtl, repo?.path]);
+
+  // Pin the draft's state when the discard dialog opens: unsaved edits are saved first, so the
+  // snapshot is exactly what the person sees and agrees to throw away.
+  useEffect(() => {
+    if (!discardTarget || !repo) {
+      setDiscardToken(null);
+      return;
+    }
+    const taskId = discardTarget.id;
+    const repoPath = repo.path;
+    let cancelled = false;
+    setDiscardToken({ taskId });
+    void (async () => {
+      try {
+        await flushSaveRef.current();
+        const token = await AppService.draftSnapshotToken(repoPath, taskId);
+        if (!cancelled) setDiscardToken({ taskId, token });
+      } catch (err) {
+        if (!cancelled) setDiscardToken({ taskId, error: errorMessage("", err) });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [discardTarget, repo]);
+
+  const handleDiscardConfirm = async () => {
+    if (!repo || !discardTarget) return;
+    const target = discardTarget;
+    const token = discardToken?.taskId === target.id ? discardToken.token : undefined;
+    if (!token) return;
+    setDiscardTarget(null);
+    if (activeCtx.kind === "task" && activeCtx.taskId === target.id) {
+      await switchContext({ kind: "main" }, false);
+    }
+    const entry = pendingCtl.confirm({ repoPath: repo.path, taskId: target.id, title: titleOf(target), token }, DISCARD_UNDO_MS);
+    if (!entry) return; // already waiting or being deleted: never a second delete
+    notify({
+      level: "success",
+      key: `discard:${entry.key}`,
+      sticky: true,
+      durationMs: DISCARD_UNDO_MS,
+      message: `已放弃草稿「${entry.title}」，${DISCARD_UNDO_MS / 1000} 秒内可以撤销`,
+      action: { label: "撤销", run: () => undoPendingDeleteRef.current(entry.key) },
+    });
+  };
+
+  // Every time the cleanup dialog opens (top bar, merge tab, …) ask the backend afresh,
+  // bound to this repo + draft (lib/cleanupCheck).
+  const cleanupRepoPath = repo?.path;
+  const cleanupTaskId = cleanupTarget?.id;
+  useEffect(() => {
+    if (!cleanupTaskId || !cleanupRepoPath) {
+      setCleanupCheck(null);
+      return;
+    }
+    return requestCleanupCheck(cleanupRepoPath, cleanupTaskId, AppService.checkDraftCleanup, setCleanupCheck);
+  }, [cleanupRepoPath, cleanupTaskId]);
+  const cleanupCheck = currentCleanupCheck(cleanupCheckState, cleanupRepoPath, cleanupTaskId);
+
   const handleCleanupConfirm = async () => {
-    if (!repo || !cleanupTarget) return;
+    if (!repo || !cleanupTarget || cleaningUp) return;
+    setCleaningUp(true);
     try {
-      await AppService.discardTask(repo.path, cleanupTarget.id);
+      // The backend re-checks merge + dirty state and never forces the removal.
+      await AppService.cleanupMergedDraft(repo.path, cleanupTarget.id);
       setCleanupTarget(null);
       setActiveCtx({ kind: "main" });
       const info = await AppService.syncRepo(repo.path);
@@ -1849,15 +2321,18 @@ export function App() {
       if (activeFile) {
         await loadFileContent(info.path, activeFile);
       }
-      notify("草稿已清理，正式版已同步到最新");
+      notify({ level: "success", message: "草稿已清理，正式版已同步到最新" });
     } catch (err) {
-      notify(`归档清理失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("没有清理", err) });
+      // Show the latest state in the still-open dialog.
+      if (repo && cleanupTarget) {
+        requestCleanupCheck(repo.path, cleanupTarget.id, AppService.checkDraftCleanup, setCleanupCheck);
+      }
+    } finally {
+      setCleaningUp(false);
     }
   };
 
-  const cycleTheme = () => {
-    setTheme((prev) => (prev === "auto" ? "light" : prev === "light" ? "dark" : "auto"));
-  };
 
   const commitSidebarWidth = useCallback((next: number | null) => {
     const shell = appShellRef.current;
@@ -2157,13 +2632,11 @@ export function App() {
     [activeRightPanelWidth]
   );
 
-  const ThemeIcon = theme === "auto" ? Monitor : theme === "dark" ? Moon : Sun;
-  const themeLabel = theme === "auto" ? "跟随系统" : theme === "light" ? "浅色" : "深色";
 
   const searchScopeLabel = activeTask
     ? activeTask.owner === "user"
       ? `草稿「${activeTask.title}」`
-      : `并行 Agent「${activeTask.title}」`
+      : `Agent 草稿「${titleOf(activeTask)}」`
     : isGitRepo
     ? "知识库正式版"
     : "当前文件夹";
@@ -2185,7 +2658,7 @@ export function App() {
       lightDismiss={!relaunchingUpdate}
       title={
         <>
-          <RotateCw size={16} style={{ color: "var(--accent)" }} />
+          <RotateCw size={16} className="u-accent" />
           有 {relaunchConfirmCount ?? 0} 个 AI 任务正在运行
         </>
       }
@@ -2212,7 +2685,7 @@ export function App() {
         </>
       }
     >
-      <p style={{ margin: 0, lineHeight: 1.65 }}>
+      <p className="dialog-copy">
         现在重启会中断正在进行的 AI 修改或合并。可以先等任务结束再点<strong>「重启更新」</strong>；
         下次退出 Iris 时也会自动完成更新。
       </p>
@@ -2245,10 +2718,37 @@ export function App() {
               <IrisLogo size={42} className="welcome-logo" />
               <h1 className="welcome-title">Iris</h1>
             </div>
-            <p className="welcome-sub">
-              安静、零心智负担的团队文档空间。阅读时永远保持最新正式版；点击编辑自动隔离为独立草稿，支持在右侧直接让
-              AI 协助润色修改，并无冲突合并回正式版。
-            </p>
+            <p className="welcome-sub">安静的团队文档空间：读正式版，在草稿里改，再合并回去。</p>
+            {/* L7: the core model as three steps instead of one long sentence */}
+            <ol className="welcome-steps" aria-label="Iris 怎么工作">
+              <li className="welcome-step">
+                <span className="welcome-step-icon is-main">
+                  <Lock size={14} aria-hidden="true" />
+                </span>
+                <strong>正式版</strong>
+                <span>永远是最新的，只读，不怕改坏</span>
+              </li>
+              <li className="welcome-step-arrow" aria-hidden="true">
+                <ArrowRight size={14} />
+              </li>
+              <li className="welcome-step">
+                <span className="welcome-step-icon is-draft">
+                  <Edit3 size={14} aria-hidden="true" />
+                </span>
+                <strong>草稿</strong>
+                <span>点「开始编辑」自动创建；你和 AI 都在这里改</span>
+              </li>
+              <li className="welcome-step-arrow" aria-hidden="true">
+                <ArrowRight size={14} />
+              </li>
+              <li className="welcome-step">
+                <span className="welcome-step-icon is-merge">
+                  <GitMerge size={14} aria-hidden="true" />
+                </span>
+                <strong>合并</strong>
+                <span>AI 把草稿合并回正式版，有冲突才问你</span>
+              </li>
+            </ol>
           </div>
 
           <div className="welcome-actions">
@@ -2306,7 +2806,7 @@ export function App() {
                     onClick={() => void handleOpenRepoPath(r.path)}
                   >
                     <span style={{ fontWeight: 500, display: "inline-flex", alignItems: "center", gap: 7 }}>
-                      {isOpeningThis ? <RefreshCw size={13} className="icon-spin" style={{ color: "var(--accent)" }} /> : null}
+                      {isOpeningThis ? <RefreshCw size={13} className="icon-spin u-accent" /> : null}
                       {r.name}
                     </span>
                     <span className="recent-path">
@@ -2349,35 +2849,31 @@ export function App() {
           ) : null}
         </div>
         {relaunchConfirmDialog}
-        {toast ? (
-          <div
-            className="toast"
-            role="status"
-            onMouseEnter={() => {
-              toastHoverRef.current = true;
-            }}
-            onMouseLeave={() => {
-              toastHoverRef.current = false;
-              scheduleToastClear();
-            }}
-          >
-            <span>{toast}</span>
-            <button type="button" className="toast-close" aria-label="关闭提示" onClick={() => setToast("")}>
-              <X size={13} />
-            </button>
-          </div>
-        ) : null}
+        <Toaster notices={notices} onDismiss={dismissNotice} />
       </div>
     );
   }
 
-  const bodyGridClass = !rightPanelOpen
+  // Files without an outline (CSV, PDF, images…) don't keep an empty outline column open;
+  // the panel comes back by itself on the next document that has one.
+  const outlineUnavailable =
+    rightPanelTab === "outline" &&
+    outline.length === 0 &&
+    Boolean(fileStat) &&
+    fileStat?.kind !== "markdown" &&
+    fileStat?.kind !== "code";
+  const panelVisible = rightPanelOpen && !outlineUnavailable;
+
+  const bodyGridClass = !panelVisible
     ? "document-body"
     : rightPanelTab === "outline"
     ? "document-body with-right-compact"
     : "document-body with-right-wide";
 
   const hasAnyRunningAgent = runningTaskIds.length > 0 || runningSessionKeys.length > 0;
+  // When the AI or merge tab is open it holds the screen's one solid primary action,
+  // so the topbar's primary button steps back to a regular (or soft-active) button.
+  const panelOwnsPrimary = panelVisible && (rightPanelTab === "ai" || rightPanelTab === "submit");
   const runningIngestCount = ingestJobs.filter((j) => j.status === "running").length;
 
   // --- Main App Shell ---
@@ -2402,6 +2898,7 @@ export function App() {
         className="sidebar"
         aria-label="知识库导航"
         aria-hidden={!sidebarOpen}
+        inert={!sidebarOpen}
       >
         <div className="sidebar-inner">
           {/* Integrated macOS traffic-light strip */}
@@ -2416,15 +2913,7 @@ export function App() {
               <PanelLeft size={15} />
             </button>
             <div className="sidebar-actions">
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={cycleTheme}
-                title={`切换主题（当前：${themeLabel}）`}
-                aria-label={`切换主题，当前为${themeLabel}`}
-              >
-                <ThemeIcon size={14} />
-              </button>
+              <SettingsMenu settings={settings} env={env} onChange={updateSettings} />
             </div>
           </div>
 
@@ -2465,12 +2954,13 @@ export function App() {
               >
                 <span className={`status-dot ${isGitRepo ? "main" : "plain"}`} />
                 <span className="nav-item-label">{isGitRepo ? "最新正式版" : "浏览文件夹"}</span>
-                <span
-                  className={`count-pill ${isGitRepo ? "success" : ""}`}
-                  title={isGitRepo ? "正式版只读，编辑会自动创建草稿" : "初始化 Git 后才能编辑"}
-                >
-                  只读
-                </span>
+                {/* Read-only is a constraint, not a success state: neutral pill with a lock (L3). */}
+                {isGitRepo ? (
+                  <span className="count-pill readonly-pill" title="正式版只读，编辑会自动创建草稿">
+                    <Lock size={10} aria-hidden="true" />
+                    只读
+                  </span>
+                ) : null}
               </button>
               {isGitRepo ? (
                 <button
@@ -2505,7 +2995,7 @@ export function App() {
             {/* Drafts: every worktree is a draft, whether you or an agent created it; its conversations live in the right panel */}
             <div className="nav-section">
               <div className="nav-section-header">
-                <span>草稿</span>
+                <span title="正在进行的草稿；已失效或其他人的全部草稿在「草稿总览」">进行中</span>
                 {isGitRepo ? (
                   <button
                     type="button"
@@ -2533,49 +3023,47 @@ export function App() {
                     {initializingGit ? "正在初始化…" : "初始化 Git"}
                   </button>
                 </div>
-              ) : tasks.length === 0 ? (
-                <div style={{ padding: "4px 8px", fontSize: "12px", color: "var(--text-muted)" }}>
+              ) : liveTasks.length === 0 ? (
+                <div className="u-hint u-hint-pad">
                   还没有草稿，点「开始编辑」会自动创建
                 </div>
               ) : (
                 <>
                   {(showAllDrafts
-                    ? tasks
-                    : visibleDrafts(tasks, SIDEBAR_DRAFT_LIMIT, activeCtx.kind === "task" ? activeCtx.taskId : null)
+                    ? liveTasks
+                    : visibleDrafts(liveTasks, SIDEBAR_DRAFT_LIMIT, activeCtx.kind === "task" ? activeCtx.taskId : null)
                   ).map((t) => {
                     const isSelected = activeCtx.kind === "task" && activeCtx.taskId === t.id;
                     const activity = draftActivity.get(t.id);
                     const isRunning = runningSet.has(t.id) || Boolean(activity?.replying);
                     const byAgent = t.owner === "external";
                     const creator = byAgent ? (activity ? agentLabel(activity.latestAgent) : "Agent") : "";
-                    const dotClass = byAgent
-                      ? "external"
-                      : t.status === "merged"
-                      ? "merged"
-                      : t.status === "submitted"
-                      ? "submitted"
-                      : "draft";
+                    const phase = byAgent ? null : phaseOf(t);
+                    const phaseInfo = phase ? phaseMeta(phase, { hasPR: Boolean(t.pr) }) : null;
+                    const dotClass = phase ? phaseDotClass(phase) : "external";
                     return (
                       <button
                         key={t.id}
                         type="button"
                         className={`nav-item ${isSelected ? "active" : ""}`}
                         onClick={() => void switchContext({ kind: "task", taskId: t.id }, true)}
-                        title={`${t.title}${byAgent ? `\n由 ${creator} 创建，在 Iris 中只读` : ""}${
+                        title={`${titleOf(t)}${byAgent ? `\n由 ${creator} 创建，在 Iris 中只读` : ""}${
                           t.branch ? `\n分支：${t.branch}` : ""
                         }\n路径：${t.worktreePath}`}
                       >
                         <span className={`status-dot ${dotClass} ${isRunning ? "is-pulsing" : ""}`} />
-                        <span className="nav-item-label">{t.title}</span>
+                        <span className="nav-item-label">{titleOf(t)}</span>
                         {byAgent ? (
                           <span className={`agent-mini-tag ${activity ? `agent-${activity.latestAgent}` : ""}`}>
                             {creator}
                           </span>
                         ) : null}
-                        {isRunning ? (
+                        {isRunning && phase !== "merging" ? (
                           <span className="count-pill accent">AI 中</span>
-                        ) : t.pr ? (
-                          <span className="count-pill accent">#{t.pr.number}</span>
+                        ) : phase && phase !== "editing" && phaseInfo ? (
+                          <span className={`count-pill ${phaseInfo.tone}`} title={phaseInfo.label}>
+                            {phaseInfo.short}
+                          </span>
                         ) : t.changedFiles.length > 0 ? (
                           <span className="count-pill accent" title={`${t.changedFiles.length} 个改动`}>
                             {t.changedFiles.length}
@@ -2584,15 +3072,24 @@ export function App() {
                       </button>
                     );
                   })}
-                  {tasks.length > SIDEBAR_DRAFT_LIMIT ? (
+                  {liveTasks.length > SIDEBAR_DRAFT_LIMIT ? (
                     <button
                       type="button"
                       className="nav-more-btn"
                       onClick={() => setShowAllDrafts((v) => !v)}
                     >
-                      {showAllDrafts ? "收起" : `显示全部 ${tasks.length} 份草稿`}
+                      {showAllDrafts ? "收起" : `显示全部 ${liveTasks.length} 份草稿`}
                     </button>
                   ) : null}
+                  {/* The overview also lists stale and finished drafts, so its count can be larger. */}
+                  <button
+                    type="button"
+                    className="nav-more-btn"
+                    onClick={() => void switchContext({ kind: "worktrees" }, false)}
+                    title="在草稿总览里查看全部草稿的进度和清理状态 (⌘⇧G)"
+                  >
+                    全部 {Math.max(liveWorktreeReport?.items.length ?? 0, liveTasks.length)} 份草稿 →
+                  </button>
                 </>
               )}
             </div>
@@ -2601,40 +3098,38 @@ export function App() {
             <div className="nav-section" style={{ flex: 1 }}>
               <div className="nav-section-header">
                 <span>文件</span>
-                <div style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ width: 22, height: 22 }}
-                    onClick={() => startInlineCreate("file", "")}
-                    title={
-                      !isGitRepo
-                        ? "新建文件 (⌘N) · 需先初始化 Git"
-                        : isEditableTask
-                        ? "新建文件 (⌘N)"
-                        : "新建文件 (⌘N) · 将自动创建草稿"
-                    }
-                    aria-label="新建文件"
-                  >
-                    <FilePlus2 size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ width: 22, height: 22 }}
-                    onClick={() => startInlineCreate("folder", "")}
-                    title={
-                      !isGitRepo
-                        ? "新建文件夹 · 需先初始化 Git"
-                        : isEditableTask
-                        ? "新建文件夹"
-                        : "新建文件夹 · 将自动创建草稿"
-                    }
-                    aria-label="新建文件夹"
-                  >
-                    <FolderPlus size={13} />
-                  </button>
-                </div>
+                <ActionMenu
+                  label="新建或导入"
+                  triggerTitle="新建文件、文件夹，或让 Agent 整理导入资料"
+                  triggerClassName={`icon-btn nav-section-btn ${inboxDropHover ? "is-drop-hover" : ""}`}
+                  trigger={<Plus size={13} aria-hidden="true" />}
+                  triggerProps={{ [INBOX_DROP_ZONE_ATTR]: "", ...inboxButtonDropHandlers }}
+                  items={[
+                    {
+                      key: "file",
+                      label: "新建文件",
+                      hint: "⌘N",
+                      icon: <FilePlus2 size={13} />,
+                      title: !isGitRepo ? "需先初始化 Git" : isEditableTask ? undefined : "将自动创建草稿",
+                      onSelect: () => startInlineCreate("file", ""),
+                    },
+                    {
+                      key: "folder",
+                      label: "新建文件夹",
+                      icon: <FolderPlus size={13} />,
+                      title: !isGitRepo ? "需先初始化 Git" : isEditableTask ? undefined : "将自动创建草稿",
+                      onSelect: () => startInlineCreate("folder", ""),
+                    },
+                    {
+                      key: "import",
+                      label: "导入资料…",
+                      icon: <Inbox size={13} />,
+                      title: "把文件、文件夹、链接或文字交给 Agent 整理进项目（也可以直接拖进窗口）",
+                      separatorBefore: true,
+                      onSelect: () => inboxRef.current?.open(),
+                    },
+                  ]}
+                />
               </div>
               <FileTree
                 nodes={files}
@@ -2691,6 +3186,7 @@ export function App() {
           <div className="topbar-left">
             {!sidebarOpen ? (
               <button
+                ref={sidebarToggleRef}
                 type="button"
                 className="icon-btn"
                 onClick={() => setSidebarOpen(true)}
@@ -2728,7 +3224,7 @@ export function App() {
             {activeCtx.kind === "worktrees" ? (
               <div className="breadcrumb" title={`${repo.name} · ${repo.path}`}>
                 <strong>草稿总览</strong>
-                <span style={{ marginLeft: 8, color: "var(--text-muted)", fontSize: "12px" }}>
+                <span className="breadcrumb-sub">
                   {repo.name}
                   {repo.defaultBranch ? ` · ${repo.defaultBranch}` : ""}
                 </span>
@@ -2737,7 +3233,7 @@ export function App() {
               <div className="breadcrumb" title={activeFile}>
                 <strong>{activeFile ? fileBaseName(activeFile) : "未打开文件"}</strong>
                 {activeFile.includes("/") ? (
-                  <span style={{ marginLeft: 8, color: "var(--text-muted)", fontSize: "12px" }}>
+                  <span className="breadcrumb-sub">
                     {activeFile}
                   </span>
                 ) : null}
@@ -2794,7 +3290,7 @@ export function App() {
             ) : (
               <>
                 {isEditableTask ? (
-                  <span style={{ fontSize: "12px", color: "var(--text-muted)", marginRight: 2 }}>
+                  <span className="save-state">
                     {saveState === "saving"
                       ? "正在保存…"
                       : saveState === "dirty"
@@ -2813,22 +3309,25 @@ export function App() {
                   />
                 ) : null}
 
-                <button
-                  type="button"
-                  className={`btn inbox-topbar-btn ${inboxDropHover ? "is-drop-hover" : ""} ${inboxOpen ? "btn-soft-active" : ""}`}
-                  onClick={() => inboxRef.current?.open()}
-                  title="把文件、文件夹、链接或文字拖到这里（或在空白处 ⌘V），让 Agent 自动整理进项目"
-                  {...{ [INBOX_DROP_ZONE_ATTR]: "" }}
-                  {...inboxButtonDropHandlers}
-                >
-                  {runningIngestCount > 0 ? <span className="pulse-dot" aria-hidden="true" /> : <Inbox size={14} aria-hidden="true" />}
-                  收件
-                </button>
+                {/* Importing is a low-frequency action (文件区「+」→ 导入资料…); the topbar only shows running imports. */}
+                {runningIngestCount > 0 ? (
+                  <button
+                    type="button"
+                    className={`btn inbox-topbar-btn ${inboxDropHover ? "is-drop-hover" : ""} ${inboxOpen ? "btn-soft-active" : ""}`}
+                    onClick={() => inboxRef.current?.open()}
+                    title="Agent 正在整理导入的资料，点击查看进度"
+                    {...{ [INBOX_DROP_ZONE_ATTR]: "" }}
+                    {...inboxButtonDropHandlers}
+                  >
+                    <span className="pulse-dot" aria-hidden="true" />
+                    整理中 {runningIngestCount}
+                  </button>
+                ) : null}
 
                 {/* Direct AI Edit Sidebar Launcher — uses soft active style so only 1 solid btn-primary exists */}
                 <button
                   type="button"
-                  className={`btn ${rightPanelOpen && rightPanelTab === "ai" ? "btn-soft-active" : ""}`}
+                  className={`btn ${panelVisible && rightPanelTab === "ai" ? "btn-soft-active" : ""}`}
                   onClick={() => openRightTab("ai")}
                   title={hasAnyRunningAgent ? "AI 正在修改，点击查看进度 (⌘I)" : "让 agy / Claude / Codex 修改当前文档 (⌘I)"}
                 >
@@ -2839,7 +3338,7 @@ export function App() {
                 {activeCtx.kind === "main" && !isGitRepo ? (
                   <button
                     type="button"
-                    className="btn btn-primary"
+                    className={`btn ${panelOwnsPrimary ? "" : "btn-primary"}`}
                     onClick={() => setInitGitOpen(true)}
                     disabled={initializingGit}
                   >
@@ -2858,7 +3357,7 @@ export function App() {
                 ) : activeCtx.kind === "main" ? (
                   <button
                     type="button"
-                    className="btn btn-primary"
+                    className={`btn ${panelOwnsPrimary ? "" : "btn-primary"}`}
                     onClick={handleQuickStartEdit}
                     disabled={creatingTask}
                   >
@@ -2868,30 +3367,64 @@ export function App() {
                 ) : isEditableTask && activeTask ? (
                   <button
                     type="button"
-                    className="btn btn-primary"
+                    className={`btn ${
+                      panelVisible && rightPanelTab === "submit"
+                        ? "btn-soft-active"
+                        : panelOwnsPrimary
+                        ? ""
+                        : "btn-primary"
+                    }`}
                     onClick={async () => {
-                      await flushSave();
-                      setRightPanelTab("submit");
-                      setRightPanelOpen(true);
-                      if (window.innerWidth < 1080) setSidebarOpen(false);
+                      if (saveTimerRef.current || saveState === "dirty") await flushSave();
+                      if (activePhase === "merged") {
+                        setCleanupTarget(activeTask);
+                        return;
+                      }
+                      showRightTab("submit");
                     }}
                   >
-                    <GitPullRequest size={14} />
-                    {activeTask.status === "submitted" || activeTask.pr
-                      ? "审核进度"
-                      : "提交审核"}
+                    {activePhase === "merged" ? (
+                      <Trash2 size={14} aria-hidden="true" />
+                    ) : (
+                      <GitMerge size={14} aria-hidden="true" />
+                    )}
+                    {phasePrimaryAction(activePhase ?? "editing")}
+                  </button>
+                ) : isExternalAgent && activeTask ? (
+                  <button
+                    type="button"
+                    className={`btn ${
+                      panelVisible && rightPanelTab === "submit"
+                        ? "btn-soft-active"
+                        : panelOwnsPrimary
+                        ? ""
+                        : "btn-primary"
+                    }`}
+                    onClick={() => showRightTab("submit")}
+                    title={`复制 ${agentNameFor(activeTask)} 的草稿为你的草稿，再合并到正式版`}
+                  >
+                    <GitMerge size={14} aria-hidden="true" />
+                    合并这份草稿…
                   </button>
                 ) : null}
 
+                {/* One toggle for the whole right panel; its tabs (AI 修改 / 合并 / 大纲) live inside it. */}
                 <button
                   type="button"
-                  className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
-                  onClick={() => openRightTab("outline")}
-                  title="大纲"
-                  aria-label={rightPanelOpen && rightPanelTab === "outline" ? "隐藏大纲" : "显示大纲"}
-                  aria-pressed={rightPanelOpen && rightPanelTab === "outline"}
+                  className={`icon-btn ${panelVisible ? "is-active" : ""}`}
+                  ref={panelToggleRef}
+                  onClick={() => (panelVisible ? setRightPanelOpen(false) : showRightTab(outlineUnavailable ? "ai" : rightPanelTab))}
+                  title={
+                    panelVisible
+                      ? "隐藏侧栏"
+                      : outlineUnavailable
+                      ? "这个文件没有大纲；打开侧栏的 AI 修改"
+                      : "显示侧栏（AI 修改 / 合并 / 大纲）"
+                  }
+                  aria-label={panelVisible ? "隐藏右侧栏" : "显示右侧栏"}
+                  aria-pressed={panelVisible}
                 >
-                  <ListTree size={16} />
+                  <PanelRight size={16} />
                 </button>
               </>
             )}
@@ -2908,20 +3441,31 @@ export function App() {
                   <strong
                     title={`${activeTask.branch ? `分支：${activeTask.branch}\n` : ""}路径：${activeTask.worktreePath}`}
                   >
-                    {activeTask.title}
+                    {titleOf(activeTask)}
                   </strong>
-                  <span style={{ color: "var(--text-secondary)" }}>
+                  {isExternalAgent && activeTask.branch && titleOf(activeTask) !== activeTask.branch ? (
+                    <span className="context-branch-hint" title="Agent 工作的分支">
+                      {activeTask.branch}
+                    </span>
+                  ) : null}
+                  <span className="u-secondary">
                     {activeTask.changedFiles.length > 0
                       ? `${activeTask.changedFiles.length} 个文件有改动`
                       : "暂无改动"}
                   </span>
+                  {activePhase && activePhase !== "editing" ? (
+                    <span className={`count-pill ${phaseMeta(activePhase, { hasPR: Boolean(activeTask.pr) }).tone}`}>
+                      {phaseMeta(activePhase, { hasPR: Boolean(activeTask.pr) }).label}
+                    </span>
+                  ) : null}
                   {activeTask.pr ? (
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
                       onClick={() => activeTask.pr && AppService.openExternalURL(activeTask.pr.url)}
+                      title={`在 GitHub 中打开合并请求 #${activeTask.pr.number}`}
                     >
-                      PR #{activeTask.pr.number} · {prStateLabel(activeTask.pr.state)}
+                      GitHub #{activeTask.pr.number}
                     </button>
                   ) : null}
                 </div>
@@ -2965,12 +3509,13 @@ export function App() {
         {activeCtx.kind === "worktrees" ? (
           <WorktreeStatusPage
             repo={repo}
-            report={worktreeReport}
+            report={liveWorktreeReport}
             loading={loadingWorktrees}
             refreshingRemote={refreshingWorktreesRemote}
             runningTaskIds={runningSet}
             runningSessionKeys={runningSessionSet}
             agentSessions={agentSessions}
+            mergeStatuses={mergeStatuses}
             onRefresh={handleRefreshWorktreesFromPage}
             onCreateTask={() => setNewTaskOpen(true)}
             onInitGit={() => setInitGitOpen(true)}
@@ -2988,8 +3533,8 @@ export function App() {
           style={documentBodyStyle}
         >
           {!activeFile ? (
-            <div className="document-scroll scroller" style={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <div style={{ textAlign: "center", color: "var(--text-muted)" }}>
+            <div className="document-scroll scroller empty-center">
+              <div className="empty-center-inner">
                 <p>从左侧选择一个文件开始阅读</p>
                 <button type="button" className="btn" onClick={() => startInlineCreate("file", "")}>
                   <FilePlus2 size={14} aria-hidden="true" />
@@ -3052,7 +3597,7 @@ export function App() {
               onActiveLineChange={setActiveCodeLine}
               onOpenExternal={() => {
                 void AppService.openFileExternal(activeRootDir, activeFile).catch((err) =>
-                  notify(`打开失败：${err instanceof Error ? err.message : String(err)}`)
+                  notify({ level: "error", message: errorMessage("打开失败", err) })
                 );
               }}
               onRevealInFinder={() => {
@@ -3061,7 +3606,7 @@ export function App() {
             />
           )}
 
-          {rightPanelOpen ? (
+          {panelVisible ? (
             <div
               ref={rightPanelResizerRef}
               role="separator"
@@ -3086,7 +3631,7 @@ export function App() {
           ) : null}
 
           <RightPanel
-            open={rightPanelOpen}
+            open={panelVisible}
             tab={rightPanelTab}
             panelRef={rightPanelRef}
             onTabChange={setRightPanelTab}
@@ -3114,13 +3659,20 @@ export function App() {
             onRelativeLink={handleRelativeLink}
             onJumpHeading={handleJumpHeading}
             onEnsureTaskForAI={handleEnsureTaskForAI}
+            onAdoptAgentDraft={handleAdoptAgentDraft}
+            preferredRunner={settings.runner}
+            agentNameFor={agentNameFor}
             onFlushSave={handleFlushSave}
             onSubmitted={handleSubmitted}
             onRequestCleanup={setCleanupTarget}
             onAgentEditFinished={handleAgentEditFinished}
             onMergeFinished={handleMergeFinished}
             onRunningTasksChange={setRunningTaskIds}
+            onMergeStatusesChange={setMergeStatuses}
+            mergedLocally={activeTask ? mergedLocallyIds.has(activeTask.id) : false}
             onOpenDiff={handleOpenDiffModal}
+            onRevealTab={showRightTab}
+            outlineAvailable={!(outline.length === 0 && Boolean(fileStat) && fileStat?.kind !== "markdown" && fileStat?.kind !== "code")}
             onNotify={notify}
           />
         </div>
@@ -3157,6 +3709,7 @@ export function App() {
         repoPath={repo.path}
         isGitRepo={isGitRepo}
         env={env}
+        preferredRunner={settings.runner}
         onOpenChange={setInboxOpen}
         jobs={ingestJobs}
         onRequestInitGit={handleRequestInitGit}
@@ -3173,6 +3726,7 @@ export function App() {
           setDiffTarget(null);
         }}
         task={diffTarget ?? activeTask}
+        displayTitle={(diffTarget ?? activeTask) ? titleOf((diffTarget ?? activeTask)!) : undefined}
       />
 
       <SearchModal
@@ -3243,7 +3797,7 @@ export function App() {
         <div className="notice-banner">
           将在当前文件夹中创建本地 Git 仓库（默认分支 <code>main</code>），并把现有文件记录为初始正式版快照。
         </div>
-        <p style={{ margin: 0, lineHeight: 1.65, color: "var(--text-secondary)", fontSize: "13px" }}>
+        <p className="dialog-copy is-secondary">
           <strong>不会修改或删除</strong>任何已有文件，也不会上传到网络。完成后就能新建文件、创建草稿、使用 AI 修改和查看改动。
         </p>
       </NativeDialog>
@@ -3277,7 +3831,7 @@ export function App() {
       >
         <form id="new-task-form" onSubmit={handleCreateNamedTask}>
           <div className="notice-banner">
-            草稿基于最新正式版，与正式版和其他 AI 任务互不影响；写完后再提交审核。
+            草稿基于最新正式版，与正式版和其他 AI 任务互不影响；写完后再合并到正式版。
           </div>
           <div className="field" style={{ marginBottom: 0 }}>
             <label htmlFor="new-task-title">草稿名称</label>
@@ -3295,20 +3849,25 @@ export function App() {
         </form>
       </NativeDialog>
 
-      {/* Discard Draft Confirmation Dialog */}
+      {/* Discard Draft Confirmation Dialog (undoable for a few seconds, see handleDiscardConfirm) */}
       <NativeDialog
         open={Boolean(discardTarget)}
         onClose={() => setDiscardTarget(null)}
         title={
           <>
-            <Trash2 size={16} style={{ color: "var(--danger)" }} />
-            删除这份草稿？
+            <Trash2 size={16} className="u-danger" />
+            放弃这份草稿？
           </>
         }
         footer={
           <>
-            <button type="button" className="btn btn-danger" onClick={handleDiscardConfirm}>
-              删除草稿
+            <button
+              type="button"
+              className="btn btn-danger"
+              disabled={!discardToken?.token || discardToken.taskId !== discardTarget?.id}
+              onClick={() => void handleDiscardConfirm()}
+            >
+              {discardToken && !discardToken.token && !discardToken.error ? "正在确认草稿状态…" : "放弃草稿"}
             </button>
             <button
               type="button"
@@ -3322,29 +3881,66 @@ export function App() {
           </>
         }
       >
-        <p style={{ margin: 0, lineHeight: 1.65 }}>
-          草稿 <strong>「{discardTarget?.title}」</strong> 及其中的所有改动将被永久删除，无法恢复。正式版不受影响。
+        <p className="dialog-copy">
+          放弃 <strong>「{discardTarget ? titleOf(discardTarget) : ""}」</strong> 后，{DISCARD_UNDO_MS / 1000}{" "}
+          秒内可以撤销；之后这份草稿和其中的改动会被删除。如果这期间它又有了改动（比如 AI 还在写），会自动保留。正式版不受影响。
         </p>
+        {discardToken?.error ? (
+          <div className="notice-banner warn">无法确认这份草稿的状态，所以不能放弃：{discardToken.error}</div>
+        ) : null}
+        {discardTarget && discardTarget.changedFiles.length > 0 ? (
+          <div className="discard-files">
+            <div className="u-hint">会丢掉这 {discardTarget.changedFiles.length} 个文件的改动：</div>
+            <ul>
+              {discardTarget.changedFiles.slice(0, 6).map((f) => (
+                <li key={f.path}>{f.path}</li>
+              ))}
+              {discardTarget.changedFiles.length > 6 ? (
+                <li className="u-hint">还有 {discardTarget.changedFiles.length - 6} 个…</li>
+              ) : null}
+            </ul>
+          </div>
+        ) : null}
       </NativeDialog>
 
-      {/* Post-Merge Cleanup Confirmation Dialog (P0 Error Prevention!) */}
+      {/* Post-Merge Cleanup Confirmation Dialog: re-checked on the backend, never forced */}
       <NativeDialog
         open={Boolean(cleanupTarget)}
-        onClose={() => setCleanupTarget(null)}
+        onClose={() => !cleaningUp && setCleanupTarget(null)}
         title={
           <>
-            <Trash2 size={16} style={{ color: "var(--danger)" }} />
+            <Trash2 size={16} className="u-danger" />
             清理这份草稿？
           </>
         }
         footer={
           <>
-            <button type="button" className="btn btn-danger" onClick={handleCleanupConfirm}>
-              清理草稿
-            </button>
+            {cleanupCheck?.result && !cleanupCheck.result.safe && cleanupTarget ? (
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => {
+                  const target = cleanupTarget;
+                  setCleanupTarget(null);
+                  setDiscardTarget(target);
+                }}
+              >
+                改为放弃草稿…
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={!cleanupCheck?.result?.safe || cleaningUp}
+                onClick={() => void handleCleanupConfirm()}
+              >
+                {cleaningUp ? "正在清理…" : "清理草稿"}
+              </button>
+            )}
             <button
               type="button"
               className="btn"
+              disabled={cleaningUp}
               onClick={() => setCleanupTarget(null)}
               data-autofocus=""
               autoFocus
@@ -3354,38 +3950,24 @@ export function App() {
           </>
         }
       >
-        {cleanupTarget?.pr && cleanupTarget.pr.state !== "MERGED" ? (
+        {!cleanupCheck?.result && !cleanupCheck?.error ? (
+          <p className="dialog-copy is-secondary">正在确认这份草稿的改动是否都已进入正式版…</p>
+        ) : cleanupCheck.error ? (
+          <div className="notice-banner warn">无法确认能否安全清理：{cleanupCheck.error}</div>
+        ) : cleanupCheck.result && !cleanupCheck.result.safe ? (
           <div className="notice-banner warn">
-            PR <strong>#{cleanupTarget.pr.number}</strong> 目前{" "}
-            <strong>{prStateLabel(cleanupTarget.pr.state)}</strong>，还没有合并到正式版。现在清理会永久删除这份草稿，请先确认已在
-            GitHub 或通过 AI 完成合并。
+            {cleanupCheck.result.reason} 先把这些改动合并到正式版，或者改为放弃草稿（10 秒内可撤销）。
           </div>
-        ) : null}
-        <p style={{ margin: 0, lineHeight: 1.65 }}>
-          将删除草稿 <strong>「{cleanupTarget?.title}」</strong>，并同步最新正式版。
-        </p>
+        ) : (
+          <p className="dialog-copy">
+            已确认 <strong>「{cleanupTarget ? titleOf(cleanupTarget) : ""}」</strong> 的改动都在正式版里了。清理会删除这份草稿，并同步最新正式版。
+          </p>
+        )}
       </NativeDialog>
 
       {relaunchConfirmDialog}
 
-      {toast ? (
-        <div
-          className="toast"
-          role="status"
-          onMouseEnter={() => {
-            toastHoverRef.current = true;
-          }}
-          onMouseLeave={() => {
-            toastHoverRef.current = false;
-            scheduleToastClear();
-          }}
-        >
-          <span>{toast}</span>
-          <button type="button" className="toast-close" aria-label="关闭提示" onClick={() => setToast("")}>
-            <X size={13} />
-          </button>
-        </div>
-      ) : null}
+      <Toaster notices={notices} onDismiss={dismissNotice} />
     </div>
   );
 }
