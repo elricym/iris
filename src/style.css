@@ -1057,6 +1057,14 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--warning-text);
 }
 
+.count-pill.readonly-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+}
+
 .count-pill.muted {
   background: var(--bg-hover);
   color: var(--text-muted);

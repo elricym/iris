@@ -15,6 +15,7 @@ import {
   Inbox,
   Layers,
   ListTree,
+  Lock,
   MessageSquareCode,
   Orbit,
   PanelLeft,
@@ -2641,12 +2642,13 @@ export function App() {
               >
                 <span className={`status-dot ${isGitRepo ? "main" : "plain"}`} />
                 <span className="nav-item-label">{isGitRepo ? "最新正式版" : "浏览文件夹"}</span>
-                <span
-                  className={`count-pill ${isGitRepo ? "success" : ""}`}
-                  title={isGitRepo ? "正式版只读，编辑会自动创建草稿" : "初始化 Git 后才能编辑"}
-                >
-                  只读
-                </span>
+                {/* Read-only is a constraint, not a success state: neutral pill with a lock (L3). */}
+                {isGitRepo ? (
+                  <span className="count-pill readonly-pill" title="正式版只读，编辑会自动创建草稿">
+                    <Lock size={10} aria-hidden="true" />
+                    只读
+                  </span>
+                ) : null}
               </button>
               {isGitRepo ? (
                 <button
