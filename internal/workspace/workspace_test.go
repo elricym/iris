@@ -570,3 +570,95 @@ func TestVerifyTaskMergedLocalSquash(t *testing.T) {
 		}
 	}
 }
+
+func TestAdoptAgentDraftCopiesCommitsAndUncommittedChanges(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	repo, err := mgr.CreateDemoRepo(ctx)
+	if err != nil {
+		t.Fatalf("CreateDemoRepo failed: %v", err)
+	}
+	mainHead := gitcli.ResolveRefSHA(ctx, repo.Path, "main")
+
+	// An external agent works in its own worktree: one commit plus uncommitted edits.
+	extDir := filepath.Join(t.TempDir(), "agent-wt")
+	if err := gitcli.CreateWorktree(ctx, repo.Path, extDir, "agent/weekly-summary", "main"); err != nil {
+		t.Fatalf("external CreateWorktree failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(extDir, "summary.md"), []byte("# 周报\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitcli.CommitAll(ctx, extDir, "docs: 本周周报草稿"); err != nil {
+		t.Fatalf("agent commit failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(extDir, "README.md"), []byte("# 改过的首页\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(extDir, "notes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extDir, "notes", "new.md"), []byte("untracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(extDir, "summary.md")); err != nil {
+		t.Fatal(err)
+	}
+	extReadmeBefore, _ := os.ReadFile(filepath.Join(extDir, "README.md"))
+
+	tasks, err := mgr.ListTasks(ctx, repo.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ext TaskInfo
+	for _, tk := range tasks {
+		if tk.Owner == "external" {
+			ext = tk
+		}
+	}
+	if ext.ID == "" {
+		t.Fatalf("external worktree not discovered: %+v", tasks)
+	}
+
+	adopted, err := mgr.AdoptAgentDraft(ctx, repo.Path, ext.ID, "")
+	if err != nil {
+		t.Fatalf("AdoptAgentDraft failed: %v", err)
+	}
+	if adopted.Owner != "user" || !strings.HasPrefix(adopted.Branch, "task/") {
+		t.Fatalf("adopted draft should be a user task: %+v", adopted)
+	}
+	if !strings.HasPrefix(adopted.Title, "继续 ") {
+		t.Fatalf("default title should continue the agent draft, got %q", adopted.Title)
+	}
+	// The agent's commit came along, its later deletion is mirrored as uncommitted.
+	if out, _ := gitcli.RunGit(ctx, adopted.WorktreePath, "log", "--format=%s", "-1"); out != "docs: 本周周报草稿" {
+		t.Fatalf("adopted branch should start at the agent tip, got %q", out)
+	}
+	if _, err := os.Stat(filepath.Join(adopted.WorktreePath, "summary.md")); !os.IsNotExist(err) {
+		t.Fatalf("uncommitted deletion should be mirrored, stat err=%v", err)
+	}
+	got, _ := os.ReadFile(filepath.Join(adopted.WorktreePath, "README.md"))
+	if string(got) != "# 改过的首页\n" {
+		t.Fatalf("uncommitted edit not copied: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(adopted.WorktreePath, "notes", "new.md")); err != nil {
+		t.Fatalf("untracked file not copied: %v", err)
+	}
+	// BaseHead stays on main so merge verification compares against the main version.
+	mgr.mu.RLock()
+	meta := mgr.state.Tasks[adopted.ID]
+	mgr.mu.RUnlock()
+	if meta.BaseHead != mainHead {
+		t.Fatalf("BaseHead should be main (%s), got %s", mainHead, meta.BaseHead)
+	}
+	// The agent's own worktree is untouched.
+	extReadmeAfter, _ := os.ReadFile(filepath.Join(extDir, "README.md"))
+	if string(extReadmeAfter) != string(extReadmeBefore) {
+		t.Fatalf("agent worktree must not change")
+	}
+	if _, err := mgr.AdoptAgentDraft(ctx, repo.Path, adopted.ID, ""); err == nil {
+		t.Fatalf("adopting a user draft should fail")
+	}
+}

@@ -200,6 +200,12 @@ func RunGit(ctx context.Context, dir string, args ...string) (string, error) {
 	return RunCmd(ctx, dir, "git", args...)
 }
 
+// RunGitRaw runs a git subcommand without trimming leading whitespace, for formats such
+// as `status --porcelain` whose first column may be a space.
+func RunGitRaw(ctx context.Context, dir string, args ...string) (string, error) {
+	return runCmdRaw(ctx, dir, "git", args...)
+}
+
 // RunGH runs a GitHub CLI subcommand inside dir.
 func RunGH(ctx context.Context, dir string, args ...string) (string, error) {
 	return RunCmd(ctx, dir, "gh", args...)

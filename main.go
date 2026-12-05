@@ -265,6 +265,14 @@ func (s *AppService) GenerateMergePrompt(repoPath, taskID string) (string, error
 	return s.wm.GenerateMergePrompt(ctx, repoPath, taskID)
 }
 
+// AdoptAgentDraft copies an external agent's draft into a new user draft that can be
+// edited and merged in Iris (the agent's own worktree is left untouched).
+func (s *AppService) AdoptAgentDraft(repoPath, taskID, title string) (workspace.TaskInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	return s.wm.AdoptAgentDraft(ctx, repoPath, taskID, title)
+}
+
 // DiscardTask deletes a user-managed worktree and its local branch.
 func (s *AppService) DiscardTask(repoPath, taskID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

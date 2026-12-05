@@ -138,6 +138,10 @@ interface RightPanelProps {
   onRelativeLink?: (href: string) => void;
   onJumpHeading: (heading: OutlineHeading) => void;
   onEnsureTaskForAI: () => Promise<TaskInfo | null>;
+  /** Copy an agent's draft into a new user draft and open its merge tab. */
+  onAdoptAgentDraft: (task: TaskInfo) => Promise<void>;
+  /** Display name of the agent that created a draft (e.g. Claude), for copy. */
+  agentNameFor: (task: TaskInfo) => string;
   onFlushSave: () => Promise<void>;
   onSubmitted: (res: SubmitResult) => void;
   onRequestCleanup: (task: TaskInfo) => void;
@@ -212,6 +216,8 @@ export const RightPanel = React.memo(function RightPanel({
   onRelativeLink,
   onJumpHeading,
   onEnsureTaskForAI,
+  onAdoptAgentDraft,
+  agentNameFor,
   onFlushSave,
   onSubmitted,
   onRequestCleanup,
@@ -280,6 +286,7 @@ export const RightPanel = React.memo(function RightPanel({
   const [submitResults, setSubmitResults] = useState<Record<string, SubmitResult>>({});
   const [prompts, setPrompts] = useState<Record<string, string>>({});
   const [copied, setCopied] = useState(false);
+  const [adopting, setAdopting] = useState(false);
 
   const editLogRef = useRef<HTMLPreElement>(null);
   const mergeLogRef = useRef<HTMLPreElement>(null);
@@ -1086,10 +1093,17 @@ export const RightPanel = React.memo(function RightPanel({
 
                 {!isEditableTask ? (
                   <div className="notice-banner" style={{ marginBottom: 12 }}>
-                    {activeTask?.owner === "external"
-                      ? "这份草稿由 Agent 创建，在 Iris 中只读。"
-                      : "当前是只读的正式版。"}
-                    发送后会先自动创建<strong>草稿</strong>，再让 {selectedRunnerLabel} 在草稿里修改，正式版不受影响。
+                    {activeTask?.owner === "external" ? (
+                      <>
+                        这份草稿由 {agentNameFor(activeTask)} 创建。发送后会先把它<strong>复制成你的草稿</strong>，再让{" "}
+                        {selectedRunnerLabel} 在副本里修改，{agentNameFor(activeTask)} 的原草稿不受影响。
+                      </>
+                    ) : (
+                      <>
+                        当前是只读的正式版。发送后会先自动创建<strong>草稿</strong>，再让 {selectedRunnerLabel}{" "}
+                        在草稿里修改，正式版不受影响。
+                      </>
+                    )}
                   </div>
                 ) : null}
 
@@ -1219,10 +1233,55 @@ export const RightPanel = React.memo(function RightPanel({
                   初始化 Git
                 </button>
               </div>
+            ) : activeTask && activeTask.owner === "external" ? (
+              <div className="rp-empty">
+                <div className="merge-status-card tone-accent">
+                  <div className="merge-status-title">
+                    <GitBranch size={14} aria-hidden="true" />
+                    <strong>这是 {agentNameFor(activeTask)} 的草稿</strong>
+                  </div>
+                  <p className="merge-status-desc">
+                    它在 {agentNameFor(activeTask)} 自己的工作区里，Iris 不会直接改动它。要合并到正式版，先复制成你的草稿：
+                    它的提交和还没提交的改动都会带过来，之后像平常一样合并。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ width: "100%", marginTop: 12 }}
+                  disabled={adopting}
+                  onClick={async () => {
+                    setAdopting(true);
+                    try {
+                      await onAdoptAgentDraft(activeTask);
+                    } finally {
+                      setAdopting(false);
+                    }
+                  }}
+                >
+                  {adopting ? (
+                    <>
+                      <RefreshCw size={14} className="icon-spin" aria-hidden="true" />
+                      正在复制…
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={14} aria-hidden="true" />
+                      复制为我的草稿并合并…
+                    </>
+                  )}
+                </button>
+                {activeTask.changedFiles.length > 0 ? (
+                  <button type="button" className="btn" style={{ width: "100%", marginTop: 8 }} onClick={onOpenDiff}>
+                    <FileDiff size={13} aria-hidden="true" />
+                    先看看改了什么（{activeTask.changedFiles.length} 个文件）
+                  </button>
+                ) : null}
+              </div>
             ) : !isEditableTask || !activeTask ? (
               <div className="rp-empty">
                 <p style={{ margin: "0 0 12px", color: "var(--text-secondary)", lineHeight: 1.6 }}>
-                  正式版是只读的。选择一份草稿，或点右上角「开始编辑」创建新草稿后再提交。
+                  正式版是只读的。选择一份草稿，或点右上角「开始编辑」创建新草稿后再合并。
                 </p>
                 {userTasks.length > 0 ? (
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>

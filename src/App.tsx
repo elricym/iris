@@ -1163,7 +1163,11 @@ export function App() {
     try {
       const ratio = docScrollRef.current?.getScrollRatio() ?? 0;
       const suggested = activeFile ? `AI 修改 ${fileBaseName(activeFile)}` : "AI 协作草稿";
-      const created = await AppService.createTask(repo.path, suggested);
+      // An agent's draft is continued from a copy of it, not from a blank draft of main.
+      const created =
+        activeTask && activeTask.owner === "external"
+          ? await AppService.adoptAgentDraft(repo.path, activeTask.id, "")
+          : await AppService.createTask(repo.path, suggested);
       await refreshTasks(repo.path);
       pendingScrollRatioRef.current = ratio;
       setActiveCtx({ kind: "task", taskId: created.id });
@@ -1174,6 +1178,35 @@ export function App() {
       return null;
     }
   }, [activeFile, activeTask, notify, refreshTasks, repo]);
+
+  // Agent drafts are read-only in Iris: copy one into a user draft, then merge it like any other.
+  const handleAdoptAgentDraft = useCallback(
+    async (task: TaskInfo) => {
+      if (!repo) return;
+      try {
+        await flushSaveRef.current();
+        const created = await AppService.adoptAgentDraft(repo.path, task.id, "");
+        await refreshTasks(repo.path);
+        void refreshWorktreeStatuses(repo.path, false);
+        await switchContext({ kind: "task", taskId: created.id }, true);
+        showRightTab("submit");
+        notify({
+          level: "success",
+          message: `已复制为你的草稿「${created.title}」，原来的 Agent 草稿保持不变`,
+        });
+      } catch (err) {
+        notify({ level: "error", message: errorMessage("复制 Agent 草稿失败", err) });
+      }
+    },
+    [notify, refreshTasks, refreshWorktreeStatuses, repo, showRightTab, switchContext]
+  );
+  const agentNameFor = useCallback(
+    (task: TaskInfo) => {
+      const activity = draftActivity.get(task.id);
+      return activity ? agentLabel(activity.latestAgent) : "Agent";
+    },
+    [draftActivity]
+  );
 
   const handleCreateNamedTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2949,6 +2982,22 @@ export function App() {
                     )}
                     {phasePrimaryAction(activePhase ?? "editing")}
                   </button>
+                ) : isExternalAgent && activeTask ? (
+                  <button
+                    type="button"
+                    className={`btn ${
+                      rightPanelOpen && rightPanelTab === "submit"
+                        ? "btn-soft-active"
+                        : panelOwnsPrimary
+                        ? ""
+                        : "btn-primary"
+                    }`}
+                    onClick={() => showRightTab("submit")}
+                    title={`复制 ${agentNameFor(activeTask)} 的草稿为你的草稿，再合并到正式版`}
+                  >
+                    <GitMerge size={14} aria-hidden="true" />
+                    合并这份草稿…
+                  </button>
                 ) : null}
 
                 {/* One toggle for the whole right panel; its tabs (AI 修改 / 合并 / 大纲) live inside it. */}
@@ -3189,6 +3238,8 @@ export function App() {
             onRelativeLink={handleRelativeLink}
             onJumpHeading={handleJumpHeading}
             onEnsureTaskForAI={handleEnsureTaskForAI}
+            onAdoptAgentDraft={handleAdoptAgentDraft}
+            agentNameFor={agentNameFor}
             onFlushSave={handleFlushSave}
             onSubmitted={handleSubmitted}
             onRequestCleanup={setCleanupTarget}

@@ -284,6 +284,11 @@ export interface WorktreeStatusReport {
 
 /** AppService exposes repository, worktree task, file, and Agent merge operations to the frontend. */
 export const AppService = {
+  /**
+   * AdoptAgentDraft copies an external agent's draft into a new user draft that can be
+   * edited and merged in Iris (the agent's own worktree is left untouched).
+   */
+  adoptAgentDraft: bind<[string, string, string], TaskInfo>("AppService.AdoptAgentDraft", (repoPath: string, taskID: string, title: string) => [repoPath, taskID, title]),
   /** CheckEnv inspects local git, gh, and AI coding CLI availability. */
   checkEnv: bind<[], EnvStatus>("AppService.CheckEnv", () => []),
   /** CheckForUpdates checks GitHub Releases for a newer signed Iris release. */

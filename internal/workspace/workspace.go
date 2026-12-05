@@ -454,6 +454,13 @@ func makeSlug(title string) string {
 
 // CreateTask creates a new isolated git worktree under ~/.iris/worktrees/<repoHash>/<taskId>.
 func (m *Manager) CreateTask(ctx context.Context, repoPath, title string) (TaskInfo, error) {
+	return m.createTask(ctx, repoPath, title, "")
+}
+
+// createTask creates a user draft. The worktree starts at fromRef when given (to continue
+// someone else's branch), otherwise at the freshest main; BaseHead always records main so
+// merge verification still compares against the main version.
+func (m *Manager) createTask(ctx context.Context, repoPath, title, fromRef string) (TaskInfo, error) {
 	root, err := gitcli.RepoRoot(ctx, repoPath)
 	if err != nil {
 		return TaskInfo{}, errors.New("当前目录尚未初始化 Git，请先点击「初始化 Git」后再开启独立草稿")
@@ -496,6 +503,9 @@ func (m *Manager) CreateTask(ctx context.Context, repoPath, title string) (TaskI
 	}
 	startPoint := gitcli.ResolveStartPoint(ctx, root, defBranch)
 	baseHead := gitcli.ResolveRefSHA(ctx, root, startPoint)
+	if fromRef != "" {
+		startPoint = fromRef
+	}
 
 	if err := gitcli.CreateWorktree(ctx, root, wtPath, branchName, startPoint); err != nil {
 		return TaskInfo{}, err
@@ -535,6 +545,127 @@ func (m *Manager) CreateTask(ctx context.Context, repoPath, title string) (TaskI
 		UpdatedAt:    meta.UpdatedAt,
 		ChangedFiles: []gitcli.ChangedFile{},
 	}, nil
+}
+
+// AdoptAgentDraft copies a draft an external agent created into a new user draft, so it can
+// be edited and merged in Iris without touching the agent's own worktree. The new branch
+// starts at the agent branch's tip (its commits come along) and the agent's uncommitted
+// changes are copied over as uncommitted changes.
+func (m *Manager) AdoptAgentDraft(ctx context.Context, repoPath, taskID, title string) (TaskInfo, error) {
+	root, err := gitcli.RepoRoot(ctx, repoPath)
+	if err != nil {
+		return TaskInfo{}, err
+	}
+	tasks, err := m.ListTasks(ctx, root)
+	if err != nil {
+		return TaskInfo{}, err
+	}
+	var src *TaskInfo
+	for i := range tasks {
+		if tasks[i].ID == taskID {
+			src = &tasks[i]
+			break
+		}
+	}
+	if src == nil {
+		return TaskInfo{}, errors.New("没有找到这份 Agent 草稿，可能已被清理")
+	}
+	if src.Owner == "user" {
+		return TaskInfo{}, errors.New("这已经是你的草稿，可以直接编辑和合并")
+	}
+	tip := gitcli.ResolveRefSHA(ctx, src.WorktreePath, "HEAD")
+	if tip == "" {
+		return TaskInfo{}, fmt.Errorf("读取 Agent 草稿的最新提交失败：%s", src.WorktreePath)
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = "继续 " + src.Title
+	}
+	created, err := m.createTask(ctx, root, title, tip)
+	if err != nil {
+		return TaskInfo{}, err
+	}
+	if err := copyUncommittedChanges(ctx, src.WorktreePath, created.WorktreePath); err != nil {
+		_ = m.DiscardTask(ctx, root, created.ID)
+		return TaskInfo{}, fmt.Errorf("复制 Agent 草稿里尚未提交的改动失败：%w", err)
+	}
+	changed, _ := gitcli.WorktreeChangedFiles(ctx, created.WorktreePath, created.BaseBranch)
+	if changed == nil {
+		changed = []gitcli.ChangedFile{}
+	}
+	created.ChangedFiles = changed
+	return created, nil
+}
+
+// copyUncommittedChanges mirrors srcDir's uncommitted edits (modified, added, untracked,
+// deleted and renamed files) into dstDir, which must be checked out at the same commit.
+func copyUncommittedChanges(ctx context.Context, srcDir, dstDir string) error {
+	out, err := gitcli.RunGitRaw(ctx, srcDir, "status", "--porcelain=v1", "-z", "-uall")
+	if err != nil {
+		return err
+	}
+	entries := strings.Split(out, "\x00")
+	for i := 0; i < len(entries); i++ {
+		entry := entries[i]
+		if len(entry) < 4 {
+			continue
+		}
+		xy, rel := entry[:2], entry[3:]
+		if xy[0] == 'R' || xy[0] == 'C' {
+			// -z puts the original path of a rename / copy in the next entry.
+			if i+1 < len(entries) {
+				if xy[0] == 'R' {
+					if err := removeRel(dstDir, entries[i+1]); err != nil {
+						return err
+					}
+				}
+				i++
+			}
+		}
+		srcPath, err := safeJoin(srcDir, rel)
+		if err != nil {
+			return err
+		}
+		info, statErr := os.Lstat(srcPath)
+		if os.IsNotExist(statErr) {
+			if err := removeRel(dstDir, rel); err != nil {
+				return err
+			}
+			continue
+		}
+		if statErr != nil {
+			return statErr
+		}
+		if info.IsDir() {
+			continue
+		}
+		dstPath, err := safeJoin(dstDir, rel)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(srcPath)
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(dstPath, data, info.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func removeRel(root, rel string) error {
+	p, err := safeJoin(root, rel)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 // ListWorktreeRefs returns lightweight active worktree metadata (Path, Branch, TaskID, Owner)

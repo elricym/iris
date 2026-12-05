@@ -1487,6 +1487,15 @@ func (s *Server) Search(query string) ([]string, error) {
       }
       return next;
     },
+    "AppService.AdoptAgentDraft": (repoPath: string, taskId: string, title: string): TaskInfo => {
+      const src = tasks.find((t) => t.id === taskId);
+      if (!src) throw new Error("没有找到这份 Agent 草稿，可能已被清理");
+      if (src.owner === "user") throw new Error("这已经是你的草稿，可以直接编辑和合并");
+      const next = handlers["AppService.CreateTask"]!(repoPath, title.trim() || `继续 ${src.title}`) as TaskInfo;
+      filesByRoot[next.worktreePath] = { ...(filesByRoot[src.worktreePath] ?? baseFiles) };
+      next.changedFiles = src.changedFiles.map((f) => ({ ...f }));
+      return next;
+    },
     "AppService.GetTaskDiff": (_wt: string, _base: string, relPath: string) => {
       const roadmapDiff = `diff --git a/项目规划/产品路线图.md b/项目规划/产品路线图.md
 index 8a2c41e..d94f301 100644
