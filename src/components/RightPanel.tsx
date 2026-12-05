@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   Copy,
   ExternalLink,
@@ -40,10 +41,13 @@ import {
   CodeBlockTitle,
 } from "./CodeBlock";
 import { useHighlightedCode } from "../hooks/useHighlightedCode";
-import { getRunnerIcon, stripAnsi } from "../lib/codeIcons";
-import { prStateLabel } from "../lib/labels";
+import { stripAnsi } from "../lib/codeIcons";
+import { deriveDraftPhase, phaseDescription, phaseMeta, type DraftPhase } from "../lib/draftStatus";
 import { agentLabel } from "../lib/drafts";
 import { ConversationSwitcher } from "./ConversationSwitcher";
+import { RunnerPills } from "./RunnerPills";
+import { errorMessage, type Notify } from "../lib/notify";
+import { resolveRunner, type RunnerPref } from "../lib/settings";
 
 function AgentLogCodeBlock({
   title,
@@ -136,14 +140,28 @@ interface RightPanelProps {
   onRelativeLink?: (href: string) => void;
   onJumpHeading: (heading: OutlineHeading) => void;
   onEnsureTaskForAI: () => Promise<TaskInfo | null>;
+  /** Copy an agent's draft into a new user draft and open its merge tab. */
+  onAdoptAgentDraft: (task: TaskInfo) => Promise<void>;
+  /** Default AI assistant from settings ("auto" = first installed). */
+  preferredRunner: RunnerPref;
+  /** Display name of the agent that created a draft (e.g. Claude), for copy. */
+  agentNameFor: (task: TaskInfo) => string;
   onFlushSave: () => Promise<void>;
   onSubmitted: (res: SubmitResult) => void;
   onRequestCleanup: (task: TaskInfo) => void;
   onAgentEditFinished: (taskId: string) => void;
   onMergeFinished: (taskId: string) => void;
   onRunningTasksChange: (taskIds: string[]) => void;
+  /** Latest AI merge run status per draft (running / done / error / stopped), for the status chain. */
+  onMergeStatusesChange: (statuses: Record<string, string>) => void;
+  /** Git says the open draft's branch is already in the main version (from the drafts report). */
+  mergedLocally: boolean;
   onOpenDiff: () => void;
-  onNotify: (msg: string) => void;
+  /** False when the open file has no outline: the outline tab is skipped and can't hide the panel. */
+  outlineAvailable: boolean;
+  /** Open the panel on a tab (and collapse the sidebar on narrow windows). */
+  onRevealTab: (tab: RightPanelTab) => void;
+  onNotify: Notify;
 }
 
 const OUTLINE_KIND_META: Record<
@@ -169,12 +187,19 @@ const QUICK_EDIT_PRESETS = [
   { label: "翻译为英文", text: "请将当前文档流畅地翻译为自然地道的英文，保留原有 Markdown 排版与代码块。" },
 ];
 
-function defaultRunner(env: EnvStatus | null): RunnerName {
-  if (env?.agy.available) return "agy";
-  if (env?.claude.available) return "claude";
-  if (env?.codex.available) return "codex";
-  if (env?.gemini.available) return "gemini";
-  return "agy";
+const RUNNER_ORDER: readonly RunnerName[] = ["agy", "claude", "codex", "gemini"];
+
+function defaultRunner(env: EnvStatus | null, pref: RunnerPref = "auto"): RunnerName {
+  return resolveRunner(
+    pref,
+    {
+      agy: Boolean(env?.agy.available),
+      claude: Boolean(env?.claude.available),
+      codex: Boolean(env?.codex.available),
+      gemini: Boolean(env?.gemini.available),
+    },
+    RUNNER_ORDER
+  );
 }
 
 export const RightPanel = React.memo(function RightPanel({
@@ -206,13 +231,20 @@ export const RightPanel = React.memo(function RightPanel({
   onRelativeLink,
   onJumpHeading,
   onEnsureTaskForAI,
+  onAdoptAgentDraft,
+  preferredRunner,
+  agentNameFor,
   onFlushSave,
   onSubmitted,
   onRequestCleanup,
   onAgentEditFinished,
   onMergeFinished,
   onRunningTasksChange,
+  onMergeStatusesChange,
+  mergedLocally,
   onOpenDiff,
+  onRevealTab,
+  outlineAvailable,
   onNotify,
 }: RightPanelProps) {
   const [selectedRunner, setSelectedRunner] = useState<RunnerName>("agy");
@@ -272,6 +304,7 @@ export const RightPanel = React.memo(function RightPanel({
   const [submitResults, setSubmitResults] = useState<Record<string, SubmitResult>>({});
   const [prompts, setPrompts] = useState<Record<string, string>>({});
   const [copied, setCopied] = useState(false);
+  const [adopting, setAdopting] = useState(false);
 
   const editLogRef = useRef<HTMLPreElement>(null);
   const mergeLogRef = useRef<HTMLPreElement>(null);
@@ -295,9 +328,9 @@ export const RightPanel = React.memo(function RightPanel({
 
   useEffect(() => {
     if (env) {
-      setSelectedRunner(defaultRunner(env));
+      setSelectedRunner(defaultRunner(env, preferredRunner));
     }
-  }, [env]);
+  }, [env, preferredRunner]);
 
   // Report running taskIds to App ONLY when the set actually changes (prevents full-app re-render per log line)
   const lastRunningTasksSigRef = useRef("");
@@ -316,6 +349,18 @@ export const RightPanel = React.memo(function RightPanel({
       onRunningTasksChange(sorted);
     }
   }, [editRuns, mergeRuns, onRunningTasksChange]);
+
+  // Report merge run statuses to App only when they change (drives the status chain everywhere)
+  const lastMergeStatusSigRef = useRef("");
+  useEffect(() => {
+    const statuses: Record<string, string> = {};
+    for (const [id, st] of Object.entries(mergeRuns)) statuses[id] = st.status;
+    const sig = JSON.stringify(Object.entries(statuses).sort());
+    if (sig !== lastMergeStatusSigRef.current) {
+      lastMergeStatusSigRef.current = sig;
+      onMergeStatusesChange(statuses);
+    }
+  }, [mergeRuns, onMergeStatusesChange]);
 
   // Report running session keys to App ONLY when the set actually changes
   const lastRunningSessionsSigRef = useRef("");
@@ -416,6 +461,24 @@ export const RightPanel = React.memo(function RightPanel({
   onSessionDoneRef.current = onSessionFinished;
   const onMergeDoneRef = useRef(onMergeFinished);
   onMergeDoneRef.current = onMergeFinished;
+  // A failed AI run leaves a persistent error toast that leads back to its log.
+  const reportRunFailedRef = useRef<(taskId: string, mode: "edit" | "merge") => void>(() => {});
+  reportRunFailedRef.current = (taskId, mode) => {
+    const tab: RightPanelTab = mode === "edit" ? "ai" : "submit";
+    onNotify({
+      level: "error",
+      message: mode === "edit" ? "AI 修改没有完成" : "合并没有完成，需要你看一下",
+      action: {
+        label: "查看日志",
+        run: () => {
+          if (activeTaskRef.current?.id !== taskId) onSelectTask(taskId);
+          onRevealTab(tab);
+        },
+      },
+    });
+  };
+  const activeTaskRef = useRef(activeTask);
+  activeTaskRef.current = activeTask;
   const sessionStreamAccumRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
@@ -550,6 +613,8 @@ export const RightPanel = React.memo(function RightPanel({
         });
         if (ev.status === "done") {
           onEditDoneRef.current(tid);
+        } else if (ev.status === "error") {
+          reportRunFailedRef.current(tid, "edit");
         }
       } else {
         if (ev.status === "running") {
@@ -574,6 +639,8 @@ export const RightPanel = React.memo(function RightPanel({
         // "done" is only emitted after the backend has confirmed the draft actually landed.
         if (ev.status === "done") {
           onMergeDoneRef.current(tid);
+        } else if (ev.status === "error") {
+          reportRunFailedRef.current(tid, "merge");
         }
       }
     });
@@ -642,7 +709,7 @@ export const RightPanel = React.memo(function RightPanel({
         ...prev,
         [tid]: { runner: null, status: "error", logs: msg },
       }));
-      onNotify(msg);
+      onNotify({ level: "error", message: msg });
     }
   };
 
@@ -700,7 +767,7 @@ export const RightPanel = React.memo(function RightPanel({
         ...prev,
         [skey]: { runner: null, status: "error", logs: msg },
       }));
-      onNotify(msg);
+      onNotify({ level: "error", message: msg });
     }
   };
 
@@ -717,17 +784,31 @@ export const RightPanel = React.memo(function RightPanel({
 
   // --- Submit PR & Merge Handlers ---
   const isSubmittedStage = Boolean(
-    isEditableTask && (curSubmitResult || activeTask?.status === "submitted" || activeTask?.pr)
+    isEditableTask &&
+      (curSubmitResult ||
+        activeTask?.status === "submitted" ||
+        activeTask?.status === "merged" ||
+        activeTask?.status === "closed" ||
+        activeTask?.pr)
   );
-  const activePR = curSubmitResult?.pr ?? activeTask?.pr;
+  // The live PR (refreshed by reconcile) wins over the one cached from the submit response.
+  const activePR = activeTask?.pr ?? curSubmitResult?.pr;
   // Merge with the runner picked in the panel, falling back to any installed one.
   const mergeRunner =
     runnerOptions.find((r) => r.id === selectedRunner && r.available) ??
     runnerOptions.find((r) => r.available) ??
     null;
-  const isMerged = Boolean(
-    curMergeRun?.status === "done" || activeTask?.status === "merged" || activePR?.state === "MERGED"
-  );
+  const draftPhase: DraftPhase = deriveDraftPhase({
+    status: curSubmitResult && activeTask?.status === "draft" ? "submitted" : activeTask?.status,
+    prState: activePR?.state,
+    prMergeable: activePR?.mergeable,
+    prReviewDecision: activePR?.reviewDecision,
+    mergeRun: curMergeRun?.status,
+    mergedLocally,
+    uncommittedCount: activeTask?.changedFiles.filter((f) => !f.committed).length ?? 0,
+  });
+  const isMerged = draftPhase === "merged";
+  const phaseInfo = phaseMeta(draftPhase, { hasPR: Boolean(activePR) });
 
   // One step: save the draft, open the PR (if there is a remote), and start the AI merge right away.
   const handleSubmitPR = async (e: React.FormEvent) => {
@@ -748,7 +829,7 @@ export const RightPanel = React.memo(function RightPanel({
         onNotify("已提交。本机没有可用的 AI 助手，可复制指令交给其他 AI 合并");
       }
     } catch (err) {
-      onNotify(`提交失败：${err instanceof Error ? err.message : String(err)}`);
+      onNotify({ level: "error", message: errorMessage("提交失败", err) });
     } finally {
       setSubmitting(false);
     }
@@ -772,11 +853,12 @@ export const RightPanel = React.memo(function RightPanel({
       await AppService.runMergeAgent(tid, runner, task.worktreePath, prompt);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      // The agent never started: that is not "the merge needs you", just not merged yet.
       setMergeRuns((prev) => ({
         ...prev,
-        [tid]: { runner: null, status: "error", logs: msg },
+        [tid]: { runner: null, status: "start_failed", logs: msg },
       }));
-      onNotify(msg);
+      onNotify({ level: "error", message: msg });
     }
   };
 
@@ -799,13 +881,37 @@ export const RightPanel = React.memo(function RightPanel({
       className={`right-panel ${open ? "is-open" : "is-closed"} ${tab === "outline" ? "compact" : ""}`}
       aria-label="右侧协作栏"
       aria-hidden={!open}
+      inert={!open}
     >
       <div className="right-panel-inner">
         <div className="right-panel-header">
-          <div className="right-panel-tabs" role="tablist">
+          <div
+            className="right-panel-tabs"
+            role="tablist"
+            aria-label="右侧栏"
+            onKeyDown={(e) => {
+              // Arrow keys move between tabs and activate them (L6, automatic activation).
+              const order: RightPanelTab[] = outlineAvailable ? ["ai", "submit", "outline"] : ["ai", "submit"];
+              const idx = Math.max(0, order.indexOf(tab));
+              let next = -1;
+              if (e.key === "ArrowRight") next = (idx + 1) % order.length;
+              else if (e.key === "ArrowLeft") next = (idx - 1 + order.length) % order.length;
+              else if (e.key === "Home") next = 0;
+              else if (e.key === "End") next = order.length - 1;
+              if (next < 0) return;
+              e.preventDefault();
+              const list = e.currentTarget;
+              onTabChange(order[next]!);
+              requestAnimationFrame(() =>
+                list.querySelector<HTMLButtonElement>(`[data-tab="${order[next]}"]`)?.focus()
+              );
+            }}
+          >
             <button
               type="button"
               role="tab"
+              data-tab="ai"
+              tabIndex={tab === "ai" ? 0 : -1}
               aria-selected={tab === "ai"}
               className={`rp-tab ${tab === "ai" ? "active" : ""}`}
               onClick={() => onTabChange("ai")}
@@ -821,20 +927,26 @@ export const RightPanel = React.memo(function RightPanel({
             <button
               type="button"
               role="tab"
+              data-tab="submit"
+              tabIndex={tab === "submit" ? 0 : -1}
               aria-selected={tab === "submit"}
               className={`rp-tab ${tab === "submit" ? "active" : ""}`}
               onClick={() => onTabChange("submit")}
             >
-              <GitPullRequest size={13} />
-              <span>提交审核</span>
+              <GitMerge size={13} aria-hidden="true" />
+              <span>合并</span>
               {mergeRunning ? <span className="pulse-dot" /> : null}
             </button>
             <button
               type="button"
               role="tab"
+              data-tab="outline"
+              tabIndex={tab === "outline" ? 0 : -1}
               aria-selected={tab === "outline"}
-              className={`rp-tab ${tab === "outline" ? "active" : ""}`}
-              onClick={() => onTabChange("outline")}
+              aria-disabled={!outlineAvailable || undefined}
+              title={outlineAvailable ? undefined : "这个文件没有大纲"}
+              className={`rp-tab ${tab === "outline" ? "active" : ""} ${outlineAvailable ? "" : "is-unavailable"}`}
+              onClick={() => outlineAvailable && onTabChange("outline")}
             >
               <ListTree size={13} />
               <span>大纲</span>
@@ -1011,32 +1123,27 @@ export const RightPanel = React.memo(function RightPanel({
                       {activeFile ? activeFile.split("/").pop() : "整个知识库"}
                     </span>
                   </div>
-                  <div className="runner-pills">
-                    {runnerOptions.map((r) => {
-                      const RunnerIcon = getRunnerIcon(r.id);
-                      return (
-                        <button
-                          key={r.id}
-                          type="button"
-                          className={`runner-pill ${selectedRunner === r.id ? "active" : ""} ${!r.available ? "unavail" : ""}`}
-                          disabled={!r.available}
-                          onClick={() => setSelectedRunner(r.id)}
-                          title={r.available ? `${r.label} (${r.path})` : `本机未检测到 ${r.label}`}
-                        >
-                          <RunnerIcon size={12.5} strokeWidth={1.9} aria-hidden="true" />
-                          {r.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <RunnerPills
+                    options={runnerOptions}
+                    selected={selectedRunner}
+                    onSelect={setSelectedRunner}
+                    ariaLabel="选择 AI 助手"
+                  />
                 </div>
 
                 {!isEditableTask ? (
                   <div className="notice-banner" style={{ marginBottom: 12 }}>
-                    {activeTask?.owner === "external"
-                      ? "这份草稿由 Agent 创建，在 Iris 中只读。"
-                      : "当前是只读的正式版。"}
-                    发送后会先自动创建<strong>草稿</strong>，再让 {selectedRunnerLabel} 在草稿里修改，正式版不受影响。
+                    {activeTask?.owner === "external" ? (
+                      <>
+                        这份草稿由 {agentNameFor(activeTask)} 创建。发送后会先把它<strong>复制成你的草稿</strong>，再让{" "}
+                        {selectedRunnerLabel} 在副本里修改，{agentNameFor(activeTask)} 的原草稿不受影响。
+                      </>
+                    ) : (
+                      <>
+                        当前是只读的正式版。发送后会先自动创建<strong>草稿</strong>，再让 {selectedRunnerLabel}{" "}
+                        在草稿里修改，正式版不受影响。
+                      </>
+                    )}
                   </div>
                 ) : null}
 
@@ -1136,13 +1243,9 @@ export const RightPanel = React.memo(function RightPanel({
                       <FileDiff size={13} />
                       查看改动
                     </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => onTabChange("submit")}
-                    >
-                      <GitPullRequest size={13} />
-                      提交审核
+                    <button type="button" className="btn btn-sm" onClick={() => onTabChange("submit")}>
+                      <GitMerge size={13} aria-hidden="true" />
+                      去合并
                     </button>
                   </div>
                 ) : null}
@@ -1158,7 +1261,7 @@ export const RightPanel = React.memo(function RightPanel({
             {!isGitRepo ? (
               <div className="rp-empty">
                 <div className="notice-banner">
-                  草稿、查看改动和提交审核都需要 Git。初始化只在本地新建版本记录，不会改动现有文件。
+                  草稿、查看改动和合并都需要 Git。初始化只在本地新建版本记录，不会改动现有文件。
                 </div>
                 <button
                   type="button"
@@ -1170,10 +1273,55 @@ export const RightPanel = React.memo(function RightPanel({
                   初始化 Git
                 </button>
               </div>
+            ) : activeTask && activeTask.owner === "external" ? (
+              <div className="rp-empty">
+                <div className="merge-status-card tone-accent">
+                  <div className="merge-status-title">
+                    <GitBranch size={14} aria-hidden="true" />
+                    <strong>这是 {agentNameFor(activeTask)} 的草稿</strong>
+                  </div>
+                  <p className="merge-status-desc">
+                    它在 {agentNameFor(activeTask)} 自己的工作区里，Iris 不会直接改动它。要合并到正式版，先复制成你的草稿：
+                    它的提交和还没提交的改动都会带过来，之后像平常一样合并。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ width: "100%", marginTop: 12 }}
+                  disabled={adopting}
+                  onClick={async () => {
+                    setAdopting(true);
+                    try {
+                      await onAdoptAgentDraft(activeTask);
+                    } finally {
+                      setAdopting(false);
+                    }
+                  }}
+                >
+                  {adopting ? (
+                    <>
+                      <RefreshCw size={14} className="icon-spin" aria-hidden="true" />
+                      正在复制…
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={14} aria-hidden="true" />
+                      复制为我的草稿并合并…
+                    </>
+                  )}
+                </button>
+                {activeTask.changedFiles.length > 0 ? (
+                  <button type="button" className="btn" style={{ width: "100%", marginTop: 8 }} onClick={onOpenDiff}>
+                    <FileDiff size={13} aria-hidden="true" />
+                    先看看改了什么（{activeTask.changedFiles.length} 个文件）
+                  </button>
+                ) : null}
+              </div>
             ) : !isEditableTask || !activeTask ? (
               <div className="rp-empty">
-                <p style={{ margin: "0 0 12px", color: "var(--text-secondary)", lineHeight: 1.6 }}>
-                  正式版是只读的。选择一份草稿，或点右上角「开始编辑」创建新草稿后再提交。
+                <p className="rp-copy">
+                  正式版是只读的。选择一份草稿，或点右上角「开始编辑」创建新草稿后再合并。
                 </p>
                 {userTasks.length > 0 ? (
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -1186,7 +1334,7 @@ export const RightPanel = React.memo(function RightPanel({
                         style={{ border: "1px solid var(--border-subtle)" }}
                         onClick={() => onSelectTask(t.id)}
                       >
-                        <span style={{ fontWeight: 500 }}>{t.title}</span>
+                        <span className="u-strong">{t.title}</span>
                         <span className="count-pill accent">{t.changedFiles.length} 个改动</span>
                       </button>
                     ))}
@@ -1195,9 +1343,7 @@ export const RightPanel = React.memo(function RightPanel({
               </div>
             ) : !isSubmittedStage ? (
               <form onSubmit={handleSubmitPR}>
-                <div className="notice-banner">
-                  提交后 AI 会直接把草稿合并到正式版，只有遇到需要你决定的冲突才会停下来说明。
-                </div>
+                <div className="notice-banner">{phaseDescription("editing")}</div>
 
                 <div className="field">
                   <label htmlFor="rp-pr-title">标题</label>
@@ -1233,7 +1379,7 @@ export const RightPanel = React.memo(function RightPanel({
                     ) : null}
                   </div>
                   {activeTask.changedFiles.length === 0 ? (
-                    <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>
+                    <div className="u-hint">
                       暂未检测到新改动，仍可继续提交
                     </div>
                   ) : (
@@ -1256,24 +1402,12 @@ export const RightPanel = React.memo(function RightPanel({
 
                 <div className="field">
                   <label>合并助手</label>
-                  <div className="runner-pills">
-                    {runnerOptions.map((r) => {
-                      const RunnerIcon = getRunnerIcon(r.id);
-                      return (
-                        <button
-                          key={r.id}
-                          type="button"
-                          className={`runner-pill ${mergeRunner?.id === r.id ? "active" : ""} ${!r.available ? "unavail" : ""}`}
-                          disabled={!r.available}
-                          onClick={() => setSelectedRunner(r.id)}
-                          title={r.available ? `${r.label} (${r.path})` : `本机未检测到 ${r.label}`}
-                        >
-                          <RunnerIcon size={12.5} strokeWidth={1.9} aria-hidden="true" />
-                          {r.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <RunnerPills
+                    options={runnerOptions}
+                    selected={mergeRunner?.id}
+                    onSelect={setSelectedRunner}
+                    ariaLabel="选择合并助手"
+                  />
                 </div>
 
                 <button
@@ -1285,12 +1419,12 @@ export const RightPanel = React.memo(function RightPanel({
                   {submitting ? (
                     <>
                       <RefreshCw size={14} className="icon-spin" />
-                      正在提交…
+                      正在保存并提交…
                     </>
                   ) : (
                     <>
-                      <GitPullRequest size={14} />
-                      {mergeRunner ? "提交并合并" : "提交"}
+                      <GitMerge size={14} aria-hidden="true" />
+                      {mergeRunner ? "合并到正式版" : "提交，稍后合并"}
                     </>
                   )}
                 </button>
@@ -1301,38 +1435,52 @@ export const RightPanel = React.memo(function RightPanel({
                   <div className="notice-banner warn">{curSubmitResult.warning}</div>
                 ) : null}
 
-                {activePR ? (
-                  <div className="notice-banner success" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    <div>
-                      <strong>PR #{activePR.number}</strong> · {prStateLabel(activePR.state)}
-                      <div style={{ fontSize: "12px", marginTop: 2, opacity: 0.9 }}>{activePR.title}</div>
-                    </div>
+                <div className={`merge-status-card tone-${phaseInfo.tone}`} role="status">
+                  <div className="merge-status-title">
+                    {mergeRunning ? (
+                      <span className="pulse-dot" aria-hidden="true" />
+                    ) : draftPhase === "merged" ? (
+                      <Check size={14} aria-hidden="true" />
+                    ) : draftPhase === "needs_you" ? (
+                      <AlertTriangle size={14} aria-hidden="true" />
+                    ) : (
+                      <GitMerge size={14} aria-hidden="true" />
+                    )}
+                    <strong>{phaseInfo.label}</strong>
+                  </div>
+                  <p className="merge-status-desc">
+                    {phaseDescription(draftPhase, {
+                      hasPR: Boolean(activePR),
+                      runner: runnerOptions.find((r) => r.id === curMergeRun?.runner)?.label,
+                    })}
+                  </p>
+                  {activePR ? (
                     <button
                       type="button"
-                      className="btn btn-sm"
-                      style={{ alignSelf: "flex-start" }}
+                      className="merge-status-pr"
                       onClick={() => AppService.openExternalURL(activePR.url)}
+                      title={`在 GitHub 中打开：${activePR.title}`}
                     >
-                      <ExternalLink size={12} />
-                      在 GitHub 中打开
+                      <ExternalLink size={11} aria-hidden="true" />
+                      GitHub 合并请求 #{activePR.number}
                     </button>
-                  </div>
-                ) : null}
+                  ) : null}
+                </div>
 
                 {curMergeRun?.logs || mergeRunning ? (
                   <AgentLogCodeBlock
                     title={
                       curMergeRun?.status === "running"
-                        ? "正在合并…"
-                        : curMergeRun?.status === "done"
-                        ? "合并完成"
+                        ? "合并日志"
                         : curMergeRun?.status === "stopped"
-                        ? "已停止合并"
-                        : "未完成合并"
+                        ? "合并日志 · 已停止"
+                        : curMergeRun?.status === "start_failed"
+                        ? "合并没有启动"
+                        : `合并日志 · ${phaseInfo.short}`
                     }
                     runner={curMergeRun?.runner}
                     running={mergeRunning}
-                    isError={curMergeRun?.status === "error"}
+                    isError={curMergeRun?.status === "error" || curMergeRun?.status === "start_failed"}
                     logs={curMergeRun?.logs ?? ""}
                     contentRef={mergeLogRef}
                   />
@@ -1351,8 +1499,8 @@ export const RightPanel = React.memo(function RightPanel({
                       style={{ width: "100%" }}
                       onClick={() => onRequestCleanup(activeTask)}
                     >
-                      <Trash2 size={13} />
-                      已合并，清理草稿
+                      <Trash2 size={13} aria-hidden="true" />
+                      清理草稿…
                     </button>
                   ) : (
                     <>
@@ -1383,7 +1531,7 @@ export const RightPanel = React.memo(function RightPanel({
         {tab === "outline" ? (
           <div ref={outlineBodyRef} className="right-panel-body scroller panel-fade">
             {outline.length === 0 ? (
-              <div style={{ fontSize: "12.5px", color: "var(--text-muted)", lineHeight: 1.55 }}>
+              <div className="u-hint rp-outline-empty">
                 {outlineEmptyHint ||
                   (outlineMode === "code" ? "这个文件里没有可显示的符号" : "这篇文档还没有标题")}
               </div>
@@ -1416,7 +1564,7 @@ export const RightPanel = React.memo(function RightPanel({
                 ) : null}
 
                 {filteredOutline.length === 0 ? (
-                  <div style={{ fontSize: "12.5px", color: "var(--text-muted)", padding: "6px 2px" }}>
+                  <div className="u-hint rp-outline-empty is-padded">
                     未找到匹配的符号
                   </div>
                 ) : (

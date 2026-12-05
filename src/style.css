@@ -10,7 +10,8 @@
 
   --text-primary-light: #1e1a28;
   --text-secondary-light: #584f6b;
-  --text-muted-light: #7c7291;
+  /* Muted text meets 4.5:1 on the sidebar (#f3eff8) and canvas */
+  --text-muted-light: #6e6483;
 
   --accent-light: #7c5cbf;
   --accent-hover-light: #6949ab;
@@ -21,6 +22,10 @@
   --success-soft-light: rgba(37, 115, 89, 0.11);
   --warning-light: #b67612;
   --warning-soft-light: rgba(182, 118, 18, 0.12);
+  /* Warning-coloured text (the fill colour above is only 3.56:1 for small text; this is 4.8:1 even on warning-soft pills) */
+  --warning-text-light: #875609;
+  /* Accent-coloured small text on accent-soft pills (5:1 instead of 3.8:1) */
+  --accent-ink-light: #6a48ae;
   --agent-light: #4a64c4;
   --agent-soft-light: rgba(74, 100, 196, 0.12);
   --danger-light: #be3b52;
@@ -31,7 +36,7 @@
   --syn-keyword-light: #7c4dff;
   --syn-string-light: #1f7a5c;
   --syn-number-light: #b85d19;
-  --syn-comment-light: #897f9c;
+  --syn-comment-light: #6f6585;
   --syn-type-light: #3558c4;
   --syn-func-light: #6941b8;
   --syn-prop-light: #8f3d7a;
@@ -66,6 +71,8 @@
   --success-soft-dark: rgba(94, 196, 158, 0.15);
   --warning-dark: #e6b355;
   --warning-soft-dark: rgba(230, 179, 85, 0.16);
+  --warning-text-dark: #e6b355;
+  --accent-ink-dark: #c9b3f5;
   --agent-dark: #8aa6ff;
   --agent-soft-dark: rgba(138, 166, 255, 0.16);
   --danger-dark: #ef768a;
@@ -89,6 +96,22 @@
   --diff-empty-bg-dark: rgba(183, 156, 237, 0.04);
   --diff-empty-stripe-dark: rgba(183, 156, 237, 0.065);
 
+  /* Code colours of Shiki's github-light / github-dark, used by the editor so code blocks match the reader */
+  --gh-keyword-light: #d73a49;
+  --gh-string-light: #032f62;
+  --gh-constant-light: #005cc5;
+  --gh-comment-light: #6a737d;
+  --gh-func-light: #6f42c1;
+  --gh-var-light: #e36209;
+  --gh-tag-light: #22863a;
+  --gh-keyword-dark: #f97583;
+  --gh-string-dark: #9ecbff;
+  --gh-constant-dark: #79b8ff;
+  --gh-comment-dark: #6a737d;
+  --gh-func-dark: #b392f0;
+  --gh-var-dark: #ffab70;
+  --gh-tag-dark: #85e89d;
+
   /* Default (light) fallbacks */
   --bg-canvas: var(--bg-canvas-light);
   --bg-sidebar: var(--bg-sidebar-light);
@@ -108,6 +131,8 @@
   --success-soft: var(--success-soft-light);
   --warning: var(--warning-light);
   --warning-soft: var(--warning-soft-light);
+  --warning-text: var(--warning-text-light);
+  --accent-ink: var(--accent-ink-light);
   --agent: var(--agent-light);
   --agent-soft: var(--agent-soft-light);
   --danger: var(--danger-light);
@@ -122,6 +147,13 @@
   --syn-type: var(--syn-type-light);
   --syn-func: var(--syn-func-light);
   --syn-prop: var(--syn-prop-light);
+  --gh-tag: var(--gh-tag-light);
+  --gh-var: var(--gh-var-light);
+  --gh-func: var(--gh-func-light);
+  --gh-comment: var(--gh-comment-light);
+  --gh-constant: var(--gh-constant-light);
+  --gh-string: var(--gh-string-light);
+  --gh-keyword: var(--gh-keyword-light);
   --scrollbar-thumb: var(--scrollbar-thumb-light);
   --scrollbar-track: var(--scrollbar-track-light);
   --diff-add-bg: var(--diff-add-bg-light);
@@ -151,6 +183,8 @@
     --success-soft: var(--success-soft-dark);
     --warning: var(--warning-dark);
     --warning-soft: var(--warning-soft-dark);
+    --warning-text: var(--warning-text-dark);
+    --accent-ink: var(--accent-ink-dark);
     --agent: var(--agent-dark);
     --agent-soft: var(--agent-soft-dark);
     --danger: var(--danger-dark);
@@ -165,6 +199,13 @@
     --syn-type: var(--syn-type-dark);
     --syn-func: var(--syn-func-dark);
     --syn-prop: var(--syn-prop-dark);
+    --gh-tag: var(--gh-tag-dark);
+    --gh-var: var(--gh-var-dark);
+    --gh-func: var(--gh-func-dark);
+    --gh-comment: var(--gh-comment-dark);
+    --gh-constant: var(--gh-constant-dark);
+    --gh-string: var(--gh-string-dark);
+    --gh-keyword: var(--gh-keyword-dark);
     --scrollbar-thumb: var(--scrollbar-thumb-dark);
     --scrollbar-track: var(--scrollbar-track-dark);
     --diff-add-bg: var(--diff-add-bg-dark);
@@ -195,6 +236,8 @@
     --success-soft: light-dark(var(--success-soft-light), var(--success-soft-dark));
     --warning: light-dark(var(--warning-light), var(--warning-dark));
     --warning-soft: light-dark(var(--warning-soft-light), var(--warning-soft-dark));
+    --warning-text: light-dark(var(--warning-text-light), var(--warning-text-dark));
+    --accent-ink: light-dark(var(--accent-ink-light), var(--accent-ink-dark));
     --agent: light-dark(var(--agent-light), var(--agent-dark));
     --agent-soft: light-dark(var(--agent-soft-light), var(--agent-soft-dark));
     --danger: light-dark(var(--danger-light), var(--danger-dark));
@@ -209,6 +252,13 @@
     --syn-type: light-dark(var(--syn-type-light), var(--syn-type-dark));
     --syn-func: light-dark(var(--syn-func-light), var(--syn-func-dark));
     --syn-prop: light-dark(var(--syn-prop-light), var(--syn-prop-dark));
+    --gh-tag: light-dark(var(--gh-tag-light), var(--gh-tag-dark));
+    --gh-var: light-dark(var(--gh-var-light), var(--gh-var-dark));
+    --gh-func: light-dark(var(--gh-func-light), var(--gh-func-dark));
+    --gh-comment: light-dark(var(--gh-comment-light), var(--gh-comment-dark));
+    --gh-constant: light-dark(var(--gh-constant-light), var(--gh-constant-dark));
+    --gh-string: light-dark(var(--gh-string-light), var(--gh-string-dark));
+    --gh-keyword: light-dark(var(--gh-keyword-light), var(--gh-keyword-dark));
     --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
     --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
     --diff-add-bg: light-dark(var(--diff-add-bg-light), var(--diff-add-bg-dark));
@@ -222,9 +272,53 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
+  /*
+   * Type scale (M6): 11px is only for numbers, code and Latin badges; Chinese UI text
+   * is never smaller than 12px. Document prose has its own size (also used by settings).
+   */
+  --fs-2xs: 11px;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-base: 14px;
+  --fs-md: 15px;
+  --fs-lg: 18px;
+  --fs-xl: 22px;
+  --fs-display: 28px;
+  --fs-prose: 15.5px;
+
+  /*
+   * Shared document typography (H4): the reader (.markdown-prose) and the editor's
+   * Live Preview (.cm-lp-*) both read these, so 开始编辑 doesn't reflow the page.
+   */
+  --prose-size: var(--fs-prose);
+  /* Text column width. In rem so it is identical in the reader (14px context) and the
+     editor (prose-size context); 72ch used to resolve differently in the two. */
+  --prose-measure: 45rem;
+  --prose-leading: 1.78;
+  --prose-gap: 1.05rem;
+  --prose-h1: 2rem;
+  --prose-h2: 1.42rem;
+  --prose-h3: 1.16rem;
+  --prose-h4: 1.02rem;
+  --prose-h2-before: 2rem;
+  --prose-h3-before: 1.5rem;
+  --prose-h4-before: 1.2rem;
+  --prose-list-indent: 1.5rem;
+  --prose-quote-indent: 1.1rem;
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
+  --radius-pill: 999px;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
   color-scheme: light dark;
@@ -251,7 +345,7 @@ html, body, #root {
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: var(--fs-base);
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
@@ -265,6 +359,52 @@ html, body, #root {
 *:focus,
 *:focus-visible {
   outline: none;
+}
+
+/*
+ * Visible keyboard focus without outlines or halos (see AGENTS.md):
+ * every interactive element changes its own border-color and background
+ * when focused from the keyboard. Borderless controls carry a transparent
+ * 1px border so there is a border-color to change.
+ */
+button:focus-visible,
+summary:focus-visible,
+select:focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+[role="treeitem"]:focus-visible,
+[role="menuitem"]:focus-visible,
+[role="option"]:focus-visible {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.btn-primary:focus-visible {
+  background-color: var(--accent-hover);
+  border-color: var(--text-primary);
+  color: var(--accent-text);
+}
+
+.btn-danger:focus-visible {
+  border-color: var(--danger);
+  background-color: var(--danger-soft);
+  color: var(--danger);
+}
+
+a:focus-visible,
+.wikilink-btn:focus-visible,
+.wt-row-title-btn:focus-visible {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  background-color: var(--accent-soft);
+  border-radius: var(--radius-xs);
+}
+
+.wikilink-btn:focus-visible {
+  background-color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* Purposeful Keyframes (Operate & Read Motion) */
@@ -344,7 +484,7 @@ html, body, #root {
   width: 45%;
   height: 100%;
   background: var(--accent);
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   animation: fr-indeterminate 1.1s ease-in-out infinite;
 }
 
@@ -371,7 +511,7 @@ html, body, #root {
 }
 
 .heading-flash {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   animation: fr-heading-flash 700ms ease-out;
 }
 
@@ -391,7 +531,7 @@ html, body, #root {
   }
   .scroller::-webkit-scrollbar-thumb {
     background: var(--scrollbar-thumb);
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
   }
   .scroller::-webkit-scrollbar-track {
     background: var(--scrollbar-track);
@@ -491,7 +631,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .dialog-title {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--fs-md);
   font-weight: 600;
   letter-spacing: -0.015em;
   display: flex;
@@ -501,7 +641,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .dialog-subtitle {
   margin-top: 3px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--text-muted);
 }
 
@@ -679,7 +819,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   justify-content: center;
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--accent-soft);
   color: var(--accent);
   flex-shrink: 0;
@@ -694,7 +834,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .repo-name {
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -702,7 +842,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .repo-sub {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -734,7 +874,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .repo-menu-label {
   padding: 4px 9px 2px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--text-muted);
 }
@@ -763,7 +903,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .repo-menu-item-path {
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   color: var(--text-muted);
 }
 
@@ -789,7 +929,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   cursor: pointer;
   transition: border-color 120ms ease, color 120ms ease;
 }
@@ -801,9 +941,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .kbd-hint {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--bg-sidebar);
   border: 1px solid var(--border-subtle);
   color: var(--text-muted);
@@ -829,10 +969,15 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   justify-content: space-between;
   padding: 2px 8px 4px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-muted);
   letter-spacing: 0.02em;
+}
+
+.nav-section-btn {
+  width: 22px;
+  height: 22px;
 }
 
 .nav-item {
@@ -840,12 +985,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 6px 8px;
+  padding: 5px 7px;
   border-radius: var(--radius-sm);
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   cursor: pointer;
   text-align: left;
   min-width: 0;
@@ -888,10 +1033,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .count-pill {
-  font-size: 11px;
+  /* Holds Chinese labels (只读 / 已合并 / 可清理), so never below 12px. */
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   padding: 1px 6px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: var(--bg-hover);
   color: var(--text-secondary);
   flex-shrink: 0;
@@ -899,12 +1045,99 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .count-pill.accent {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .count-pill.success {
   background: var(--success-soft);
   color: var(--success);
+}
+
+.count-pill.warning {
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+
+.count-pill.readonly-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--bg-hover);
+  color: var(--text-muted);
+}
+
+.count-pill.muted {
+  background: var(--bg-hover);
+  color: var(--text-muted);
+}
+
+/* Merge card in the right panel: one status from lib/draftStatus.ts, PR number as a footnote */
+.merge-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.merge-status-card.tone-success {
+  background: var(--success-soft);
+}
+
+.merge-status-card.tone-warning {
+  background: var(--warning-soft);
+}
+
+.merge-status-card.tone-muted {
+  background: var(--bg-hover);
+}
+
+.merge-status-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--fs-base);
+}
+
+.merge-status-card.tone-accent .merge-status-title svg {
+  color: var(--accent);
+}
+
+.merge-status-card.tone-success .merge-status-title svg {
+  color: var(--success);
+}
+
+.merge-status-card.tone-warning .merge-status-title svg {
+  color: var(--warning-text);
+}
+
+.merge-status-desc {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.merge-status-pr {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 4px;
+  margin-left: -4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.merge-status-pr:hover {
+  color: var(--accent);
+  background: var(--bg-hover);
 }
 
 /* FileTree with smooth chevron & folder expand */
@@ -914,12 +1147,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 6px;
   width: 100%;
   min-width: 0;
-  padding: 5px 8px;
+  padding: 4px 7px;
   border-radius: var(--radius-sm);
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   cursor: pointer;
   text-align: left;
   transition: background-color 120ms ease, color 120ms ease;
@@ -971,12 +1204,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   min-width: 0;
   height: 24px;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--accent);
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.3;
   outline: none;
 }
@@ -988,11 +1221,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .tree-inline-error {
   margin: 2px 6px 4px 0;
   padding: 4px 7px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--danger);
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   line-height: 1.4;
   word-break: break-word;
 }
@@ -1024,7 +1257,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
   transition: background-color 90ms ease, color 90ms ease;
@@ -1035,6 +1268,47 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--accent-soft);
   color: var(--accent);
   outline: none;
+}
+
+.tree-context-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.tree-context-item.danger {
+  color: var(--danger);
+}
+
+.tree-context-item.danger:hover,
+.tree-context-item.danger:focus-visible {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.action-menu-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.tree-context-item:hover .action-menu-icon,
+.tree-context-item:focus-visible .action-menu-icon,
+.tree-context-item.danger .action-menu-icon {
+  color: inherit;
+}
+
+.action-menu-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.action-menu-hint {
+  margin-left: 12px;
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .tree-context-sep {
@@ -1082,7 +1356,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-muted);
 }
 
@@ -1094,13 +1368,13 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   min-width: 0;
   flex: 1 1 auto;
   height: 26px;
-  padding: 0 8px;
-  border: none;
+  padding: 0 7px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   text-align: left;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
@@ -1148,7 +1422,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .sync-status.tone-warn > svg:first-child {
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .sync-status.tone-danger {
@@ -1230,7 +1504,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .breadcrumb {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1267,7 +1541,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .context-banner {
   padding: 7px 16px;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1285,6 +1559,16 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--text-primary);
 }
 
+.context-branch-hint {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+
 .context-banner-info {
   display: flex;
   align-items: center;
@@ -1295,9 +1579,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .context-branch {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-2xs);
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--bg-canvas);
   color: var(--text-secondary);
   border: 1px solid var(--border-subtle);
@@ -1321,7 +1605,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -1385,7 +1669,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .btn-sm {
   padding: 4px 9px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 /* Auto-update pill button (restrained secondary accent, never competes with solid btn-primary) */
@@ -1393,7 +1677,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   position: relative;
   overflow: hidden;
   padding: 5px 10px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   gap: 5px;
 }
 
@@ -1461,8 +1745,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .update-btn-compact {
   height: 24px;
   padding: 0 9px;
-  border-radius: 99px;
-  font-size: 11.5px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
   gap: 4px;
   flex-shrink: 0;
 }
@@ -1494,7 +1778,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   width: 28px;
   height: 28px;
   border-radius: var(--radius-sm);
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
@@ -1516,10 +1800,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   padding: 2px 8px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   flex-shrink: 0;
   transition: background-color 180ms ease, color 180ms ease;
 }
@@ -1547,14 +1831,14 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .sidebar-init-card p {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.45;
   color: var(--text-secondary);
 }
 
 .mode-badge.task {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .mode-badge.external {
@@ -1682,12 +1966,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 8px;
+  padding: 4px 7px;
   border-radius: var(--radius-sm);
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -1727,21 +2011,21 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .rp-label {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-secondary);
 }
 
 .rp-label-hint {
   margin-left: 6px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 400;
   color: var(--text-muted);
 }
 
 .rp-meta {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1760,17 +2044,17 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 5px;
   padding: 4px 9px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-strong);
   background: var(--bg-canvas);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-.runner-pill:hover:not(:disabled) {
+.runner-pill:hover:not(:disabled):not([aria-disabled="true"]) {
   border-color: var(--accent);
   color: var(--text-primary);
 }
@@ -1782,8 +2066,19 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .runner-pill.unavail {
-  opacity: 0.42;
-  cursor: not-allowed;
+  opacity: 0.5;
+  cursor: help;
+}
+
+.runner-install-hint {
+  margin-top: 6px;
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.inbox-runner-pills {
+  margin-top: 12px;
 }
 
 .quick-chips {
@@ -1794,11 +2089,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .quick-chip {
   padding: 4px 9px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   cursor: pointer;
   transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
 }
@@ -1836,7 +2131,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .rp-details {
   margin-bottom: 12px;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text-secondary);
 }
 
@@ -1853,7 +2148,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .rp-empty {
   padding: 6px 2px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .outline-filter-bar {
@@ -1886,7 +2181,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   outline: none;
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
@@ -1904,8 +2199,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   right: 4px;
   width: 20px;
   height: 20px;
-  border: none;
-  border-radius: 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-muted);
   display: inline-flex;
@@ -1930,12 +2225,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 6px;
   width: 100%;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   text-align: left;
-  padding: 5px 8px;
-  border-radius: 5px;
-  font-size: 12.5px;
+  padding: 4px 7px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
   color: var(--text-secondary);
   cursor: pointer;
   overflow: hidden;
@@ -1950,7 +2245,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .outline-item.is-code-symbol {
   padding-top: 4px;
   padding-bottom: 4px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .outline-item.is-active {
@@ -1965,11 +2260,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   justify-content: center;
   width: 16px;
   height: 16px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--code-bg);
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   line-height: 1;
   flex-shrink: 0;
@@ -2020,12 +2315,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .outline-item.is-code-symbol .outline-item-label {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-2xs);
 }
 
 .outline-item-detail {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   color: var(--text-muted);
   flex-shrink: 0;
   max-width: 72px;
@@ -2036,7 +2331,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .outline-item-line {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
   flex-shrink: 0;
@@ -2055,20 +2350,20 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .document-measure {
-  max-width: 72ch;
+  max-width: var(--prose-measure);
   margin: 0 auto;
 }
 
 /* Editorial Markdown Reading Typography */
 .markdown-prose {
-  font-size: 15.5px;
-  line-height: 1.78;
+  font-size: var(--prose-size);
+  line-height: var(--prose-leading);
   color: var(--text-primary);
   caret-color: var(--accent);
 }
 
 .markdown-prose h1 {
-  font-size: 2rem;
+  font-size: var(--prose-h1);
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.25;
@@ -2078,33 +2373,33 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .markdown-prose h2 {
-  font-size: 1.42rem;
+  font-size: var(--prose-h2);
   font-weight: 650;
   letter-spacing: -0.02em;
   line-height: 1.32;
-  margin: 2rem 0 0.75rem;
+  margin: var(--prose-h2-before) 0 0.75rem;
 }
 
 .markdown-prose h3 {
-  font-size: 1.16rem;
+  font-size: var(--prose-h3);
   font-weight: 600;
-  margin: 1.5rem 0 0.55rem;
+  margin: var(--prose-h3-before) 0 0.55rem;
 }
 
 .markdown-prose h4 {
-  font-size: 1.02rem;
+  font-size: var(--prose-h4);
   font-weight: 600;
-  margin: 1.2rem 0 0.45rem;
+  margin: var(--prose-h4-before) 0 0.45rem;
   color: var(--text-secondary);
 }
 
 .markdown-prose p {
-  margin: 0 0 1.05rem;
+  margin: 0 0 var(--prose-gap);
 }
 
 .markdown-prose ul, .markdown-prose ol {
-  margin: 0 0 1.05rem;
-  padding-left: 1.5rem;
+  margin: 0 0 var(--prose-gap);
+  padding-left: var(--prose-list-indent);
 }
 
 .markdown-prose li {
@@ -2125,7 +2420,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .markdown-prose blockquote {
   margin: 1.2rem 0;
-  padding: 0.25rem 0 0.25rem 1.1rem;
+  padding: 0.25rem 0 0.25rem var(--prose-quote-indent);
   border-inline-start: 2px solid var(--border-strong);
   color: var(--text-secondary);
 }
@@ -2137,7 +2432,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-optical-sizing: auto;
   background: var(--code-bg);
   padding: 0.14em 0.4em;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 .markdown-prose pre {
@@ -2152,7 +2447,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .markdown-prose pre code {
   background: transparent;
   padding: 0;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.65;
   font-size-adjust: from-font;
   font-optical-sizing: auto;
@@ -2185,7 +2480,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--code-bg);
   color: var(--text-primary);
   border: 1px solid var(--border-subtle);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
@@ -2195,7 +2490,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .cb-root[data-size="sm"] {
   border-radius: var(--radius-sm);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .cb-root[data-variant="destructive"] {
@@ -2236,14 +2531,14 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 7px;
   min-width: 0;
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   line-height: 1.3;
   color: var(--text-primary);
 }
 
 .cb-root[data-size="sm"] .cb-title {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   gap: 6px;
 }
 
@@ -2270,10 +2565,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .cb-lang-badge {
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 500;
   padding: 1px 6px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: var(--bg-hover);
   color: var(--text-muted);
 }
@@ -2327,9 +2622,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   justify-content: center;
   min-inline-size: 26px;
   min-block-size: 26px;
-  padding: 4px;
-  border-radius: 5px;
-  border: none;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -2367,7 +2662,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   overflow: auto;
   text-align: start;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.65;
   font-size-adjust: from-font;
   font-optical-sizing: auto;
@@ -2376,7 +2671,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .cb-root[data-size="sm"] .cb-content {
   padding: 10px 16px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.55;
 }
 
@@ -2442,12 +2737,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 10px;
   flex-wrap: wrap;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .diff-compact-hint {
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 /* Two-pane layout: fixed file navigator on the left, diff on the right; each scrolls independently */
@@ -2477,7 +2772,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 8px;
   padding: 9px 12px;
   border-bottom: 1px solid var(--border-subtle);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   flex-shrink: 0;
 }
 
@@ -2488,10 +2783,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .diff-nav-count {
   padding: 0 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--bg-hover);
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-variant-numeric: tabular-nums;
   line-height: 18px;
 }
@@ -2519,7 +2814,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 5px;
   padding: 4px 8px 2px;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   min-width: 0;
 }
 
@@ -2542,11 +2837,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   min-width: 0;
   padding: 5px 8px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease;
@@ -2594,7 +2889,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .diff-nav-stat .diff-stat {
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   font-weight: 500;
 }
 
@@ -2604,11 +2899,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   flex: 1;
   padding: 3px 8px;
   border: 1px solid var(--border-subtle);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .diff-file-select:focus {
@@ -2620,6 +2915,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: baseline;
   gap: 8px;
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 .diff-toolbar-file .diff-status-badge,
@@ -2629,7 +2925,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .diff-toolbar-dir {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2647,7 +2943,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .diff-pager-pos {
   min-width: 44px;
   text-align: center;
-  font-size: 11.5px;
+  font-size: var(--fs-2xs);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -2664,9 +2960,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   min-width: 16px;
   height: 16px;
   padding-inline: 3px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   line-height: 1;
   flex-shrink: 0;
@@ -2689,7 +2985,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .diff-tab-dot--modified {
   background: var(--warning-soft);
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .diff-card {
@@ -2732,14 +3028,15 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .diff-toolbar-title {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex-shrink: 0;
-  max-width: 60%;
+  /* The file name stays whole while there is room; the folder path gives way first (L1). */
+  flex: 0 1 auto;
+  min-width: 4em;
 }
 
 .diff-toolbar-actions {
@@ -2753,7 +3050,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--bg-canvas);
   border: 1px solid var(--border-subtle);
   gap: 2px;
@@ -2763,13 +3060,13 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 8px;
-  border: none;
-  border-radius: 5px;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   line-height: 1.2;
   cursor: pointer;
@@ -2796,7 +3093,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .diff-stat {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
@@ -2817,7 +3114,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   overflow-x: hidden;
   outline: none;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.6;
   --diff-line-h: 22px;
 }
@@ -2831,7 +3128,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--bg-sidebar);
   border-bottom: 1px solid var(--border-subtle);
   font-family: var(--font-sans);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
 .diff-col-header {
@@ -2854,7 +3151,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .diff-col-branch {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2887,8 +3184,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 11px;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-xs);
   font-weight: 600;
   flex-shrink: 0;
 }
@@ -2910,12 +3207,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .diff-status-badge--modified {
   background: var(--warning-soft);
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .diff-file-path {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--text-primary);
   overflow: hidden;
@@ -2936,7 +3233,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
 .diff-hunk-loc {
@@ -2956,7 +3253,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .diff-hunk-raw {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   color: var(--text-muted);
   flex-shrink: 0;
 }
@@ -3046,7 +3343,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   text-align: right;
   color: var(--text-muted);
   opacity: 0.68;
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-variant-numeric: tabular-nums;
   user-select: none;
   -webkit-user-select: none;
@@ -3090,7 +3387,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .diff-inline-mark {
   background: transparent;
   color: inherit;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding-inline: 1px;
 }
 
@@ -3132,7 +3429,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   padding: 28px 18px;
   text-align: center;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--text-muted);
 }
 
@@ -3358,13 +3655,13 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 10px;
+  padding: 2px 9px;
   border-radius: var(--radius-sm);
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
@@ -3410,7 +3707,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   width: 100%;
   border-collapse: collapse;
   margin: 1.2rem 0;
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 
 .markdown-prose th, .markdown-prose td {
@@ -3435,7 +3732,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   padding: 0 4px;
   margin: 0 1px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--accent-soft);
   color: var(--accent);
   font: inherit;
@@ -3458,13 +3755,13 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .cm-editor-host .cm-editor {
-  max-width: 72ch;
+  max-width: var(--prose-measure);
   margin: 0 auto;
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 15.5px;
-  line-height: 1.78;
+  font-size: var(--prose-size);
+  line-height: var(--prose-leading);
 }
 
 .cm-editor-host .cm-editor.cm-focused {
@@ -3487,7 +3784,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .cm-editor-host .cm-activeLine {
   background: var(--bg-hover);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 .cm-editor-host .cm-selectionBackground {
@@ -3501,33 +3798,77 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   text-decoration: none !important;
 }
 
-.cm-lp-h1 {
-  font-size: 1.95rem;
+/* Heading lines carry the same size, weight and spacing as the reader's h1-h4. A blank
+   line before a heading already gives --prose-gap, so the line adds the difference. */
+.cm-lp-line-h1 {
+  font-size: var(--prose-h1);
   font-weight: 700;
   letter-spacing: -0.025em;
-  line-height: 1.3;
+  line-height: 1.25;
+  padding-bottom: 0.45rem !important;
+  border-bottom: 1px solid var(--border-subtle);
   color: var(--text-primary);
 }
 
-.cm-lp-h2 {
-  font-size: 1.42rem;
+.cm-lp-line-h2 {
+  font-size: var(--prose-h2);
   font-weight: 650;
   letter-spacing: -0.02em;
-  line-height: 1.38;
+  line-height: 1.32;
+  padding-top: calc(var(--prose-h2-before) - var(--prose-gap)) !important;
   color: var(--text-primary);
 }
 
-.cm-lp-h3 {
-  font-size: 1.16rem;
+.cm-lp-line-h3 {
+  font-size: var(--prose-h3);
   font-weight: 600;
   line-height: 1.45;
+  padding-top: calc(var(--prose-h3-before) - var(--prose-gap)) !important;
   color: var(--text-primary);
 }
 
-.cm-lp-h4 {
-  font-size: 1.02rem;
+.cm-lp-line-h4 {
+  font-size: var(--prose-h4);
   font-weight: 600;
+  padding-top: calc(var(--prose-h4-before) - var(--prose-gap)) !important;
   color: var(--text-secondary);
+}
+
+/* Blank lines between blocks are as tall as the reader's paragraph gap (full height while editing them). */
+.cm-lp-gap {
+  line-height: var(--prose-gap) !important;
+}
+
+/* List items: hanging indent like the reader, wrapped lines align with the text. */
+.cm-lp-li {
+  padding-left: calc((var(--li-level, 0) + 1) * var(--prose-list-indent)) !important;
+  padding-block: 0.15rem !important;
+  text-indent: calc(-1 * var(--prose-list-indent));
+}
+
+/* Continuation lines of a multi-line list item line up with the item's text. */
+.cm-lp-li-cont {
+  padding-left: calc((var(--li-level, 0) + 1) * var(--prose-list-indent)) !important;
+}
+
+.cm-lp-li-marker {
+  display: inline-block;
+  width: var(--prose-list-indent);
+  text-indent: 0;
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+.cm-lp-li-marker.is-bullet,
+.cm-lp-li-marker.is-ordered {
+  text-align: right;
+  padding-right: 0.3em;
+  white-space: nowrap;
+  overflow: visible;
+}
+
+.cm-lp-li-marker.is-ordered {
+  font-variant-numeric: tabular-nums;
 }
 
 .cm-lp-strong {
@@ -3550,28 +3891,32 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-optical-sizing: auto;
   background: var(--code-bg);
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
+/* Fenced code: same chrome as the reader's CodeBlock (header strip, 12px 16px body, radius) */
 .cm-lp-codeblock-start {
   background: color-mix(in srgb, var(--bg-sidebar) 58%, var(--code-bg));
   border: 1px solid var(--border-subtle);
   border-bottom: 1px solid color-mix(in srgb, var(--border-subtle) 80%, transparent);
   border-top-left-radius: var(--radius-md);
   border-top-right-radius: var(--radius-md);
-  margin-top: 0.75rem;
-  padding: 6px 14px !important;
+  padding: 9px 14px 8px !important;
+}
+
+.cm-lp-codeblock.is-first {
+  padding-top: 12px !important;
 }
 
 .cm-lp-codeblock {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.65;
   font-size-adjust: from-font;
   font-optical-sizing: auto;
   background: var(--code-bg);
   border-inline: 1px solid var(--border-subtle);
-  padding-inline: 14px !important;
+  padding-inline: 16px !important;
 }
 
 .cm-lp-codeblock-end {
@@ -3580,8 +3925,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border-top: none;
   border-bottom-left-radius: var(--radius-md);
   border-bottom-right-radius: var(--radius-md);
-  margin-bottom: 0.75rem;
-  padding: 2px 14px 6px !important;
+  padding: 2px 16px 10px !important;
 }
 
 .cm-lp-codeblock-badge {
@@ -3589,7 +3933,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 6px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--text-secondary);
   user-select: none;
@@ -3601,16 +3945,16 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .cm-lp-codeblock-badge-lang {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   padding: 1px 6px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: var(--bg-hover);
   color: var(--text-muted);
 }
 
 .cm-lp-quote {
   border-inline-start: 2px solid var(--border-strong);
-  padding-left: 12px !important;
+  padding-left: var(--prose-quote-indent) !important;
   color: var(--text-secondary);
 }
 
@@ -3618,7 +3962,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--accent);
   background: var(--accent-soft);
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   cursor: pointer;
 }
 
@@ -3678,7 +4022,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .welcome-title {
   margin: 0;
-  font-size: 28px;
+  font-size: var(--fs-display);
   font-weight: 700;
   letter-spacing: -0.025em;
 }
@@ -3686,7 +4030,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .welcome-sub {
   margin: 8px 0 0;
   color: var(--text-secondary);
-  font-size: 15px;
+  font-size: var(--fs-md);
   line-height: 1.65;
 }
 
@@ -3731,7 +4075,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .recent-path {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-2xs);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3767,7 +4111,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   justify-content: center;
   width: 22px;
   height: 22px;
-  border: none;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
@@ -3792,13 +4136,44 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .search-section-label {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-muted);
   letter-spacing: 0.02em;
   padding: 8px 10px 3px;
   margin-top: 4px;
   border-top: 1px solid var(--border-subtle);
+}
+
+.search-section-label:first-child {
+  margin-top: 0;
+  padding-top: 2px;
+  border-top: none;
+}
+
+.search-key-hints {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+  margin-top: var(--space-1);
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.search-key-hints kbd {
+  display: inline-block;
+  min-width: 18px;
+  margin-right: 2px;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-hover);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  text-align: center;
+  color: var(--text-secondary);
 }
 
 .search-hit-row {
@@ -3848,7 +4223,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .search-hit-name {
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   color: var(--text-primary);
   white-space: nowrap;
@@ -3860,18 +4235,18 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .search-hit-line-badge {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   color: var(--accent);
   background: var(--accent-soft);
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   flex-shrink: 0;
 }
 
 .search-hit-dir {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-2xs);
   color: var(--text-muted);
   min-width: 0;
   flex: 1;
@@ -3881,7 +4256,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .search-hit-snippet {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3889,8 +4264,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .search-hit-line-num {
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
 
@@ -3898,12 +4273,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding: 0 1px;
 }
 
 .search-empty {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--text-muted);
   padding: 12px 4px;
 }
@@ -3911,7 +4286,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .env-summary {
   border-top: 1px solid var(--border-subtle);
   padding-top: 12px;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text-secondary);
 }
 
@@ -3936,7 +4311,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .field label {
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--text-secondary);
 }
@@ -3949,7 +4324,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   transition: border-color 120ms ease;
 }
 
@@ -3965,7 +4340,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .prompt-box {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.55;
   font-size-adjust: from-font;
   min-height: 160px;
@@ -3973,46 +4348,123 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 /* Notice & Toast */
+/*
+ * Explanatory notes (M10): borderless tinted blocks with a leading icon, so they never
+ * look like a disabled input box.
+ */
 .notice-banner {
-  padding: 10px 12px;
+  position: relative;
+  padding: 9px 12px 9px 34px;
   border-radius: var(--radius-sm);
-  font-size: 12.5px;
-  line-height: 1.55;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
   margin-bottom: 12px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
+  background: var(--bg-hover);
+  border: none;
   color: var(--text-secondary);
+}
+
+.notice-banner::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  width: 14px;
+  height: 14px;
+  background: var(--accent);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 16v-4'/%3E%3Cpath d='M12 8h.01'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 16v-4'/%3E%3Cpath d='M12 8h.01'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
 .notice-banner.warn {
   background: var(--warning-soft);
-  border-color: var(--warning);
   color: var(--text-primary);
+}
+
+.notice-banner.warn::before {
+  background: var(--warning-text);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/%3E%3Cpath d='M12 9v4'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/%3E%3Cpath d='M12 9v4'/%3E%3Cpath d='M12 17h.01'/%3E%3C/svg%3E");
 }
 
 .notice-banner.success {
   background: var(--success-soft);
-  border-color: var(--success);
   color: var(--success);
 }
 
-.toast {
+.notice-banner.success::before {
+  background: var(--success);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E");
+}
+
+.toast-stack {
   position: fixed;
   bottom: 20px;
   left: 50%;
   translate: -50% 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.toast {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 12px 9px 14px;
+  max-width: 100%;
+  padding: 9px 10px 9px 12px;
   border-radius: var(--radius-md);
   background: var(--bg-elevated);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
-  font-size: 13px;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
   box-shadow: 0 12px 32px rgba(18, 12, 34, 0.22);
-  z-index: 50;
+  pointer-events: auto;
   animation: fr-toast-in 180ms var(--ease-out);
+}
+
+.toast-icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.toast-message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.toast-success .toast-icon {
+  color: var(--success);
+}
+
+.toast-warning {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--border-strong));
+}
+
+.toast-warning .toast-icon {
+  color: var(--warning-text);
+}
+
+/* Errors stay until closed: tinted with the danger colour so they never read as "已保存". */
+.toast-error {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border-strong));
+  background: color-mix(in srgb, var(--danger) 8%, var(--bg-elevated));
+}
+
+.toast-error .toast-icon,
+.toast-error .toast-message {
+  color: var(--danger);
+}
+
+.toast-action {
+  flex-shrink: 0;
 }
 
 .toast-close {
@@ -4021,8 +4473,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   justify-content: center;
   width: 20px;
   height: 20px;
-  border-radius: 4px;
-  border: none;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
   background: transparent;
   color: inherit;
   opacity: 0.72;
@@ -4044,9 +4496,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   padding: 3px 8px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   background: var(--bg-sidebar);
@@ -4092,17 +4544,17 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--accent);
   background: var(--accent-soft);
   padding: 2px 8px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   white-space: nowrap;
 }
 
 .viewer-meta {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
   white-space: nowrap;
@@ -4111,7 +4563,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .viewer-filter-input {
   width: 170px;
   padding: 4px 8px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .segmented-control {
@@ -4128,12 +4580,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px;
-  border-radius: 4px;
-  border: none;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -4163,7 +4615,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.65;
   font-size-adjust: from-font;
   font-optical-sizing: auto;
@@ -4197,7 +4649,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .code-cm-host .cm-line.cm-line-flash {
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   animation: fr-heading-flash 750ms ease-out;
 }
 
@@ -4289,7 +4741,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .csv-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -4321,7 +4773,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--text-muted);
   background: var(--bg-sidebar);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-2xs);
 }
 
 /* Generic Binary File Card */
@@ -4350,10 +4802,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .agent-mini-tag {
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   flex-shrink: 0;
   letter-spacing: 0.01em;
   background: var(--bg-hover);
@@ -4362,12 +4814,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .agent-mini-tag.agent-agy {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .agent-mini-tag.agent-claude {
   background: var(--warning-soft);
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .agent-mini-tag.agent-codex {
@@ -4378,13 +4830,13 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 /* Sidebar: "show all drafts" toggle */
 .nav-more-btn {
   margin-top: 2px;
-  padding: 4px 8px;
-  border: none;
+  padding: 3px 7px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   text-align: left;
   cursor: pointer;
@@ -4422,7 +4874,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   text-align: left;
   cursor: pointer;
@@ -4456,7 +4908,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .conv-current-count {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
@@ -4475,7 +4927,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .conv-bar-action {
   flex-shrink: 0;
   padding: 2px 7px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
 .conv-new-btn {
@@ -4533,7 +4985,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .conv-menu-time {
   flex-shrink: 0;
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
@@ -4564,7 +5016,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 8px;
   text-align: center;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text-muted);
   line-height: 1.55;
 }
@@ -4575,7 +5027,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 4px;
   padding: 9px 11px;
   border-radius: var(--radius-md);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
   max-width: 100%;
   min-width: 0;
@@ -4605,7 +5057,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-muted);
 }
@@ -4719,7 +5171,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-optical-sizing: auto;
   background: var(--code-bg);
   padding: 0.1em 0.35em;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 
 .chat-msg.user .chat-markdown code {
@@ -4743,7 +5195,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .chat-markdown pre code {
   background: transparent;
   padding: 0;
-  font-size: 11.5px;
+  font-size: var(--fs-2xs);
   line-height: 1.55;
   white-space: pre;
   word-break: normal;
@@ -4781,7 +5233,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .chat-markdown table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   line-height: 1.45;
 }
 
@@ -4827,7 +5279,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   min-height: 68px;
   max-height: 160px;
   resize: vertical;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .session-composer-actions {
@@ -4839,7 +5291,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .session-composer-hint {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4922,11 +5374,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 5px;
   height: 28px;
   padding: 0 9px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -4956,7 +5408,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-pill-count {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-variant-numeric: tabular-nums;
   opacity: 0.85;
 }
@@ -4972,20 +5424,20 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--bg-sidebar);
   border: 1px solid var(--border-subtle);
 }
 
 .wt-seg-btn {
   appearance: none;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   font-weight: 500;
-  padding: 3px 8px;
-  border-radius: 5px;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   white-space: nowrap;
   transition: background-color 120ms ease, color 120ms ease;
@@ -5008,7 +5460,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   width: 184px;
   height: 28px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-muted);
@@ -5022,7 +5474,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border: none;
   background: transparent;
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   width: 100%;
   min-width: 0;
   outline: none;
@@ -5034,7 +5486,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-search-clear {
   appearance: none;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
   display: inline-flex;
@@ -5042,7 +5494,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   justify-content: center;
   width: 16px;
   height: 16px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   cursor: pointer;
 }
 
@@ -5058,19 +5510,31 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .wt-sort-select select {
   height: 28px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   white-space: nowrap;
   cursor: pointer;
+}
+
+/* The generic select:focus-visible rule loses to the rule above (same specificity, later), so
+   this select needs its own focus state (review finding 9). */
+.wt-sort-select select:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.rp-tab.is-unavailable {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .wt-batch-btn {
   height: 28px;
   padding: 0 9px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   white-space: nowrap;
 }
 
@@ -5080,10 +5544,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 8px;
   padding: 7px 11px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
 }
 
@@ -5094,7 +5558,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .wt-notice.warn svg {
-  color: var(--warning);
+  color: var(--warning-text);
   flex-shrink: 0;
 }
 
@@ -5111,7 +5575,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 8px;
   padding: 44px 20px;
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .wt-empty-card {
@@ -5121,7 +5585,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   text-align: center;
   gap: 10px;
   padding: 40px 24px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   border: 1px dashed var(--border-strong);
   background: var(--bg-elevated);
 }
@@ -5133,7 +5597,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .wt-empty-icon {
   width: 42px;
   height: 42px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5143,7 +5607,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-empty-card h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -5151,22 +5615,22 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .wt-empty-card p {
   margin: 0;
   max-width: 440px;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--text-secondary);
 }
 
 /* Compact Worktree Grid Table (immune to colSpan mismatch across breakpoints) */
 .wt-table-wrap {
-  --wt-cols: minmax(0, 1fr) 216px 76px 52px 184px;
+  --wt-cols: minmax(0, 1fr) 220px 76px 52px 148px;
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--bg-elevated);
   overflow: hidden;
 }
 
 .wt-table-wrap.local-only {
-  --wt-cols: minmax(0, 1fr) 224px 56px 184px;
+  --wt-cols: minmax(0, 1fr) 232px 56px 148px;
 }
 
 .wt-table {
@@ -5195,7 +5659,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-th {
   padding: 7px 12px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-muted);
   text-align: left;
@@ -5243,7 +5707,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-row-title-btn,
 .wt-row-title-text {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 550;
   color: var(--text-primary);
   overflow: hidden;
@@ -5269,8 +5733,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   padding: 1px 5px;
-  border-radius: 4px;
-  font-size: 10.5px;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-xs);
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
@@ -5278,7 +5742,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-owner-badge.user {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .wt-owner-badge.external {
@@ -5293,7 +5757,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .wt-inline-flag.warn {
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .wt-cell-sub {
@@ -5302,7 +5766,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 7px;
   margin-top: 2px;
   padding-left: 14px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-muted);
   min-width: 0;
 }
@@ -5338,7 +5802,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 4px;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
@@ -5352,7 +5816,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .wt-sub-ab .ab-down {
   display: inline-flex;
   align-items: center;
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .wt-sub-files {
@@ -5402,7 +5866,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   color: var(--text-secondary);
   min-width: 0;
@@ -5416,12 +5880,17 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .wt-progress.tone-warning .wt-progress-label {
-  color: var(--warning);
+  color: var(--warning-text);
+}
+
+.wt-progress-detail {
+  font-weight: 400;
+  color: var(--text-muted);
 }
 
 .wt-progress-pct {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--wt-tone);
@@ -5432,14 +5901,14 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   position: relative;
   height: 5px;
   width: 100%;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--border-subtle);
   overflow: hidden;
 }
 
 .wt-bar-fill {
   height: 100%;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--wt-tone);
   transition: width 240ms ease;
 }
@@ -5455,11 +5924,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 3px;
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 550;
   color: var(--text-secondary);
   cursor: pointer;
@@ -5486,22 +5955,79 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .wt-pr-link.is-conflict {
   background: var(--warning-soft);
   border-color: transparent;
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .wt-muted-dash {
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 /* Col 4: Relative Time */
 .wt-td.col-time {
   text-align: right;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-2xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
   white-space: nowrap;
+}
+
+/* Col 2: four-segment stage indicator (编辑 → 合并 → 已合并 → 清理) */
+.wt-stepper {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wt-step {
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--border-subtle);
+}
+
+.wt-step.is-done {
+  background: var(--wt-tone);
+}
+
+.wt-step.is-active {
+  background: color-mix(in srgb, var(--wt-tone) 45%, var(--border-subtle));
+}
+
+.wt-stepper.is-running .wt-step.is-active {
+  animation: status-pulse 1.8s ease-in-out infinite;
+}
+
+.wt-step.is-warning {
+  background: var(--warning);
+}
+
+.wt-step.is-muted {
+  background: repeating-linear-gradient(90deg, var(--border-strong) 0 3px, transparent 3px 6px);
+}
+
+/* Col 5: one text action + 「⋯」 menu */
+.wt-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  width: 100%;
+}
+
+.wt-row-primary {
+  min-width: 64px;
+}
+
+.wt-row-primary.is-success {
+  color: var(--success);
+}
+
+.wt-row-primary.is-danger {
+  color: var(--danger);
 }
 
 /* Col 5: Iconized Actions */
@@ -5518,7 +6044,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   width: 26px;
   height: 26px;
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
@@ -5576,10 +6102,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   flex-direction: column;
   gap: 7px;
   padding: 9px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   min-width: 0;
   overflow: hidden;
 }
@@ -5604,10 +6130,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 4px;
   padding: 2px 7px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--warning-soft);
-  color: var(--warning);
-  font-size: 11px;
+  color: var(--warning-text);
+  font-size: var(--fs-xs);
   font-weight: 500;
 }
 
@@ -5620,7 +6146,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-detail-key {
   color: var(--text-muted);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   padding-top: 2px;
 }
 
@@ -5637,8 +6163,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 10.5px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
   font-weight: 500;
   background: var(--bg-sidebar);
   color: var(--text-secondary);
@@ -5656,7 +6182,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-pr-pill.warn {
   background: var(--warning-soft);
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .wt-session-link {
@@ -5665,11 +6191,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 5px;
   padding: 3px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   cursor: pointer;
   max-width: 100%;
   min-width: 0;
@@ -5714,11 +6240,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 5px;
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   cursor: pointer;
   max-width: 100%;
   min-width: 0;
@@ -5731,11 +6257,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-file-status {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-2xs);
   font-weight: 700;
   width: 14px;
   height: 14px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -5764,7 +6290,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-file-path {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5772,7 +6298,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .wt-file-commit-tag {
-  font-size: 10px;
+  font-size: var(--fs-xs);
   color: var(--text-muted);
   white-space: nowrap;
   flex-shrink: 0;
@@ -5780,9 +6306,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-sha {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--code-bg);
   color: var(--accent);
 }
@@ -5793,7 +6319,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-path-code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -5810,7 +6336,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-dialog-desc {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.6;
   color: var(--text-secondary);
 }
@@ -5818,7 +6344,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .wt-dialog-path {
   margin-top: 6px;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-2xs);
   word-break: break-all;
   color: var(--text-secondary);
 }
@@ -5827,7 +6353,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--text-primary);
   cursor: pointer;
 }
@@ -5848,7 +6374,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .wt-batch-group-title {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-secondary);
 }
@@ -5858,7 +6384,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: flex-start;
   gap: 9px;
   padding: 9px 11px;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
   cursor: pointer;
@@ -5881,18 +6407,18 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .wt-batch-item-info strong {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--text-primary);
 }
 
 .wt-batch-item-info span {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
 }
 
 .wt-batch-item-info code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   color: var(--text-muted);
   word-break: break-all;
 }
@@ -5904,11 +6430,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   }
 
   .wt-table-wrap {
-    --wt-cols: minmax(0, 1fr) 136px 58px 144px;
+    --wt-cols: minmax(0, 1fr) 150px 58px 132px;
   }
 
   .wt-table-wrap.local-only {
-    --wt-cols: minmax(0, 1fr) 150px 144px;
+    --wt-cols: minmax(0, 1fr) 160px 132px;
   }
 
   .wt-th,
@@ -5961,6 +6487,42 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   .document-scroll,
   .cm-editor-host {
     padding: 24px 22px 64px;
+  }
+}
+
+/*
+ * Below 1000px the right panel floats over the document as a drawer instead of
+ * taking a grid column, so the text keeps its full width (OVERLAY_PANEL_WIDTH in lib/layout.ts).
+ */
+@media (max-width: 999px) {
+  .document-body.with-right-compact,
+  .document-body.with-right-wide {
+    grid-template-columns: 1fr 0px;
+  }
+
+  .document-body > .right-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    width: min(var(--right-panel-effective-width), calc(100% - 48px));
+    border-left: 1px solid var(--border-strong);
+    background: var(--bg-elevated);
+    box-shadow: -18px 0 40px -24px rgba(20, 12, 40, 0.35);
+    transform: translateX(0);
+    transition: transform 220ms var(--ease-out), visibility 0s linear 0s;
+  }
+
+  .document-body > .right-panel.is-closed {
+    transform: translateX(100%);
+    visibility: hidden;
+    box-shadow: none;
+    transition: transform 220ms var(--ease-out), visibility 0s linear 220ms;
+  }
+
+  .document-body > .right-panel-resizer {
+    display: none;
   }
 }
 
@@ -6017,7 +6579,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border-radius: var(--radius-sm);
   border: 1.5px dashed var(--border-strong);
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   line-height: 1.65;
   cursor: text;
   transition: border-color 120ms ease, background-color 120ms ease;
@@ -6037,9 +6599,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .inbox-paste-zone kbd {
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: var(--fs-2xs);
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
 }
@@ -6088,12 +6650,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .inbox-item-label {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--text-primary);
 }
 
 .inbox-item-detail {
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-muted);
 }
 
@@ -6103,8 +6665,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   justify-content: center;
   width: 22px;
   height: 22px;
-  border: none;
-  border-radius: 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -6139,12 +6701,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 6px 8px;
-  border: none;
+  padding: 5px 7px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -6164,7 +6726,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .inbox-job-status {
   flex-shrink: 0;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-muted);
 }
 
@@ -6183,7 +6745,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border-radius: var(--radius-sm);
   border: 1.5px dashed var(--border-strong);
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--fs-xs);
   text-align: center;
   cursor: text;
   transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
@@ -6197,8 +6759,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--accent);
 }
 
-/* The 收件 button accepts links and text dragged onto it. */
-.inbox-topbar-btn.is-drop-hover {
+/* The import buttons (文件「+」 and the running-import button) accept links and text dragged onto them. */
+.inbox-topbar-btn.is-drop-hover,
+.nav-section-btn.is-drop-hover {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
@@ -6254,29 +6817,35 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .file-drop-card strong {
-  font-size: 18px;
+  font-size: var(--fs-lg);
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text-primary);
 }
 
 .file-drop-card span {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.65;
   color: var(--text-secondary);
 }
 
 .file-drop-card em {
   font-style: normal;
-  font-size: 12px;
-  color: var(--warning);
+  font-size: var(--fs-xs);
+  color: var(--warning-text);
+}
+
+.file-drop-card em.is-note {
+  max-width: 300px;
+  line-height: 1.55;
+  color: var(--text-secondary);
 }
 
 .file-drop-card small {
   margin-top: 6px;
   padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 12px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
   color: var(--text-muted);
   background: var(--bg-hover);
 }
@@ -6309,7 +6878,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 12px;
   padding: 32px;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   text-align: center;
 }
 
@@ -6333,9 +6902,275 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .file-preview-badge {
   flex-shrink: 0;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--bg-hover);
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 500;
+}
+
+/* Small utilities replacing inline styles (M6) */
+.u-hint {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.u-hint-pad {
+  padding: var(--space-1) var(--space-2);
+}
+
+.u-secondary {
+  color: var(--text-secondary);
+}
+
+.u-strong {
+  font-weight: 500;
+}
+
+.u-accent {
+  color: var(--accent);
+}
+
+.u-danger {
+  color: var(--danger);
+}
+
+.breadcrumb-sub {
+  margin-left: var(--space-2);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.save-state {
+  margin-right: 2px;
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.dialog-copy {
+  margin: 0;
+  line-height: 1.65;
+}
+
+.dialog-copy.is-secondary {
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
+
+.rp-copy {
+  margin: 0 0 var(--space-3);
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.rp-outline-empty {
+  line-height: 1.55;
+}
+
+.rp-outline-empty.is-padded {
+  padding: 6px 2px;
+}
+
+.empty-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.empty-center-inner {
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.ft-icon {
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+
+.ft-icon-code {
+  color: var(--agent);
+}
+
+.ft-icon-html,
+.ft-icon-folder {
+  color: var(--accent);
+  opacity: 1;
+}
+
+.ft-icon-pdf {
+  color: var(--danger);
+}
+
+.ft-icon-image,
+.ft-icon-table {
+  color: var(--success);
+}
+
+.ft-icon-media {
+  color: var(--warning-text);
+}
+
+.ft-icon-other {
+  opacity: 0.55;
+}
+
+.tree-chevron.is-faint {
+  opacity: 0.45;
+}
+
+/* M8: files that would be lost when a draft is discarded */
+.discard-files {
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+}
+
+.discard-files ul {
+  margin: var(--space-1) 0 0;
+  padding-left: 18px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+
+/* L2: settings popover (theme, default AI, body text size and width) */
+.settings-popover {
+  position: fixed;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: max-content;
+  min-width: 280px;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  box-shadow: 0 12px 32px rgba(18, 12, 34, 0.22);
+  animation: fr-fade-in 110ms var(--ease-out);
+}
+
+.settings-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-label {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.settings-seg {
+  align-self: flex-start;
+}
+
+.settings-seg .seg-btn {
+  padding: 3px 10px;
+}
+
+.settings-seg .seg-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/*
+ * L5: long code lines in the reader. The edge fade alone didn't say "scroll me", so code
+ * blocks get an always-visible thin horizontal scrollbar (custom WebKit scrollbars don't
+ * auto-hide like macOS overlay scrollbars).
+ */
+.markdown-prose .cb-content:not([data-wrap]) {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+
+.markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar {
+  height: 10px;
+}
+
+.markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--scrollbar-thumb) 70%, transparent);
+  border: 3px solid var(--code-bg);
+  border-radius: var(--radius-pill);
+}
+
+.markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb);
+}
+
+.markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* L7: welcome page three-step model */
+.welcome-steps {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr auto 1fr;
+  align-items: stretch;
+  gap: var(--space-2);
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.welcome-step {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-hover);
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.welcome-step strong {
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+}
+
+.welcome-step-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-bottom: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.welcome-step-icon.is-main {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.welcome-step-icon.is-draft {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.welcome-step-icon.is-merge {
+  background: var(--agent-soft);
+  color: var(--agent);
+}
+
+.welcome-step-arrow {
+  display: flex;
+  align-items: center;
+  color: var(--text-muted);
+}
+
+@media (max-width: 640px) {
+  .welcome-steps {
+    grid-template-columns: 1fr;
+  }
+
+  .welcome-step-arrow {
+    justify-content: center;
+    transform: rotate(90deg);
+  }
 }

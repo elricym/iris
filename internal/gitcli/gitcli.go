@@ -82,11 +82,15 @@ type WorktreeGitStats struct {
 
 // SyncResult describes the result of synchronizing the main repository view.
 type SyncResult struct {
-	Fetched   bool   `json:"fetched"`
-	Updated   bool   `json:"updated"`
-	MainDirty bool   `json:"mainDirty"`
-	Message   string `json:"message"`
-	SyncedAt  string `json:"syncedAt"`
+	Fetched   bool `json:"fetched"`
+	Updated   bool `json:"updated"`
+	MainDirty bool `json:"mainDirty"`
+	// Failed is set when talking to the remote failed (Error has the reason); the call
+	// itself still succeeds so the local view stays usable.
+	Failed   bool   `json:"failed"`
+	Error    string `json:"error,omitempty"`
+	Message  string `json:"message"`
+	SyncedAt string `json:"syncedAt"`
 }
 
 // AugmentedEnv ensures common macOS/Homebrew/Bun/NVM/local tool paths are on PATH
@@ -198,6 +202,25 @@ func RunCmd(ctx context.Context, dir string, name string, args ...string) (strin
 // RunGit runs a git subcommand inside dir.
 func RunGit(ctx context.Context, dir string, args ...string) (string, error) {
 	return RunCmd(ctx, dir, "git", args...)
+}
+
+// RunGitRaw runs a git subcommand without trimming leading whitespace, for formats such
+// as `status --porcelain` whose first column may be a space.
+func RunGitRaw(ctx context.Context, dir string, args ...string) (string, error) {
+	return runCmdRaw(ctx, dir, "git", args...)
+}
+
+// FirstCommitSubject returns the subject line of the oldest commit on HEAD that is not
+// on baseRef ("" when there is none), e.g. what an agent said it was doing first.
+func FirstCommitSubject(ctx context.Context, dir, baseRef string) string {
+	if baseRef == "" {
+		return ""
+	}
+	out, err := RunGit(ctx, dir, "log", "--reverse", "--format=%s", baseRef+"..HEAD")
+	if err != nil || out == "" {
+		return ""
+	}
+	return strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
 }
 
 // RunGH runs a GitHub CLI subcommand inside dir.
@@ -401,7 +424,9 @@ func SyncReadOnlyView(ctx context.Context, repoRoot string, defaultBranch string
 	}
 
 	if _, err := RunGit(ctx, repoRoot, "fetch", "--prune", "origin"); err != nil {
-		res.Message = fmt.Sprintf("同步远端失败: %v", err)
+		res.Failed = true
+		res.Error = err.Error()
+		res.Message = "同步远端失败，正在显示本机上的版本"
 		return res
 	}
 	res.Fetched = true
@@ -654,42 +679,41 @@ func RecentMergedTipSHAs(ctx context.Context, repoRoot, baseBranch string) map[s
 func WorktreeChangedFiles(ctx context.Context, worktreePath, baseRef string) ([]ChangedFile, error) {
 	seen := make(map[string]ChangedFile)
 
-	// 1. Committed changes relative to baseRef (if baseRef resolves)
+	// 1. Committed changes relative to baseRef (if baseRef resolves). -z keeps paths with
+	// non-ASCII or special characters unquoted.
 	if baseRef != "" {
-		if out, err := RunGit(ctx, worktreePath, "diff", "--name-status", baseRef+"...HEAD"); err == nil && out != "" {
-			for _, line := range strings.Split(out, "\n") {
-				parts := strings.Fields(line)
-				if len(parts) < 2 {
+		if out, err := runCmdRaw(ctx, worktreePath, "git", "diff", "--name-status", "-z", baseRef+"...HEAD"); err == nil && out != "" {
+			parts := strings.Split(out, "\x00")
+			for i := 0; i < len(parts); i++ {
+				code := parts[i]
+				if code == "" || i+1 >= len(parts) {
 					continue
 				}
-				code := parts[0]
-				filePath := parts[len(parts)-1]
-				seen[filePath] = ChangedFile{
-					Path:      filePath,
-					Status:    mapStatusCode(code),
-					Committed: true,
+				filePath := parts[i+1]
+				i++
+				if (code[0] == 'R' || code[0] == 'C') && i+1 < len(parts) {
+					filePath = parts[i+1] // old path came first, new path second
+					i++
 				}
+				seen[filePath] = ChangedFile{Path: filePath, Status: mapStatusCode(code), Committed: true}
 			}
 		}
 	}
 
-	// 2. Uncommitted working-tree changes (preserve leading porcelain column whitespace)
-	if out, err := runCmdRaw(ctx, worktreePath, "git", "status", "--porcelain", "-uall"); err == nil && out != "" {
-		for _, line := range strings.Split(out, "\n") {
-			if len(line) < 4 {
+	// 2. Uncommitted working-tree changes
+	if out, err := runCmdRaw(ctx, worktreePath, "git", "status", "--porcelain=v1", "-z", "-uall"); err == nil && out != "" {
+		parts := strings.Split(out, "\x00")
+		for i := 0; i < len(parts); i++ {
+			entry := parts[i]
+			if len(entry) < 4 {
 				continue
 			}
-			xy := strings.TrimSpace(line[:2])
-			filePath := strings.TrimSpace(line[3:])
-			if idx := strings.Index(filePath, " -> "); idx >= 0 {
-				filePath = filePath[idx+4:]
+			xy := strings.TrimSpace(entry[:2])
+			filePath := entry[3:]
+			if entry[0] == 'R' || entry[0] == 'C' {
+				i++ // the original path follows; the entry itself is the new path
 			}
-			filePath = strings.Trim(filePath, `"`)
-			seen[filePath] = ChangedFile{
-				Path:      filePath,
-				Status:    mapStatusCode(xy),
-				Committed: false,
-			}
+			seen[filePath] = ChangedFile{Path: filePath, Status: mapStatusCode(xy), Committed: false}
 		}
 	}
 
@@ -715,7 +739,8 @@ func mapStatusCode(code string) string {
 
 // WorktreeDiff returns a unified diff for the worktree against baseRef (including uncommitted edits).
 func WorktreeDiff(ctx context.Context, worktreePath, baseRef, relPath string) (string, error) {
-	args := []string{"diff"}
+	// core.quotePath=false: headers keep Chinese file names as-is instead of octal escapes.
+	args := []string{"-c", "core.quotePath=false", "diff"}
 	if baseRef != "" {
 		args = append(args, baseRef)
 	}
@@ -725,7 +750,7 @@ func WorktreeDiff(ctx context.Context, worktreePath, baseRef, relPath string) (s
 	out, err := RunGit(ctx, worktreePath, args...)
 	if err != nil {
 		// Fallback to diff against HEAD
-		fallback := []string{"diff", "HEAD"}
+		fallback := []string{"-c", "core.quotePath=false", "diff", "HEAD"}
 		if relPath != "" {
 			fallback = append(fallback, "--", relPath)
 		}
@@ -734,19 +759,41 @@ func WorktreeDiff(ctx context.Context, worktreePath, baseRef, relPath string) (s
 	if err != nil {
 		return "", err
 	}
-	// If file is untracked, show its content as added lines
-	if out == "" && relPath != "" {
+	// An empty diff means "unchanged" for a tracked file. Only a file Git really doesn't
+	// track is shown as newly added.
+	if out == "" && relPath != "" && isUntracked(ctx, worktreePath, relPath) {
 		full := filepath.Join(worktreePath, filepath.FromSlash(relPath))
 		if data, readErr := os.ReadFile(full); readErr == nil {
-			var b strings.Builder
-			fmt.Fprintf(&b, "--- /dev/null\n+++ b/%s\n", relPath)
-			for _, l := range strings.Split(string(data), "\n") {
-				b.WriteString("+" + l + "\n")
-			}
-			return b.String(), nil
+			return addedFileDiff(relPath, string(data)), nil
 		}
 	}
 	return out, nil
+}
+
+// isUntracked reports whether relPath exists in the worktree but is not tracked (and not ignored).
+func isUntracked(ctx context.Context, worktreePath, relPath string) bool {
+	if _, err := RunGit(ctx, worktreePath, "ls-files", "--error-unmatch", "--", relPath); err == nil {
+		return false
+	}
+	out, err := RunGit(ctx, worktreePath, "ls-files", "--others", "--exclude-standard", "-z", "--", relPath)
+	return err == nil && strings.TrimRight(out, "\x00") != ""
+}
+
+// addedFileDiff renders a new file as a unified diff that adds every line.
+func addedFileDiff(relPath, content string) string {
+	lines := strings.Split(content, "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "diff --git a/%s b/%s\nnew file mode 100644\n--- /dev/null\n+++ b/%s\n", relPath, relPath, relPath)
+	if len(lines) > 0 {
+		fmt.Fprintf(&b, "@@ -0,0 +1,%d @@\n", len(lines))
+		for _, l := range lines {
+			b.WriteString("+" + l + "\n")
+		}
+	}
+	return b.String()
 }
 
 // CommitAll stages all changes in worktreePath and creates a commit if dirty.

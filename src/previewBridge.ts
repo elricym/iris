@@ -70,6 +70,11 @@ export function installBrowserPreviewMock() {
 
   const mainRoot = "/demo-vault";
   const plainRoot = "/local-notes";
+  // ?mockFail=sync,merge makes those calls fail so error toasts can be reviewed in the browser.
+  const mockFail = new Set(
+    (new URLSearchParams(window.location.search).get("mockFail") ?? "").split(",").filter(Boolean)
+  );
+  let mockSyncCalls = 0;
   const task1Root = "/.iris/worktrees/demo/task-roadmap";
   const extRoot = "/tmp/claude-agent-wt";
 
@@ -695,6 +700,7 @@ func (s *Server) Search(query string) ([]string, error) {
       fetched: true,
       updated: false,
       mainDirty: false,
+      failed: false,
       message: "已是最新版本",
       syncedAt: new Date().toISOString(),
     },
@@ -713,6 +719,7 @@ func (s *Server) Search(query string) ([]string, error) {
       fetched: false,
       updated: false,
       mainDirty: false,
+      failed: false,
       message: "普通文件夹模式（未初始化 Git）",
       syncedAt: new Date().toISOString(),
     },
@@ -990,6 +997,7 @@ func (s *Server) Search(query string) ([]string, error) {
             fetched: false,
             updated: false,
             mainDirty: false,
+            failed: false,
             message: "本地知识库已打开",
             syncedAt: new Date().toISOString(),
           },
@@ -1000,7 +1008,24 @@ func (s *Server) Search(query string) ([]string, error) {
       touchPreviewRecentRepo(repoInfo);
       return { ...repoInfo };
     },
-    "AppService.SyncRepo": (dir: string) => (dir === plainRoot ? { ...plainRepoInfo } : repoInfo),
+    "AppService.SyncRepo": (dir: string) => {
+      // Same shape as the real backend: a failed fetch is a successful call with lastSync.failed.
+      if (mockFail.has("sync") && mockSyncCalls++ > 0 && dir !== plainRoot) {
+        return {
+          ...repoInfo,
+          lastSync: {
+            fetched: false,
+            updated: false,
+            mainDirty: false,
+            failed: true,
+            error: "git fetch --prune origin 失败: Could not resolve host: github.com",
+            message: "同步远端失败，正在显示本机上的版本",
+            syncedAt: new Date().toISOString(),
+          },
+        };
+      }
+      return dir === plainRoot ? { ...plainRepoInfo } : repoInfo;
+    },
     "AppService.CreateDemoRepo": () => {
       touchPreviewRecentRepo(repoInfo);
       return { ...repoInfo };
@@ -1052,11 +1077,22 @@ func (s *Server) Search(query string) ([]string, error) {
       return map[relPath];
     },
     "AppService.WriteFile": (wtPath: string, relPath: string, content: string) => {
+      // Dev-only: set globalThis.__irisMockSaveFailures = n to make the next n saves fail.
+      const g = globalThis as { __irisMockSaveFailures?: number };
+      if ((g.__irisMockSaveFailures ?? 0) > 0) {
+        g.__irisMockSaveFailures! -= 1;
+        throw new Error("磁盘暂时不可写（模拟）");
+      }
       if (!filesByRoot[wtPath]) filesByRoot[wtPath] = { ...baseFiles };
+      const unchanged = filesByRoot[wtPath][relPath] === content;
       filesByRoot[wtPath][relPath] = content;
       const match = [...tasks, ...plainTasks].find((t) => t.worktreePath === wtPath);
-      if (match && !match.changedFiles.some((f) => f.path === relPath)) {
-        match.changedFiles = [...match.changedFiles, { path: relPath, status: "modified", committed: false }];
+      if (match && !unchanged) {
+        // Editing a file again (even one committed by a merge) makes it uncommitted.
+        match.changedFiles = [
+          ...match.changedFiles.filter((f) => f.path !== relPath),
+          { path: relPath, status: "modified", committed: false },
+        ];
       }
     },
     "AppService.CreateFile": (wtPath: string, relPath: string, initialContent = "") => {
@@ -1479,6 +1515,15 @@ func (s *Server) Search(query string) ([]string, error) {
       }
       return next;
     },
+    "AppService.AdoptAgentDraft": (repoPath: string, taskId: string, title: string): TaskInfo => {
+      const src = tasks.find((t) => t.id === taskId);
+      if (!src) throw new Error("没有找到这份 Agent 草稿，可能已被清理");
+      if (src.owner === "user") throw new Error("这已经是你的草稿，可以直接编辑和合并");
+      const next = handlers["AppService.CreateTask"]!(repoPath, title.trim() || `继续 ${src.title}`) as TaskInfo;
+      filesByRoot[next.worktreePath] = { ...(filesByRoot[src.worktreePath] ?? baseFiles) };
+      next.changedFiles = src.changedFiles.map((f) => ({ ...f }));
+      return next;
+    },
     "AppService.GetTaskDiff": (_wt: string, _base: string, relPath: string) => {
       const roadmapDiff = `diff --git a/项目规划/产品路线图.md b/项目规划/产品路线图.md
 index 8a2c41e..d94f301 100644
@@ -1516,6 +1561,9 @@ index 0000000..c51f0a2
 
       if (relPath === "项目规划/产品路线图.md") return roadmapDiff;
       if (relPath === "团队笔记/发布检查清单.md") return checklistDiff;
+      // Like `git diff <base> -- <path>`: a file with no changes yields nothing (it used to fall
+      // through to the combined diff, which made the dialog show another file's hunks).
+      if (relPath) return "";
       return `${roadmapDiff}\n${checklistDiff}`;
     },
     "AppService.SubmitTask": (_repoPath: string, taskId: string, title: string, note: string): SubmitResult => {
@@ -1523,6 +1571,7 @@ index 0000000..c51f0a2
       found.title = title || found.title;
       found.note = note;
       found.status = "submitted";
+      found.changedFiles = found.changedFiles.map((f) => ({ ...f, committed: true }));
       found.pr = {
         number: 42,
         url: "https://github.com/example/team-knowledge/pull/42",
@@ -1541,6 +1590,27 @@ index 0000000..c51f0a2
     },
     "AppService.GenerateMergePrompt": (_repoPath: string, taskId: string) =>
       `你正在协助合并任务 ${taskId}。请检查格式与双链，无语义冲突后 Squash Merge。`,
+    "AppService.CheckDraftCleanup": (_repoPath: string, taskId: string) => {
+      const t = tasks.find((x) => x.id === taskId);
+      if (!t) throw new Error("未找到这份草稿，可能已经清理过了");
+      const uncommitted = t.changedFiles.filter((f) => !f.committed).length;
+      const merged = t.status === "merged";
+      return {
+        safe: merged && uncommitted === 0,
+        merged,
+        uncommittedCount: uncommitted,
+        reason: !merged
+          ? "这份草稿里还有没进入正式版的提交（可能是合并之后又改过），清理会丢掉它们。"
+          : uncommitted > 0
+          ? `合并之后这份草稿里又有 ${uncommitted} 个文件的改动还没提交，清理会丢掉它们。`
+          : "",
+      };
+    },
+    "AppService.CleanupMergedDraft": (repoPath: string, taskId: string) => {
+      const check = handlers["AppService.CheckDraftCleanup"]!(repoPath, taskId) as { safe: boolean; reason: string };
+      if (!check.safe) throw new Error(check.reason);
+      handlers["AppService.DiscardTask"]!(repoPath, taskId);
+    },
     "AppService.DiscardTask": (repoPath: string, taskId: string) => {
       if (repoPath === plainRoot) {
         plainTasks = plainTasks.filter((t) => t.id !== taskId);
@@ -1839,7 +1909,19 @@ index 0000000..c51f0a2
           timestamp: new Date().toISOString(),
         } satisfies LogEvent);
       send("running", `\x1b[36m▸\x1b[39m 已启动本机 ${runner} Agent，正在检查合并冲突...\n`);
-      window.setTimeout(() => send("done", `\x1b[32m✓\x1b[39m 无语义冲突，已完成合并准备。\n`), 900);
+      if (mockFail.has("merge")) {
+        window.setTimeout(
+          () => send("error", `\x1b[33m!\x1b[39m 「项目规划/产品路线图.md」第 12 行和正式版的改动冲突，需要你决定保留哪一版。\n`),
+          900
+        );
+        return;
+      }
+      window.setTimeout(() => {
+        // Like the real backend (markTaskMerged): the draft is merged even if GitHub still shows the PR open.
+        const found = tasks.find((t) => t.id === taskId);
+        if (found) found.status = "merged";
+        send("done", `\x1b[32m✓\x1b[39m 无语义冲突，已合并到正式版。\n`);
+      }, 900);
     },
     "AppService.StopMergeAgent": () => true,
     "AppService.ListAgentSessions": (repoPath: string): AgentSession[] =>

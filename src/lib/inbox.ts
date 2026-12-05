@@ -10,6 +10,8 @@ export interface InboxPayload {
   texts: string[];
 }
 
+import { resolveRunner, type RunnerPref } from "./settings";
+
 export type InboxRunner = "agy" | "claude" | "codex" | "gemini";
 
 export const INBOX_RUNNERS: InboxRunner[] = ["agy", "claude", "codex", "gemini"];
@@ -97,11 +99,13 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return Boolean(el.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], .cm-editor"));
 }
 
-export function pickDefaultRunner(env: EnvStatus | null): InboxRunner {
-  for (const r of INBOX_RUNNERS) {
-    if (env?.[r]?.available) return r;
-  }
-  return "agy";
+/** The settings' default AI if installed, else the first installed one (review finding 11). */
+export function pickDefaultRunner(env: EnvStatus | null, preferred: RunnerPref = "auto"): InboxRunner {
+  return resolveRunner(
+    preferred,
+    Object.fromEntries(INBOX_RUNNERS.map((r) => [r, Boolean(env?.[r]?.available)])) as Record<InboxRunner, boolean>,
+    INBOX_RUNNERS
+  );
 }
 
 export function fileToBase64(file: File): Promise<string> {
@@ -130,7 +134,7 @@ export function basename(p: string): string {
   return parts[parts.length - 1] || p;
 }
 
-/** Elements marked with this attribute take dropped files for the inbox (the sheet, the 收件 button). */
+/** Elements marked with this attribute take dropped files for the inbox (the sheet, the 文件「+」 button, the running-import button). */
 export const INBOX_DROP_ZONE_ATTR = "data-inbox-drop-zone";
 
 export function isInInboxDropZone(el: Element | null): boolean {

@@ -8,6 +8,8 @@ import {
   sessionsForContext,
   summarizeDraftActivity,
   visibleDrafts,
+  draftDisplayTitle,
+  draftTitlesFromSessions,
 } from "../src/lib/drafts";
 
 function session(partial: Partial<AgentSession> & Pick<AgentSession, "key">): AgentSession {
@@ -123,5 +125,26 @@ describe("formatRelativeTime", () => {
     expect(formatRelativeTime("2026-12-03T11:15:00Z", now)).toBe("45分钟前");
     expect(formatRelativeTime("2026-12-03T09:00:00Z", now)).toBe("3小时前");
     expect(formatRelativeTime("2026-12-01T12:00:00Z", now)).toBe("2天前");
+  });
+});
+
+describe("draft titles", () => {
+  const sessions = [
+    session({ key: "s2", taskId: "wt-ext", title: "顺手修个错别字", updatedAt: "2026-12-02T10:00:00Z" }),
+    session({ key: "s1", taskId: "wt-ext", title: "同步整理本周竞品与周报", updatedAt: "2026-12-01T10:00:00Z" }),
+    session({ key: "s3", taskId: "wt-other", title: "agy 会话 1a2b3c4d", updatedAt: "2026-12-01T10:00:00Z" }),
+  ];
+  const titles = draftTitlesFromSessions(sessions);
+
+  test("an agent draft is named after the first thing it was asked to do", () => {
+    const ext = { id: "wt-ext", owner: "external", title: "agent/weekly-summary", worktreePath: "/wt/ext" };
+    expect(draftDisplayTitle(ext, titles)).toBe("同步整理本周竞品与周报");
+  });
+
+  test("generic session names and user drafts keep their own title", () => {
+    const other = { id: "wt-other", owner: "external", title: "整理周报", worktreePath: "/wt/o" };
+    expect(draftDisplayTitle(other, titles)).toBe("整理周报");
+    const mine = { id: "wt-ext", owner: "user", title: "我的草稿", worktreePath: "/wt/ext" };
+    expect(draftDisplayTitle(mine, titles)).toBe("我的草稿");
   });
 });

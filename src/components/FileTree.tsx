@@ -70,26 +70,25 @@ function inferKindFromName(rawName: string): string {
 }
 
 function renderFileIconByKind(kind: string | undefined, path: string) {
-  const style: React.CSSProperties = { flexShrink: 0 };
   switch (kind) {
     case "markdown":
-      return <FileText size={13.5} style={{ ...style, opacity: 0.9 }} />;
+      return <FileText size={13.5} className="ft-icon" />;
     case "code": {
       const CodeIcon = getCodeLanguageIcon(path);
-      return <CodeIcon size={13.5} style={{ ...style, color: "var(--agent)", opacity: 0.9 }} />;
+      return <CodeIcon size={13.5} className="ft-icon ft-icon-code" />;
     }
     case "html":
-      return <Globe size={13.5} style={{ ...style, color: "var(--accent)", opacity: 0.9 }} />;
+      return <Globe size={13.5} className="ft-icon ft-icon-html" />;
     case "pdf":
-      return <FileText size={13.5} style={{ ...style, color: "var(--danger)", opacity: 0.9 }} />;
+      return <FileText size={13.5} className="ft-icon ft-icon-pdf" />;
     case "image":
-      return <ImageIcon size={13.5} style={{ ...style, color: "var(--success)", opacity: 0.9 }} />;
+      return <ImageIcon size={13.5} className="ft-icon ft-icon-image" />;
     case "media":
-      return <Film size={13.5} style={{ ...style, color: "var(--warning)", opacity: 0.9 }} />;
+      return <Film size={13.5} className="ft-icon ft-icon-media" />;
     case "table":
-      return <TableIcon size={13.5} style={{ ...style, color: "var(--success)", opacity: 0.9 }} />;
+      return <TableIcon size={13.5} className="ft-icon ft-icon-table" />;
     default:
-      return <File size={13.5} style={{ ...style, opacity: 0.55 }} />;
+      return <File size={13.5} className="ft-icon ft-icon-other" />;
   }
 }
 
@@ -192,12 +191,12 @@ function InlineCreateRow({ kind, parentDir, depth, onSubmit, onCancel }: InlineC
         style={{ paddingLeft: `${indentPx}px` }}
       >
         {kind === "folder" ? (
-          <ChevronRight size={13} className="tree-chevron" style={{ opacity: 0.45 }} aria-hidden="true" />
+          <ChevronRight size={13} className="tree-chevron is-faint" aria-hidden="true" />
         ) : null}
         {submitting ? (
-          <RefreshCw size={13.5} className="icon-spin" style={{ color: "var(--accent)", flexShrink: 0 }} aria-hidden="true" />
+          <RefreshCw size={13.5} className="icon-spin ft-icon ft-icon-folder" aria-hidden="true" />
         ) : kind === "folder" ? (
-          <Folder size={14} style={{ flexShrink: 0, color: "var(--accent)" }} aria-hidden="true" />
+          <Folder size={14} className="ft-icon ft-icon-folder" aria-hidden="true" />
         ) : (
           renderFileIconByKind(inferredKind, previewPath)
         )}
@@ -248,6 +247,9 @@ export const FileTree = React.memo(function FileTree({
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [menuPos, setMenuPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
   const menuRef = useRef<HTMLDivElement | null>(null);
+  // Roving tabindex (L6): one tree item is in the Tab order; arrow keys move between items.
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [focusedPath, setFocusedPath] = useState<string | null>(null);
 
   // Auto-expand ancestor folders when activePath changes
   useEffect(() => {
@@ -337,6 +339,77 @@ export const FileTree = React.memo(function FileTree({
     setToggled((prev) => ({ ...prev, [path]: !currentlyOpen }));
   };
 
+  // Which visible item holds tabIndex=0: the last focused one, else the open file, else the first.
+  const visiblePaths = useMemo(() => {
+    const out: string[] = [];
+    const walk = (items: FileNode[]) => {
+      for (const n of items) {
+        out.push(n.path);
+        if (n.isDir && n.children) {
+          const defaultOpen = isLargeTree ? Boolean(activePath && activePath.startsWith(n.path + "/")) : true;
+          const open = n.path in toggled ? Boolean(toggled[n.path]) : defaultOpen;
+          if (open) walk(n.children);
+        }
+      }
+    };
+    walk(nodes);
+    return out;
+  }, [activePath, isLargeTree, nodes, toggled]);
+  const tabStopPath =
+    focusedPath && visiblePaths.includes(focusedPath)
+      ? focusedPath
+      : activePath && visiblePaths.includes(activePath)
+      ? activePath
+      : visiblePaths[0] ?? null;
+
+  const focusItem = (el: HTMLElement | undefined | null) => {
+    if (!el) return;
+    el.focus();
+    setFocusedPath(el.dataset.path ?? null);
+  };
+
+  const handleTreeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.getAttribute("role") !== "treeitem") return;
+    const items = Array.from(rootRef.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? []);
+    const idx = items.indexOf(target);
+    if (idx < 0) return;
+    const path = target.dataset.path ?? "";
+    const isDir = target.dataset.dir === "1";
+    const expanded = target.getAttribute("aria-expanded") === "true";
+    const level = Number(target.getAttribute("aria-level") ?? "1");
+    let handled = true;
+    switch (e.key) {
+      case "ArrowDown":
+        focusItem(items[idx + 1]);
+        break;
+      case "ArrowUp":
+        focusItem(items[idx - 1]);
+        break;
+      case "Home":
+        focusItem(items[0]);
+        break;
+      case "End":
+        focusItem(items[items.length - 1]);
+        break;
+      case "ArrowRight":
+        if (isDir && !expanded) toggle(path, false);
+        else if (isDir && Number(items[idx + 1]?.getAttribute("aria-level") ?? "0") > level) focusItem(items[idx + 1]);
+        break;
+      case "ArrowLeft":
+        if (isDir && expanded) {
+          toggle(path, true);
+        } else {
+          const parent = parentDirOf(path);
+          focusItem(parent ? items.find((el) => el.dataset.path === parent) : null);
+        }
+        break;
+      default:
+        handled = false;
+    }
+    if (handled) e.preventDefault();
+  };
+
   const openMenuAt = (e: React.MouseEvent, targetDir: string, targetPath: string) => {
     e.preventDefault();
     e.stopPropagation();
@@ -367,22 +440,28 @@ export const FileTree = React.memo(function FileTree({
           <div key={node.path}>
             <button
               type="button"
-              className={`tree-row ${isMenuTarget ? "context-target" : ""}`}
+              role="treeitem"
+              aria-level={depth + 1}
               aria-expanded={isOpen}
+              data-path={node.path}
+              data-dir="1"
+              tabIndex={tabStopPath === node.path ? 0 : -1}
+              onFocus={() => setFocusedPath(node.path)}
+              className={`tree-row ${isMenuTarget ? "context-target" : ""}`}
               style={{ paddingLeft: `${8 + depth * 14}px` }}
               onClick={() => toggle(node.path, isOpen)}
               onContextMenu={(e) => openMenuAt(e, node.path, node.path)}
             >
               <ChevronRight size={13} className={`tree-chevron ${isOpen ? "open" : ""}`} />
               {isOpen ? (
-                <FolderOpen size={14} style={{ flexShrink: 0 }} />
+                <FolderOpen size={14} className="ft-icon" />
               ) : (
-                <Folder size={14} style={{ flexShrink: 0 }} />
+                <Folder size={14} className="ft-icon" />
               )}
               <span className="nav-item-label">{node.name}</span>
             </button>
             {isOpen && (hasInlineInside || (node.children && node.children.length > 0)) ? (
-              <div className="tree-branch-children">
+              <div className="tree-branch-children" role="group">
                 {hasInlineInside && inlineCreate ? (
                   <InlineCreateRow
                     key={`${inlineCreate.kind}::${inlineCreate.parentDir}`}
@@ -408,6 +487,12 @@ export const FileTree = React.memo(function FileTree({
         <button
           key={node.path}
           type="button"
+          role="treeitem"
+          aria-level={depth + 1}
+          aria-selected={isActive}
+          data-path={node.path}
+          tabIndex={tabStopPath === node.path ? 0 : -1}
+          onFocus={() => setFocusedPath(node.path)}
           className={`tree-row ${isActive ? "active" : ""} ${isMenuTarget ? "context-target" : ""}`}
           style={{ paddingLeft: `${24 + depth * 14}px` }}
           onClick={() => onSelect(node.path)}
@@ -425,7 +510,11 @@ export const FileTree = React.memo(function FileTree({
 
   return (
     <div
+      ref={rootRef}
       className="file-tree-root"
+      role="tree"
+      aria-label="文件"
+      onKeyDown={handleTreeKeyDown}
       onContextMenu={(e) => openMenuAt(e, "", "")}
     >
       {hasRootInline && inlineCreate ? (
@@ -440,7 +529,7 @@ export const FileTree = React.memo(function FileTree({
       ) : null}
 
       {nodes.length === 0 && !hasRootInline ? (
-        <div style={{ padding: "8px 10px", fontSize: "12px", color: "var(--text-muted)" }}>
+        <div className="u-hint u-hint-pad">
           当前目录下暂无文件，右键可新建
         </div>
       ) : (

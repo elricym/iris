@@ -53,6 +53,12 @@ bun run build:app
 
 - Do **not** draw an `outline` or an outline-like focus ring on any UI box (buttons, inputs, panels, cards, menus, code blocks, etc.). `src/style.css` resets `*:focus, *:focus-visible { outline: none; }` globally; keep it that way.
 - Don't reintroduce outline-like halos either, such as `box-shadow: 0 0 0 2px var(--accent-soft)` on `:focus` / `:focus-within`. To mark focus or selection, change the existing `border-color` or `background` instead.
+- **Every interactive element must still show visible keyboard focus** (WCAG 2.4.7). `src/style.css` has shared `:focus-visible` rules for buttons, tabs, tree items, menu items and links that switch `border-color` to `var(--accent)` and `background` to `var(--accent-soft)` (links get a thick underline). Borderless controls carry `border: 1px solid transparent` so there is a border colour to change. A new control that sets its own `background` or `border` must keep a visible `:focus-visible` state.
+
+## UI style rule: use the design tokens
+
+- Font sizes come from `--fs-2xs … --fs-display` in `src/style.css` (11 / 12 / 13 / 14 / 15 / 18 / 22 / 28px; document prose uses `--fs-prose`). Chinese UI text is never smaller than `--fs-xs` (12px); `--fs-2xs` is only for numbers, code and Latin badges.
+- Radii come from `--radius-xs / sm / md / lg / pill`, spacing from `--space-1 … --space-6`. Don't add literal `px` font sizes or radii, and don't put literal font sizes or colours in inline `style={{}}`; add a class instead (see the `u-*` utilities at the end of `style.css`).
 
 ---
 
