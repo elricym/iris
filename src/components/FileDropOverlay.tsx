@@ -34,7 +34,7 @@ const ZONES: { id: DropZone; icon: typeof Eye; title: string; detail: string }[]
  */
 export function FileDropOverlay({ hoverZone, itemCount, isGitRepo, onDragOverZone, onDropZone }: FileDropOverlayProps) {
   const releaseLabel: Record<DropZone, string> = {
-    view: itemCount > 1 ? `松手查看（${itemCount} 个文件只打开第一个）` : "松手查看",
+    view: itemCount > 1 ? "松手查看第一个文件" : "松手查看",
     import: itemCount > 1 ? `松手，整理导入 ${itemCount} 个文件` : "松手，整理导入",
   };
   return (
@@ -53,6 +53,10 @@ export function FileDropOverlay({ hoverZone, itemCount, isGitRepo, onDragOverZon
             <strong>{title}</strong>
             <span>{detail}</span>
             {id === "import" && !isGitRepo ? <em>需要先初始化 Git 才能放进草稿</em> : null}
+            {/* L8: say it before the drop, not only while hovering this half */}
+            {id === "view" && itemCount > 1 ? (
+              <em className="is-note">一次只能查看 1 个文件：这 {itemCount} 个里只会打开第一个，想一起处理请放到右边</em>
+            ) : null}
             <small>{hoverZone === id ? releaseLabel[id] : "拖到这里"}</small>
           </div>
         </div>

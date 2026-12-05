@@ -6817,6 +6817,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--warning-text);
 }
 
+.file-drop-card em.is-note {
+  max-width: 300px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
 .file-drop-card small {
   margin-top: 6px;
   padding: 3px 10px;
