@@ -1,0 +1,41 @@
+import { describe, expect, test } from "bun:test";
+import { cleanSearchSnippet } from "../src/lib/searchSnippet";
+
+const cp = (s: string) => Array.from(s).length;
+
+describe("cleanSearchSnippet", () => {
+  test("strips bold markers and keeps the highlight on the same words", () => {
+    const raw = "2. **保持双链有效**：重命名时自动更新";
+    const start = raw.indexOf("双链");
+    const res = cleanSearchSnippet(raw, [{ start: cp(raw.slice(0, start)), end: cp(raw.slice(0, start)) + 2 }]);
+    expect(res.text).toBe("保持双链有效：重命名时自动更新");
+    const hl = Array.from(res.text).slice(res.ranges[0]!.start, res.ranges[0]!.end).join("");
+    expect(hl).toBe("双链");
+  });
+
+  test("wiki links show their label or target", () => {
+    expect(cleanSearchSnippet("- 查看 [[产品路线图]]").text).toBe("查看 产品路线图");
+    expect(cleanSearchSnippet("见 [[roadmap|路线图]] 一节").text).toBe("见 路线图 一节");
+  });
+
+  test("links, headings, quotes and inline code", () => {
+    expect(cleanSearchSnippet("## 核心工作方式").text).toBe("核心工作方式");
+    expect(cleanSearchSnippet("> 访问 [MyGo 仓库](https://example.com)").text).toBe("访问 MyGo 仓库");
+    expect(cleanSearchSnippet("运行 `go test ./...` 即可").text).toBe("运行 go test ./... 即可");
+    expect(cleanSearchSnippet("- [x] 完成 *重点* 检查").text).toBe("完成 重点 检查");
+  });
+
+  test("a highlight that only covered markup disappears; plain text is untouched", () => {
+    expect(cleanSearchSnippet("**粗体**", [{ start: 0, end: 2 }]).ranges).toEqual([]);
+    expect(cleanSearchSnippet("a * b = c", [{ start: 0, end: 1 }])).toEqual({
+      text: "a * b = c",
+      ranges: [{ start: 0, end: 1 }],
+    });
+  });
+
+  test("ranges are code-point based (emoji counts as one)", () => {
+    const res = cleanSearchSnippet("🚀 **发布**清单", [{ start: 4, end: 6 }]);
+    expect(res.text).toBe("🚀 发布清单");
+    expect(Array.from(res.text).slice(res.ranges[0]!.start, res.ranges[0]!.end).join("")).toBe("发布");
+  });
+});

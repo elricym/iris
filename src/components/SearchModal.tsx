@@ -3,6 +3,7 @@ import { Search, X } from "lucide-react";
 import { AppService, type MatchRange, type SearchHit } from "../mygo";
 import { NativeDialog } from "./NativeDialog";
 import { getCodeLanguageIcon } from "../lib/codeIcons";
+import { cleanSearchSnippet } from "../lib/searchSnippet";
 
 interface SearchModalProps {
   open: boolean;
@@ -166,7 +167,7 @@ export function SearchModal({
           快速搜索文档
         </>
       }
-      subtitle={`范围：${scopeLabel} · 支持路径与文件名自由组合（如 规划 路线、src/sm、文件:行号）`}
+      subtitle={`在${scopeLabel}里搜索`}
     >
       <div className="search-input-wrap">
         <input
@@ -175,7 +176,7 @@ export function SearchModal({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="自由组合路径与文件名（空格不限顺序）或正文关键词…"
+          placeholder="文件名、路径或正文…（空格分隔多个词，可用 文件:行号）"
           role="combobox"
           aria-expanded={open}
           aria-controls={listboxId}
@@ -209,14 +210,21 @@ export function SearchModal({
             const HitIcon = getCodeLanguageIcon(h.path);
             const { dir, dirRuneLen } = splitDirFromPath(h.path);
             const dirRanges = clipRanges(h.pathMatches, dirRuneLen);
-            const showContentDivider = hasFileHits && idx === firstContentIdx;
+            const showFileHeader = hasFileHits && idx === 0 && h.matchKind === "file";
+            const showContentDivider = idx === firstContentIdx;
+            const cleaned = h.snippet ? cleanSearchSnippet(h.snippet, h.snippetMatches) : null;
             const isContentHit = h.matchKind === "content" || (h.line > 0 && Boolean(h.snippet));
 
             return (
               <React.Fragment key={`${h.path}:${h.line}:${h.matchKind ?? ""}`}>
+                {showFileHeader ? (
+                  <div className="search-section-label" role="presentation">
+                    文件名
+                  </div>
+                ) : null}
                 {showContentDivider ? (
                   <div className="search-section-label" role="presentation">
-                    正文匹配
+                    正文
                   </div>
                 ) : null}
                 <button
@@ -251,12 +259,12 @@ export function SearchModal({
                         </span>
                       ) : null}
                     </div>
-                    {isContentHit && h.snippet ? (
+                    {isContentHit && cleaned && cleaned.text ? (
                       <div className="search-hit-snippet">
                         {h.line > 0 ? (
                           <span className="search-hit-line-num">第 {h.line} 行 · </span>
                         ) : null}
-                        <HighlightedText text={h.snippet} ranges={h.snippetMatches} />
+                        <HighlightedText text={cleaned.text} ranges={cleaned.ranges} />
                       </div>
                     ) : null}
                   </div>
@@ -265,6 +273,18 @@ export function SearchModal({
             );
           })
         )}
+      </div>
+      <div className="search-key-hints" aria-hidden="true">
+        <span>
+          <kbd>↑</kbd>
+          <kbd>↓</kbd> 选择
+        </span>
+        <span>
+          <kbd>↵</kbd> 打开
+        </span>
+        <span>
+          <kbd>esc</kbd> 关闭
+        </span>
       </div>
     </NativeDialog>
   );

@@ -4019,6 +4019,37 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border-top: 1px solid var(--border-subtle);
 }
 
+.search-section-label:first-child {
+  margin-top: 0;
+  padding-top: 2px;
+  border-top: none;
+}
+
+.search-key-hints {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+  margin-top: var(--space-1);
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.search-key-hints kbd {
+  display: inline-block;
+  min-width: 18px;
+  margin-right: 2px;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-hover);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  text-align: center;
+  color: var(--text-secondary);
+}
+
 .search-hit-row {
   display: flex;
   align-items: flex-start;
@@ -4107,8 +4138,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .search-hit-line-num {
-  font-family: var(--font-mono);
-  font-size: var(--fs-2xs);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
 
