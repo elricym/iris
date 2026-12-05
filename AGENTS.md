@@ -53,6 +53,7 @@ bun run build:app
 
 - Do **not** draw an `outline` or an outline-like focus ring on any UI box (buttons, inputs, panels, cards, menus, code blocks, etc.). `src/style.css` resets `*:focus, *:focus-visible { outline: none; }` globally; keep it that way.
 - Don't reintroduce outline-like halos either, such as `box-shadow: 0 0 0 2px var(--accent-soft)` on `:focus` / `:focus-within`. To mark focus or selection, change the existing `border-color` or `background` instead.
+- **Every interactive element must still show visible keyboard focus** (WCAG 2.4.7). `src/style.css` has shared `:focus-visible` rules for buttons, tabs, tree items, menu items and links that switch `border-color` to `var(--accent)` and `background` to `var(--accent-soft)` (links get a thick underline). Borderless controls carry `border: 1px solid transparent` so there is a border colour to change. A new control that sets its own `background` or `border` must keep a visible `:focus-visible` state.
 
 ---
 
