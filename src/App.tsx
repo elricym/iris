@@ -49,6 +49,8 @@ import {
 import {
   agentLabel,
   draftContextKey,
+  draftDisplayTitle,
+  draftTitlesFromSessions,
   sessionContextKey,
   sessionsForContext,
   summarizeDraftActivity,
@@ -471,6 +473,12 @@ export function App() {
   const draftActivity = useMemo(
     () => summarizeDraftActivity(agentSessions, runningSessionSet),
     [agentSessions, runningSessionSet]
+  );
+  // Agent drafts are named after what they were asked to do, not their branch.
+  const sessionTitles = useMemo(() => draftTitlesFromSessions(agentSessions), [agentSessions]);
+  const titleOf = useCallback(
+    (t: { id: string; owner: string; title: string; worktreePath: string }) => draftDisplayTitle(t, sessionTitles),
+    [sessionTitles]
   );
 
   const changedFileSet = useMemo(() => {
@@ -1166,7 +1174,7 @@ export function App() {
       // An agent's draft is continued from a copy of it, not from a blank draft of main.
       const created =
         activeTask && activeTask.owner === "external"
-          ? await AppService.adoptAgentDraft(repo.path, activeTask.id, "")
+          ? await AppService.adoptAgentDraft(repo.path, activeTask.id, `继续 ${titleOf(activeTask)}`)
           : await AppService.createTask(repo.path, suggested);
       await refreshTasks(repo.path);
       pendingScrollRatioRef.current = ratio;
@@ -1177,7 +1185,7 @@ export function App() {
       notify({ level: "error", message: errorMessage("创建草稿失败", err) });
       return null;
     }
-  }, [activeFile, activeTask, notify, refreshTasks, repo]);
+  }, [activeFile, activeTask, notify, refreshTasks, repo, titleOf]);
 
   // Agent drafts are read-only in Iris: copy one into a user draft, then merge it like any other.
   const handleAdoptAgentDraft = useCallback(
@@ -1185,7 +1193,7 @@ export function App() {
       if (!repo) return;
       try {
         await flushSaveRef.current();
-        const created = await AppService.adoptAgentDraft(repo.path, task.id, "");
+        const created = await AppService.adoptAgentDraft(repo.path, task.id, `继续 ${titleOf(task)}`);
         await refreshTasks(repo.path);
         void refreshWorktreeStatuses(repo.path, false);
         await switchContext({ kind: "task", taskId: created.id }, true);
@@ -1198,7 +1206,7 @@ export function App() {
         notify({ level: "error", message: errorMessage("复制 Agent 草稿失败", err) });
       }
     },
-    [notify, refreshTasks, refreshWorktreeStatuses, repo, showRightTab, switchContext]
+    [notify, refreshTasks, refreshWorktreeStatuses, repo, showRightTab, switchContext, titleOf]
   );
   const agentNameFor = useCallback(
     (task: TaskInfo) => {
@@ -2269,7 +2277,7 @@ export function App() {
   const searchScopeLabel = activeTask
     ? activeTask.owner === "user"
       ? `草稿「${activeTask.title}」`
-      : `并行 Agent「${activeTask.title}」`
+      : `Agent 草稿「${titleOf(activeTask)}」`
     : isGitRepo
     ? "知识库正式版"
     : "当前文件夹";
@@ -2649,12 +2657,12 @@ export function App() {
                         type="button"
                         className={`nav-item ${isSelected ? "active" : ""}`}
                         onClick={() => void switchContext({ kind: "task", taskId: t.id }, true)}
-                        title={`${t.title}${byAgent ? `\n由 ${creator} 创建，在 Iris 中只读` : ""}${
+                        title={`${titleOf(t)}${byAgent ? `\n由 ${creator} 创建，在 Iris 中只读` : ""}${
                           t.branch ? `\n分支：${t.branch}` : ""
                         }\n路径：${t.worktreePath}`}
                       >
                         <span className={`status-dot ${dotClass} ${isRunning ? "is-pulsing" : ""}`} />
-                        <span className="nav-item-label">{t.title}</span>
+                        <span className="nav-item-label">{titleOf(t)}</span>
                         {byAgent ? (
                           <span className={`agent-mini-tag ${activity ? `agent-${activity.latestAgent}` : ""}`}>
                             {creator}
@@ -3026,8 +3034,13 @@ export function App() {
                   <strong
                     title={`${activeTask.branch ? `分支：${activeTask.branch}\n` : ""}路径：${activeTask.worktreePath}`}
                   >
-                    {activeTask.title}
+                    {titleOf(activeTask)}
                   </strong>
+                  {isExternalAgent && activeTask.branch && titleOf(activeTask) !== activeTask.branch ? (
+                    <span className="context-branch-hint" title="Agent 工作的分支">
+                      {activeTask.branch}
+                    </span>
+                  ) : null}
                   <span style={{ color: "var(--text-secondary)" }}>
                     {activeTask.changedFiles.length > 0
                       ? `${activeTask.changedFiles.length} 个文件有改动`
@@ -3301,6 +3314,7 @@ export function App() {
           setDiffTarget(null);
         }}
         task={diffTarget ?? activeTask}
+        displayTitle={(diffTarget ?? activeTask) ? titleOf((diffTarget ?? activeTask)!) : undefined}
       />
 
       <SearchModal

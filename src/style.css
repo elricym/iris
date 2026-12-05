@@ -1459,6 +1459,16 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--text-primary);
 }
 
+.context-branch-hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+
 .context-banner-info {
   display: flex;
   align-items: center;

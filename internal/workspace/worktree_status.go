@@ -686,6 +686,7 @@ func (m *Manager) GetWorktreeStatuses(ctx context.Context, repoPath string, refr
 		changed []gitcli.ChangedFile
 		stats   gitcli.WorktreeGitStats
 		dirtyAt string
+		subject string // first commit subject, only for worktrees an agent created outside Iris
 	}
 	inspectedByIdx := make([]inspected, len(candidates))
 	var wg sync.WaitGroup
@@ -701,8 +702,9 @@ func (m *Manager) GetWorktreeStatuses(ctx context.Context, repoPath string, refr
 			branch = firstNonEmpty(rw.Branch, meta.Branch)
 			baseBranch = firstNonEmpty(meta.BaseBranch, defBranch)
 		}
+		external := !hasMeta && !strings.HasPrefix(rw.Path, wtRootPrefix)
 		wg.Add(1)
-		go func(idx int, wtPath, br, base string) {
+		go func(idx int, wtPath, br, base string, external bool) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -719,7 +721,10 @@ func (m *Manager) GetWorktreeStatuses(ctx context.Context, repoPath string, refr
 				stats:   stats,
 				dirtyAt: dirtyAt,
 			}
-		}(i, rw.Path, branch, baseBranch)
+			if external {
+				inspectedByIdx[idx].subject = gitcli.FirstCommitSubject(ctx, wtPath, compareRef)
+			}
+		}(i, rw.Path, branch, baseBranch, external)
 	}
 	wg.Wait()
 
@@ -755,6 +760,9 @@ func (m *Manager) GetWorktreeStatuses(ctx context.Context, repoPath string, refr
 			note = meta.Note
 			createdAt = meta.CreatedAt
 			metaUpdatedAt = meta.UpdatedAt
+		}
+		if !isManaged {
+			title = agentDraftTitle(insp.subject, branch, rw.Path)
 		}
 		if title == "" {
 			title = filepath.Base(rw.Path)

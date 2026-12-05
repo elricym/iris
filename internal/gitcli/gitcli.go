@@ -206,6 +206,19 @@ func RunGitRaw(ctx context.Context, dir string, args ...string) (string, error) 
 	return runCmdRaw(ctx, dir, "git", args...)
 }
 
+// FirstCommitSubject returns the subject line of the oldest commit on HEAD that is not
+// on baseRef ("" when there is none), e.g. what an agent said it was doing first.
+func FirstCommitSubject(ctx context.Context, dir, baseRef string) string {
+	if baseRef == "" {
+		return ""
+	}
+	out, err := RunGit(ctx, dir, "log", "--reverse", "--format=%s", baseRef+"..HEAD")
+	if err != nil || out == "" {
+		return ""
+	}
+	return strings.TrimSpace(strings.SplitN(out, "\n", 2)[0])
+}
+
 // RunGH runs a GitHub CLI subcommand inside dir.
 func RunGH(ctx context.Context, dir string, args ...string) (string, error) {
 	return RunCmd(ctx, dir, "gh", args...)

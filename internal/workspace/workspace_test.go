@@ -621,6 +621,9 @@ func TestAdoptAgentDraftCopiesCommitsAndUncommittedChanges(t *testing.T) {
 	if ext.ID == "" {
 		t.Fatalf("external worktree not discovered: %+v", tasks)
 	}
+	if ext.Title != "本周周报草稿" {
+		t.Fatalf("agent draft title should come from its first commit, got %q", ext.Title)
+	}
 
 	adopted, err := mgr.AdoptAgentDraft(ctx, repo.Path, ext.ID, "")
 	if err != nil {
@@ -660,5 +663,20 @@ func TestAdoptAgentDraftCopiesCommitsAndUncommittedChanges(t *testing.T) {
 	}
 	if _, err := mgr.AdoptAgentDraft(ctx, repo.Path, adopted.ID, ""); err == nil {
 		t.Fatalf("adopting a user draft should fail")
+	}
+}
+
+func TestAgentDraftTitle(t *testing.T) {
+	cases := []struct{ subject, branch, path, want string }{
+		{"docs: 整理本周周报", "agent/weekly-summary", "/x/wt", "整理本周周报"},
+		{"feat(diagram)!: 架构图 v2", "claude/architecture-diagram-v2", "/x/wt", "架构图 v2"},
+		{"补充 FAQ", "agent/faq", "/x/wt", "补充 FAQ"},
+		{"", "agent/weekly-summary", "/x/wt", "agent/weekly-summary"},
+		{"docs: ", "", "/x/agent-wt", "agent-wt"},
+	}
+	for _, c := range cases {
+		if got := agentDraftTitle(c.subject, c.branch, c.path); got != c.want {
+			t.Errorf("agentDraftTitle(%q, %q) = %q, want %q", c.subject, c.branch, got, c.want)
+		}
 	}
 }

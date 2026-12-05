@@ -24,6 +24,8 @@ interface DiffModalProps {
   open: boolean;
   onClose: () => void;
   task: TaskInfo | null;
+  /** Human title for agent drafts (instead of the branch-like title). */
+  displayTitle?: string;
 }
 
 type DiffViewMode = "split" | "unified";
@@ -114,14 +116,13 @@ function HunkSection({
 
   return (
     <section className="diff-hunk">
-      <div className="diff-hunk-bar">
+      <div className="diff-hunk-bar" title={hunk.header}>
         <span className="diff-hunk-loc">{locationLabel}</span>
         {hunk.contextHeading ? (
           <span className="diff-hunk-context" title={hunk.contextHeading}>
             {hunk.contextHeading}
           </span>
         ) : null}
-        <span className="diff-hunk-raw">{hunk.header}</span>
       </div>
 
       {mode === "unified" ? (
@@ -268,7 +269,7 @@ function groupChangedFiles(files: TaskInfo["changedFiles"]): FileGroup[] {
 
 const SIDEBAR_MIN_WIDTH = 760;
 
-export function DiffModal({ open, onClose, task }: DiffModalProps) {
+export function DiffModal({ open, onClose, task, displayTitle }: DiffModalProps) {
   const [selectedFile, setSelectedFile] = useState("");
   const [diffText, setDiffText] = useState("");
   const [loading, setLoading] = useState(false);
@@ -393,8 +394,11 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
 
   const effectiveMode: DiffViewMode = isCompact ? "unified" : preferredMode;
   const autoCollapsed = preferredMode === "split" && isCompact;
-  const baseLabel = task.baseBranch || "main";
-  const draftLabel = task.branch || "当前草稿";
+  // Plain words for the two sides; branch names stay available as tooltips.
+  const baseLabel = "正式版";
+  const draftLabel = "这份草稿";
+  const baseBranchHint = task.baseBranch || "main";
+  const draftBranchHint = task.branch || "";
   const fileCount = task.changedFiles.length;
   const currentIndex = selectedFile ? orderedPaths.indexOf(selectedFile) : -1;
   const selectedMeta = task.changedFiles.find((f) => f.path === selectedFile);
@@ -436,10 +440,10 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
       title={
         <>
           <FileDiff size={17} aria-hidden="true" />
-          <span className="diff-dialog-title-text">变更对比 · {task.title}</span>
+          <span className="diff-dialog-title-text">{displayTitle ?? task.title} · 改了什么</span>
         </>
       }
-      subtitle={`基准 ${baseLabel} → 当前草稿 ${draftLabel}`}
+      subtitle={`对比正式版和这份草稿${fileCount > 0 ? `，共 ${fileCount} 个文件有改动` : ""}`}
       footer={
         <div className="diff-dialog-footer">
           <div className="diff-footer-meta">
@@ -657,13 +661,14 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
               <>
                 {effectiveMode === "split" ? (
                   <div className="diff-col-headers" aria-hidden="true">
-                    <div className="diff-col-header diff-col-header--left">
-                      <span className="diff-col-label">修改前</span>
-                      <span className="diff-col-branch">{baseLabel}</span>
+                    <div className="diff-col-header diff-col-header--left" title={`分支 ${baseBranchHint}`}>
+                      <span className="diff-col-label">{baseLabel}</span>
                     </div>
-                    <div className="diff-col-header diff-col-header--right">
-                      <span className="diff-col-label">修改后</span>
-                      <span className="diff-col-branch">{draftLabel}</span>
+                    <div
+                      className="diff-col-header diff-col-header--right"
+                      title={draftBranchHint ? `分支 ${draftBranchHint}` : undefined}
+                    >
+                      <span className="diff-col-label">{draftLabel}</span>
                     </div>
                   </div>
                 ) : null}

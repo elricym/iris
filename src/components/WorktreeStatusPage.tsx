@@ -34,6 +34,7 @@ import { WorktreeProgressBar, type ProgressTone } from "./WorktreeProgressBar";
 import { NativeDialog } from "./NativeDialog";
 import { prStateLabel } from "../lib/labels";
 import { overviewPhase, overviewPhaseLabel, phaseDotClass } from "../lib/draftStatus";
+import { draftDisplayTitle, draftTitlesFromSessions } from "../lib/drafts";
 import { errorMessage, type Notify } from "../lib/notify";
 
 type StageFilter = "all" | "in_progress" | "pr_open" | "merged" | "cleanable";
@@ -161,6 +162,9 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
   const items = useMemo(() => report?.items ?? [], [report?.items]);
   const hasRemote = report?.hasRemote ?? repo.hasRemote;
 
+  const sessionTitles = useMemo(() => draftTitlesFromSessions(agentSessions), [agentSessions]);
+  const titleOf = useCallback((item: WorktreeStatus) => draftDisplayTitle(item, sessionTitles), [sessionTitles]);
+
   const sessionByWorktree = useMemo(() => {
     const map = new Map<string, AgentSession>();
     for (const s of agentSessions) {
@@ -211,7 +215,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
       if (stageFilter === "cleanable" && !it.canCleanSafely) return false;
 
       if (q) {
-        const matchTitle = it.title.toLowerCase().includes(q);
+        const matchTitle = it.title.toLowerCase().includes(q) || titleOf(it).toLowerCase().includes(q);
         const matchBranch = it.branch.toLowerCase().includes(q);
         const matchPath = it.worktreePath.toLowerCase().includes(q);
         const matchPR = it.pr ? `#${it.pr.number} ${it.pr.title}`.toLowerCase().includes(q) : false;
@@ -235,7 +239,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
       return (b.lastActivityAt ?? "").localeCompare(a.lastActivityAt ?? "");
     });
     return sorted;
-  }, [items, ownerFilter, searchQuery, sortMode, stageFilter]);
+  }, [items, ownerFilter, searchQuery, sortMode, stageFilter, titleOf]);
 
   const toggleExpand = (id: string) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -259,7 +263,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
         singleDeleteBranch,
         singleTarget.isDirty ? singleForceDirty : true
       );
-      const label = singleTarget.title || singleTarget.branch;
+      const label = titleOf(singleTarget) || singleTarget.branch;
       setSingleTarget(null);
       await onCleanupDone(`已清理「${label}」并同步最新状态`);
     } catch (err) {
@@ -396,7 +400,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="筛选标题、分支或文件…"
+                placeholder="筛选草稿名或文件…"
                 aria-label="筛选草稿"
               />
               {searchQuery ? (
@@ -501,7 +505,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
             <div className="wt-table" role="table" aria-label="草稿状态列表">
               <div className="wt-thead" role="rowgroup">
                 <div className="wt-tr wt-head-row" role="row">
-                  <div className="wt-th col-name" role="columnheader">草稿 / 分支</div>
+                  <div className="wt-th col-name" role="columnheader">草稿</div>
                   <div className="wt-th col-progress" role="columnheader">进度</div>
                   {hasRemote ? <div className="wt-th col-pr" role="columnheader">PR</div> : null}
                   <div className="wt-th col-time" role="columnheader">更新</div>
@@ -542,13 +546,13 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                                 type="button"
                                 className="wt-row-title-btn"
                                 onClick={() => onOpenWorktree(item)}
-                                title={`点击进入：${item.title}`}
+                                title={`点击进入：${titleOf(item)}`}
                               >
-                                {item.title}
+                                {titleOf(item)}
                               </button>
                             ) : (
-                              <span className="wt-row-title-text" title={item.title}>
-                                {item.title}
+                              <span className="wt-row-title-text" title={titleOf(item)}>
+                                {titleOf(item)}
                               </span>
                             )}
 
@@ -576,10 +580,9 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                           </div>
 
                           <div className="wt-cell-sub">
-                            <span className="wt-sub-branch" title={item.worktreePath}>
+                            <span className="wt-sub-branch" title={`分支 ${item.branch || "（无）"} · ${item.worktreePath}`}>
                               <GitBranch size={10} aria-hidden="true" />
-                              <span>{item.branch || (item.isDetached ? "detached" : "—")}</span>
-                              <span className="wt-branch-base">→ {item.baseBranch}</span>
+                              <span>{item.branch || (item.isDetached ? "未关联分支" : "—")}</span>
                             </span>
 
                             {(item.commitsAhead > 0 || item.commitsBehind > 0) && !item.isPrunable ? (
@@ -723,14 +726,14 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                                     ? "AI 正在运行，无法清理"
                                     : item.canCleanSafely
                                     ? item.isPrunable
-                                      ? "修剪失效记录"
+                                      ? "移除失效记录"
                                       : `安全清理：${item.cleanReason}`
                                     : item.cleanBlockReason || "放弃并删除这份草稿"
                                 }
                                 aria-label={
                                   item.canCleanSafely
                                     ? item.isPrunable
-                                      ? "修剪失效记录"
+                                      ? "移除失效记录"
                                       : "安全清理"
                                     : "删除草稿"
                                 }
@@ -903,13 +906,13 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
               }}
             />
             {singleTarget?.isPrunable
-              ? "修剪失效的草稿记录？"
+              ? "移除已失效的草稿记录？"
               : singleTarget?.canCleanSafely
               ? "安全清理已完成的草稿？"
               : "确认删除未合并的草稿？"}
           </>
         }
-        subtitle={singleTarget?.branch || singleTarget?.worktreePath}
+        subtitle={singleTarget ? titleOf(singleTarget) : undefined}
         footer={
           <>
             <button
@@ -932,7 +935,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
               {cleaningSingle
                 ? "正在清理…"
                 : singleTarget?.isPrunable
-                ? "确认修剪"
+                ? "确认移除"
                 : singleTarget?.canCleanSafely
                 ? "确认安全清理"
                 : "确认删除"}
@@ -966,9 +969,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                   checked={singleDeleteBranch}
                   onChange={(e) => setSingleDeleteBranch(e.target.checked)}
                 />
-                <span>
-                  同时删除本地分支 <code>{singleTarget.branch}</code>
-                </span>
+                <span title={`Git 分支 ${singleTarget.branch}`}>同时删除这份草稿的版本记录</span>
               </label>
             ) : null}
 
@@ -1036,10 +1037,8 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                     onChange={() => toggleBatchPath(it.worktreePath)}
                   />
                   <div className="wt-batch-item-info">
-                    <strong>{it.title}</strong>
-                    <span>
-                      {it.branch || "无分支"} · {it.cleanReason}
-                    </span>
+                    <strong>{titleOf(it)}</strong>
+                    <span title={it.branch ? `分支 ${it.branch}` : undefined}>{it.cleanReason}</span>
                   </div>
                 </label>
               ))}
@@ -1059,7 +1058,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                     onChange={() => toggleBatchPath(it.worktreePath)}
                   />
                   <div className="wt-batch-item-info">
-                    <strong>{it.title}</strong>
+                    <strong>{titleOf(it)}</strong>
                     <span>{it.cleanReason}</span>
                     <code>{it.worktreePath}</code>
                   </div>
@@ -1074,7 +1073,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
               checked={batchDeleteBranch}
               onChange={(e) => setBatchDeleteBranch(e.target.checked)}
             />
-            <span>同时删除所选草稿对应的本地分支</span>
+            <span>同时删除所选草稿的版本记录（Git 分支）</span>
           </label>
         </div>
       </NativeDialog>

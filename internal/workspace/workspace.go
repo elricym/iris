@@ -723,6 +723,21 @@ func (m *Manager) ListWorktreeRefs(ctx context.Context, repoPath string) ([]agen
 	return refs, nil
 }
 
+var conventionalPrefixRe = regexp.MustCompile(`^[A-Za-z]+(\([^)]*\))?!?:\s*`)
+
+// agentDraftTitle is the human title of a worktree an agent created outside Iris: the first
+// commit subject (without a "docs:" style prefix), falling back to the branch / folder name.
+// The branch name stays available as secondary information.
+func agentDraftTitle(firstSubject, branch, wtPath string) string {
+	if t := strings.TrimSpace(conventionalPrefixRe.ReplaceAllString(firstSubject, "")); t != "" {
+		return t
+	}
+	if branch != "" {
+		return branch
+	}
+	return filepath.Base(wtPath)
+}
+
 // ListTasks discovers all active worktrees for repoPath: both app-managed user Tasks
 // and external Agent worktrees created outside Iris.
 func (m *Manager) ListTasks(ctx context.Context, repoPath string) ([]TaskInfo, error) {
@@ -761,11 +776,14 @@ func (m *Manager) ListTasks(ctx context.Context, repoPath string) ([]TaskInfo, e
 
 	// Inspect changed files concurrently with a bounded semaphore to keep large multi-worktree repos snappy.
 	changedByIdx := make([][]gitcli.ChangedFile, len(active))
+	subjectByIdx := make([]string, len(active))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 6)
 	for i, rw := range active {
+		_, hasMeta := metaByPath[rw.Path]
+		external := !hasMeta && !strings.HasPrefix(rw.Path, wtRootPrefix)
 		wg.Add(1)
-		go func(idx int, wtPath string) {
+		go func(idx int, wtPath string, external bool) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -774,7 +792,10 @@ func (m *Manager) ListTasks(ctx context.Context, repoPath string) ([]TaskInfo, e
 				changed = []gitcli.ChangedFile{}
 			}
 			changedByIdx[idx] = changed
-		}(i, rw.Path)
+			if external {
+				subjectByIdx[idx] = gitcli.FirstCommitSubject(ctx, wtPath, defBranch)
+			}
+		}(i, rw.Path, external)
 	}
 	wg.Wait()
 
@@ -807,13 +828,11 @@ func (m *Manager) ListTasks(ctx context.Context, repoPath string) ([]TaskInfo, e
 		isManaged := strings.HasPrefix(rw.Path, wtRootPrefix)
 		owner := "external"
 		status := "external"
-		title := rw.Branch
-		if title == "" {
-			title = filepath.Base(rw.Path)
-		}
+		title := agentDraftTitle(subjectByIdx[i], rw.Branch, rw.Path)
 		if isManaged {
 			owner = "user"
 			status = "draft"
+			title = firstNonEmpty(rw.Branch, filepath.Base(rw.Path))
 		}
 
 		tasks = append(tasks, TaskInfo{
