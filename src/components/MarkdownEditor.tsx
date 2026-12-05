@@ -23,22 +23,26 @@ import {
 } from "./MarkdownReader";
 import { formatLanguageLabel, parseFenceInfo } from "../lib/codeIcons";
 
-// Custom editorial highlight style without CodeMirror's default heading underlines,
-// paired with the full Iris syntax token palette for fenced code blocks.
+// Custom editorial highlight style without CodeMirror's default heading underlines.
+// Fenced code uses the same github-light / github-dark colours as the reader's Shiki
+// highlighting (--gh-* tokens), so code blocks look the same before and after 开始编辑.
 const editorialHighlight = HighlightStyle.define([
   { tag: tags.heading, textDecoration: "none", fontWeight: "700" },
   { tag: tags.link, color: "var(--accent)", textDecoration: "underline" },
   { tag: tags.url, color: "var(--text-muted)" },
   { tag: tags.quote, color: "var(--text-secondary)" },
   { tag: tags.monospace, fontFamily: "var(--font-mono)" },
-  { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword, tags.definitionKeyword], color: "var(--syn-keyword)", fontWeight: "500" },
-  { tag: [tags.string, tags.special(tags.string), tags.attributeValue], color: "var(--syn-string)" },
-  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "var(--syn-number)" },
-  { tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment], color: "var(--syn-comment)", fontStyle: "italic" },
-  { tag: [tags.typeName, tags.className, tags.namespace, tags.tagName], color: "var(--syn-type)" },
-  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "var(--syn-func)" },
-  { tag: [tags.propertyName, tags.attributeName], color: "var(--syn-prop)" },
-  { tag: [tags.operator, tags.punctuation], color: "var(--text-secondary)" },
+  { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword, tags.definitionKeyword, tags.modifier], color: "var(--gh-keyword)" },
+  { tag: [tags.string, tags.special(tags.string), tags.attributeValue, tags.regexp], color: "var(--gh-string)" },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom, tags.propertyName, tags.attributeName], color: "var(--gh-constant)" },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment], color: "var(--gh-comment)" },
+  { tag: [tags.typeName, tags.className, tags.namespace], color: "var(--gh-func)" },
+  { tag: tags.tagName, color: "var(--gh-tag)" },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "var(--gh-func)" },
+  { tag: [tags.inserted], color: "var(--gh-tag)" },
+  { tag: [tags.deleted], color: "var(--gh-keyword)" },
+  { tag: [tags.operator], color: "var(--gh-keyword)" },
+  { tag: [tags.punctuation], color: "var(--text-primary)" },
 ]);
 
 interface MarkdownEditorProps {
@@ -130,6 +134,25 @@ class CodeFenceBadgeWidget extends WidgetType {
   }
 }
 
+/** List bullet / number drawn in the hanging indent, like the reader's list markers. */
+class ListMarkerWidget extends WidgetType {
+  constructor(readonly text: string, readonly ordered: boolean) {
+    super();
+  }
+
+  eq(other: ListMarkerWidget) {
+    return other.text === this.text && other.ordered === this.ordered;
+  }
+
+  toDOM() {
+    const span = document.createElement("span");
+    span.className = `cm-lp-li-marker ${this.ordered ? "is-ordered" : "is-bullet"}`;
+    span.textContent = this.text;
+    span.setAttribute("aria-hidden", "true");
+    return span;
+  }
+}
+
 class CheckboxWidget extends WidgetType {
   constructor(
     readonly checked: boolean,
@@ -143,7 +166,10 @@ class CheckboxWidget extends WidgetType {
   }
 
   toDOM(view: EditorView) {
+    const box = document.createElement("span");
+    box.className = "cm-lp-li-marker";
     const input = document.createElement("input");
+    box.appendChild(input);
     input.type = "checkbox";
     input.checked = this.checked;
     input.className = "cm-lp-checkbox";
@@ -155,7 +181,7 @@ class CheckboxWidget extends WidgetType {
         changes: { from: this.pos, to: this.pos + 3, insert: next },
       });
     });
-    return input;
+    return box;
   }
 }
 
@@ -169,8 +195,10 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
   const ranges: Range<Decoration>[] = [];
   const doc = view.state.doc;
 
+  // Raw Markdown is only revealed where the person is editing: before the editor has focus
+  // (e.g. right after 「开始编辑」) every line renders like the reader.
   const activeLines = new Set<number>();
-  for (const sel of view.state.selection.ranges) {
+  for (const sel of view.hasFocus ? view.state.selection.ranges : []) {
     const startLine = doc.lineAt(sel.from).number;
     const endLine = doc.lineAt(sel.to).number;
     for (let ln = startLine; ln <= endLine; ln++) {
@@ -179,6 +207,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
   }
 
   let inFence = false;
+  let fenceFirstLine = false;
 
   for (const { from, to } of view.visibleRanges) {
     const firstLine = doc.lineAt(from).number;
@@ -200,6 +229,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
       if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
         const opening: boolean = !inFence;
         inFence = opening;
+        fenceFirstLine = opening;
         ranges.push(
           Decoration.line({
             class: opening ? "cm-lp-codeblock-start" : "cm-lp-codeblock-end",
@@ -215,13 +245,25 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
               widget: new CodeFenceBadgeWidget(label, badge),
             }).range(line.from, line.to)
           );
-        } else {
+        } else if (!opening && !isActive && line.to > line.from) {
+          // The reader shows no closing fence either.
+          ranges.push(Decoration.replace({}).range(line.from, line.to));
+        } else if (line.to > line.from) {
           ranges.push(Decoration.mark({ class: "cm-lp-marker" }).range(line.from, line.to));
         }
         continue;
       }
       if (inFence) {
-        ranges.push(Decoration.line({ class: "cm-lp-codeblock" }).range(line.from));
+        ranges.push(
+          Decoration.line({ class: fenceFirstLine ? "cm-lp-codeblock is-first" : "cm-lp-codeblock" }).range(line.from)
+        );
+        fenceFirstLine = false;
+        continue;
+      }
+
+      // 0. Blank lines between blocks: as tall as the reader's paragraph gap
+      if (trimmed === "" && !isActive) {
+        ranges.push(Decoration.line({ class: "cm-lp-gap" }).range(line.from));
         continue;
       }
 
@@ -237,6 +279,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
             : level === 3
             ? "cm-lp-h3"
             : "cm-lp-h4";
+        ranges.push(Decoration.line({ class: `cm-lp-line-h${level}` }).range(line.from));
         if (!isActive) {
           ranges.push(Decoration.replace({}).range(line.from, line.from + hMatch[0].length));
         } else {
@@ -263,16 +306,34 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
         }
       }
 
-      // 3. Task checkboxes (- [ ] / - [x])
-      const cbMatch = /^(\s*[-*+]\s+)(\[[ xX]\])/.exec(text);
-      if (cbMatch && cbMatch[1] && cbMatch[2] && !isActive) {
-        const boxStart = line.from + cbMatch[1].length;
-        const checked = cbMatch[2].toLowerCase() === "[x]";
+      // 3. List items: hanging indent, bullet / number / task checkbox in the indent
+      const liMatch = /^(\s*)([-*+]|\d{1,9}[.)])(\s+)/.exec(text);
+      if (liMatch) {
+        const indent = (liMatch[1] ?? "").replace(/\t/g, "  ").length;
+        const level = Math.min(6, Math.floor(indent / 2));
         ranges.push(
-          Decoration.replace({
-            widget: new CheckboxWidget(checked, boxStart),
-          }).range(line.from, boxStart + 3)
+          Decoration.line({ class: "cm-lp-li", attributes: { style: `--li-level: ${level}` } }).range(line.from)
         );
+        const markerEnd = line.from + liMatch[0].length;
+        const cbMatch = /^(\s*[-*+]\s+)(\[[ xX]\])(\s?)/.exec(text);
+        if (!isActive && cbMatch && cbMatch[1] && cbMatch[2]) {
+          // 3a. Task checkboxes (- [ ] / - [x])
+          const boxStart = line.from + cbMatch[1].length;
+          const checked = cbMatch[2].toLowerCase() === "[x]";
+          ranges.push(
+            Decoration.replace({
+              widget: new CheckboxWidget(checked, boxStart),
+            }).range(line.from, boxStart + 3 + (cbMatch[3] ?? "").length)
+          );
+        } else if (!isActive) {
+          const marker = liMatch[2] ?? "-";
+          const ordered = /\d/.test(marker);
+          ranges.push(
+            Decoration.replace({
+              widget: new ListMarkerWidget(ordered ? marker.replace(")", ".") : "•", ordered),
+            }).range(line.from, markerEnd)
+          );
+        }
       }
 
       // 4. Inline patterns: `code`, [label](url), bare URLs, **bold**, *italic*, ~~strike~~, [[WikiLink]]
@@ -536,7 +597,7 @@ const livePreviewPlugin = ViewPlugin.fromClass(
       this.decorations = buildLivePreviewDecorations(view);
     }
     update(update: ViewUpdate) {
-      if (update.docChanged || update.selectionSet || update.viewportChanged) {
+      if (update.docChanged || update.selectionSet || update.viewportChanged || update.focusChanged) {
         this.decorations = buildLivePreviewDecorations(update.view);
       }
     }
