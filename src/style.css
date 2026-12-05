@@ -10,7 +10,8 @@
 
   --text-primary-light: #1e1a28;
   --text-secondary-light: #584f6b;
-  --text-muted-light: #7c7291;
+  /* Muted text meets 4.5:1 on the sidebar (#f3eff8) and canvas */
+  --text-muted-light: #6e6483;
 
   --accent-light: #7c5cbf;
   --accent-hover-light: #6949ab;
@@ -21,6 +22,10 @@
   --success-soft-light: rgba(37, 115, 89, 0.11);
   --warning-light: #b67612;
   --warning-soft-light: rgba(182, 118, 18, 0.12);
+  /* Warning-coloured text (the fill colour above is only 3.56:1 for small text; this is 4.8:1 even on warning-soft pills) */
+  --warning-text-light: #875609;
+  /* Accent-coloured small text on accent-soft pills (5:1 instead of 3.8:1) */
+  --accent-ink-light: #6a48ae;
   --agent-light: #4a64c4;
   --agent-soft-light: rgba(74, 100, 196, 0.12);
   --danger-light: #be3b52;
@@ -31,7 +36,7 @@
   --syn-keyword-light: #7c4dff;
   --syn-string-light: #1f7a5c;
   --syn-number-light: #b85d19;
-  --syn-comment-light: #897f9c;
+  --syn-comment-light: #6f6585;
   --syn-type-light: #3558c4;
   --syn-func-light: #6941b8;
   --syn-prop-light: #8f3d7a;
@@ -66,6 +71,8 @@
   --success-soft-dark: rgba(94, 196, 158, 0.15);
   --warning-dark: #e6b355;
   --warning-soft-dark: rgba(230, 179, 85, 0.16);
+  --warning-text-dark: #e6b355;
+  --accent-ink-dark: #c9b3f5;
   --agent-dark: #8aa6ff;
   --agent-soft-dark: rgba(138, 166, 255, 0.16);
   --danger-dark: #ef768a;
@@ -108,6 +115,8 @@
   --success-soft: var(--success-soft-light);
   --warning: var(--warning-light);
   --warning-soft: var(--warning-soft-light);
+  --warning-text: var(--warning-text-light);
+  --accent-ink: var(--accent-ink-light);
   --agent: var(--agent-light);
   --agent-soft: var(--agent-soft-light);
   --danger: var(--danger-light);
@@ -151,6 +160,8 @@
     --success-soft: var(--success-soft-dark);
     --warning: var(--warning-dark);
     --warning-soft: var(--warning-soft-dark);
+    --warning-text: var(--warning-text-dark);
+    --accent-ink: var(--accent-ink-dark);
     --agent: var(--agent-dark);
     --agent-soft: var(--agent-soft-dark);
     --danger: var(--danger-dark);
@@ -195,6 +206,8 @@
     --success-soft: light-dark(var(--success-soft-light), var(--success-soft-dark));
     --warning: light-dark(var(--warning-light), var(--warning-dark));
     --warning-soft: light-dark(var(--warning-soft-light), var(--warning-soft-dark));
+    --warning-text: light-dark(var(--warning-text-light), var(--warning-text-dark));
+    --accent-ink: light-dark(var(--accent-ink-light), var(--accent-ink-dark));
     --agent: light-dark(var(--agent-light), var(--agent-dark));
     --agent-soft: light-dark(var(--agent-soft-light), var(--agent-soft-dark));
     --danger: light-dark(var(--danger-light), var(--danger-dark));
@@ -218,9 +231,6 @@
     --diff-empty-bg: light-dark(var(--diff-empty-bg-light), var(--diff-empty-bg-dark));
     --diff-empty-stripe: light-dark(var(--diff-empty-stripe-light), var(--diff-empty-stripe-dark));
   }
-
-  /* Text drawn in the warning colour (tuned for contrast separately from the fill colour) */
-  --warning-text: var(--warning);
 
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -953,7 +963,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .count-pill.accent {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .count-pill.success {
@@ -1322,7 +1332,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .sync-status.tone-warn > svg:first-child {
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .sync-status.tone-danger {
@@ -1738,7 +1748,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .mode-badge.task {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .mode-badge.external {
@@ -2873,7 +2883,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .diff-tab-dot--modified {
   background: var(--warning-soft);
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .diff-card {
@@ -3094,7 +3104,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .diff-status-badge--modified {
   background: var(--warning-soft);
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .diff-file-path {
@@ -4596,12 +4606,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .agent-mini-tag.agent-agy {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .agent-mini-tag.agent-claude {
   background: var(--warning-soft);
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .agent-mini-tag.agent-codex {
@@ -5328,7 +5338,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .wt-notice.warn svg {
-  color: var(--warning);
+  color: var(--warning-text);
   flex-shrink: 0;
 }
 
@@ -5512,7 +5522,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-owner-badge.user {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .wt-owner-badge.external {
@@ -5527,7 +5537,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .wt-inline-flag.warn {
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .wt-cell-sub {
@@ -5586,7 +5596,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .wt-sub-ab .ab-down {
   display: inline-flex;
   align-items: center;
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .wt-sub-files {
@@ -5725,7 +5735,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .wt-pr-link.is-conflict {
   background: var(--warning-soft);
   border-color: transparent;
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .wt-muted-dash {
@@ -5902,7 +5912,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   padding: 2px 7px;
   border-radius: 5px;
   background: var(--warning-soft);
-  color: var(--warning);
+  color: var(--warning-text);
   font-size: 11px;
   font-weight: 500;
 }
@@ -5952,7 +5962,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-pr-pill.warn {
   background: var(--warning-soft);
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .wt-session-link {
@@ -6602,7 +6612,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .file-drop-card em {
   font-style: normal;
   font-size: 12px;
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 .file-drop-card small {
