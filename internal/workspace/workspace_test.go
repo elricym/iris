@@ -463,6 +463,14 @@ func TestClassifyStatFileAndListFilesFiltering(t *testing.T) {
 	mustWriteBytes(".hidden.md", []byte("hidden"))
 	mustWriteBytes("node_modules/pkg/index.js", []byte("ignored"))
 	mustWriteBytes("dist/bundle.js", []byte("ignored"))
+	mustWriteBytes(".github/workflows/ci.yml", []byte("name: ci\n"))
+	mustWriteBytes(".git/HEAD", []byte("ref: refs/heads/main\n"))
+	mustWriteBytes(".iris-inbox/batch/pasted-1.md", []byte("staged"))
+	mustWriteBytes(".claude/settings.json", []byte("{}\n"))
+	mustWriteBytes(".claude/worktrees/wt1/.git", []byte("gitdir: /repo/.git/worktrees/wt1\n"))
+	mustWriteBytes(".claude/worktrees/wt1/README.md", []byte("# copy\n"))
+	mustWriteBytes("vendor-sub/.git", []byte("gitdir: ../.git/modules/vendor-sub\n"))
+	mustWriteBytes("vendor-sub/lib.go", []byte("package sub\n"))
 
 	// Extensionless UTF-8 text file is sniffed as viewable code
 	stText, err := mgr.StatFile(root, "NOTES")
@@ -487,7 +495,8 @@ func TestClassifyStatFileAndListFilesFiltering(t *testing.T) {
 		t.Fatalf("expected ResolveFullPath to reject path traversal")
 	}
 
-	// ListFiles skips dotfiles/ignoredDirs and sorts directories before files
+	// ListFiles shows dotfiles and dot-folders, skips Git internals, staging, build output and
+	// nested linked worktrees (but not submodules), and sorts directories before files
 	nodes, err := mgr.ListFiles(root)
 	if err != nil {
 		t.Fatalf("ListFiles: %v", err)
@@ -496,7 +505,7 @@ func TestClassifyStatFileAndListFilesFiltering(t *testing.T) {
 	for _, n := range nodes {
 		names = append(names, n.Name)
 	}
-	wantNames := []string{"a-dir", "b-dir", "blob.dat", "NOTES"}
+	wantNames := []string{".claude", ".github", "a-dir", "b-dir", "vendor-sub", ".hidden.md", "blob.dat", "NOTES"}
 	if len(names) != len(wantNames) {
 		t.Fatalf("ListFiles names = %v, want %v", names, wantNames)
 	}
@@ -504,6 +513,14 @@ func TestClassifyStatFileAndListFilesFiltering(t *testing.T) {
 		if names[i] != wantNames[i] {
 			t.Fatalf("ListFiles[%d] = %q, want %q (all=%v)", i, names[i], wantNames[i], names)
 		}
+	}
+	claude := nodes[0]
+	if len(claude.Children) != 2 || claude.Children[0].Path != ".claude/worktrees" ||
+		len(claude.Children[0].Children) != 0 || claude.Children[1].Path != ".claude/settings.json" {
+		t.Fatalf("nested worktree should be skipped under .claude, got %+v", claude.Children)
+	}
+	if gh := nodes[1]; len(gh.Children) != 1 || gh.Children[0].Path != ".github/workflows" {
+		t.Fatalf(".github children = %+v", gh.Children)
 	}
 }
 

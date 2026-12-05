@@ -1611,7 +1611,9 @@ export function App() {
       if (!repo || paths.length === 0) return;
       const first = paths[0]!;
       const target = resolveDroppedFile(first, activeRootDir, repo.path);
-      const hidden = (rel: string) => rel.split("/").some((seg) => seg.startsWith(".") || seg === "node_modules");
+      // Dot-folders like .github show in the file tree, so only what the tree never lists opens in the preview dialog.
+      const hidden = (rel: string) =>
+        rel.split("/").some((seg) => seg === ".git" || seg === ".iris-inbox" || seg === "node_modules");
       if (paths.length > 1) {
         notify(`一次只能查看一个文件，已打开「${splitPath(first).name}」；想一起整理可以拖到「收件」按钮`);
       }
