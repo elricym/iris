@@ -775,7 +775,7 @@ func TestAdoptAgentDraftKeepsSymlinksAndModes(t *testing.T) {
 	}
 }
 
-func TestAdoptAgentDraftRefusesSymlinkedParentFolders(t *testing.T) {
+func TestAdoptAgentDraftCopiesSymlinkedFoldersAsLinks(t *testing.T) {
 	ctx := context.Background()
 	mgr, err := NewManager(t.TempDir())
 	if err != nil {
@@ -786,19 +786,26 @@ func TestAdoptAgentDraftRefusesSymlinkedParentFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "x.md"), []byte("outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	ext := newAgentWorktree(t, ctx, repo.Path, "agent/escape")
-	// A path whose parent is a symlinked folder: writing through it would leave the worktree.
+	// The agent adds a symlinked folder pointing outside every worktree.
 	if err := os.Symlink(outside, filepath.Join(ext, "linked")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(outside, "x.md"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
+	adopted, err := mgr.AdoptAgentDraft(ctx, repo.Path, externalTaskID(t, ctx, mgr, repo.Path, ext), "")
+	if err != nil {
+		t.Fatalf("AdoptAgentDraft: %v", err)
 	}
-	dst := t.TempDir()
-	if err := copyEntry(ext, dst, "linked/x.md"); err == nil {
-		t.Fatalf("expected a refusal for a path under a symlinked folder")
+	info, err := os.Lstat(filepath.Join(adopted.WorktreePath, "linked"))
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("a symlinked folder must be copied as a link, got %v %v", info, err)
 	}
-	_ = mgr
+	entries, _ := os.ReadDir(outside)
+	if len(entries) != 1 {
+		t.Fatalf("nothing may be written through the link, outside now has %d entries", len(entries))
+	}
 }
 
 func TestAdoptAgentDraftPinsSnapshotWhenAgentCommits(t *testing.T) {
@@ -819,7 +826,7 @@ func TestAdoptAgentDraftPinsSnapshotWhenAgentCommits(t *testing.T) {
 
 	// The agent commits its work right after Iris read the status.
 	fired := false
-	adoptHookAfterStatus = func() {
+	adoptHookBetweenSnapshots = func() {
 		if fired {
 			return
 		}
@@ -828,7 +835,7 @@ func TestAdoptAgentDraftPinsSnapshotWhenAgentCommits(t *testing.T) {
 			t.Errorf("agent commit: %v", err)
 		}
 	}
-	defer func() { adoptHookAfterStatus = nil }()
+	defer func() { adoptHookBetweenSnapshots = nil }()
 
 	adopted, err := mgr.AdoptAgentDraft(ctx, repo.Path, id, "")
 	if err != nil {

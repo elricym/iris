@@ -282,9 +282,58 @@ func (s *AppService) CheckDraftCleanup(repoPath, taskID string) (workspace.Draft
 
 // CleanupMergedDraft removes a merged draft after re-checking it; never forces.
 func (s *AppService) CleanupMergedDraft(repoPath, taskID string) error {
+	if s.agentBusyInTask(repoPath, taskID) {
+		return errors.New("这份草稿里有正在运行的 AI，请先停止后再清理")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	return s.wm.CleanupMergedDraft(ctx, repoPath, taskID)
+}
+
+// DraftSnapshotToken pins a draft's exact state when the person is asked to discard it.
+func (s *AppService) DraftSnapshotToken(repoPath, taskID string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return s.wm.DraftSnapshotToken(ctx, repoPath, taskID)
+}
+
+// DiscardTaskIfUnchanged deletes a draft only if it is still in the confirmed state and no
+// AI is working in it; otherwise the draft is kept and the reason returned.
+func (s *AppService) DiscardTaskIfUnchanged(repoPath, taskID, token string) (workspace.DiscardResult, error) {
+	if s.agentBusyInTask(repoPath, taskID) {
+		return workspace.DiscardResult{Reason: "这份草稿里还有 AI 在工作，已保留，没有删除"}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	return s.wm.DiscardTaskIfUnchanged(ctx, repoPath, taskID, token)
+}
+
+// ReadFileVersioned reads a file together with the version of exactly those bytes.
+func (s *AppService) ReadFileVersioned(rootDir, relPath string) (workspace.VersionedFile, error) {
+	return s.wm.ReadFileVersioned(rootDir, relPath)
+}
+
+// SaveFile writes a draft file only if it is still at baseVersion (see SaveResult).
+func (s *AppService) SaveFile(worktreePath, relPath, content, baseVersion string) (workspace.SaveResult, error) {
+	return s.wm.SaveFile(worktreePath, relPath, content, baseVersion)
+}
+
+func (s *AppService) agentBusyInTask(repoPath, taskID string) bool {
+	if s.runner == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	tasks, err := s.wm.ListTasks(ctx, repoPath)
+	if err != nil {
+		return true // can't tell: assume busy and keep the draft
+	}
+	for _, t := range tasks {
+		if t.ID == taskID {
+			return s.runner.HasActiveWorkDir(t.WorktreePath)
+		}
+	}
+	return false
 }
 
 // DiscardTask deletes a user-managed worktree and its local branch.
@@ -314,13 +363,24 @@ func (s *AppService) GetWorktreeStatuses(repoPath string, refreshRemote bool) (w
 }
 
 // CleanupWorktree safely removes a worktree (and optionally its local branch), refusing active Agent directories.
-func (s *AppService) CleanupWorktree(repoPath, worktreePath, branchName string, allowExternal, deleteBranch, force bool) error {
+func (s *AppService) CleanupWorktree(repoPath, worktreePath, branchName, expectedHead string, allowExternal, deleteBranch, force bool) error {
 	if s.runner != nil && s.runner.HasActiveWorkDir(worktreePath) {
 		return errors.New("当前目录有正在运行的 AI Agent 任务，请先停止后再清理")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	return s.wm.CleanupWorktree(ctx, repoPath, worktreePath, branchName, allowExternal, deleteBranch, force)
+	return s.wm.CleanupWorktree(ctx, repoPath, worktreePath, branchName, expectedHead, allowExternal, deleteBranch, force)
+}
+
+// CleanupWorktreeSafely removes a merged draft after re-checking its real HEAD and files;
+// never forced, and the branch is only deleted at the verified commit.
+func (s *AppService) CleanupWorktreeSafely(repoPath, worktreePath, branchHint string, allowExternal bool) error {
+	if s.runner != nil && s.runner.HasActiveWorkDir(worktreePath) {
+		return errors.New("当前目录有正在运行的 AI Agent 任务，请先停止后再清理")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return s.wm.CleanupWorktreeSafely(ctx, repoPath, worktreePath, branchHint, allowExternal)
 }
 
 // CleanupWorktreesBatch cleans multiple worktrees and reports per-item outcomes.

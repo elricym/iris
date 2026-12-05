@@ -490,3 +490,35 @@ func TestWorktreeDiffTrackedUntrackedAndChinesePaths(t *testing.T) {
 		t.Fatalf("changed files should list unquoted Chinese paths, got %+v", changed)
 	}
 }
+
+func TestWorktreeDiffUntrackedOddNames(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := InitRepo(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	EnsureGitIdentity(ctx, dir)
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CommitAll(ctx, dir, "init"); err != nil {
+		t.Fatal(err)
+	}
+	base, _ := RunGit(ctx, dir, "rev-parse", "HEAD")
+	cases := map[string]string{
+		"trail .md":    "+++ b/trail .md\t",    // Git adds one TAB after names with spaces
+		"new\nline.md": `+++ "b/new\nline.md"`, // control characters are always C-quoted
+	}
+	for name, header := range cases {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, err := WorktreeDiff(ctx, dir, base, name)
+		if err != nil {
+			t.Fatalf("%q: %v", name, err)
+		}
+		if !strings.Contains(out, header) || !strings.Contains(out, "+x") {
+			t.Fatalf("%q: Git should write the header itself, got %q", name, out)
+		}
+	}
+}

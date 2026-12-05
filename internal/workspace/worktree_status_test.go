@@ -254,13 +254,13 @@ func TestWorktreeStatusTrackingEndToEnd(t *testing.T) {
 	}
 
 	// Safety checks on CleanupWorktree
-	if err := mgr.CleanupWorktree(ctx, repo.Path, repo.Path, "main", true, false, true); err == nil {
+	if err := mgr.CleanupWorktree(ctx, repo.Path, repo.Path, "main", "", true, false, true); err == nil {
 		t.Fatalf("must refuse removing main repo root")
 	}
-	if err := mgr.CleanupWorktree(ctx, repo.Path, mergedExtDir, "ext/merged-feature", false, true, false); err == nil {
+	if err := mgr.CleanupWorktree(ctx, repo.Path, mergedExtDir, "ext/merged-feature", "", false, true, false); err == nil {
 		t.Fatalf("must refuse removing external worktree without allowExternal")
 	}
-	if err := mgr.CleanupWorktree(ctx, repo.Path, dirtyTask.WorktreePath, dirtyTask.Branch, false, true, false); err == nil {
+	if err := mgr.CleanupWorktree(ctx, repo.Path, dirtyTask.WorktreePath, dirtyTask.Branch, "", false, true, false); err == nil {
 		t.Fatalf("must refuse removing dirty worktree without force")
 	}
 

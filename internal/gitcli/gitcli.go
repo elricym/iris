@@ -204,6 +204,82 @@ func RunGit(ctx context.Context, dir string, args ...string) (string, error) {
 	return RunCmd(ctx, dir, "git", args...)
 }
 
+// RunGitEnv runs a git subcommand with extra environment variables (e.g. GIT_INDEX_FILE
+// pointing at a temporary index), returning stdout with trailing newlines trimmed.
+func RunGitEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	out, _, err := runGitCode(ctx, dir, env, args...)
+	return strings.TrimRight(out, "\r\n"), err
+}
+
+// runGitCode runs git and also returns its exit code (-1 when it could not start).
+func runGitCode(ctx context.Context, dir string, env []string, args ...string) (string, int, error) {
+	bin := LookBinary("git")
+	if bin == "" {
+		return "", -1, errors.New("未找到命令 git，请先安装并确保其在 PATH 中")
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
+	if dir != "" {
+		cmd.Dir = dir
+	}
+	cmd.Env = append(AugmentedEnv(), env...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	code := 0
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			code = exitErr.ExitCode()
+		} else {
+			code = -1
+		}
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return stdout.String(), code, fmt.Errorf("git %s 失败: %s", strings.Join(args, " "), msg)
+	}
+	return stdout.String(), code, nil
+}
+
+// WorktreeHead returns the commit a worktree really has checked out and its branch
+// ("" when HEAD is detached). This is the truth, unlike the branch recorded in metadata.
+func WorktreeHead(ctx context.Context, worktreePath string) (sha, branch string, err error) {
+	sha, err = RunGit(ctx, worktreePath, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return "", "", err
+	}
+	branch, _ = RunGit(ctx, worktreePath, "symbolic-ref", "--short", "-q", "HEAD")
+	return sha, strings.TrimSpace(branch), nil
+}
+
+// IsWorktreeClean reports whether a worktree has no modified, staged or untracked files.
+func IsWorktreeClean(ctx context.Context, worktreePath string) (bool, error) {
+	out, err := runCmdRaw(ctx, worktreePath, "git", "status", "--porcelain=v1", "-z", "-uall")
+	if err != nil {
+		return false, err
+	}
+	return out == "", nil
+}
+
+// DeleteBranchAt deletes refs/heads/<branch> only while it still points at expectedSHA, so
+// commits added after a safety check are never deleted with it. Returns false (no error)
+// when the branch is gone or has moved.
+func DeleteBranchAt(ctx context.Context, repoRoot, branch, expectedSHA string) (bool, error) {
+	if branch == "" || expectedSHA == "" {
+		return false, nil
+	}
+	cur := ResolveRefSHA(ctx, repoRoot, "refs/heads/"+branch)
+	if cur == "" || cur != expectedSHA {
+		return false, nil
+	}
+	if _, err := RunGit(ctx, repoRoot, "update-ref", "-d", "refs/heads/"+branch, expectedSHA); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // RunGitRaw runs a git subcommand without trimming leading whitespace, for formats such
 // as `status --porcelain` whose first column may be a space.
 func RunGitRaw(ctx context.Context, dir string, args ...string) (string, error) {
@@ -760,12 +836,17 @@ func WorktreeDiff(ctx context.Context, worktreePath, baseRef, relPath string) (s
 		return "", err
 	}
 	// An empty diff means "unchanged" for a tracked file. Only a file Git really doesn't
-	// track is shown as newly added.
+	// track is shown as newly added, and Git itself writes that diff (and its headers, with
+	// Git's own quoting for odd file names such as ones with newlines or trailing spaces).
 	if out == "" && relPath != "" && isUntracked(ctx, worktreePath, relPath) {
-		full := filepath.Join(worktreePath, filepath.FromSlash(relPath))
-		if data, readErr := os.ReadFile(full); readErr == nil {
-			return addedFileDiff(relPath, string(data)), nil
+		added, code, err := runGitCode(ctx, worktreePath, nil, "-c", "core.quotePath=false", "diff", "--no-index", "--", "/dev/null", relPath)
+		if code == 1 { // --no-index exits 1 when the files differ, which is the normal case here
+			return added, nil
 		}
+		if err != nil {
+			return "", err
+		}
+		return added, nil
 	}
 	return out, nil
 }
@@ -777,23 +858,6 @@ func isUntracked(ctx context.Context, worktreePath, relPath string) bool {
 	}
 	out, err := RunGit(ctx, worktreePath, "ls-files", "--others", "--exclude-standard", "-z", "--", relPath)
 	return err == nil && strings.TrimRight(out, "\x00") != ""
-}
-
-// addedFileDiff renders a new file as a unified diff that adds every line.
-func addedFileDiff(relPath, content string) string {
-	lines := strings.Split(content, "\n")
-	if len(lines) > 0 && lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "diff --git a/%s b/%s\nnew file mode 100644\n--- /dev/null\n+++ b/%s\n", relPath, relPath, relPath)
-	if len(lines) > 0 {
-		fmt.Fprintf(&b, "@@ -0,0 +1,%d @@\n", len(lines))
-		for _, l := range lines {
-			b.WriteString("+" + l + "\n")
-		}
-	}
-	return b.String()
 }
 
 // CommitAll stages all changes in worktreePath and creates a commit if dirty.

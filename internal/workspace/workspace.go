@@ -457,16 +457,26 @@ func (m *Manager) CreateTask(ctx context.Context, repoPath, title string) (TaskI
 	return m.createTask(ctx, repoPath, title, "")
 }
 
-// createTask creates a user draft. The worktree starts at fromRef when given (to continue
-// someone else's branch), otherwise at the freshest main; BaseHead always records main so
-// merge verification still compares against the main version.
+// createTask creates and publishes a user draft (see prepareTask / publishTask).
 func (m *Manager) createTask(ctx context.Context, repoPath, title, fromRef string) (TaskInfo, error) {
+	meta, err := m.prepareTask(ctx, repoPath, title, fromRef)
+	if err != nil {
+		return TaskInfo{}, err
+	}
+	return m.publishTask(meta), nil
+}
+
+// prepareTask creates the worktree and branch for a user draft without registering it, so a
+// half-made draft (e.g. while an agent draft is still being copied in) is never listed. The
+// worktree starts at fromRef when given, otherwise at the freshest main; BaseHead always
+// records main so merge verification still compares against the main version.
+func (m *Manager) prepareTask(ctx context.Context, repoPath, title, fromRef string) (TaskMeta, error) {
 	root, err := gitcli.RepoRoot(ctx, repoPath)
 	if err != nil {
-		return TaskInfo{}, errors.New("当前目录尚未初始化 Git，请先点击「初始化 Git」后再开启独立草稿")
+		return TaskMeta{}, errors.New("当前目录尚未初始化 Git，请先点击「初始化 Git」后再开启独立草稿")
 	}
 	if err := gitcli.EnsureInitialCommit(ctx, root, "chore: 初始化基线快照"); err != nil {
-		return TaskInfo{}, err
+		return TaskMeta{}, err
 	}
 	repoHash := hashRepoPath(root)
 	defBranch := gitcli.DefaultBranch(ctx, root)
@@ -508,14 +518,14 @@ func (m *Manager) createTask(ctx context.Context, repoPath, title, fromRef strin
 	}
 
 	if err := gitcli.CreateWorktree(ctx, root, wtPath, branchName, startPoint); err != nil {
-		return TaskInfo{}, err
+		return TaskMeta{}, err
 	}
 
 	if resolved, err := filepath.EvalSymlinks(wtPath); err == nil {
 		wtPath = resolved
 	}
 
-	meta := TaskMeta{
+	return TaskMeta{
 		ID:           taskID,
 		RepoHash:     repoHash,
 		Title:        title,
@@ -526,10 +536,13 @@ func (m *Manager) createTask(ctx context.Context, repoPath, title, fromRef strin
 		Status:       "draft",
 		CreatedAt:    now.Format(time.RFC3339),
 		UpdatedAt:    now.Format(time.RFC3339),
-	}
+	}, nil
+}
 
+// publishTask registers a prepared draft so it appears in the task list.
+func (m *Manager) publishTask(meta TaskMeta) TaskInfo {
 	m.mu.Lock()
-	m.state.Tasks[taskID] = meta
+	m.state.Tasks[meta.ID] = meta
 	_ = m.saveStateLocked()
 	m.mu.Unlock()
 
@@ -544,287 +557,7 @@ func (m *Manager) createTask(ctx context.Context, repoPath, title, fromRef strin
 		CreatedAt:    meta.CreatedAt,
 		UpdatedAt:    meta.UpdatedAt,
 		ChangedFiles: []gitcli.ChangedFile{},
-	}, nil
-}
-
-// adoptHookAfterStatus is a test seam: it runs between reading the agent's status and
-// re-reading its HEAD, so tests can simulate an agent committing at that moment.
-var adoptHookAfterStatus func()
-
-// AdoptAgentDraft copies a draft an external agent created into a new user draft, so it can
-// be edited and merged in Iris without touching the agent's own worktree. The new branch
-// starts at the agent branch's tip (its commits come along) and the agent's uncommitted
-// changes are copied over as uncommitted changes.
-//
-// The source is pinned: HEAD is read before and after the status scan (and again after the
-// copy), so a commit the agent makes meanwhile is never silently left out.
-func (m *Manager) AdoptAgentDraft(ctx context.Context, repoPath, taskID, title string) (TaskInfo, error) {
-	root, err := gitcli.RepoRoot(ctx, repoPath)
-	if err != nil {
-		return TaskInfo{}, err
 	}
-	tasks, err := m.ListTasks(ctx, root)
-	if err != nil {
-		return TaskInfo{}, err
-	}
-	var src *TaskInfo
-	for i := range tasks {
-		if tasks[i].ID == taskID {
-			src = &tasks[i]
-			break
-		}
-	}
-	if src == nil {
-		return TaskInfo{}, errors.New("没有找到这份 Agent 草稿，可能已被清理")
-	}
-	if src.Owner == "user" {
-		return TaskInfo{}, errors.New("这已经是你的草稿，可以直接编辑和合并")
-	}
-
-	tip, entries, err := pinAgentSnapshot(ctx, src.WorktreePath)
-	if err != nil {
-		return TaskInfo{}, err
-	}
-	title = strings.TrimSpace(title)
-	if title == "" {
-		title = "继续 " + src.Title
-	}
-	created, err := m.createTask(ctx, root, title, tip)
-	if err != nil {
-		return TaskInfo{}, err
-	}
-	fail := func(cause error) (TaskInfo, error) {
-		// Roll back on a fresh context: the caller's may already be cancelled or expired.
-		rbCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if rbErr := m.DiscardTask(rbCtx, root, created.ID); rbErr != nil {
-			return TaskInfo{}, fmt.Errorf("%w（清理未完成的草稿 %s 也失败了：%v）", cause, created.WorktreePath, rbErr)
-		}
-		return TaskInfo{}, cause
-	}
-	if err := applyStatusEntries(src.WorktreePath, created.WorktreePath, entries); err != nil {
-		return fail(fmt.Errorf("复制 Agent 草稿里尚未提交的改动失败：%w", err))
-	}
-	if now := gitcli.ResolveRefSHA(ctx, src.WorktreePath, "HEAD"); now != tip {
-		return fail(errors.New("Agent 正在往这份草稿里提交，复制已取消，请稍后再试"))
-	}
-	changed, _ := gitcli.WorktreeChangedFiles(ctx, created.WorktreePath, created.BaseBranch)
-	if changed == nil {
-		changed = []gitcli.ChangedFile{}
-	}
-	created.ChangedFiles = changed
-	return created, nil
-}
-
-// statusEntry is one path from `git status --porcelain=v1 -z`.
-type statusEntry struct {
-	XY       string
-	Path     string
-	OrigPath string // set for renames / copies
-}
-
-func parsePorcelainZ(out string) []statusEntry {
-	parts := strings.Split(out, "\x00")
-	var entries []statusEntry
-	for i := 0; i < len(parts); i++ {
-		p := parts[i]
-		if len(p) < 4 {
-			continue
-		}
-		e := statusEntry{XY: p[:2], Path: p[3:]}
-		if (e.XY[0] == 'R' || e.XY[0] == 'C') && i+1 < len(parts) {
-			e.OrigPath = parts[i+1]
-			i++
-		}
-		entries = append(entries, e)
-	}
-	return entries
-}
-
-// pinAgentSnapshot reads HEAD and the uncommitted changes as one consistent snapshot:
-// HEAD is read before and after the status scan, and the scan is retried if it moved.
-func pinAgentSnapshot(ctx context.Context, srcDir string) (string, []statusEntry, error) {
-	for attempt := 0; attempt < 3; attempt++ {
-		before := gitcli.ResolveRefSHA(ctx, srcDir, "HEAD")
-		if before == "" {
-			return "", nil, fmt.Errorf("读取 Agent 草稿的最新提交失败：%s", srcDir)
-		}
-		out, err := gitcli.RunGitRaw(ctx, srcDir, "-c", "core.quotePath=false", "status", "--porcelain=v1", "-z", "-uall")
-		if err != nil {
-			return "", nil, err
-		}
-		if adoptHookAfterStatus != nil {
-			adoptHookAfterStatus()
-		}
-		if after := gitcli.ResolveRefSHA(ctx, srcDir, "HEAD"); after == before {
-			return before, parsePorcelainZ(out), nil
-		}
-	}
-	return "", nil, errors.New("Agent 正在往这份草稿里提交，暂时无法复制，请稍后再试")
-}
-
-// applyStatusEntries mirrors the source's uncommitted edits into dstDir (checked out at the
-// same commit). Symlinks are copied as symlinks and never followed on either side, file
-// modes (e.g. the exec bit) are kept, and anything else (sockets, devices, …) is refused.
-func applyStatusEntries(srcDir, dstDir string, entries []statusEntry) error {
-	for _, e := range entries {
-		if e.XY[0] == 'R' && e.OrigPath != "" {
-			if err := removeEntry(dstDir, e.OrigPath); err != nil {
-				return err
-			}
-		}
-		if err := copyEntry(srcDir, dstDir, e.Path); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// copyEntry makes dstDir/rel match srcDir/rel exactly (or removes it if it's gone at the source).
-func copyEntry(srcDir, dstDir, rel string) error {
-	srcPath, err := safeJoin(srcDir, rel)
-	if err != nil {
-		return err
-	}
-	if err := ensureNoSymlinkParents(srcDir, rel); err != nil {
-		return err
-	}
-	info, statErr := os.Lstat(srcPath)
-	if os.IsNotExist(statErr) {
-		return removeEntry(dstDir, rel)
-	}
-	if statErr != nil {
-		return statErr
-	}
-	mode := info.Mode()
-	switch {
-	case mode.IsDir():
-		// An untracked directory itself (status lists its files) or a nested repository.
-		return nil
-	case mode&os.ModeSymlink == 0 && !mode.IsRegular():
-		return fmt.Errorf("不支持复制特殊文件「%s」（%s）", rel, mode.Type())
-	}
-
-	dstPath, err := safeJoin(dstDir, rel)
-	if err != nil {
-		return err
-	}
-	if err := ensureRealDirs(dstDir, filepath.Dir(filepath.FromSlash(rel))); err != nil {
-		return err
-	}
-	// Remove whatever is there first so a tracked symlink at the target is replaced, not followed.
-	if existing, err := os.Lstat(dstPath); err == nil {
-		if existing.IsDir() {
-			return fmt.Errorf("「%s」在草稿里是文件夹，在 Agent 草稿里是文件，无法自动复制", rel)
-		}
-		if err := os.Remove(dstPath); err != nil {
-			return err
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-
-	if mode&os.ModeSymlink != 0 {
-		target, err := os.Readlink(srcPath)
-		if err != nil {
-			return err
-		}
-		return os.Symlink(target, dstPath)
-	}
-	data, err := os.ReadFile(srcPath)
-	if err != nil {
-		return err
-	}
-	f, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode.Perm())
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	// The umask may have masked bits off at create time.
-	return os.Chmod(dstPath, mode.Perm())
-}
-
-// removeEntry deletes dstDir/rel (a file or a symlink itself, never what a link points to).
-func removeEntry(dstDir, rel string) error {
-	p, err := safeJoin(dstDir, rel)
-	if err != nil {
-		return err
-	}
-	if err := ensureNoSymlinkParents(dstDir, rel); err != nil {
-		return err
-	}
-	info, err := os.Lstat(p)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if info.IsDir() {
-		return nil
-	}
-	return os.Remove(p)
-}
-
-// ensureNoSymlinkParents refuses paths whose parent folders are symlinks: going through one
-// would read or write outside the worktree.
-func ensureNoSymlinkParents(root, rel string) error {
-	dir := filepath.Dir(filepath.FromSlash(rel))
-	if dir == "." {
-		return nil
-	}
-	cur := root
-	for _, part := range strings.Split(dir, string(filepath.Separator)) {
-		cur = filepath.Join(cur, part)
-		info, err := os.Lstat(cur)
-		if os.IsNotExist(err) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("「%s」位于符号链接文件夹之下，出于安全不自动复制", filepath.ToSlash(rel))
-		}
-	}
-	return nil
-}
-
-// ensureRealDirs creates dstDir/relDir as real directories. A component that is a symlink in
-// the target (but a real folder in the source, since a file lives under it) is replaced.
-func ensureRealDirs(root, relDir string) error {
-	if relDir == "." || relDir == "" {
-		return nil
-	}
-	cur := root
-	for _, part := range strings.Split(relDir, string(filepath.Separator)) {
-		cur = filepath.Join(cur, part)
-		info, err := os.Lstat(cur)
-		switch {
-		case os.IsNotExist(err):
-			if err := os.Mkdir(cur, 0o755); err != nil {
-				return err
-			}
-		case err != nil:
-			return err
-		case info.Mode()&os.ModeSymlink != 0:
-			if err := os.Remove(cur); err != nil {
-				return err
-			}
-			if err := os.Mkdir(cur, 0o755); err != nil {
-				return err
-			}
-		case !info.IsDir():
-			return fmt.Errorf("「%s」在草稿里是文件，在 Agent 草稿里是文件夹，无法自动复制", filepath.ToSlash(cur[len(root)+1:]))
-		}
-	}
-	return nil
 }
 
 // ListWorktreeRefs returns lightweight active worktree metadata (Path, Branch, TaskID, Owner)
@@ -966,6 +699,11 @@ func (m *Manager) ListTasks(ctx context.Context, repoPath string) ([]TaskInfo, e
 		}
 
 		if meta, ok := metaByPath[rw.Path]; ok {
+			status := meta.Status
+			if status == "merged" && !headMergedInto(ctx, root, rw.Path, firstNonEmpty(meta.BaseBranch, defBranch)) {
+				// Merged once, but new commits were added since: it's a draft again.
+				status = "draft"
+			}
 			tasks = append(tasks, TaskInfo{
 				ID:           meta.ID,
 				Title:        meta.Title,
@@ -974,7 +712,7 @@ func (m *Manager) ListTasks(ctx context.Context, repoPath string) ([]TaskInfo, e
 				Branch:       firstNonEmpty(rw.Branch, meta.Branch),
 				BaseBranch:   firstNonEmpty(meta.BaseBranch, defBranch),
 				WorktreePath: rw.Path,
-				Status:       meta.Status,
+				Status:       status,
 				CreatedAt:    meta.CreatedAt,
 				UpdatedAt:    meta.UpdatedAt,
 				ChangedFiles: changed,
@@ -1255,90 +993,6 @@ func (m *Manager) DiscardTask(ctx context.Context, repoPath, taskID string) erro
 	return nil
 }
 
-// DraftCleanupCheck says whether a merged draft can be cleaned up without losing work.
-// It is computed fresh from Git, never from a remembered "merged" status.
-type DraftCleanupCheck struct {
-	Safe             bool   `json:"safe"`
-	Merged           bool   `json:"merged"`
-	UncommittedCount int    `json:"uncommittedCount"`
-	Reason           string `json:"reason"`
-}
-
-// CheckDraftCleanup re-checks, right now, that a draft's branch has landed on the main
-// version and that nothing was changed in it afterwards.
-func (m *Manager) CheckDraftCleanup(ctx context.Context, repoPath, taskID string) (DraftCleanupCheck, error) {
-	root, err := gitcli.RepoRoot(ctx, repoPath)
-	if err != nil {
-		return DraftCleanupCheck{}, err
-	}
-	m.mu.RLock()
-	meta, ok := m.state.Tasks[taskID]
-	m.mu.RUnlock()
-	if !ok {
-		return DraftCleanupCheck{}, errors.New("未找到这份草稿，可能已经清理过了")
-	}
-	var res DraftCleanupCheck
-	if changed, err := gitcli.WorktreeChangedFiles(ctx, meta.WorktreePath, ""); err == nil {
-		for _, f := range changed {
-			if !f.Committed {
-				res.UncommittedCount++
-			}
-		}
-	}
-	base := firstNonEmpty(meta.BaseBranch, gitcli.DefaultBranch(ctx, root))
-	targets := []string{base}
-	if gitcli.RemoteURL(ctx, root) != "" {
-		targets = append(targets, "origin/"+base)
-	}
-	for _, target := range targets {
-		if merged, _ := gitcli.BranchMergedInto(ctx, root, meta.Branch, target); merged {
-			res.Merged = true
-			break
-		}
-	}
-	switch {
-	case !res.Merged:
-		res.Reason = "这份草稿里还有没进入正式版的提交（可能是合并之后又改过），清理会丢掉它们。"
-	case res.UncommittedCount > 0:
-		res.Reason = fmt.Sprintf("合并之后这份草稿里又有 %d 个文件的改动还没提交，清理会丢掉它们。", res.UncommittedCount)
-	default:
-		res.Safe = true
-	}
-	return res, nil
-}
-
-// CleanupMergedDraft removes a merged draft after re-checking it on the spot, and never
-// forces: a draft with unmerged commits or uncommitted edits is refused, not deleted.
-func (m *Manager) CleanupMergedDraft(ctx context.Context, repoPath, taskID string) error {
-	check, err := m.CheckDraftCleanup(ctx, repoPath, taskID)
-	if err != nil {
-		return err
-	}
-	if !check.Safe {
-		return errors.New(check.Reason)
-	}
-	root, err := gitcli.RepoRoot(ctx, repoPath)
-	if err != nil {
-		return err
-	}
-	m.mu.RLock()
-	meta := m.state.Tasks[taskID]
-	m.mu.RUnlock()
-	// The merge was just verified (squash merges included), so the branch may go; the
-	// worktree removal itself is not forced and fails if something changed meanwhile.
-	if err := gitcli.RemoveWorktreeWithOptions(ctx, root, meta.WorktreePath, meta.Branch, false, true); err != nil {
-		return err
-	}
-	m.mu.Lock()
-	delete(m.state.Tasks, taskID)
-	if m.state.CachedPRs != nil && meta.Branch != "" {
-		delete(m.state.CachedPRs, prCacheKey(meta.RepoHash, meta.Branch))
-	}
-	_ = m.saveStateLocked()
-	m.mu.Unlock()
-	return nil
-}
-
 // ReconcileTasks refreshes GitHub PR status for submitted tasks and marks merged/closed tasks.
 func (m *Manager) ReconcileTasks(ctx context.Context, repoPath string) ([]TaskInfo, error) {
 	root, err := gitcli.RepoRoot(ctx, repoPath)
@@ -1598,16 +1252,11 @@ func (m *Manager) ReadFile(rootDir, relPath string) (string, error) {
 	return string(data), nil
 }
 
-// WriteFile writes content to relPath inside an active task worktree.
+// WriteFile writes content to relPath inside an active task worktree. It goes through the
+// same identity checks and per-worktree lock as SaveFile, but without a version check.
 func (m *Manager) WriteFile(worktreePath, relPath, content string) error {
-	full, err := safeJoin(worktreePath, relPath)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(full, []byte(content), 0o644)
+	_, err := m.writeDraftFile(worktreePath, relPath, content, "", false)
+	return err
 }
 
 // CreateFile creates a new file inside worktreePath.
