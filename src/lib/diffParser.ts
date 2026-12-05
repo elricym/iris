@@ -603,3 +603,17 @@ export function parseUnifiedDiff(diffText: string, fallbackPath = ""): ParsedDif
     isStructured: true,
   };
 }
+
+/**
+ * The parsed files that belong to the selected path. A diff for other files must never be
+ * shown under the selected one (L1): when nothing matches, the caller shows "no changes".
+ * Header-less diffs (no file paths at all) are kept, since they can only be the selection.
+ */
+export function filesForSelection(files: ParsedDiffFile[], selectedPath: string): ParsedDiffFile[] {
+  if (!selectedPath) return files;
+  const own = files.filter(
+    (f) => f.displayPath === selectedPath || f.newPath === selectedPath || f.oldPath === selectedPath
+  );
+  if (own.length > 0) return own;
+  return files.every((f) => !f.oldPath && !f.newPath) ? files : [];
+}

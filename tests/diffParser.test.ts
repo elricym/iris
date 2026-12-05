@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { computeInlineDiff, parseUnifiedDiff } from "../src/lib/diffParser";
+import { computeInlineDiff, filesForSelection, parseUnifiedDiff } from "../src/lib/diffParser";
 
 describe("computeInlineDiff", () => {
   test("returns null for identical, blank, oversized, or mostly dissimilar lines", () => {
@@ -187,5 +187,33 @@ describe("parseUnifiedDiff", () => {
     expect(parsed.files[0]!.hunks[0]!.oldCount).toBe(1);
     expect(parsed.files[0]!.hunks[0]!.newCount).toBe(0);
     expect(parsed.totalDeletions).toBe(1);
+  });
+});
+
+describe("filesForSelection", () => {
+  const two = parseUnifiedDiff(`diff --git a/a.md b/a.md
+--- a/a.md
++++ b/a.md
+@@ -1 +1 @@
+-old
++new
+diff --git a/b.md b/b.md
+--- a/b.md
++++ b/b.md
+@@ -1 +1 @@
+-x
++y
+`);
+
+  test("keeps only the selected file", () => {
+    expect(filesForSelection(two.files, "b.md").map((f) => f.displayPath)).toEqual(["b.md"]);
+  });
+
+  test("never shows another file's hunks for a file without changes", () => {
+    expect(filesForSelection(two.files, "README.md")).toEqual([]);
+  });
+
+  test("no selection shows everything", () => {
+    expect(filesForSelection(two.files, "")).toHaveLength(2);
   });
 });

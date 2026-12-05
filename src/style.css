@@ -2895,6 +2895,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: baseline;
   gap: 8px;
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 .diff-toolbar-file .diff-status-badge,
@@ -3013,8 +3014,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex-shrink: 0;
-  max-width: 60%;
+  /* The file name stays whole while there is room; the folder path gives way first (L1). */
+  flex: 0 1 auto;
+  min-width: 4em;
 }
 
 .diff-toolbar-actions {

@@ -1533,6 +1533,9 @@ index 0000000..c51f0a2
 
       if (relPath === "项目规划/产品路线图.md") return roadmapDiff;
       if (relPath === "团队笔记/发布检查清单.md") return checklistDiff;
+      // Like `git diff <base> -- <path>`: a file with no changes yields nothing (it used to fall
+      // through to the combined diff, which made the dialog show another file's hunks).
+      if (relPath) return "";
       return `${roadmapDiff}\n${checklistDiff}`;
     },
     "AppService.SubmitTask": (_repoPath: string, taskId: string, title: string, note: string): SubmitResult => {

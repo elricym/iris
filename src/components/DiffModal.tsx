@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { AppService, type TaskInfo } from "../mygo";
 import {
+  filesForSelection,
   parseUnifiedDiff,
   type DiffHunk,
   type DiffSegment,
@@ -366,6 +367,7 @@ export function DiffModal({ open, onClose, task, displayTitle }: DiffModalProps)
     () => parseUnifiedDiff(diffText, selectedFile),
     [diffText, selectedFile]
   );
+  const visibleFiles = useMemo(() => filesForSelection(parsed.files, selectedFile), [parsed.files, selectedFile]);
 
   // Fill in stats learned from per-file loads (e.g. untracked files missing from the combined diff).
   useEffect(() => {
@@ -655,8 +657,10 @@ export function DiffModal({ open, onClose, task, displayTitle }: DiffModalProps)
               <div className="diff-empty-note diff-empty-note--error">{errorText}</div>
             ) : !parsed.isStructured ? (
               <div className="diff-empty-note">
-                {diffText.trim() || "暂无可显示的文本差异。"}
+                {diffText.trim() || (selectedFile ? "此文件没有内容差异。" : "暂无可显示的文本差异。")}
               </div>
+            ) : visibleFiles.length === 0 ? (
+              <div className="diff-empty-note">此文件没有内容差异（可能只是权限或换行符变化）。</div>
             ) : (
               <>
                 {effectiveMode === "split" ? (
@@ -673,11 +677,11 @@ export function DiffModal({ open, onClose, task, displayTitle }: DiffModalProps)
                   </div>
                 ) : null}
 
-                {parsed.files.map((file) => (
+                {visibleFiles.map((file) => (
                   <FileDiffSection
                     key={file.id}
                     file={file}
-                    showHeader={parsed.files.length > 1 || selectedFile === ""}
+                    showHeader={visibleFiles.length > 1 || selectedFile === ""}
                     mode={effectiveMode}
                     wrap={wrap}
                   />
