@@ -46,6 +46,7 @@ import { deriveDraftPhase, phaseDescription, phaseMeta, type DraftPhase } from "
 import { agentLabel } from "../lib/drafts";
 import { ConversationSwitcher } from "./ConversationSwitcher";
 import { errorMessage, type Notify } from "../lib/notify";
+import { resolveRunner, type RunnerPref } from "../lib/settings";
 
 function AgentLogCodeBlock({
   title,
@@ -140,6 +141,8 @@ interface RightPanelProps {
   onEnsureTaskForAI: () => Promise<TaskInfo | null>;
   /** Copy an agent's draft into a new user draft and open its merge tab. */
   onAdoptAgentDraft: (task: TaskInfo) => Promise<void>;
+  /** Default AI assistant from settings ("auto" = first installed). */
+  preferredRunner: RunnerPref;
   /** Display name of the agent that created a draft (e.g. Claude), for copy. */
   agentNameFor: (task: TaskInfo) => string;
   onFlushSave: () => Promise<void>;
@@ -179,12 +182,19 @@ const QUICK_EDIT_PRESETS = [
   { label: "翻译为英文", text: "请将当前文档流畅地翻译为自然地道的英文，保留原有 Markdown 排版与代码块。" },
 ];
 
-function defaultRunner(env: EnvStatus | null): RunnerName {
-  if (env?.agy.available) return "agy";
-  if (env?.claude.available) return "claude";
-  if (env?.codex.available) return "codex";
-  if (env?.gemini.available) return "gemini";
-  return "agy";
+const RUNNER_ORDER: readonly RunnerName[] = ["agy", "claude", "codex", "gemini"];
+
+function defaultRunner(env: EnvStatus | null, pref: RunnerPref = "auto"): RunnerName {
+  return resolveRunner(
+    pref,
+    {
+      agy: Boolean(env?.agy.available),
+      claude: Boolean(env?.claude.available),
+      codex: Boolean(env?.codex.available),
+      gemini: Boolean(env?.gemini.available),
+    },
+    RUNNER_ORDER
+  );
 }
 
 export const RightPanel = React.memo(function RightPanel({
@@ -217,6 +227,7 @@ export const RightPanel = React.memo(function RightPanel({
   onJumpHeading,
   onEnsureTaskForAI,
   onAdoptAgentDraft,
+  preferredRunner,
   agentNameFor,
   onFlushSave,
   onSubmitted,
@@ -310,9 +321,9 @@ export const RightPanel = React.memo(function RightPanel({
 
   useEffect(() => {
     if (env) {
-      setSelectedRunner(defaultRunner(env));
+      setSelectedRunner(defaultRunner(env, preferredRunner));
     }
-  }, [env]);
+  }, [env, preferredRunner]);
 
   // Report running taskIds to App ONLY when the set actually changes (prevents full-app re-render per log line)
   const lastRunningTasksSigRef = useRef("");

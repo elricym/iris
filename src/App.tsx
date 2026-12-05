@@ -16,8 +16,6 @@ import {
   Layers,
   ListTree,
   MessageSquareCode,
-  Monitor,
-  Moon,
   Orbit,
   PanelLeft,
   PanelRight,
@@ -26,7 +24,6 @@ import {
   RotateCw,
   Search,
   SquareTerminal,
-  Sun,
   Trash2,
   X,
 } from "lucide-react";
@@ -85,6 +82,8 @@ import { deriveDraftPhase, phaseDotClass, phaseMeta, phasePrimaryAction, type Dr
 import { errorMessage, pushNotice, toNotice, type Notice, type NotifyInput } from "./lib/notify";
 import { Toaster } from "./components/Toaster";
 import { ActionMenu } from "./components/ActionMenu";
+import { SettingsMenu } from "./components/SettingsMenu";
+import { PROSE_MEASURE, PROSE_SIZE_PX, loadSettings, saveSettings, type Settings } from "./lib/settings";
 import { initialRightPanelOpen, openRightTab as nextRightPanelState, shouldAutoCollapseSidebar } from "./lib/layout";
 
 type ActiveContext =
@@ -347,7 +346,12 @@ export function App() {
   const [sessionByContext, setSessionByContext] = useState<Record<string, string>>({});
   const [showAllDrafts, setShowAllDrafts] = useState(false);
   const [runningSessionKeys, setRunningSessionKeys] = useState<string[]>([]);
-  const [theme, setTheme] = useState<"auto" | "light" | "dark">("auto");
+  const [settings, setSettings] = useState<Settings>(() => loadSettings());
+  const theme = settings.theme;
+  const updateSettings = useCallback((next: Settings) => {
+    setSettings(next);
+    saveSettings(next);
+  }, []);
   const [syncing, setSyncing] = useState(false);
   const [openingTarget, setOpeningTarget] = useState<string | null>(null);
   const [creatingTask, setCreatingTask] = useState(false);
@@ -449,7 +453,7 @@ export function App() {
     return () => window.removeEventListener("beforeunload", onUnload);
   }, []);
 
-  // Theme application
+  // Theme and document typography preferences (L2 settings)
   useEffect(() => {
     const root = document.documentElement;
     if (theme === "auto") {
@@ -458,6 +462,11 @@ export function App() {
       root.setAttribute("data-theme", theme);
     }
   }, [theme]);
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--prose-size", PROSE_SIZE_PX[settings.proseSize]);
+    root.style.setProperty("--prose-measure", PROSE_MEASURE[settings.proseWidth]);
+  }, [settings.proseSize, settings.proseWidth]);
 
   const activeTask = useMemo(() => {
     if (activeCtx.kind !== "task") return null;
@@ -2039,9 +2048,6 @@ export function App() {
     }
   };
 
-  const cycleTheme = () => {
-    setTheme((prev) => (prev === "auto" ? "light" : prev === "light" ? "dark" : "auto"));
-  };
 
   const commitSidebarWidth = useCallback((next: number | null) => {
     const shell = appShellRef.current;
@@ -2341,8 +2347,6 @@ export function App() {
     [activeRightPanelWidth]
   );
 
-  const ThemeIcon = theme === "auto" ? Monitor : theme === "dark" ? Moon : Sun;
-  const themeLabel = theme === "auto" ? "跟随系统" : theme === "light" ? "浅色" : "深色";
 
   const searchScopeLabel = activeTask
     ? activeTask.owner === "user"
@@ -2596,15 +2600,7 @@ export function App() {
               <PanelLeft size={15} />
             </button>
             <div className="sidebar-actions">
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={cycleTheme}
-                title={`切换主题（当前：${themeLabel}）`}
-                aria-label={`切换主题，当前为${themeLabel}`}
-              >
-                <ThemeIcon size={14} />
-              </button>
+              <SettingsMenu settings={settings} env={env} onChange={updateSettings} />
             </div>
           </div>
 
@@ -3347,6 +3343,7 @@ export function App() {
             onJumpHeading={handleJumpHeading}
             onEnsureTaskForAI={handleEnsureTaskForAI}
             onAdoptAgentDraft={handleAdoptAgentDraft}
+            preferredRunner={settings.runner}
             agentNameFor={agentNameFor}
             onFlushSave={handleFlushSave}
             onSubmitted={handleSubmitted}
