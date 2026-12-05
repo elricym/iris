@@ -12,7 +12,7 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { searchKeymap } from "@codemirror/search";
 import {
@@ -209,6 +209,29 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
   let inFence = false;
   let fenceFirstLine = false;
 
+  // List items from the Markdown syntax tree: nesting depth per item, and which lines are
+  // continuation lines of a multi-line item (they get the same hanging indent as its text).
+  const itemDepthByLine = new Map<number, number>();
+  const contDepthByLine = new Map<number, number>();
+  const tree = syntaxTree(view.state);
+  for (const { from, to } of view.visibleRanges) {
+    tree.iterate({
+      from,
+      to,
+      enter: (node) => {
+        if (node.name !== "ListItem") return;
+        let depth = 0;
+        for (let p = node.node.parent; p; p = p.parent) if (p.name === "ListItem") depth++;
+        const first = doc.lineAt(node.from).number;
+        const last = doc.lineAt(Math.max(node.from, node.to - 1)).number;
+        itemDepthByLine.set(first, depth);
+        for (let ln = first + 1; ln <= last; ln++) {
+          contDepthByLine.set(ln, Math.max(contDepthByLine.get(ln) ?? -1, depth));
+        }
+      },
+    });
+  }
+
   for (const { from, to } of view.visibleRanges) {
     const firstLine = doc.lineAt(from).number;
     const lastLine = doc.lineAt(to).number;
@@ -308,9 +331,21 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 
       // 3. List items: hanging indent, bullet / number / task checkbox in the indent
       const liMatch = /^(\s*)([-*+]|\d{1,9}[.)])(\s+)/.exec(text);
+      if (!liMatch && contDepthByLine.has(ln)) {
+        // 3b. Continuation line of a multi-line list item
+        ranges.push(
+          Decoration.line({
+            class: "cm-lp-li-cont",
+            attributes: { style: `--li-level: ${Math.min(6, contDepthByLine.get(ln)!)}` },
+          }).range(line.from)
+        );
+        // The source indentation is replaced by the hanging indent while not editing this line.
+        const lead = /^[ \t]+/.exec(text);
+        if (lead && !isActive) ranges.push(Decoration.replace({}).range(line.from, line.from + lead[0].length));
+      }
       if (liMatch) {
         const indent = (liMatch[1] ?? "").replace(/\t/g, "  ").length;
-        const level = Math.min(6, Math.floor(indent / 2));
+        const level = Math.min(6, itemDepthByLine.get(ln) ?? Math.floor(indent / 2));
         ranges.push(
           Decoration.line({ class: "cm-lp-li", attributes: { style: `--li-level: ${level}` } }).range(line.from)
         );

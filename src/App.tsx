@@ -1134,6 +1134,7 @@ export function App() {
             : null;
 
         setTasks(taskList);
+        repoRef.current = info; // before the async refreshes below resolve
         setRepo(info);
         setWorktreeReport(null);
         setActiveCtx(restoredTaskId ? { kind: "task", taskId: restoredTaskId } : { kind: "main" });
@@ -1234,6 +1235,7 @@ export function App() {
     setInitializingGit(true);
     try {
       const initialized = await AppService.initRepo(repo.path);
+      repoRef.current = initialized;
       setRepo(initialized);
       setInitGitOpen(false);
       await refreshTasks(initialized.path);
@@ -1288,6 +1290,7 @@ export function App() {
       setSessionByContext({});
       setAgentSessions([]);
       setWorktreeReport(null);
+      repoRef.current = null;
       setRepo(null);
     });
   };
@@ -1302,6 +1305,7 @@ export function App() {
       const taskList = (await AppService.listTasks(info.path).catch(() => [])) ?? [];
       if (openSeqRef.current !== seq) return;
       setTasks(taskList);
+      repoRef.current = info;
       setRepo(info);
       setWorktreeReport(null);
       setActiveCtx({ kind: "main" });
@@ -3265,7 +3269,7 @@ export function App() {
                 {activeCtx.kind === "main" && !isGitRepo ? (
                   <button
                     type="button"
-                    className="btn btn-primary"
+                    className={`btn ${panelOwnsPrimary ? "" : "btn-primary"}`}
                     onClick={() => setInitGitOpen(true)}
                     disabled={initializingGit}
                   >
@@ -3636,6 +3640,7 @@ export function App() {
         repoPath={repo.path}
         isGitRepo={isGitRepo}
         env={env}
+        preferredRunner={settings.runner}
         onOpenChange={setInboxOpen}
         jobs={ingestJobs}
         onRequestInitGit={handleRequestInitGit}

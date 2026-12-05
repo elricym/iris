@@ -158,3 +158,17 @@ test("decideDropAction", () => {
   expect(decideDropAction({ ...base, sheetOpen: true, zone: "view", zoneAgeMs: 50 })).toBe("import");
   expect(decideDropAction({ ...base, onInboxTarget: true })).toBe("import");
 });
+
+describe("pickDefaultRunner follows the default AI setting (review finding 11)", () => {
+  const env = {
+    agy: { available: true, path: "", version: "" },
+    claude: { available: true, path: "", version: "" },
+    codex: { available: false, path: "", version: "" },
+    gemini: { available: false, path: "", version: "" },
+  } as unknown as Parameters<typeof pickDefaultRunner>[0];
+  test("uses the preferred assistant when installed, else the first installed one", () => {
+    expect(pickDefaultRunner(env, "claude")).toBe("claude");
+    expect(pickDefaultRunner(env, "codex")).toBe("agy");
+    expect(pickDefaultRunner(env)).toBe("agy");
+  });
+});

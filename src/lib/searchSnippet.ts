@@ -20,8 +20,12 @@ const RULES: Rule[] = [
   { re: /\[\[([^\]]+)\]\]/dg, keep: 1 },
   // Links and images: [text](url) → text
   { re: /!?\[([^\]]*)\]\([^)]*\)/dg, keep: 1 },
-  // Emphasis / strike / code markers
-  { re: /\*\*|__|~~|`/dg },
+  // Emphasis / strike / code markers, only as real pairs: a lone "__" (as in __dirname)
+  // or "**" stays as written.
+  { re: /\*\*(?=\S)(.+?)(?<=\S)\*\*/dg, keep: 1 },
+  { re: /(?<![\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])/dgu, keep: 1 },
+  { re: /~~(?=\S)(.+?)(?<=\S)~~/dg, keep: 1 },
+  { re: /`([^`]+)`/dg, keep: 1 },
   // Single-star emphasis (*重点*), but not "a * b" or "2*3"
   { re: /(?<![\p{L}\p{N}*])\*(?=[^\s*])|(?<=[^\s*])\*(?![\p{L}\p{N}*])/dgu },
 ];
@@ -29,6 +33,11 @@ const RULES: Rule[] = [
 export interface CleanSnippet {
   text: string;
   ranges: MatchRange[];
+}
+
+/** Only Markdown snippets are cleaned; code and other text files are shown exactly as written. */
+export function isMarkdownPath(path: string): boolean {
+  return /\.(md|markdown|mdx)$/i.test(path);
 }
 
 export function cleanSearchSnippet(snippet: string, ranges: MatchRange[] = []): CleanSnippet {

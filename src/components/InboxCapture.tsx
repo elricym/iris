@@ -4,6 +4,7 @@ import { ArrowRight, File as FileIcon, FileText, Folder, GitBranch, Inbox, Link2
 import { AppService, type EnvStatus, type IngestBlob, type IngestResult } from "../mygo";
 import { NativeDialog } from "./NativeDialog";
 import { RunnerPills } from "./RunnerPills";
+import type { RunnerPref } from "../lib/settings";
 import {
   INBOX_DROP_ZONE_ATTR,
   INBOX_RUNNERS,
@@ -43,6 +44,8 @@ export interface InboxCaptureHandle {
 }
 
 interface InboxCaptureProps {
+  /** Default AI from settings ("auto" = first installed). */
+  preferredRunner?: RunnerPref;
   /** Take pastes only while a knowledge base is open. */
   enabled: boolean;
   repoPath: string;
@@ -71,14 +74,26 @@ const JOB_STATUS_LABEL: Record<InboxJob["status"], string> = {
  * Confirming hands everything to the inbox agent, which files it into a fresh isolated draft.
  */
 export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(function InboxCapture(
-  { enabled, repoPath, isGitRepo, env, jobs, onOpenChange, onRequestInitGit, onStarted, onOpenJob, onNotify },
+  {
+    enabled,
+    repoPath,
+    isGitRepo,
+    env,
+    preferredRunner = "auto",
+    jobs,
+    onOpenChange,
+    onRequestInitGit,
+    onStarted,
+    onOpenJob,
+    onNotify,
+  },
   ref
 ) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [zoneActive, setZoneActive] = useState(false);
   const [payload, setPayload] = useState<InboxPayload>(() => emptyPayload());
   const [note, setNote] = useState("");
-  const [runner, setRunner] = useState<InboxRunner>(() => pickDefaultRunner(env));
+  const [runner, setRunner] = useState<InboxRunner>(() => pickDefaultRunner(env, preferredRunner));
   const [runnerTouched, setRunnerTouched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -91,8 +106,8 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
   const startButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (!runnerTouched) setRunner(pickDefaultRunner(env));
-  }, [env, runnerTouched]);
+    if (!runnerTouched) setRunner(pickDefaultRunner(env, preferredRunner));
+  }, [env, preferredRunner, runnerTouched]);
 
   useEffect(() => {
     onOpenChange?.(sheetOpen && enabled);

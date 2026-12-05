@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cleanSearchSnippet } from "../src/lib/searchSnippet";
+import { cleanSearchSnippet, isMarkdownPath } from "../src/lib/searchSnippet";
 
 const cp = (s: string) => Array.from(s).length;
 
@@ -37,5 +37,19 @@ describe("cleanSearchSnippet", () => {
     const res = cleanSearchSnippet("🚀 **发布**清单", [{ start: 4, end: 6 }]);
     expect(res.text).toBe("🚀 发布清单");
     expect(Array.from(res.text).slice(res.ranges[0]!.start, res.ranges[0]!.end).join("")).toBe("发布");
+  });
+});
+
+describe("code is left alone (review finding 11)", () => {
+  test("only Markdown files are cleaned", () => {
+    expect(isMarkdownPath("docs/说明.md")).toBe(true);
+    expect(isMarkdownPath("server.go")).toBe(false);
+    expect(isMarkdownPath("app/__init__.py")).toBe(false);
+  });
+
+  test("a lone __ or ** survives even in Markdown", () => {
+    expect(cleanSearchSnippet("用 __dirname 拼路径").text).toBe("用 __dirname 拼路径");
+    expect(cleanSearchSnippet("指数 2 ** 10 很大").text).toBe("指数 2 ** 10 很大");
+    expect(cleanSearchSnippet("这是 __重点__ 内容").text).toBe("这是 重点 内容");
   });
 });

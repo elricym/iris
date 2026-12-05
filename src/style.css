@@ -1033,7 +1033,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .count-pill {
-  font-size: var(--fs-2xs);
+  /* Holds Chinese labels (只读 / 已合并 / 可清理), so never below 12px. */
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   padding: 1px 6px;
   border-radius: var(--radius-pill);
@@ -3843,6 +3844,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   padding-left: calc((var(--li-level, 0) + 1) * var(--prose-list-indent)) !important;
   padding-block: 0.15rem !important;
   text-indent: calc(-1 * var(--prose-list-indent));
+}
+
+/* Continuation lines of a multi-line list item line up with the item's text. */
+.cm-lp-li-cont {
+  padding-left: calc((var(--li-level, 0) + 1) * var(--prose-list-indent)) !important;
 }
 
 .cm-lp-li-marker {

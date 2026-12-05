@@ -3,7 +3,7 @@ import { Search, X } from "lucide-react";
 import { AppService, type MatchRange, type SearchHit } from "../mygo";
 import { NativeDialog } from "./NativeDialog";
 import { getCodeLanguageIcon } from "../lib/codeIcons";
-import { cleanSearchSnippet } from "../lib/searchSnippet";
+import { cleanSearchSnippet, isMarkdownPath } from "../lib/searchSnippet";
 
 interface SearchModalProps {
   open: boolean;
@@ -212,7 +212,11 @@ export function SearchModal({
             const dirRanges = clipRanges(h.pathMatches, dirRuneLen);
             const showFileHeader = hasFileHits && idx === 0 && h.matchKind === "file";
             const showContentDivider = idx === firstContentIdx;
-            const cleaned = h.snippet ? cleanSearchSnippet(h.snippet, h.snippetMatches) : null;
+            const cleaned = !h.snippet
+              ? null
+              : isMarkdownPath(h.path)
+              ? cleanSearchSnippet(h.snippet, h.snippetMatches)
+              : { text: h.snippet, ranges: h.snippetMatches ?? [] };
             const isContentHit = h.matchKind === "content" || (h.line > 0 && Boolean(h.snippet));
 
             return (

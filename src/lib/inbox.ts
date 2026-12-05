@@ -10,6 +10,8 @@ export interface InboxPayload {
   texts: string[];
 }
 
+import { resolveRunner, type RunnerPref } from "./settings";
+
 export type InboxRunner = "agy" | "claude" | "codex" | "gemini";
 
 export const INBOX_RUNNERS: InboxRunner[] = ["agy", "claude", "codex", "gemini"];
@@ -97,11 +99,13 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return Boolean(el.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], .cm-editor"));
 }
 
-export function pickDefaultRunner(env: EnvStatus | null): InboxRunner {
-  for (const r of INBOX_RUNNERS) {
-    if (env?.[r]?.available) return r;
-  }
-  return "agy";
+/** The settings' default AI if installed, else the first installed one (review finding 11). */
+export function pickDefaultRunner(env: EnvStatus | null, preferred: RunnerPref = "auto"): InboxRunner {
+  return resolveRunner(
+    preferred,
+    Object.fromEntries(INBOX_RUNNERS.map((r) => [r, Boolean(env?.[r]?.available)])) as Record<InboxRunner, boolean>,
+    INBOX_RUNNERS
+  );
 }
 
 export function fileToBase64(file: File): Promise<string> {
