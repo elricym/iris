@@ -7,6 +7,7 @@ interface WorktreeProgressBarProps {
   steps: LifecycleStep[];
   percent: number;
   stageLabel: string;
+  stageDetail?: string;
   statusSummary: string;
   tone?: ProgressTone;
   isAgentRunning?: boolean;
@@ -16,6 +17,7 @@ export const WorktreeProgressBar = React.memo(function WorktreeProgressBar({
   steps,
   percent,
   stageLabel,
+  stageDetail = "",
   statusSummary,
   tone = "accent",
   isAgentRunning = false,
@@ -46,6 +48,7 @@ export const WorktreeProgressBar = React.memo(function WorktreeProgressBar({
         <span className="wt-progress-label">
           {isAgentRunning ? <span className="pulse-dot" aria-hidden="true" /> : null}
           <span>{stageLabel}</span>
+          {stageDetail ? <span className="wt-progress-detail">· {stageDetail}</span> : null}
         </span>
         <span className="wt-progress-pct" aria-hidden="true">
           {clamped}%

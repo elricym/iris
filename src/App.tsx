@@ -10,6 +10,7 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
+  GitMerge,
   GitPullRequest,
   Inbox,
   Layers,
@@ -77,6 +78,7 @@ import { UpdateButton } from "./components/UpdateButton";
 import { RepoMenu } from "./components/RepoMenu";
 import { SyncStatusButton } from "./components/SyncStatusButton";
 import { prStateLabel } from "./lib/labels";
+import { deriveDraftPhase, phaseDotClass, phaseMeta, phasePrimaryAction, type DraftPhase } from "./lib/draftStatus";
 import { errorMessage, pushNotice, toNotice, type Notice, type NotifyInput } from "./lib/notify";
 import { Toaster } from "./components/Toaster";
 import { initialRightPanelOpen, openRightTab as nextRightPanelState, shouldAutoCollapseSidebar } from "./lib/layout";
@@ -332,6 +334,8 @@ export function App() {
   );
   const [resizingRightPanel, setResizingRightPanel] = useState(false);
   const [runningTaskIds, setRunningTaskIds] = useState<string[]>([]);
+  // Latest AI merge run status per draft, reported by the right panel (feeds the status chain)
+  const [mergeStatuses, setMergeStatuses] = useState<Record<string, string>>({});
   const [agentSessions, setAgentSessions] = useState<AgentSession[]>([]);
   // Selected conversation per draft (`task:<id>`) or main version (`main`), so each draft remembers its own
   const [sessionByContext, setSessionByContext] = useState<Record<string, string>>({});
@@ -476,6 +480,18 @@ export function App() {
   }, [activeTask]);
 
   const userTasks = useMemo(() => tasks.filter((t) => t.owner === "user"), [tasks]);
+  const phaseOf = useCallback(
+    (t: TaskInfo): DraftPhase =>
+      deriveDraftPhase({
+        status: t.status,
+        prState: t.pr?.state,
+        prMergeable: t.pr?.mergeable,
+        prReviewDecision: t.pr?.reviewDecision,
+        mergeRun: mergeStatuses[t.id],
+      }),
+    [mergeStatuses]
+  );
+  const activePhase: DraftPhase | null = activeTask && activeTask.owner === "user" ? phaseOf(activeTask) : null;
 
   const isMarkdownFile = !fileStat || fileStat.kind === "markdown";
 
@@ -1859,14 +1875,15 @@ export function App() {
 
   // Merge confirmed by the backend: pull the merged result into the read-only main view.
   const handleMergeFinished = useCallback(
-    async (_taskId: string) => {
+    async (taskId: string) => {
       if (!repo) return;
-      notify("已确认合并完成");
+      const title = tasks.find((t) => t.id === taskId)?.title;
+      notify({ level: "success", message: title ? `「${title}」已合并到正式版` : "已合并到正式版" });
       await refreshTasks(repo.path);
       void refreshWorktreeStatuses(repo.path, false);
       void runBackgroundSync(repo.path, true);
     },
-    [notify, refreshTasks, refreshWorktreeStatuses, repo, runBackgroundSync]
+    [notify, refreshTasks, refreshWorktreeStatuses, repo, runBackgroundSync, tasks]
   );
 
   const handleDiscardConfirm = async () => {
@@ -2581,13 +2598,9 @@ export function App() {
                     const isRunning = runningSet.has(t.id) || Boolean(activity?.replying);
                     const byAgent = t.owner === "external";
                     const creator = byAgent ? (activity ? agentLabel(activity.latestAgent) : "Agent") : "";
-                    const dotClass = byAgent
-                      ? "external"
-                      : t.status === "merged"
-                      ? "merged"
-                      : t.status === "submitted"
-                      ? "submitted"
-                      : "draft";
+                    const phase = byAgent ? null : phaseOf(t);
+                    const phaseInfo = phase ? phaseMeta(phase, { hasPR: Boolean(t.pr) }) : null;
+                    const dotClass = phase ? phaseDotClass(phase) : "external";
                     return (
                       <button
                         key={t.id}
@@ -2605,10 +2618,12 @@ export function App() {
                             {creator}
                           </span>
                         ) : null}
-                        {isRunning ? (
+                        {isRunning && phase !== "merging" ? (
                           <span className="count-pill accent">AI 中</span>
-                        ) : t.pr ? (
-                          <span className="count-pill accent">#{t.pr.number}</span>
+                        ) : phase && phase !== "editing" && phaseInfo ? (
+                          <span className={`count-pill ${phaseInfo.tone}`} title={phaseInfo.label}>
+                            {phaseInfo.short}
+                          </span>
                         ) : t.changedFiles.length > 0 ? (
                           <span className="count-pill accent" title={`${t.changedFiles.length} 个改动`}>
                             {t.changedFiles.length}
@@ -2904,13 +2919,19 @@ export function App() {
                     className="btn btn-primary"
                     onClick={async () => {
                       await flushSave();
+                      if (activePhase === "merged") {
+                        setCleanupTarget(activeTask);
+                        return;
+                      }
                       showRightTab("submit");
                     }}
                   >
-                    <GitPullRequest size={14} />
-                    {activeTask.status === "submitted" || activeTask.pr
-                      ? "审核进度"
-                      : "提交审核"}
+                    {activePhase === "merged" ? (
+                      <Trash2 size={14} aria-hidden="true" />
+                    ) : (
+                      <GitMerge size={14} aria-hidden="true" />
+                    )}
+                    {phasePrimaryAction(activePhase ?? "editing")}
                   </button>
                 ) : null}
 
@@ -2946,13 +2967,19 @@ export function App() {
                       ? `${activeTask.changedFiles.length} 个文件有改动`
                       : "暂无改动"}
                   </span>
+                  {activePhase && activePhase !== "editing" ? (
+                    <span className={`count-pill ${phaseMeta(activePhase, { hasPR: Boolean(activeTask.pr) }).tone}`}>
+                      {phaseMeta(activePhase, { hasPR: Boolean(activeTask.pr) }).label}
+                    </span>
+                  ) : null}
                   {activeTask.pr ? (
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
                       onClick={() => activeTask.pr && AppService.openExternalURL(activeTask.pr.url)}
+                      title={`在 GitHub 中打开合并请求 #${activeTask.pr.number}`}
                     >
-                      PR #{activeTask.pr.number} · {prStateLabel(activeTask.pr.state)}
+                      GitHub #{activeTask.pr.number}
                     </button>
                   ) : null}
                 </div>
@@ -3151,6 +3178,7 @@ export function App() {
             onAgentEditFinished={handleAgentEditFinished}
             onMergeFinished={handleMergeFinished}
             onRunningTasksChange={setRunningTaskIds}
+            onMergeStatusesChange={setMergeStatuses}
             onOpenDiff={handleOpenDiffModal}
             onRevealTab={showRightTab}
             onNotify={notify}

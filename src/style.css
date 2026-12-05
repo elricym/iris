@@ -956,6 +956,85 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--success);
 }
 
+.count-pill.warning {
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+
+.count-pill.muted {
+  background: var(--bg-hover);
+  color: var(--text-muted);
+}
+
+/* Merge card in the right panel: one status from lib/draftStatus.ts, PR number as a footnote */
+.merge-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+.merge-status-card.tone-success {
+  background: var(--success-soft);
+}
+
+.merge-status-card.tone-warning {
+  background: var(--warning-soft);
+}
+
+.merge-status-card.tone-muted {
+  background: var(--bg-hover);
+}
+
+.merge-status-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+}
+
+.merge-status-card.tone-accent .merge-status-title svg {
+  color: var(--accent);
+}
+
+.merge-status-card.tone-success .merge-status-title svg {
+  color: var(--success);
+}
+
+.merge-status-card.tone-warning .merge-status-title svg {
+  color: var(--warning-text);
+}
+
+.merge-status-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.merge-status-pr {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 4px;
+  margin-left: -4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.merge-status-pr:hover {
+  color: var(--accent);
+  background: var(--bg-hover);
+}
+
 /* FileTree with smooth chevron & folder expand */
 .tree-row {
   display: flex;
@@ -5515,7 +5594,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .wt-progress.tone-warning .wt-progress-label {
-  color: var(--warning);
+  color: var(--warning-text);
+}
+
+.wt-progress-detail {
+  font-weight: 400;
+  color: var(--text-muted);
 }
 
 .wt-progress-pct {

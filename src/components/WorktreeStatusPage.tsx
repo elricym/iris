@@ -33,6 +33,7 @@ import {
 import { WorktreeProgressBar, type ProgressTone } from "./WorktreeProgressBar";
 import { NativeDialog } from "./NativeDialog";
 import { prStateLabel } from "../lib/labels";
+import { overviewPhase, overviewPhaseLabel, phaseDotClass } from "../lib/draftStatus";
 import { errorMessage, type Notify } from "../lib/notify";
 
 type StageFilter = "all" | "in_progress" | "pr_open" | "merged" | "cleanable";
@@ -100,39 +101,19 @@ function reviewDecisionLabel(decision?: string): string {
   }
 }
 
-function compactStageLabel(item: WorktreeStatus): string {
-  if (item.isPrunable) return item.isLocked ? "失效 · 已锁定" : "可修剪";
-  if (item.canCleanSafely) {
-    if (item.pr?.state?.toUpperCase() === "CLOSED") return "PR 已关闭 · 可清理";
-    return "已合并 · 可清理";
-  }
-  switch (item.stage) {
-    case "merged":
-      return item.isDirty ? `已合并 · ${item.uncommittedCount} 未提交` : "已合并 · 已锁定";
-    case "pr_open":
-      if (item.pr?.mergeable?.toUpperCase() === "CONFLICTING") return "PR 有冲突";
-      if (item.pr?.reviewDecision?.toUpperCase() === "APPROVED") return "PR 已批准";
-      if (item.pr?.reviewDecision?.toUpperCase() === "CHANGES_REQUESTED") return "PR 需修改";
-      if (item.pr?.isDraft) return "PR 草稿";
-      return "PR 审核中";
-    case "edited":
-      if (item.isDirty) return `已编辑 · ${item.uncommittedCount} 未提交`;
-      if (item.hasRemoteBranch && item.unpushedCommits === 0) return "已推送 · 待提 PR";
-      if (item.commitsAhead > 0) return `已提交 · ↑${item.commitsAhead}`;
-      return "已编辑";
-    default:
-      return "已创建 · 无改动";
-  }
+/** Small detail under the status label (unsaved edits, review decision); the label itself comes from lib/draftStatus. */
+function stageDetail(item: WorktreeStatus): string {
+  if (item.isPrunable) return item.isLocked ? "目录已锁定" : "";
+  if (item.isDirty) return `${item.uncommittedCount} 个未提交改动`;
+  if (item.pr?.reviewDecision?.toUpperCase() === "APPROVED") return "GitHub 已批准";
+  if (item.pr?.isDraft) return "GitHub 草稿 PR";
+  return "";
 }
 
 function resolveTone(item: WorktreeStatus): ProgressTone {
-  if (item.canCleanSafely) return "success";
-  const hasConflictOrBlocked =
-    item.stage === "merged" ||
-    item.pr?.mergeable?.toUpperCase() === "CONFLICTING" ||
-    item.pr?.reviewDecision?.toUpperCase() === "CHANGES_REQUESTED" ||
-    item.isLocked;
-  if (hasConflictOrBlocked) return "warning";
+  const phase = overviewPhase(item);
+  if (phase === "stale" || (phase === "merged" && item.canCleanSafely)) return "success";
+  if (phase === "merged" || phase === "needs_you" || item.isLocked) return "warning";
   if (item.owner === "external") return "agent";
   return "accent";
 }
@@ -360,8 +341,8 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
 
   const stageTabs: Array<{ key: StageFilter; label: string; count: number; accent?: "success" }> = [
     { key: "all", label: "全部", count: counts.all },
-    { key: "in_progress", label: "编辑中", count: counts.inProgress },
-    ...(hasRemote ? [{ key: "pr_open" as const, label: "PR 中", count: counts.prOpen }] : []),
+    { key: "in_progress", label: "草稿中", count: counts.inProgress },
+    ...(hasRemote ? [{ key: "pr_open" as const, label: "等待合并", count: counts.prOpen }] : []),
     { key: "merged", label: "已合并", count: counts.merged },
     { key: "cleanable", label: "可清理", count: counts.cleanable, accent: "success" as const },
   ];
@@ -535,13 +516,13 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                   const tone = resolveTone(item);
                   const expanded = Boolean(expandedIds[item.id]);
                   const relTime = formatRelativeTime(item.lastActivityAt || item.createdAt);
-                  const dotClass = item.canCleanSafely
-                    ? "merged"
-                    : item.stage === "pr_open"
-                    ? "submitted"
-                    : item.owner === "external"
-                    ? "external"
-                    : "draft";
+                  const phase = overviewPhase(item);
+                  const dotClass =
+                    phase === "stale"
+                      ? "merged"
+                      : item.owner === "external" && phase === "editing"
+                      ? "external"
+                      : phaseDotClass(phase);
                   const warningText = item.warnings?.join("；") ?? "";
                   const prState = item.pr?.state?.toUpperCase() ?? "";
                   const prConflict = item.pr?.mergeable?.toUpperCase() === "CONFLICTING";
@@ -636,7 +617,8 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                           <WorktreeProgressBar
                             steps={item.steps}
                             percent={item.progressPercent}
-                            stageLabel={compactStageLabel(item)}
+                            stageLabel={overviewPhaseLabel(item)}
+                            stageDetail={stageDetail(item)}
                             statusSummary={item.statusSummary}
                             tone={tone}
                             isAgentRunning={running}
@@ -705,8 +687,8 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                                 type="button"
                                 className="wt-icon-btn"
                                 onClick={() => onOpenSubmit(item)}
-                                title={item.stage === "pr_open" ? "审核进度 / AI 合并" : "提交审核 / 创建 PR"}
-                                aria-label={item.stage === "pr_open" ? "审核进度 / AI 合并" : "提交审核 / 创建 PR"}
+                                title={item.stage === "pr_open" ? "查看合并进度" : "合并到正式版"}
+                                aria-label={item.stage === "pr_open" ? "查看合并进度" : "合并到正式版"}
                               >
                                 {item.stage === "pr_open" ? (
                                   <GitMerge size={14} aria-hidden="true" />
