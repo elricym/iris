@@ -2468,7 +2468,17 @@ export function App() {
     );
   }
 
-  const bodyGridClass = !rightPanelOpen
+  // Files without an outline (CSV, PDF, images…) don't keep an empty outline column open;
+  // the panel comes back by itself on the next document that has one.
+  const outlineUnavailable =
+    rightPanelTab === "outline" &&
+    outline.length === 0 &&
+    Boolean(fileStat) &&
+    fileStat?.kind !== "markdown" &&
+    fileStat?.kind !== "code";
+  const panelVisible = rightPanelOpen && !outlineUnavailable;
+
+  const bodyGridClass = !panelVisible
     ? "document-body"
     : rightPanelTab === "outline"
     ? "document-body with-right-compact"
@@ -2477,7 +2487,7 @@ export function App() {
   const hasAnyRunningAgent = runningTaskIds.length > 0 || runningSessionKeys.length > 0;
   // When the AI or merge tab is open it holds the screen's one solid primary action,
   // so the topbar's primary button steps back to a regular (or soft-active) button.
-  const panelOwnsPrimary = rightPanelOpen && (rightPanelTab === "ai" || rightPanelTab === "submit");
+  const panelOwnsPrimary = panelVisible && (rightPanelTab === "ai" || rightPanelTab === "submit");
   const runningIngestCount = ingestJobs.filter((j) => j.status === "running").length;
 
   // --- Main App Shell ---
@@ -2936,7 +2946,7 @@ export function App() {
                 {/* Direct AI Edit Sidebar Launcher — uses soft active style so only 1 solid btn-primary exists */}
                 <button
                   type="button"
-                  className={`btn ${rightPanelOpen && rightPanelTab === "ai" ? "btn-soft-active" : ""}`}
+                  className={`btn ${panelVisible && rightPanelTab === "ai" ? "btn-soft-active" : ""}`}
                   onClick={() => openRightTab("ai")}
                   title={hasAnyRunningAgent ? "AI 正在修改，点击查看进度 (⌘I)" : "让 agy / Claude / Codex 修改当前文档 (⌘I)"}
                 >
@@ -2977,7 +2987,7 @@ export function App() {
                   <button
                     type="button"
                     className={`btn ${
-                      rightPanelOpen && rightPanelTab === "submit"
+                      panelVisible && rightPanelTab === "submit"
                         ? "btn-soft-active"
                         : panelOwnsPrimary
                         ? ""
@@ -3003,7 +3013,7 @@ export function App() {
                   <button
                     type="button"
                     className={`btn ${
-                      rightPanelOpen && rightPanelTab === "submit"
+                      panelVisible && rightPanelTab === "submit"
                         ? "btn-soft-active"
                         : panelOwnsPrimary
                         ? ""
@@ -3020,11 +3030,17 @@ export function App() {
                 {/* One toggle for the whole right panel; its tabs (AI 修改 / 合并 / 大纲) live inside it. */}
                 <button
                   type="button"
-                  className={`icon-btn ${rightPanelOpen ? "is-active" : ""}`}
-                  onClick={() => (rightPanelOpen ? setRightPanelOpen(false) : showRightTab(rightPanelTab))}
-                  title={rightPanelOpen ? "隐藏侧栏" : "显示侧栏（AI 修改 / 合并 / 大纲）"}
-                  aria-label={rightPanelOpen ? "隐藏右侧栏" : "显示右侧栏"}
-                  aria-pressed={rightPanelOpen}
+                  className={`icon-btn ${panelVisible ? "is-active" : ""}`}
+                  onClick={() => (panelVisible ? setRightPanelOpen(false) : showRightTab(outlineUnavailable ? "ai" : rightPanelTab))}
+                  title={
+                    panelVisible
+                      ? "隐藏侧栏"
+                      : outlineUnavailable
+                      ? "这个文件没有大纲；打开侧栏的 AI 修改"
+                      : "显示侧栏（AI 修改 / 合并 / 大纲）"
+                  }
+                  aria-label={panelVisible ? "隐藏右侧栏" : "显示右侧栏"}
+                  aria-pressed={panelVisible}
                 >
                   <PanelRight size={16} />
                 </button>
@@ -3207,7 +3223,7 @@ export function App() {
             />
           )}
 
-          {rightPanelOpen ? (
+          {panelVisible ? (
             <div
               ref={rightPanelResizerRef}
               role="separator"
@@ -3232,7 +3248,7 @@ export function App() {
           ) : null}
 
           <RightPanel
-            open={rightPanelOpen}
+            open={panelVisible}
             tab={rightPanelTab}
             panelRef={rightPanelRef}
             onTabChange={setRightPanelTab}
