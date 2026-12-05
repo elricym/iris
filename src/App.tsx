@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currentWindow, isMyGo, onFileDrop } from "mygo-runtime";
 import {
+  ArrowRight,
   Asterisk,
   CheckCircle2,
   Compass,
@@ -2434,10 +2435,37 @@ export function App() {
               <IrisLogo size={42} className="welcome-logo" />
               <h1 className="welcome-title">Iris</h1>
             </div>
-            <p className="welcome-sub">
-              安静、零心智负担的团队文档空间。阅读时永远保持最新正式版；点击编辑自动隔离为独立草稿，支持在右侧直接让
-              AI 协助润色修改，并无冲突合并回正式版。
-            </p>
+            <p className="welcome-sub">安静的团队文档空间：读正式版，在草稿里改，再合并回去。</p>
+            {/* L7: the core model as three steps instead of one long sentence */}
+            <ol className="welcome-steps" aria-label="Iris 怎么工作">
+              <li className="welcome-step">
+                <span className="welcome-step-icon is-main">
+                  <Lock size={14} aria-hidden="true" />
+                </span>
+                <strong>正式版</strong>
+                <span>永远是最新的，只读，不怕改坏</span>
+              </li>
+              <li className="welcome-step-arrow" aria-hidden="true">
+                <ArrowRight size={14} />
+              </li>
+              <li className="welcome-step">
+                <span className="welcome-step-icon is-draft">
+                  <Edit3 size={14} aria-hidden="true" />
+                </span>
+                <strong>草稿</strong>
+                <span>点「开始编辑」自动创建；你和 AI 都在这里改</span>
+              </li>
+              <li className="welcome-step-arrow" aria-hidden="true">
+                <ArrowRight size={14} />
+              </li>
+              <li className="welcome-step">
+                <span className="welcome-step-icon is-merge">
+                  <GitMerge size={14} aria-hidden="true" />
+                </span>
+                <strong>合并</strong>
+                <span>AI 把草稿合并回正式版，有冲突才问你</span>
+              </li>
+            </ol>
           </div>
 
           <div className="welcome-actions">
