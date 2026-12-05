@@ -2053,7 +2053,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-.runner-pill:hover:not(:disabled) {
+.runner-pill:hover:not(:disabled):not([aria-disabled="true"]) {
   border-color: var(--accent);
   color: var(--text-primary);
 }
@@ -2065,8 +2065,19 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .runner-pill.unavail {
-  opacity: 0.42;
-  cursor: not-allowed;
+  opacity: 0.5;
+  cursor: help;
+}
+
+.runner-install-hint {
+  margin-top: 6px;
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.inbox-runner-pills {
+  margin-top: 12px;
 }
 
 .quick-chips {

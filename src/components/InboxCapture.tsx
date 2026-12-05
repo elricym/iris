@@ -3,7 +3,7 @@ import { isMyGo } from "mygo-runtime";
 import { ArrowRight, File as FileIcon, FileText, Folder, GitBranch, Inbox, Link2, RefreshCw, X } from "lucide-react";
 import { AppService, type EnvStatus, type IngestBlob, type IngestResult } from "../mygo";
 import { NativeDialog } from "./NativeDialog";
-import { getRunnerIcon } from "../lib/codeIcons";
+import { RunnerPills } from "./RunnerPills";
 import {
   INBOX_DROP_ZONE_ATTR,
   INBOX_RUNNERS,
@@ -337,30 +337,21 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
             }}
           />
 
-          <div className="runner-pills" style={{ marginTop: 12 }} role="radiogroup" aria-label="选择整理用的 Agent">
-            {INBOX_RUNNERS.map((r) => {
-              const RunnerIcon = getRunnerIcon(r);
-              const available = Boolean(env?.[r]?.available);
-              return (
-                <button
-                  key={r}
-                  type="button"
-                  role="radio"
-                  aria-checked={runner === r}
-                  className={`runner-pill ${runner === r ? "active" : ""} ${!available ? "unavail" : ""}`}
-                  disabled={!available}
-                  onClick={() => {
-                    setRunner(r);
-                    setRunnerTouched(true);
-                  }}
-                  title={available ? `${RUNNER_LABEL[r]} (${env?.[r]?.path})` : `本机未检测到 ${RUNNER_LABEL[r]}`}
-                >
-                  <RunnerIcon size={12.5} strokeWidth={1.9} aria-hidden="true" />
-                  {RUNNER_LABEL[r]}
-                </button>
-              );
-            })}
-          </div>
+          <RunnerPills
+            className="inbox-runner-pills"
+            options={INBOX_RUNNERS.map((r) => ({
+              id: r,
+              label: RUNNER_LABEL[r],
+              available: Boolean(env?.[r]?.available),
+              path: env?.[r]?.path,
+            }))}
+            selected={runner}
+            onSelect={(r) => {
+              setRunner(r);
+              setRunnerTouched(true);
+            }}
+            ariaLabel="选择整理用的 Agent"
+          />
 
           {recentJobs.length > 0 ? (
             <div className="inbox-jobs">

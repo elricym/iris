@@ -41,10 +41,11 @@ import {
   CodeBlockTitle,
 } from "./CodeBlock";
 import { useHighlightedCode } from "../hooks/useHighlightedCode";
-import { getRunnerIcon, stripAnsi } from "../lib/codeIcons";
+import { stripAnsi } from "../lib/codeIcons";
 import { deriveDraftPhase, phaseDescription, phaseMeta, type DraftPhase } from "../lib/draftStatus";
 import { agentLabel } from "../lib/drafts";
 import { ConversationSwitcher } from "./ConversationSwitcher";
+import { RunnerPills } from "./RunnerPills";
 import { errorMessage, type Notify } from "../lib/notify";
 import { resolveRunner, type RunnerPref } from "../lib/settings";
 
@@ -1082,24 +1083,12 @@ export const RightPanel = React.memo(function RightPanel({
                       {activeFile ? activeFile.split("/").pop() : "整个知识库"}
                     </span>
                   </div>
-                  <div className="runner-pills">
-                    {runnerOptions.map((r) => {
-                      const RunnerIcon = getRunnerIcon(r.id);
-                      return (
-                        <button
-                          key={r.id}
-                          type="button"
-                          className={`runner-pill ${selectedRunner === r.id ? "active" : ""} ${!r.available ? "unavail" : ""}`}
-                          disabled={!r.available}
-                          onClick={() => setSelectedRunner(r.id)}
-                          title={r.available ? `${r.label} (${r.path})` : `本机未检测到 ${r.label}`}
-                        >
-                          <RunnerIcon size={12.5} strokeWidth={1.9} aria-hidden="true" />
-                          {r.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <RunnerPills
+                    options={runnerOptions}
+                    selected={selectedRunner}
+                    onSelect={setSelectedRunner}
+                    ariaLabel="选择 AI 助手"
+                  />
                 </div>
 
                 {!isEditableTask ? (
@@ -1373,24 +1362,12 @@ export const RightPanel = React.memo(function RightPanel({
 
                 <div className="field">
                   <label>合并助手</label>
-                  <div className="runner-pills">
-                    {runnerOptions.map((r) => {
-                      const RunnerIcon = getRunnerIcon(r.id);
-                      return (
-                        <button
-                          key={r.id}
-                          type="button"
-                          className={`runner-pill ${mergeRunner?.id === r.id ? "active" : ""} ${!r.available ? "unavail" : ""}`}
-                          disabled={!r.available}
-                          onClick={() => setSelectedRunner(r.id)}
-                          title={r.available ? `${r.label} (${r.path})` : `本机未检测到 ${r.label}`}
-                        >
-                          <RunnerIcon size={12.5} strokeWidth={1.9} aria-hidden="true" />
-                          {r.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <RunnerPills
+                    options={runnerOptions}
+                    selected={mergeRunner?.id}
+                    onSelect={setSelectedRunner}
+                    ariaLabel="选择合并助手"
+                  />
                 </div>
 
                 <button
