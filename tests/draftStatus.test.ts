@@ -83,3 +83,35 @@ describe("overview rows", () => {
     expect(phaseSteps("merged")).toEqual(["done", "done", "done", "todo"]);
   });
 });
+
+describe("status inputs (review findings 4 and 7)", () => {
+  test("a remembered 'merged' with new uncommitted edits is a draft again, not cleanable", () => {
+    expect(deriveDraftPhase({ status: "merged", uncommittedCount: 2 })).toBe("editing");
+    expect(deriveDraftPhase({ status: "merged", prState: "MERGED", uncommittedCount: 1 })).toBe("editing");
+    expect(deriveDraftPhase({ status: "merged", uncommittedCount: 0 })).toBe("merged");
+  });
+
+  test("an old conflict on a closed PR does not override CLOSED", () => {
+    expect(deriveDraftPhase({ status: "closed", prState: "CLOSED", prMergeable: "CONFLICTING" })).toBe("closed");
+    expect(deriveDraftPhase({ status: "submitted", prState: "CLOSED", prReviewDecision: "CHANGES_REQUESTED" })).toBe(
+      "closed"
+    );
+  });
+
+  test("a merge agent that never started is not 'needs you'", () => {
+    expect(deriveDraftPhase({ status: "submitted", mergeRun: "start_failed" })).toBe("waiting");
+    expect(deriveDraftPhase({ status: "submitted", mergeRun: "error" })).toBe("needs_you");
+  });
+
+  test("inputs are normalized", () => {
+    expect(deriveDraftPhase({ status: " Merged ", prState: "merged" })).toBe("merged");
+    expect(deriveDraftPhase({ status: "submitted", mergeRun: "RUNNING" })).toBe("merging");
+  });
+
+  test("overview rows see a running merge and local-merge state like the draft screen", () => {
+    const row = { stage: "pr_open", isPrunable: false, isMergedLocally: false, canCleanSafely: false, pr: { state: "OPEN" } };
+    expect(overviewPhase(row, "running")).toBe("merging");
+    expect(overviewPhase({ ...row, isMergedLocally: true })).toBe("merged");
+    expect(overviewPhase({ ...row, isMergedLocally: true, uncommittedCount: 1 })).toBe("editing");
+  });
+});

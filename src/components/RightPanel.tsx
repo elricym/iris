@@ -154,6 +154,8 @@ interface RightPanelProps {
   onRunningTasksChange: (taskIds: string[]) => void;
   /** Latest AI merge run status per draft (running / done / error / stopped), for the status chain. */
   onMergeStatusesChange: (statuses: Record<string, string>) => void;
+  /** Git says the open draft's branch is already in the main version (from the drafts report). */
+  mergedLocally: boolean;
   onOpenDiff: () => void;
   /** Open the panel on a tab (and collapse the sidebar on narrow windows). */
   onRevealTab: (tab: RightPanelTab) => void;
@@ -237,6 +239,7 @@ export const RightPanel = React.memo(function RightPanel({
   onMergeFinished,
   onRunningTasksChange,
   onMergeStatusesChange,
+  mergedLocally,
   onOpenDiff,
   onRevealTab,
   onNotify,
@@ -785,7 +788,8 @@ export const RightPanel = React.memo(function RightPanel({
         activeTask?.status === "closed" ||
         activeTask?.pr)
   );
-  const activePR = curSubmitResult?.pr ?? activeTask?.pr;
+  // The live PR (refreshed by reconcile) wins over the one cached from the submit response.
+  const activePR = activeTask?.pr ?? curSubmitResult?.pr;
   // Merge with the runner picked in the panel, falling back to any installed one.
   const mergeRunner =
     runnerOptions.find((r) => r.id === selectedRunner && r.available) ??
@@ -797,6 +801,8 @@ export const RightPanel = React.memo(function RightPanel({
     prMergeable: activePR?.mergeable,
     prReviewDecision: activePR?.reviewDecision,
     mergeRun: curMergeRun?.status,
+    mergedLocally,
+    uncommittedCount: activeTask?.changedFiles.filter((f) => !f.committed).length ?? 0,
   });
   const isMerged = draftPhase === "merged";
   const phaseInfo = phaseMeta(draftPhase, { hasPR: Boolean(activePR) });
@@ -844,9 +850,10 @@ export const RightPanel = React.memo(function RightPanel({
       await AppService.runMergeAgent(tid, runner, task.worktreePath, prompt);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      // The agent never started: that is not "the merge needs you", just not merged yet.
       setMergeRuns((prev) => ({
         ...prev,
-        [tid]: { runner: null, status: "error", logs: msg },
+        [tid]: { runner: null, status: "start_failed", logs: msg },
       }));
       onNotify({ level: "error", message: msg });
     }
@@ -1461,11 +1468,13 @@ export const RightPanel = React.memo(function RightPanel({
                         ? "合并日志"
                         : curMergeRun?.status === "stopped"
                         ? "合并日志 · 已停止"
+                        : curMergeRun?.status === "start_failed"
+                        ? "合并没有启动"
                         : `合并日志 · ${phaseInfo.short}`
                     }
                     runner={curMergeRun?.runner}
                     running={mergeRunning}
-                    isError={curMergeRun?.status === "error"}
+                    isError={curMergeRun?.status === "error" || curMergeRun?.status === "start_failed"}
                     logs={curMergeRun?.logs ?? ""}
                     contentRef={mergeLogRef}
                   />

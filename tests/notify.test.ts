@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   ACTION_DISMISS_MS,
+  dismissNotice,
   INFO_DISMISS_MS,
   WARNING_DISMISS_MS,
   errorMessage,
@@ -13,9 +14,12 @@ describe("toNotice", () => {
   test("a plain string is an info notice that fades out", () => {
     expect(toNotice("已保存", 1)).toEqual({
       id: 1,
+      key: "info:已保存",
       level: "info",
       message: "已保存",
       action: undefined,
+      sticky: false,
+      onExpire: undefined,
       dismissAfterMs: INFO_DISMISS_MS,
     });
   });
@@ -63,5 +67,31 @@ describe("helpers", () => {
   test("errorMessage formats thrown values", () => {
     expect(errorMessage("保存失败", new Error("磁盘已满"))).toBe("保存失败：磁盘已满");
     expect(errorMessage("", "boom")).toBe("boom");
+  });
+});
+
+describe("undo notices (review finding 3)", () => {
+  const undo = (id: number, key: string) =>
+    toNotice({ level: "success", message: "已放弃草稿「周报」", key, sticky: true, durationMs: 10000, action: { label: "撤销", run: () => {} } }, id);
+
+  test("a sticky undo is never pushed out by newer notices", () => {
+    let list = [undo(1, "discard:/repo::t1")];
+    for (let i = 2; i <= 8; i++) list = pushNotice(list, toNotice(`ok ${i}`, i));
+    expect(list.some((n) => n.id === 1)).toBe(true);
+  });
+
+  test("two drafts with the same title keep two separate undos", () => {
+    let list = [undo(1, "discard:/repo::t1")];
+    list = pushNotice(list, undo(2, "discard:/repo::t2"));
+    expect(list.map((n) => n.id)).toEqual([1, 2]);
+  });
+
+  test("onExpire runs on timeout or close, not when the action was used or it was removed", () => {
+    let expired = 0;
+    const n = toNotice({ message: "x", onExpire: () => expired++ }, 1);
+    for (const reason of ["timeout", "close"] as const) dismissNotice([n], 1, reason).expire?.();
+    for (const reason of ["action", "removed"] as const) dismissNotice([n], 1, reason).expire?.();
+    expect(expired).toBe(2);
+    expect(dismissNotice([n], 1, "action").list).toEqual([]);
   });
 });

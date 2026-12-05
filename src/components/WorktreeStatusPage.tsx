@@ -51,6 +51,8 @@ interface WorktreeStatusPageProps {
   runningTaskIds: Set<string>;
   runningSessionKeys: Set<string>;
   agentSessions: AgentSession[];
+  /** Latest AI merge run status per draft, so rows show 合并中 like the draft screen. */
+  mergeStatuses: Record<string, string>;
   onRefresh: (refreshRemote: boolean) => Promise<void>;
   onCreateTask: () => void;
   onInitGit: () => void;
@@ -105,17 +107,17 @@ function reviewDecisionLabel(decision?: string): string {
 }
 
 /** Small detail under the status label (unsaved edits, review decision); the label itself comes from lib/draftStatus. */
-function stageDetail(item: WorktreeStatus): string {
+function stageDetail(item: WorktreeStatus, mergeRun?: string): string {
   if (item.isPrunable) return item.isLocked ? "目录已锁定" : "";
   if (item.isDirty) return `${item.uncommittedCount} 个未提交改动`;
-  if (overviewPhase(item) !== "waiting") return "";
+  if (overviewPhase(item, mergeRun) !== "waiting") return "";
   if (item.pr?.reviewDecision?.toUpperCase() === "APPROVED") return "GitHub 已批准";
   if (item.pr?.isDraft) return "GitHub 草稿 PR";
   return "";
 }
 
-function resolveTone(item: WorktreeStatus): ProgressTone {
-  const phase = overviewPhase(item);
+function resolveTone(item: WorktreeStatus, mergeRun?: string): ProgressTone {
+  const phase = overviewPhase(item, mergeRun);
   if (phase === "stale" || (phase === "merged" && item.canCleanSafely)) return "success";
   if (phase === "merged" || phase === "needs_you" || item.isLocked) return "warning";
   if (item.owner === "external") return "agent";
@@ -134,6 +136,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
   runningTaskIds,
   runningSessionKeys,
   agentSessions,
+  mergeStatuses,
   onRefresh,
   onCreateTask,
   onInitGit,
@@ -335,7 +338,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
     running: boolean,
     expanded: boolean
   ): { primary: RowPrimary | null; more: ActionMenuItem[] } => {
-    const phase = overviewPhase(item);
+    const phase = overviewPhase(item, mergeStatuses[item.id]);
     const isUser = item.owner === "user";
     const canSubmit = isUser && !item.isPrunable && (item.stage === "edited" || item.stage === "pr_open");
     const cleanTitle = running
@@ -622,10 +625,10 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                   const running = isRunningAgent(item);
                   const linkedSession =
                     sessionByWorktree.get(item.worktreePath) ?? sessionByWorktree.get(item.id) ?? null;
-                  const tone = resolveTone(item);
+                  const tone = resolveTone(item, mergeStatuses[item.id]);
                   const expanded = Boolean(expandedIds[item.id]);
                   const relTime = formatRelativeTime(item.lastActivityAt || item.createdAt);
-                  const phase = overviewPhase(item);
+                  const phase = overviewPhase(item, mergeStatuses[item.id]);
                   const dotClass =
                     phase === "stale"
                       ? "merged"
@@ -724,8 +727,8 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                         <div className="wt-td col-progress" role="cell">
                           <WorktreeProgressBar
                             steps={phaseSteps(phase, { cleanable: item.canCleanSafely })}
-                            stageLabel={overviewPhaseLabel(item)}
-                            stageDetail={stageDetail(item)}
+                            stageLabel={overviewPhaseLabel(item, mergeStatuses[item.id])}
+                            stageDetail={stageDetail(item, mergeStatuses[item.id])}
                             statusSummary={item.statusSummary}
                             tone={tone}
                             isAgentRunning={running}

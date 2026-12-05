@@ -20,28 +20,39 @@ export interface DraftPhaseInput {
   prMergeable?: string;
   /** GitHub review decision: CHANGES_REQUESTED etc. */
   prReviewDecision?: string;
-  /** Status of the latest AI merge run in this session: running / done / error / stopped. */
+  /**
+   * Status of the latest AI merge run in this session: running / done / error (the agent
+   * finished but the draft did not land) / start_failed (the agent never started) / stopped.
+   */
   mergeRun?: string;
   /** Git says the draft branch is already contained in the main version. */
   mergedLocally?: boolean;
+  /** Files changed in the draft but not committed yet. */
+  uncommittedCount?: number;
 }
 
 export function deriveDraftPhase(input: DraftPhaseInput): DraftPhase {
-  const status = (input.status ?? "").toLowerCase();
-  const pr = (input.prState ?? "").toUpperCase();
-  if (input.mergeRun === "running") return "merging";
+  const status = (input.status ?? "").trim().toLowerCase();
+  const pr = (input.prState ?? "").trim().toUpperCase();
+  const run = (input.mergeRun ?? "").trim().toLowerCase();
+  if (run === "running") return "merging";
   // Landed beats everything else: GitHub may keep showing the PR open for a while.
-  if (input.mergeRun === "done" || status === "merged" || pr === "MERGED" || input.mergedLocally) {
-    return "merged";
+  if (run === "done" || status === "merged" || pr === "MERGED" || input.mergedLocally) {
+    // …unless the draft was edited again after the merge: then it has new work to merge.
+    return (input.uncommittedCount ?? 0) > 0 ? "editing" : "merged";
   }
+  // The latest merge attempt ended without landing: the person has to look.
+  if (run === "error") return "needs_you";
+  if (pr === "CLOSED" || status === "closed") return "closed";
+  // GitHub's conflict / review verdicts only mean something on a PR that is still open.
   if (
-    input.mergeRun === "error" ||
-    (input.prMergeable ?? "").toUpperCase() === "CONFLICTING" ||
-    (input.prReviewDecision ?? "").toUpperCase() === "CHANGES_REQUESTED"
+    pr === "OPEN" &&
+    ((input.prMergeable ?? "").toUpperCase() === "CONFLICTING" ||
+      (input.prReviewDecision ?? "").toUpperCase() === "CHANGES_REQUESTED")
   ) {
     return "needs_you";
   }
-  if (pr === "CLOSED" || status === "closed") return "closed";
+  // A merge that never started (start_failed) or was stopped is simply not merged yet.
   if (status === "submitted" || pr === "OPEN") return "waiting";
   return "editing";
 }
@@ -131,13 +142,15 @@ export interface OverviewItemLike {
   isPrunable: boolean;
   isMergedLocally: boolean;
   canCleanSafely: boolean;
+  uncommittedCount?: number;
   pr?: { state?: string; mergeable?: string; reviewDecision?: string } | null;
 }
 
 export type OverviewPhase = DraftPhase | "stale";
 
 /** Phase of a row in the drafts overview (worktree report), using the same chain. */
-export function overviewPhase(item: OverviewItemLike): OverviewPhase {
+/** Phase of a row in the drafts overview, with the same inputs as the draft screen. */
+export function overviewPhase(item: OverviewItemLike, mergeRun?: string): OverviewPhase {
   if (item.isPrunable) return "stale";
   return deriveDraftPhase({
     status: item.stage === "merged" ? "merged" : item.stage === "pr_open" ? "submitted" : "draft",
@@ -145,11 +158,13 @@ export function overviewPhase(item: OverviewItemLike): OverviewPhase {
     prMergeable: item.pr?.mergeable,
     prReviewDecision: item.pr?.reviewDecision,
     mergedLocally: item.isMergedLocally,
+    uncommittedCount: item.uncommittedCount,
+    mergeRun,
   });
 }
 
-export function overviewPhaseLabel(item: OverviewItemLike): string {
-  const phase = overviewPhase(item);
+export function overviewPhaseLabel(item: OverviewItemLike, mergeRun?: string): string {
+  const phase = overviewPhase(item, mergeRun);
   if (phase === "stale") return "已失效，可移除";
   const label = phaseMeta(phase, { hasPR: Boolean(item.pr) }).label;
   return item.canCleanSafely && phase === "merged" ? `${label} · 可清理` : label;

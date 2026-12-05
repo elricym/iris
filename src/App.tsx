@@ -33,6 +33,7 @@ import {
   AppService,
   events,
   type AgentSession,
+  type DraftCleanupCheck,
   type EnvStatus,
   type FileNode,
   type FileStat,
@@ -81,7 +82,28 @@ import { RepoMenu } from "./components/RepoMenu";
 import { SyncStatusButton } from "./components/SyncStatusButton";
 import { prStateLabel } from "./lib/labels";
 import { deriveDraftPhase, phaseDotClass, phaseMeta, phasePrimaryAction, type DraftPhase } from "./lib/draftStatus";
-import { errorMessage, pushNotice, toNotice, type Notice, type NotifyInput } from "./lib/notify";
+import {
+  dismissNotice as dismissNoticeFrom,
+  errorMessage,
+  pushNotice,
+  toNotice,
+  type DismissReason,
+  type Notice,
+  type NotifyInput,
+} from "./lib/notify";
+import {
+  addPending,
+  checkBeforeDelete,
+  hiddenTaskIds as hiddenTaskIdsFor,
+  isPending,
+  makePending,
+  pendingKey,
+  pendingOutside,
+  removePending,
+  type PendingDelete,
+} from "./lib/pendingDeletes";
+import { decideSaveRetry, saveKey, type FailedSave } from "./lib/saveRetry";
+import { syncOutcome } from "./lib/sync";
 import { Toaster } from "./components/Toaster";
 import { ActionMenu } from "./components/ActionMenu";
 import { SettingsMenu } from "./components/SettingsMenu";
@@ -374,10 +396,20 @@ export function App() {
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(null);
   const pendingInlineCreateRef = useRef<InlineCreateState | null>(null);
   const [discardTarget, setDiscardTarget] = useState<TaskInfo | null>(null);
-  // Drafts the user just discarded: hidden right away, deleted when the undo window ends.
-  const [hiddenTaskIds, setHiddenTaskIds] = useState<ReadonlySet<string>>(() => new Set());
-  const pendingDiscardsRef = useRef(new Map<string, { timer: number; run: () => Promise<void> }>());
+  // Drafts waiting out their undo window after 「放弃草稿」, keyed by repo + draft
+  // (lib/pendingDeletes). They are hidden and can't be reopened until undone or deleted.
+  const [pendingDeletes, setPendingDeletesState] = useState<ReadonlyMap<string, PendingDelete>>(() => new Map());
+  const pendingDeletesRef = useRef<ReadonlyMap<string, PendingDelete>>(pendingDeletes);
+  const setPendingDeletes = useCallback((next: ReadonlyMap<string, PendingDelete>) => {
+    pendingDeletesRef.current = next;
+    setPendingDeletesState(next);
+  }, []);
   const [cleanupTarget, setCleanupTarget] = useState<TaskInfo | null>(null);
+  // Fresh backend check for the cleanup dialog: never trust a remembered "merged" (finding 4).
+  const [cleanupCheck, setCleanupCheck] = useState<
+    { taskId: string; result?: DraftCleanupCheck; error?: string } | null
+  >(null);
+  const [cleaningUp, setCleaningUp] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const [relaunchingUpdate, setRelaunchingUpdate] = useState(false);
   const [relaunchConfirmCount, setRelaunchConfirmCount] = useState<number | null>(null);
@@ -399,6 +431,12 @@ export function App() {
   const noticeSeqRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
   const latestContentRef = useRef<string>("");
+  // Save bookkeeping (review finding 1): every edit gets a version; successful saves record
+  // the highest version written per file, so a retry can never overwrite newer content.
+  const editSeqRef = useRef(0);
+  const openEditVersionRef = useRef(0);
+  const savedVersionsRef = useRef(new Map<string, number>());
+  const openSaveKeyRef = useRef<string | null>(null);
   const docScrollRef = useRef<DocumentScrollHandle | null>(null);
   const pendingScrollRatioRef = useRef<number | null>(null);
   const pendingLinkTargetRef = useRef<{ line?: number; fragment?: string } | null>(null);
@@ -426,14 +464,30 @@ export function App() {
   } | null>(null);
 
   // Leveled toasts: errors stay (with 重试 / 查看日志), confirmations fade out.
-  const notify = useCallback((input: NotifyInput) => {
-    noticeSeqRef.current += 1;
-    const notice = toNotice(input, noticeSeqRef.current);
-    setNotices((prev) => pushNotice(prev, notice));
+  const noticesRef = useRef<Notice[]>([]);
+  const commitNotices = useCallback((next: Notice[]) => {
+    noticesRef.current = next;
+    setNotices(next);
   }, []);
-  const dismissNotice = useCallback((id: number) => {
-    setNotices((prev) => prev.filter((n) => n.id !== id));
-  }, []);
+  const notify = useCallback(
+    (input: NotifyInput) => {
+      noticeSeqRef.current += 1;
+      commitNotices(pushNotice(noticesRef.current, toNotice(input, noticeSeqRef.current)));
+    },
+    [commitNotices]
+  );
+  const dismissNotice = useCallback(
+    (id: number, reason: DismissReason) => {
+      const { list, expire } = dismissNoticeFrom(noticesRef.current, id, reason);
+      commitNotices(list);
+      expire?.();
+    },
+    [commitNotices]
+  );
+  const removeNoticeByKey = useCallback(
+    (key: string) => commitNotices(noticesRef.current.filter((n) => n.key !== key)),
+    [commitNotices]
+  );
   // Latest versions of a few loaders, so an error toast's 「重试」 runs them again.
   const refreshTreeRef = useRef<(rootDir: string, preferredFile?: string) => Promise<void>>(async () => {});
   const flushSaveRef = useRef<(textToSave?: string) => Promise<void>>(async () => {});
@@ -441,19 +495,9 @@ export function App() {
   const handleOpenRepoPathRef = useRef<
     (dir: string, options?: { sourceKey?: string; silent?: boolean }) => Promise<boolean>
   >(async () => false);
-  // Run the deletions still waiting in their undo window right away (closing the window / repo).
-  const flushPendingDiscardsRef = useRef(() => {
-    const pending = Array.from(pendingDiscardsRef.current.values());
-    for (const p of pending) {
-      window.clearTimeout(p.timer);
-      void p.run();
-    }
-  });
-  useEffect(() => {
-    const onUnload = () => flushPendingDiscardsRef.current();
-    window.addEventListener("beforeunload", onUnload);
-    return () => window.removeEventListener("beforeunload", onUnload);
-  }, []);
+  // Pending-delete actions are defined further down; refs let early callbacks reach them.
+  const commitPendingDeleteRef = useRef<(key: string) => Promise<void>>(async () => {});
+  const undoPendingDeleteRef = useRef<(key: string) => void>(() => {});
 
   // Theme and document typography preferences (L2 settings)
   useEffect(() => {
@@ -470,15 +514,16 @@ export function App() {
     root.style.setProperty("--prose-measure", PROSE_MEASURE[settings.proseWidth]);
   }, [settings.proseSize, settings.proseWidth]);
 
-  const activeTask = useMemo(() => {
-    if (activeCtx.kind !== "task") return null;
-    return tasks.find((t) => t.id === activeCtx.taskId) ?? null;
-  }, [activeCtx, tasks]);
-
+  const hiddenTaskIds = useMemo(() => hiddenTaskIdsFor(pendingDeletes, repo?.path), [pendingDeletes, repo?.path]);
   const liveTasks = useMemo(
     () => (hiddenTaskIds.size > 0 ? tasks.filter((t) => !hiddenTaskIds.has(t.id)) : tasks),
     [hiddenTaskIds, tasks]
   );
+  // A draft waiting to be deleted is never the active one (see the switchContext guard).
+  const activeTask = useMemo(() => {
+    if (activeCtx.kind !== "task") return null;
+    return liveTasks.find((t) => t.id === activeCtx.taskId) ?? null;
+  }, [activeCtx, liveTasks]);
   const liveWorktreeReport = useMemo(
     () =>
       worktreeReport && hiddenTaskIds.size > 0
@@ -492,8 +537,13 @@ export function App() {
     return repo?.path ?? "";
   }, [activeTask, repo]);
 
+  const activeRootDirRef = useRef(activeRootDir);
+  activeRootDirRef.current = activeRootDir;
   const isGitRepo = Boolean(repo?.isGitRepo);
   const isEditableTask = Boolean(activeTask && activeTask.owner === "user");
+  const repoRef = useRef(repo);
+  repoRef.current = repo;
+  openSaveKeyRef.current = isEditableTask && activeTask && activeFile ? saveKey(activeTask.worktreePath, activeFile) : null;
   const isExternalAgent = Boolean(activeTask && activeTask.owner === "external");
   const runningSet = useMemo(() => new Set(runningTaskIds), [runningTaskIds]);
   const runningSessionSet = useMemo(() => new Set(runningSessionKeys), [runningSessionKeys]);
@@ -531,6 +581,10 @@ export function App() {
   }, [activeTask]);
 
   const userTasks = useMemo(() => liveTasks.filter((t) => t.owner === "user"), [liveTasks]);
+  const mergedLocallyIds = useMemo(
+    () => new Set((worktreeReport?.items ?? []).filter((it) => it.isMergedLocally).map((it) => it.id)),
+    [worktreeReport]
+  );
   const phaseOf = useCallback(
     (t: TaskInfo): DraftPhase =>
       deriveDraftPhase({
@@ -539,8 +593,10 @@ export function App() {
         prMergeable: t.pr?.mergeable,
         prReviewDecision: t.pr?.reviewDecision,
         mergeRun: mergeStatuses[t.id],
+        mergedLocally: mergedLocallyIds.has(t.id),
+        uncommittedCount: t.changedFiles.filter((f) => !f.committed).length,
       }),
-    [mergeStatuses]
+    [mergeStatuses, mergedLocallyIds]
   );
   const activePhase: DraftPhase | null = activeTask && activeTask.owner === "user" ? phaseOf(activeTask) : null;
 
@@ -576,7 +632,8 @@ export function App() {
   const refreshTasks = useCallback(async (repoPath: string) => {
     try {
       const list = await AppService.listTasks(repoPath);
-      setTasks(list ?? []);
+      // Background refreshes for a knowledge base that is no longer open must not land here.
+      if (repoRef.current?.path === repoPath) setTasks(list ?? []);
       return list ?? [];
     } catch {
       return [];
@@ -588,7 +645,7 @@ export function App() {
     if (!repoPath) return [];
     try {
       const list = await AppService.listAgentSessions(repoPath);
-      setAgentSessions(list ?? []);
+      if (repoRef.current?.path === repoPath) setAgentSessions(list ?? []);
       return list ?? [];
     } catch {
       return [];
@@ -605,7 +662,7 @@ export function App() {
     }
     try {
       const rep = await AppService.getWorktreeStatuses(repoPath, refreshRemote);
-      setWorktreeReport(rep ?? null);
+      if (repoRef.current?.path === repoPath) setWorktreeReport(rep ?? null);
       return rep ?? null;
     } catch {
       return null;
@@ -635,7 +692,13 @@ export function App() {
         notify({
           level: "error",
           message: errorMessage("读取目录失败", err),
-          action: { label: "重试", run: () => void refreshTreeRef.current(rootDir, preferredFile) },
+          action: {
+            label: "重试",
+            run: () => {
+              // Only if that folder is still what's on screen.
+              if (activeRootDirRef.current === rootDir) void refreshTreeRef.current(rootDir, preferredFile);
+            },
+          },
         });
       }
     },
@@ -674,9 +737,11 @@ export function App() {
         const text = await AppService.readFile(rootDir, relPath);
         setContent(text);
         latestContentRef.current = text;
+        openEditVersionRef.current = 0;
       } else {
         setContent("");
         latestContentRef.current = "";
+        openEditVersionRef.current = 0;
       }
       setSaveState("saved");
 
@@ -711,6 +776,7 @@ export function App() {
         setFileUrl("");
         setContent("");
         latestContentRef.current = "";
+        openEditVersionRef.current = 0;
       }
     }
   }, []);
@@ -726,25 +792,76 @@ export function App() {
   }, [activeRootDir, activeFile, loadFileContent]);
 
   // Auto-save inside active user Task worktree
+  const recordSaved = (key: string, version: number) => {
+    const map = savedVersionsRef.current;
+    if ((map.get(key) ?? 0) < version) map.set(key, version);
+  };
+
+  // Retry exactly the save that failed: same repo, worktree, file and edit version.
+  const retryFailedSaveRef = useRef<(failed: FailedSave) => Promise<void>>(async () => {});
+  retryFailedSaveRef.current = async (failed: FailedSave) => {
+    const key = saveKey(failed.worktreePath, failed.relPath);
+    const decision = decideSaveRetry(failed, {
+      currentRepoPath: repoRef.current?.path,
+      savedVersion: savedVersionsRef.current.get(key) ?? 0,
+      openKey: openSaveKeyRef.current,
+      openVersion: openEditVersionRef.current,
+    });
+    if (decision === "skip-other-repo") {
+      notify({ level: "warning", message: `已切换到别的知识库，没有重试保存「${failed.relPath}」` });
+      return;
+    }
+    if (decision === "skip-newer-saved") {
+      notify(`「${failed.relPath}」之后已经保存过更新的版本`);
+      return;
+    }
+    if (decision === "save-open-latest") {
+      await flushSaveRef.current();
+      return;
+    }
+    try {
+      await AppService.writeFile(failed.worktreePath, failed.relPath, failed.body);
+      recordSaved(key, failed.version);
+      if (openSaveKeyRef.current === key && openEditVersionRef.current <= failed.version) setSaveState("saved");
+      if (repoRef.current?.path === failed.repoPath) void refreshTasks(failed.repoPath);
+      notify({ level: "success", message: `已保存「${failed.relPath}」` });
+    } catch (err) {
+      notify({
+        level: "error",
+        message: errorMessage(`保存「${failed.relPath}」失败`, err),
+        action: { label: "重试", run: () => void retryFailedSaveRef.current(failed) },
+      });
+    }
+  };
+
   const flushSave = useCallback(
-    async (textToSave?: string) => {
+    async (textToSave?: string, version?: number) => {
       if (saveTimerRef.current) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
       }
       if (!activeTask || activeTask.owner !== "user" || !activeFile || !repo) return;
       const body = textToSave ?? latestContentRef.current;
+      const failed: FailedSave = {
+        repoPath: repo.path,
+        worktreePath: activeTask.worktreePath,
+        relPath: activeFile,
+        body,
+        version: version ?? openEditVersionRef.current,
+      };
+      const key = saveKey(failed.worktreePath, failed.relPath);
       setSaveState("saving");
       try {
-        await AppService.writeFile(activeTask.worktreePath, activeFile, body);
-        setSaveState("saved");
-        await refreshTasks(repo.path);
+        await AppService.writeFile(failed.worktreePath, failed.relPath, body);
+        recordSaved(key, failed.version);
+        if (openSaveKeyRef.current === key) setSaveState("saved");
+        if (repoRef.current?.path === failed.repoPath) await refreshTasks(failed.repoPath);
       } catch (err) {
-        setSaveState("dirty");
+        if (openSaveKeyRef.current === key) setSaveState("dirty");
         notify({
           level: "error",
-          message: errorMessage("保存失败", err),
-          action: { label: "重试", run: () => void flushSaveRef.current(body) },
+          message: errorMessage(`保存「${failed.relPath}」失败`, err),
+          action: { label: "重试", run: () => void retryFailedSaveRef.current(failed) },
         });
       }
     },
@@ -754,7 +871,19 @@ export function App() {
 
   // Safe context & file switchers: always flush pending debounced edits before switching
   const switchContext = useCallback(
-    async (next: ActiveContext, preserveScroll = false) => {
+    async (next: ActiveContext, preserveScroll = false): Promise<boolean> => {
+      // Every way into a draft (sidebar, overview, 「查看日志」, inbox, conversations) passes
+      // here, so a draft waiting out its undo window can't be reopened and edited.
+      const repoPath = repoRef.current?.path;
+      if (next.kind === "task" && repoPath && isPending(pendingDeletesRef.current, repoPath, next.taskId)) {
+        const key = pendingKey(repoPath, next.taskId);
+        notify({
+          level: "warning",
+          message: "这份草稿正在等待删除，撤销后才能打开",
+          action: { label: "撤销", run: () => undoPendingDeleteRef.current(key) },
+        });
+        return false;
+      }
       if (saveTimerRef.current || saveState === "dirty") {
         await flushSave();
       }
@@ -764,8 +893,9 @@ export function App() {
         pendingScrollRatioRef.current = null;
       }
       setActiveCtx(next);
+      return true;
     },
-    [flushSave, saveState]
+    [flushSave, notify, saveState]
   );
 
   const switchFile = useCallback(
@@ -852,7 +982,7 @@ export function App() {
         }
       } else if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "w" && isMyGo()) {
         e.preventDefault();
-        flushPendingDiscardsRef.current();
+        // ⌘W only hides the window (like the red button); pending deletes keep their undo window.
         void flushSave().finally(() => {
           void currentWindow.close();
         });
@@ -920,19 +1050,35 @@ export function App() {
         const synced = await AppService.syncRepo(repoPath);
         setRepo((cur) => (cur && cur.path === synced.path ? synced : cur));
         const updatedTasks = await AppService.reconcileTasks(repoPath);
+        // The person may have switched knowledge bases while this ran in the background.
+        if (repoRef.current?.path !== repoPath) return;
         setTasks(updatedTasks ?? []);
-        if (synced.lastSync.updated) {
-          await refreshTree(synced.path);
-          notify(`已同步：${synced.lastSync.message}`);
+        const outcome = syncOutcome(synced.lastSync);
+        if (outcome.kind === "failed") {
+          if (!silent) {
+            notify({
+              level: "error",
+              message: outcome.message,
+              action: { label: "重试", run: () => void runBackgroundSyncRef.current(repoPath, false) },
+            });
+          }
+        } else if (outcome.kind === "updated") {
+          if (activeRootDirRef.current === synced.path) await refreshTree(synced.path);
+          notify(outcome.message);
         } else if (!silent) {
-          notify(synced.lastSync.message || "已是最新版本");
+          notify(outcome.message);
         }
       } catch (err) {
-        if (!silent) {
+        if (!silent && repoRef.current?.path === repoPath) {
           notify({
             level: "error",
             message: errorMessage("同步失败", err),
-            action: { label: "重试", run: () => void runBackgroundSyncRef.current(repoPath, false) },
+            action: {
+              label: "重试",
+              run: () => {
+                if (repoRef.current?.path === repoPath) void runBackgroundSyncRef.current(repoPath, false);
+              },
+            },
           });
         }
       } finally {
@@ -1116,13 +1262,11 @@ export function App() {
 
   const handleSwitchToRecentRepo = (path: string) => {
     if (openingTarget || path === repo?.path) return;
-    flushPendingDiscardsRef.current();
     void flushSave().finally(() => void handleOpenRepoPath(path));
   };
 
   const handleCloseRepo = () => {
     openSeqRef.current += 1;
-    flushPendingDiscardsRef.current();
     void flushSave().finally(() => {
       setSessionByContext({});
       setAgentSessions([]);
@@ -1282,10 +1426,13 @@ export function App() {
     (next: string) => {
       setContent(next);
       latestContentRef.current = next;
+      editSeqRef.current += 1;
+      const version = editSeqRef.current;
+      openEditVersionRef.current = version;
       setSaveState("dirty");
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => {
-        void flushSave(next);
+        void flushSave(next, version);
       }, 450);
     },
     [flushSave]
@@ -1328,9 +1475,7 @@ export function App() {
       } else if (activeCtx.kind !== "main") {
         target = { kind: "main" };
       }
-      if (target) {
-        await switchContext(target, true);
-      }
+      if (target && !(await switchContext(target, true))) return;
       showRightTab("ai");
     },
     [activeCtx, showRightTab, switchContext, tasks]
@@ -1551,27 +1696,30 @@ export function App() {
   const handleFlushSave = useCallback(() => flushSave(), [flushSave]);
 
   const handleOpenWorktreeFromTracker = useCallback(
-    async (item: WorktreeStatus, filePath?: string) => {
-      if (!repo) return;
+    async (item: WorktreeStatus, filePath?: string): Promise<boolean> => {
+      if (!repo) return false;
       let list = tasks;
       if (!list.some((t) => t.id === item.id)) {
         list = await refreshTasks(repo.path);
       }
       const matched = list.find((t) => t.id === item.id || t.worktreePath === item.worktreePath);
       if (matched) {
+        if (isPending(pendingDeletesRef.current, repo.path, matched.id)) {
+          return switchContext({ kind: "task", taskId: matched.id }, false); // refuses and offers 撤销
+        }
         if (filePath) setActiveFile(filePath);
-        await switchContext({ kind: "task", taskId: matched.id }, false);
-      } else {
-        notify("没有找到这份草稿，已刷新状态");
-        void refreshWorktreeStatuses(repo.path, false);
+        return switchContext({ kind: "task", taskId: matched.id }, false);
       }
+      notify("没有找到这份草稿，已刷新状态");
+      void refreshWorktreeStatuses(repo.path, false);
+      return false;
     },
     [notify, refreshTasks, refreshWorktreeStatuses, repo, switchContext, tasks]
   );
 
   const handleOpenSubmitFromTracker = useCallback(
     async (item: WorktreeStatus) => {
-      await handleOpenWorktreeFromTracker(item);
+      if (!(await handleOpenWorktreeFromTracker(item))) return;
       showRightTab("submit");
     },
     [handleOpenWorktreeFromTracker, showRightTab]
@@ -1752,7 +1900,7 @@ export function App() {
         notify({ level: "warning", message: "这份整理草稿已不存在（可能已合并或清理）" });
         return;
       }
-      await switchContext({ kind: "task", taskId }, false);
+      if (!(await switchContext({ kind: "task", taskId }, false))) return;
       showRightTab("ai");
     },
     [notify, refreshTasks, repo, showRightTab, switchContext, tasks]
@@ -1977,63 +2125,100 @@ export function App() {
     [notify, refreshTasks, refreshWorktreeStatuses, repo, runBackgroundSync, tasks]
   );
 
-  // M8: discarding is undoable. The draft disappears at once; the worktree is only deleted
-  // after DISCARD_UNDO_MS (or right away when the window / repo closes).
-  const undoDiscard = (task: TaskInfo) => {
-    const pending = pendingDiscardsRef.current.get(task.id);
-    if (!pending) {
-      notify({ level: "warning", message: `「${titleOf(task)}」已经删除，来不及撤销了` });
+  // M8: discarding is undoable. The draft disappears at once and can't be reopened; it is
+  // only deleted when its 「撤销」 toast expires (or the person leaves this knowledge base),
+  // and only if it is still the same draft with no new changes.
+  commitPendingDeleteRef.current = async (key: string) => {
+    const entry = pendingDeletesRef.current.get(key);
+    if (!entry) return;
+    removeNoticeByKey(`discard:${key}`);
+    const sameRepo = () => repoRef.current?.path === entry.repoPath;
+    try {
+      const latest = (await AppService.listTasks(entry.repoPath)) ?? [];
+      const check = checkBeforeDelete(entry, latest.find((t) => t.id === entry.taskId));
+      if (check.ok) {
+        await AppService.discardTask(entry.repoPath, entry.taskId);
+      } else if (check.reason !== "gone" && sameRepo()) {
+        notify({ level: "warning", message: `「${entry.title}」在等待删除期间有了新的改动，已保留，没有删除` });
+      }
+    } catch (err) {
+      if (sameRepo()) notify({ level: "error", message: errorMessage(`删除草稿「${entry.title}」失败`, err) });
+    } finally {
+      setPendingDeletes(removePending(pendingDeletesRef.current, key).map);
+      // Only refresh the knowledge base that is still open: never write A's drafts into B.
+      if (sameRepo()) {
+        void refreshTasks(entry.repoPath);
+        void refreshWorktreeStatuses(entry.repoPath, false);
+      }
+    }
+  };
+
+  undoPendingDeleteRef.current = (key: string) => {
+    const entry = pendingDeletesRef.current.get(key);
+    if (!entry) {
+      notify({ level: "warning", message: "这份草稿已经删除，来不及撤销了" });
       return;
     }
-    window.clearTimeout(pending.timer);
-    pendingDiscardsRef.current.delete(task.id);
-    setHiddenTaskIds((prev) => {
-      const next = new Set(prev);
-      next.delete(task.id);
-      return next;
-    });
-    void switchContext({ kind: "task", taskId: task.id }, false);
-    notify({ level: "success", message: `已恢复草稿「${titleOf(task)}」` });
+    setPendingDeletes(removePending(pendingDeletesRef.current, key).map);
+    removeNoticeByKey(`discard:${key}`);
+    notify({ level: "success", message: `已恢复草稿「${entry.title}」` });
+    if (repoRef.current?.path === entry.repoPath) {
+      void switchContext({ kind: "task", taskId: entry.taskId }, false);
+    }
   };
+
+  // Leaving a knowledge base (switch, picker, close) settles its pending deletes. Hiding the
+  // window doesn't; quitting or a crash drops them, so the draft is kept.
+  useEffect(() => {
+    for (const entry of pendingOutside(pendingDeletesRef.current, repo?.path)) {
+      void commitPendingDeleteRef.current(entry.key);
+    }
+  }, [repo?.path]);
 
   const handleDiscardConfirm = async () => {
     if (!repo || !discardTarget) return;
     const target = discardTarget;
-    const repoPath = repo.path;
     setDiscardTarget(null);
+    const entry = makePending(repo.path, { ...target, title: titleOf(target) });
+    const { map, added } = addPending(pendingDeletesRef.current, entry);
+    if (!added) return; // already waiting: never a second delete
     if (activeCtx.kind === "task" && activeCtx.taskId === target.id) {
       await switchContext({ kind: "main" }, false);
     }
-    setHiddenTaskIds((prev) => new Set(prev).add(target.id));
-    const run = async () => {
-      pendingDiscardsRef.current.delete(target.id);
-      try {
-        await AppService.discardTask(repoPath, target.id);
-      } catch (err) {
-        notify({ level: "error", message: errorMessage(`删除草稿「${titleOf(target)}」失败`, err) });
-      } finally {
-        await refreshTasks(repoPath);
-        void refreshWorktreeStatuses(repoPath, false);
-        setHiddenTaskIds((prev) => {
-          const next = new Set(prev);
-          next.delete(target.id);
-          return next;
-        });
-      }
-    };
-    const timer = window.setTimeout(() => void run(), DISCARD_UNDO_MS);
-    pendingDiscardsRef.current.set(target.id, { timer, run });
+    setPendingDeletes(map);
     notify({
       level: "success",
-      message: `已放弃草稿「${titleOf(target)}」，${DISCARD_UNDO_MS / 1000} 秒内可以撤销`,
-      action: { label: "撤销", run: () => undoDiscard(target) },
+      key: `discard:${entry.key}`,
+      sticky: true,
+      durationMs: DISCARD_UNDO_MS,
+      message: `已放弃草稿「${entry.title}」，${DISCARD_UNDO_MS / 1000} 秒内可以撤销`,
+      action: { label: "撤销", run: () => undoPendingDeleteRef.current(entry.key) },
+      onExpire: () => void commitPendingDeleteRef.current(entry.key),
     });
   };
 
+  useEffect(() => {
+    if (!cleanupTarget || !repo) {
+      setCleanupCheck(null);
+      return;
+    }
+    const taskId = cleanupTarget.id;
+    let cancelled = false;
+    setCleanupCheck({ taskId });
+    AppService.checkDraftCleanup(repo.path, taskId)
+      .then((result) => !cancelled && setCleanupCheck({ taskId, result }))
+      .catch((err) => !cancelled && setCleanupCheck({ taskId, error: errorMessage("", err) }));
+    return () => {
+      cancelled = true;
+    };
+  }, [cleanupTarget, repo]);
+
   const handleCleanupConfirm = async () => {
-    if (!repo || !cleanupTarget) return;
+    if (!repo || !cleanupTarget || cleaningUp) return;
+    setCleaningUp(true);
     try {
-      await AppService.discardTask(repo.path, cleanupTarget.id);
+      // The backend re-checks merge + dirty state and never forces the removal.
+      await AppService.cleanupMergedDraft(repo.path, cleanupTarget.id);
       setCleanupTarget(null);
       setActiveCtx({ kind: "main" });
       const info = await AppService.syncRepo(repo.path);
@@ -2044,9 +2229,17 @@ export function App() {
       if (activeFile) {
         await loadFileContent(info.path, activeFile);
       }
-      notify("草稿已清理，正式版已同步到最新");
+      notify({ level: "success", message: "草稿已清理，正式版已同步到最新" });
     } catch (err) {
-      notify({ level: "error", message: errorMessage("归档清理失败", err) });
+      notify({ level: "error", message: errorMessage("没有清理", err) });
+      // Show the latest state in the still-open dialog.
+      if (repo && cleanupTarget) {
+        AppService.checkDraftCleanup(repo.path, cleanupTarget.id)
+          .then((result) => setCleanupCheck({ taskId: cleanupTarget.id, result }))
+          .catch(() => {});
+      }
+    } finally {
+      setCleaningUp(false);
     }
   };
 
@@ -3229,6 +3422,7 @@ export function App() {
             runningTaskIds={runningSet}
             runningSessionKeys={runningSessionSet}
             agentSessions={agentSessions}
+            mergeStatuses={mergeStatuses}
             onRefresh={handleRefreshWorktreesFromPage}
             onCreateTask={() => setNewTaskOpen(true)}
             onInitGit={() => setInitGitOpen(true)}
@@ -3382,6 +3576,7 @@ export function App() {
             onMergeFinished={handleMergeFinished}
             onRunningTasksChange={setRunningTaskIds}
             onMergeStatusesChange={setMergeStatuses}
+            mergedLocally={activeTask ? mergedLocallyIds.has(activeTask.id) : false}
             onOpenDiff={handleOpenDiffModal}
             onRevealTab={showRightTab}
             onNotify={notify}
@@ -3605,10 +3800,10 @@ export function App() {
         ) : null}
       </NativeDialog>
 
-      {/* Post-Merge Cleanup Confirmation Dialog (P0 Error Prevention!) */}
+      {/* Post-Merge Cleanup Confirmation Dialog: re-checked on the backend, never forced */}
       <NativeDialog
         open={Boolean(cleanupTarget)}
-        onClose={() => setCleanupTarget(null)}
+        onClose={() => !cleaningUp && setCleanupTarget(null)}
         title={
           <>
             <Trash2 size={16} className="u-danger" />
@@ -3617,12 +3812,32 @@ export function App() {
         }
         footer={
           <>
-            <button type="button" className="btn btn-danger" onClick={handleCleanupConfirm}>
-              清理草稿
-            </button>
+            {cleanupCheck?.result && !cleanupCheck.result.safe && cleanupTarget ? (
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => {
+                  const target = cleanupTarget;
+                  setCleanupTarget(null);
+                  setDiscardTarget(target);
+                }}
+              >
+                改为放弃草稿…
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={!cleanupCheck?.result?.safe || cleaningUp}
+                onClick={() => void handleCleanupConfirm()}
+              >
+                {cleaningUp ? "正在清理…" : "清理草稿"}
+              </button>
+            )}
             <button
               type="button"
               className="btn"
+              disabled={cleaningUp}
               onClick={() => setCleanupTarget(null)}
               data-autofocus=""
               autoFocus
@@ -3632,16 +3847,19 @@ export function App() {
           </>
         }
       >
-        {cleanupTarget?.pr && cleanupTarget.pr.state !== "MERGED" ? (
+        {!cleanupCheck?.result && !cleanupCheck?.error ? (
+          <p className="dialog-copy is-secondary">正在确认这份草稿的改动是否都已进入正式版…</p>
+        ) : cleanupCheck.error ? (
+          <div className="notice-banner warn">无法确认能否安全清理：{cleanupCheck.error}</div>
+        ) : cleanupCheck.result && !cleanupCheck.result.safe ? (
           <div className="notice-banner warn">
-            PR <strong>#{cleanupTarget.pr.number}</strong> 目前{" "}
-            <strong>{prStateLabel(cleanupTarget.pr.state)}</strong>，还没有合并到正式版。现在清理会永久删除这份草稿，请先确认已在
-            GitHub 或通过 AI 完成合并。
+            {cleanupCheck.result.reason} 先把这些改动合并到正式版，或者改为放弃草稿（10 秒内可撤销）。
           </div>
-        ) : null}
-        <p className="dialog-copy">
-          将删除草稿 <strong>「{cleanupTarget?.title}」</strong>，并同步最新正式版。
-        </p>
+        ) : (
+          <p className="dialog-copy">
+            已确认 <strong>「{cleanupTarget ? titleOf(cleanupTarget) : ""}」</strong> 的改动都在正式版里了。清理会删除这份草稿，并同步最新正式版。
+          </p>
+        )}
       </NativeDialog>
 
       {relaunchConfirmDialog}

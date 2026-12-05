@@ -53,11 +53,11 @@ export function SyncStatusButton({ repo, syncing, onSync }: SyncStatusButtonProp
     Icon = HardDrive;
     label = "仅本地，未连接云端";
     hint = "此仓库没有配置远端。点击刷新目录与对话";
-  } else if (!lastSync.fetched && lastSync.syncedAt && lastSync.message.startsWith("同步远端失败")) {
+  } else if (lastSync.failed) {
     tone = "danger";
     Icon = CloudAlert;
     label = "同步失败，点击重试";
-    hint = lastSync.message;
+    hint = lastSync.error ? `${lastSync.message}\n${lastSync.error}` : lastSync.message;
   } else if (lastSync.fetched) {
     tone = repo.mainDirty ? "warn" : "ok";
     Icon = repo.mainDirty ? CloudAlert : CloudCheck;

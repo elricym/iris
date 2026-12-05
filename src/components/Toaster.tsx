@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
-import { noticeRole, type Notice } from "../lib/notify";
+import { noticeRole, type DismissReason, type Notice } from "../lib/notify";
 
 const LEVEL_ICON = {
   info: Info,
@@ -9,7 +9,7 @@ const LEVEL_ICON = {
   error: XCircle,
 } as const;
 
-function ToastItem({ notice, onDismiss }: { notice: Notice; onDismiss: (id: number) => void }) {
+function ToastItem({ notice, onDismiss }: { notice: Notice; onDismiss: (id: number, reason: DismissReason) => void }) {
   const timerRef = useRef<number | null>(null);
   const hoverRef = useRef(false);
 
@@ -17,7 +17,7 @@ function ToastItem({ notice, onDismiss }: { notice: Notice; onDismiss: (id: numb
     if (timerRef.current) window.clearTimeout(timerRef.current);
     if (notice.dismissAfterMs === null) return;
     timerRef.current = window.setTimeout(() => {
-      if (!hoverRef.current) onDismiss(notice.id);
+      if (!hoverRef.current) onDismiss(notice.id, "timeout");
     }, notice.dismissAfterMs);
   }, [notice.dismissAfterMs, notice.id, onDismiss]);
 
@@ -49,13 +49,13 @@ function ToastItem({ notice, onDismiss }: { notice: Notice; onDismiss: (id: numb
           className="btn btn-sm toast-action"
           onClick={() => {
             notice.action?.run();
-            onDismiss(notice.id);
+            onDismiss(notice.id, "action");
           }}
         >
           {notice.action.label}
         </button>
       ) : null}
-      <button type="button" className="toast-close" aria-label="关闭提示" onClick={() => onDismiss(notice.id)}>
+      <button type="button" className="toast-close" aria-label="关闭提示" onClick={() => onDismiss(notice.id, "close")}>
         <X size={13} />
       </button>
     </div>
@@ -63,7 +63,13 @@ function ToastItem({ notice, onDismiss }: { notice: Notice; onDismiss: (id: numb
 }
 
 /** Stack of toast notices at the bottom of the window (newest at the bottom). */
-export function Toaster({ notices, onDismiss }: { notices: Notice[]; onDismiss: (id: number) => void }) {
+export function Toaster({
+  notices,
+  onDismiss,
+}: {
+  notices: Notice[];
+  onDismiss: (id: number, reason: DismissReason) => void;
+}) {
   if (notices.length === 0) return null;
   return (
     <div className="toast-stack">
