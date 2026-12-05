@@ -1018,6 +1018,51 @@ var ignoredDirs = map[string]bool{
 	".mygo":        true,
 }
 
+// treeHiddenNames are entries the file tree never shows. Unlike search and wiki-link
+// resolution, the tree shows other dotfiles and dot-folders (.github, .claude, .obsidian,
+// .env...), so only Git internals, Iris's own staging, OS litter and bulky tool caches stay out.
+var treeHiddenNames = map[string]bool{
+	".git":          true,
+	".DS_Store":     true,
+	InboxStagingDir: true,
+	"node_modules":  true,
+	"dist":          true,
+	"build":         true,
+	".next":         true,
+	".nuxt":         true,
+	".svelte-kit":   true,
+	".mygo":         true,
+	".venv":         true,
+	".cache":        true,
+	".parcel-cache": true,
+	".turbo":        true,
+	".gradle":       true,
+	".terraform":    true,
+	".pnpm-store":   true,
+	".yarn":         true,
+	".tox":          true,
+	".mypy_cache":   true,
+	".pytest_cache": true,
+	".ruff_cache":   true,
+}
+
+// isLinkedWorktree reports whether dir is the root of a linked Git worktree (its .git is a
+// file pointing at <repo>/.git/worktrees/<name>). Worktrees nested inside a project, such as
+// .claude/worktrees/*, are separate checkouts and would otherwise duplicate the whole tree.
+// Submodules also use a .git file but point at .git/modules/, so they still show.
+func isLinkedWorktree(dir string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, ".git"))
+	if err != nil {
+		return false
+	}
+	line := strings.TrimSpace(string(data))
+	if !strings.HasPrefix(line, "gitdir:") {
+		return false
+	}
+	gitdir := filepath.ToSlash(strings.TrimSpace(strings.TrimPrefix(line, "gitdir:")))
+	return strings.Contains(gitdir, "/worktrees/")
+}
+
 // ListFiles builds a sorted file tree rooted at rootDir.
 func (m *Manager) ListFiles(rootDir string) ([]FileNode, error) {
 	return buildTree(rootDir, "")
@@ -1036,7 +1081,7 @@ func buildTree(baseDir, relDir string) ([]FileNode, error) {
 	var dirs, files []FileNode
 	for _, e := range entries {
 		name := e.Name()
-		if ignoredDirs[name] || strings.HasPrefix(name, ".") {
+		if treeHiddenNames[name] {
 			continue
 		}
 		relPath := name
@@ -1044,6 +1089,9 @@ func buildTree(baseDir, relDir string) ([]FileNode, error) {
 			relPath = relDir + "/" + name
 		}
 		if e.IsDir() {
+			if isLinkedWorktree(filepath.Join(fullDir, name)) {
+				continue
+			}
 			children, err := buildTree(baseDir, relPath)
 			if err != nil {
 				continue

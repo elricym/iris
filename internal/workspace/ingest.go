@@ -19,8 +19,8 @@ import (
 // each item belongs and writes a move plan, and Iris applies the plan itself. Agents therefore
 // never need shell access to move binary files, and nothing outside the draft is touched.
 
-// InboxStagingDir is the hidden staging directory inside a draft worktree. Hidden names are
-// skipped by the file tree, and the directory is removed once the plan has been applied.
+// InboxStagingDir is the hidden staging directory inside a draft worktree. The file tree
+// always skips it, and the directory is removed once the plan has been applied.
 const InboxStagingDir = ".iris-inbox"
 
 // InboxFallbackDir is where staged items the Agent did not place end up, so nothing is lost.
