@@ -3306,7 +3306,7 @@ export function App() {
                         : "btn-primary"
                     }`}
                     onClick={async () => {
-                      await flushSave();
+                      if (saveTimerRef.current || saveState === "dirty") await flushSave();
                       if (activePhase === "merged") {
                         setCleanupTarget(activeTask);
                         return;

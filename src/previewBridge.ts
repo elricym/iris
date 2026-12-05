@@ -1077,11 +1077,22 @@ func (s *Server) Search(query string) ([]string, error) {
       return map[relPath];
     },
     "AppService.WriteFile": (wtPath: string, relPath: string, content: string) => {
+      // Dev-only: set globalThis.__irisMockSaveFailures = n to make the next n saves fail.
+      const g = globalThis as { __irisMockSaveFailures?: number };
+      if ((g.__irisMockSaveFailures ?? 0) > 0) {
+        g.__irisMockSaveFailures! -= 1;
+        throw new Error("磁盘暂时不可写（模拟）");
+      }
       if (!filesByRoot[wtPath]) filesByRoot[wtPath] = { ...baseFiles };
+      const unchanged = filesByRoot[wtPath][relPath] === content;
       filesByRoot[wtPath][relPath] = content;
       const match = [...tasks, ...plainTasks].find((t) => t.worktreePath === wtPath);
-      if (match && !match.changedFiles.some((f) => f.path === relPath)) {
-        match.changedFiles = [...match.changedFiles, { path: relPath, status: "modified", committed: false }];
+      if (match && !unchanged) {
+        // Editing a file again (even one committed by a merge) makes it uncommitted.
+        match.changedFiles = [
+          ...match.changedFiles.filter((f) => f.path !== relPath),
+          { path: relPath, status: "modified", committed: false },
+        ];
       }
     },
     "AppService.CreateFile": (wtPath: string, relPath: string, initialContent = "") => {
