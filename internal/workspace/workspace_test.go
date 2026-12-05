@@ -680,3 +680,261 @@ func TestAgentDraftTitle(t *testing.T) {
 		}
 	}
 }
+
+// newAgentWorktree creates an external agent worktree on its own branch.
+func newAgentWorktree(t *testing.T, ctx context.Context, repoPath, branch string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "agent-wt")
+	if err := gitcli.CreateWorktree(ctx, repoPath, dir, branch, "main"); err != nil {
+		t.Fatalf("external CreateWorktree failed: %v", err)
+	}
+	return dir
+}
+
+func externalTaskID(t *testing.T, ctx context.Context, mgr *Manager, repoPath, wtDir string) string {
+	t.Helper()
+	tasks, err := mgr.ListTasks(ctx, repoPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, _ := filepath.EvalSymlinks(wtDir)
+	for _, tk := range tasks {
+		if tk.Owner == "external" && (tk.WorktreePath == wtDir || tk.WorktreePath == real) {
+			return tk.ID
+		}
+	}
+	t.Fatalf("external worktree %s not discovered: %+v", wtDir, tasks)
+	return ""
+}
+
+func TestAdoptAgentDraftKeepsSymlinksAndModes(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := mgr.CreateDemoRepo(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A shared document outside every worktree, and a tracked link to it plus a script.
+	shared := filepath.Join(t.TempDir(), "shared.md")
+	if err := os.WriteFile(shared, []byte("shared original\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(shared, filepath.Join(repo.Path, "shared-link.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo.Path, "build.sh"), []byte("#!/bin/sh\necho hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitcli.CommitAll(ctx, repo.Path, "chore: link and script"); err != nil {
+		t.Fatal(err)
+	}
+
+	ext := newAgentWorktree(t, ctx, repo.Path, "agent/links")
+	// The agent replaces the tracked link with a regular file …
+	if err := os.Remove(filepath.Join(ext, "shared-link.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ext, "shared-link.md"), []byte("agent rewrite\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// … adds a new link, and makes the script executable.
+	if err := os.Symlink("README.md", filepath.Join(ext, "readme-link.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(ext, "build.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	adopted, err := mgr.AdoptAgentDraft(ctx, repo.Path, externalTaskID(t, ctx, mgr, repo.Path, ext), "")
+	if err != nil {
+		t.Fatalf("AdoptAgentDraft: %v", err)
+	}
+	if got, _ := os.ReadFile(shared); string(got) != "shared original\n" {
+		t.Fatalf("copy followed the tracked link and overwrote the shared doc: %q", got)
+	}
+	info, err := os.Lstat(filepath.Join(adopted.WorktreePath, "shared-link.md"))
+	if err != nil || info.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("shared-link.md should now be a regular file: %v %v", info, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(adopted.WorktreePath, "shared-link.md")); string(got) != "agent rewrite\n" {
+		t.Fatalf("regular file content not copied: %q", got)
+	}
+	linkInfo, err := os.Lstat(filepath.Join(adopted.WorktreePath, "readme-link.md"))
+	if err != nil || linkInfo.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("new symlink should stay a symlink, got %v %v", linkInfo, err)
+	}
+	if target, _ := os.Readlink(filepath.Join(adopted.WorktreePath, "readme-link.md")); target != "README.md" {
+		t.Fatalf("symlink target changed: %q", target)
+	}
+	scriptInfo, err := os.Stat(filepath.Join(adopted.WorktreePath, "build.sh"))
+	if err != nil || scriptInfo.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("exec bit not copied: %v %v", scriptInfo, err)
+	}
+}
+
+func TestAdoptAgentDraftRefusesSymlinkedParentFolders(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := mgr.CreateDemoRepo(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	ext := newAgentWorktree(t, ctx, repo.Path, "agent/escape")
+	// A path whose parent is a symlinked folder: writing through it would leave the worktree.
+	if err := os.Symlink(outside, filepath.Join(ext, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "x.md"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir()
+	if err := copyEntry(ext, dst, "linked/x.md"); err == nil {
+		t.Fatalf("expected a refusal for a path under a symlinked folder")
+	}
+	_ = mgr
+}
+
+func TestAdoptAgentDraftPinsSnapshotWhenAgentCommits(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := mgr.CreateDemoRepo(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext := newAgentWorktree(t, ctx, repo.Path, "agent/busy")
+	if err := os.WriteFile(filepath.Join(ext, "notes.md"), []byte("draft\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id := externalTaskID(t, ctx, mgr, repo.Path, ext)
+
+	// The agent commits its work right after Iris read the status.
+	fired := false
+	adoptHookAfterStatus = func() {
+		if fired {
+			return
+		}
+		fired = true
+		if _, err := gitcli.CommitAll(ctx, ext, "docs: agent commits mid-copy"); err != nil {
+			t.Errorf("agent commit: %v", err)
+		}
+	}
+	defer func() { adoptHookAfterStatus = nil }()
+
+	adopted, err := mgr.AdoptAgentDraft(ctx, repo.Path, id, "")
+	if err != nil {
+		t.Fatalf("AdoptAgentDraft: %v", err)
+	}
+	if !fired {
+		t.Fatalf("hook did not run")
+	}
+	if out, _ := gitcli.RunGit(ctx, adopted.WorktreePath, "log", "--format=%s", "-1"); out != "docs: agent commits mid-copy" {
+		t.Fatalf("the commit made during the copy must be included, got %q", out)
+	}
+	if got, err := os.ReadFile(filepath.Join(adopted.WorktreePath, "notes.md")); err != nil || string(got) != "draft\n" {
+		t.Fatalf("notes.md missing after adopt: %q %v", got, err)
+	}
+}
+
+func TestCleanupMergedDraftRefusesChangesAfterMerge(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := mgr.CreateDemoRepo(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, _ := gitcli.RepoRoot(ctx, repo.Path)
+	task, err := mgr.CreateTask(ctx, repo.Path, "清理核对")
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig, _ := mgr.ReadFile(task.WorktreePath, "README.md")
+	if err := mgr.WriteFile(task.WorktreePath, "README.md", orig+"\n## 第一轮\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.SubmitTask(ctx, repo.Path, task.ID, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitcli.RunGit(ctx, root, "merge", "--squash", task.Branch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitcli.RunGit(ctx, root, "commit", "-m", "docs: 第一轮"); err != nil {
+		t.Fatal(err)
+	}
+	if check, err := mgr.VerifyTaskMerged(ctx, root, task.ID); err != nil || !check.Merged {
+		t.Fatalf("expected merged: %+v %v", check, err)
+	}
+
+	// New edits after the merge: an uncommitted change …
+	if err := mgr.WriteFile(task.WorktreePath, "README.md", orig+"\n## 第一轮\n\n## 合并后又改\n"); err != nil {
+		t.Fatal(err)
+	}
+	check, err := mgr.CheckDraftCleanup(ctx, repo.Path, task.ID)
+	if err != nil || check.Safe || check.UncommittedCount != 1 {
+		t.Fatalf("dirty merged draft must not be safe to clean: %+v %v", check, err)
+	}
+	if err := mgr.CleanupMergedDraft(ctx, repo.Path, task.ID); err == nil {
+		t.Fatalf("cleanup must refuse a draft with changes after the merge")
+	}
+	if _, err := os.Stat(task.WorktreePath); err != nil {
+		t.Fatalf("worktree must survive a refused cleanup: %v", err)
+	}
+	// … and once committed, an unmerged commit.
+	if _, err := gitcli.CommitAll(ctx, task.WorktreePath, "docs: 合并后又改"); err != nil {
+		t.Fatal(err)
+	}
+	check, err = mgr.CheckDraftCleanup(ctx, repo.Path, task.ID)
+	if err != nil || check.Safe || check.Merged {
+		t.Fatalf("a commit after the merge must not count as merged: %+v %v", check, err)
+	}
+
+	// Merge the second round too: now it is safe and cleanup removes the draft.
+	// (Squash-merging the whole branch again would conflict with round one, so land its
+	// file directly, like a person resolving it by hand.)
+	if _, err := gitcli.RunGit(ctx, root, "checkout", task.Branch, "--", "README.md"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitcli.RunGit(ctx, root, "commit", "-m", "docs: 第二轮"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.CleanupMergedDraft(ctx, repo.Path, task.ID); err != nil {
+		t.Fatalf("clean merged draft should be removable: %v", err)
+	}
+	if _, err := os.Stat(task.WorktreePath); !os.IsNotExist(err) {
+		t.Fatalf("worktree should be gone, stat err=%v", err)
+	}
+}
+
+func TestSyncRepoReportsFetchFailure(t *testing.T) {
+	ctx := context.Background()
+	mgr, err := NewManager(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := mgr.CreateDemoRepo(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitcli.RunGit(ctx, repo.Path, "remote", "add", "origin", filepath.Join(t.TempDir(), "missing.git")); err != nil {
+		t.Fatal(err)
+	}
+	info, err := mgr.SyncRepo(ctx, repo.Path)
+	if err != nil {
+		t.Fatalf("SyncRepo itself should not fail: %v", err)
+	}
+	if !info.LastSync.Failed || info.LastSync.Error == "" || info.LastSync.Fetched {
+		t.Fatalf("a failed fetch must be reported as failed: %+v", info.LastSync)
+	}
+}

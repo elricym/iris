@@ -433,3 +433,60 @@ func TestMainRepoRootAndBranchMergedInto(t *testing.T) {
 		t.Fatalf("fast-forward merged draft reported merged=%v err=%v", merged, err)
 	}
 }
+
+func TestWorktreeDiffTrackedUntrackedAndChinesePaths(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	if err := InitRepo(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	EnsureGitIdentity(ctx, dir)
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "项目规划"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "项目规划", "路线图.md"), []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CommitAll(ctx, dir, "init"); err != nil {
+		t.Fatal(err)
+	}
+	base, _ := RunGit(ctx, dir, "rev-parse", "HEAD")
+
+	// A tracked, unchanged file: empty diff, never "all added".
+	out, err := WorktreeDiff(ctx, dir, base, "README.md")
+	if err != nil || out != "" {
+		t.Fatalf("unchanged tracked file should have no diff, got %q (%v)", out, err)
+	}
+
+	// An untracked file: a real added-file diff with a hunk header.
+	if err := os.WriteFile(filepath.Join(dir, "新文件.md"), []byte("一\n二\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err = WorktreeDiff(ctx, dir, base, "新文件.md")
+	if err != nil || !strings.Contains(out, "+++ b/新文件.md") || !strings.Contains(out, "@@ -0,0 +1,2 @@") {
+		t.Fatalf("untracked file diff wrong: %q (%v)", out, err)
+	}
+
+	// A modified file with a Chinese path: unquoted header and changed-file entry.
+	if err := os.WriteFile(filepath.Join(dir, "项目规划", "路线图.md"), []byte("a\nb\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err = WorktreeDiff(ctx, dir, base, "项目规划/路线图.md")
+	if err != nil || !strings.Contains(out, "b/项目规划/路线图.md") {
+		t.Fatalf("Chinese path should stay unquoted in the diff header: %q (%v)", out, err)
+	}
+	changed, err := WorktreeChangedFiles(ctx, dir, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := map[string]bool{}
+	for _, f := range changed {
+		paths[f.Path] = true
+	}
+	if !paths["项目规划/路线图.md"] || !paths["新文件.md"] {
+		t.Fatalf("changed files should list unquoted Chinese paths, got %+v", changed)
+	}
+}

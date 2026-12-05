@@ -46,6 +46,13 @@ export interface CleanupItemResult {
   error?: string;
 }
 
+export interface DraftCleanupCheck {
+  safe: boolean;
+  merged: boolean;
+  uncommittedCount: number;
+  reason: string;
+}
+
 export interface EnvStatus {
   git: ToolStatus;
   gh: ToolStatus;
@@ -208,6 +215,8 @@ export interface SyncResult {
   fetched: boolean;
   updated: boolean;
   mainDirty: boolean;
+  failed: boolean;
+  error?: string;
   message: string;
   syncedAt: string;
 }
@@ -289,10 +298,14 @@ export const AppService = {
    * edited and merged in Iris (the agent's own worktree is left untouched).
    */
   adoptAgentDraft: bind<[string, string, string], TaskInfo>("AppService.AdoptAgentDraft", (repoPath: string, taskID: string, title: string) => [repoPath, taskID, title]),
+  /** CheckDraftCleanup re-checks that a merged draft can be cleaned up without losing work. */
+  checkDraftCleanup: bind<[string, string], DraftCleanupCheck>("AppService.CheckDraftCleanup", (repoPath: string, taskID: string) => [repoPath, taskID]),
   /** CheckEnv inspects local git, gh, and AI coding CLI availability. */
   checkEnv: bind<[], EnvStatus>("AppService.CheckEnv", () => []),
   /** CheckForUpdates checks GitHub Releases for a newer signed Iris release. */
   checkForUpdates: bind<[boolean], State>("AppService.CheckForUpdates", (manual: boolean) => [manual]),
+  /** CleanupMergedDraft removes a merged draft after re-checking it; never forces. */
+  cleanupMergedDraft: bind<[string, string], void>("AppService.CleanupMergedDraft", (repoPath: string, taskID: string) => [repoPath, taskID]),
   /** CleanupWorktree safely removes a worktree (and optionally its local branch), refusing active Agent directories. */
   cleanupWorktree: bind<[string, string, string, boolean, boolean, boolean], void>("AppService.CleanupWorktree", (repoPath: string, worktreePath: string, branchName: string, allowExternal: boolean, deleteBranch: boolean, force: boolean) => [repoPath, worktreePath, branchName, allowExternal, deleteBranch, force]),
   /** CleanupWorktreesBatch cleans multiple worktrees and reports per-item outcomes. */

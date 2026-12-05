@@ -273,6 +273,20 @@ func (s *AppService) AdoptAgentDraft(repoPath, taskID, title string) (workspace.
 	return s.wm.AdoptAgentDraft(ctx, repoPath, taskID, title)
 }
 
+// CheckDraftCleanup re-checks that a merged draft can be cleaned up without losing work.
+func (s *AppService) CheckDraftCleanup(repoPath, taskID string) (workspace.DraftCleanupCheck, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return s.wm.CheckDraftCleanup(ctx, repoPath, taskID)
+}
+
+// CleanupMergedDraft removes a merged draft after re-checking it; never forces.
+func (s *AppService) CleanupMergedDraft(repoPath, taskID string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return s.wm.CleanupMergedDraft(ctx, repoPath, taskID)
+}
+
 // DiscardTask deletes a user-managed worktree and its local branch.
 func (s *AppService) DiscardTask(repoPath, taskID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

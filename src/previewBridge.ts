@@ -700,6 +700,7 @@ func (s *Server) Search(query string) ([]string, error) {
       fetched: true,
       updated: false,
       mainDirty: false,
+      failed: false,
       message: "已是最新版本",
       syncedAt: new Date().toISOString(),
     },
@@ -718,6 +719,7 @@ func (s *Server) Search(query string) ([]string, error) {
       fetched: false,
       updated: false,
       mainDirty: false,
+      failed: false,
       message: "普通文件夹模式（未初始化 Git）",
       syncedAt: new Date().toISOString(),
     },
@@ -995,6 +997,7 @@ func (s *Server) Search(query string) ([]string, error) {
             fetched: false,
             updated: false,
             mainDirty: false,
+            failed: false,
             message: "本地知识库已打开",
             syncedAt: new Date().toISOString(),
           },
@@ -1006,7 +1009,21 @@ func (s *Server) Search(query string) ([]string, error) {
       return { ...repoInfo };
     },
     "AppService.SyncRepo": (dir: string) => {
-      if (mockFail.has("sync") && mockSyncCalls++ > 0) throw new Error("无法连接 github.com（网络不可用）");
+      // Same shape as the real backend: a failed fetch is a successful call with lastSync.failed.
+      if (mockFail.has("sync") && mockSyncCalls++ > 0 && dir !== plainRoot) {
+        return {
+          ...repoInfo,
+          lastSync: {
+            fetched: false,
+            updated: false,
+            mainDirty: false,
+            failed: true,
+            error: "git fetch --prune origin 失败: Could not resolve host: github.com",
+            message: "同步远端失败，正在显示本机上的版本",
+            syncedAt: new Date().toISOString(),
+          },
+        };
+      }
       return dir === plainRoot ? { ...plainRepoInfo } : repoInfo;
     },
     "AppService.CreateDemoRepo": () => {
@@ -1543,6 +1560,7 @@ index 0000000..c51f0a2
       found.title = title || found.title;
       found.note = note;
       found.status = "submitted";
+      found.changedFiles = found.changedFiles.map((f) => ({ ...f, committed: true }));
       found.pr = {
         number: 42,
         url: "https://github.com/example/team-knowledge/pull/42",
@@ -1561,6 +1579,27 @@ index 0000000..c51f0a2
     },
     "AppService.GenerateMergePrompt": (_repoPath: string, taskId: string) =>
       `你正在协助合并任务 ${taskId}。请检查格式与双链，无语义冲突后 Squash Merge。`,
+    "AppService.CheckDraftCleanup": (_repoPath: string, taskId: string) => {
+      const t = tasks.find((x) => x.id === taskId);
+      if (!t) throw new Error("未找到这份草稿，可能已经清理过了");
+      const uncommitted = t.changedFiles.filter((f) => !f.committed).length;
+      const merged = t.status === "merged";
+      return {
+        safe: merged && uncommitted === 0,
+        merged,
+        uncommittedCount: uncommitted,
+        reason: !merged
+          ? "这份草稿里还有没进入正式版的提交（可能是合并之后又改过），清理会丢掉它们。"
+          : uncommitted > 0
+          ? `合并之后这份草稿里又有 ${uncommitted} 个文件的改动还没提交，清理会丢掉它们。`
+          : "",
+      };
+    },
+    "AppService.CleanupMergedDraft": (repoPath: string, taskId: string) => {
+      const check = handlers["AppService.CheckDraftCleanup"]!(repoPath, taskId) as { safe: boolean; reason: string };
+      if (!check.safe) throw new Error(check.reason);
+      handlers["AppService.DiscardTask"]!(repoPath, taskId);
+    },
     "AppService.DiscardTask": (repoPath: string, taskId: string) => {
       if (repoPath === plainRoot) {
         plainTasks = plainTasks.filter((t) => t.id !== taskId);
