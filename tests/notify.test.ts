@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   ACTION_DISMISS_MS,
-  dismissNotice,
   INFO_DISMISS_MS,
   WARNING_DISMISS_MS,
   errorMessage,
@@ -19,7 +18,6 @@ describe("toNotice", () => {
       message: "已保存",
       action: undefined,
       sticky: false,
-      onExpire: undefined,
       dismissAfterMs: INFO_DISMISS_MS,
     });
   });
@@ -86,12 +84,8 @@ describe("undo notices (review finding 3)", () => {
     expect(list.map((n) => n.id)).toEqual([1, 2]);
   });
 
-  test("onExpire runs on timeout or close, not when the action was used or it was removed", () => {
-    let expired = 0;
-    const n = toNotice({ message: "x", onExpire: () => expired++ }, 1);
-    for (const reason of ["timeout", "close"] as const) dismissNotice([n], 1, reason).expire?.();
-    for (const reason of ["action", "removed"] as const) dismissNotice([n], 1, reason).expire?.();
-    expect(expired).toBe(2);
-    expect(dismissNotice([n], 1, "action").list).toEqual([]);
+  test("closing a notice has no side effects (it's only a message)", () => {
+    const n = toNotice({ message: "x", durationMs: 10000 }, 1);
+    expect(Object.keys(n)).not.toContain("onExpire");
   });
 });

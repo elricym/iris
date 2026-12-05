@@ -247,3 +247,24 @@ describe("Git path quoting (review finding 10)", () => {
     expect(filesForSelection(quoted.files, "文.md")).toHaveLength(1);
   });
 });
+
+describe("odd file names from real Git output (review round 3, H)", () => {
+  // Captured from: git -c core.quotePath=false diff --no-index -- /dev/null <name>
+  test("names with spaces keep trailing spaces; only Git's TAB is dropped", () => {
+    const d = parseUnifiedDiff("diff --git a/trail .md b/trail .md\nnew file mode 100644\n--- /dev/null\n+++ b/trail .md\t\n@@ -0,0 +1 @@\n+x\n");
+    expect(d.files[0]!.displayPath).toBe("trail .md");
+    const t = parseUnifiedDiff("diff --git a/x  b/x \nnew file mode 100644\n--- /dev/null\n+++ b/x \t\n@@ -0,0 +1 @@\n+x\n");
+    expect(t.files[0]!.displayPath).toBe("x ");
+  });
+
+  test("a name with a newline is quoted by Git and decodes back", () => {
+    const d = parseUnifiedDiff('diff --git "a/new\\nline.md" "b/new\\nline.md"\nnew file mode 100644\n--- /dev/null\n+++ "b/new\\nline.md"\n@@ -0,0 +1 @@\n+y\n');
+    expect(d.files[0]!.displayPath).toBe("new\nline.md");
+    expect(filesForSelection(d.files, "new\nline.md")).toHaveLength(1);
+  });
+
+  test("raw emoji inside a quoted name is not split into replacement characters", () => {
+    expect(unquoteGitPath('"b/😀 tab\\there.md"')).toBe("b/😀 tab\there.md");
+    expect(unquoteGitPath('"a/\\360\\237\\230\\200 表情.md"')).toBe("a/😀 表情.md");
+  });
+});

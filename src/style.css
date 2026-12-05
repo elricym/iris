@@ -7174,3 +7174,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
     transform: rotate(90deg);
   }
 }
+
+.wt-batch-note {
+  margin: var(--space-1) 0 0;
+  line-height: 1.6;
+}

@@ -18,10 +18,8 @@ export interface NoticeInput {
   key?: string;
   /** Never pushed out of the stack by newer notices (e.g. the only 「撤销」 for a delete). */
   sticky?: boolean;
-  /** Overrides the auto-dismiss delay. */
+  /** Overrides the auto-dismiss delay. Closing or timing out a notice never runs anything. */
   durationMs?: number;
-  /** Runs when the notice goes away without its action being used (timeout or close). */
-  onExpire?: () => void;
 }
 
 /** What callers pass to `notify`: a plain string is an info notice. */
@@ -36,7 +34,6 @@ export interface Notice {
   message: string;
   action?: NoticeAction;
   sticky: boolean;
-  onExpire?: () => void;
   /** Auto-dismiss delay in ms; `null` means it stays until closed. */
   dismissAfterMs: number | null;
 }
@@ -64,7 +61,6 @@ export function toNotice(input: NotifyInput, id: number): Notice {
     message: src.message,
     action: src.action,
     sticky: Boolean(src.sticky),
-    onExpire: src.onExpire,
     dismissAfterMs: src.durationMs ?? dismissDelay(level, Boolean(src.action)),
   };
 }
@@ -86,22 +82,7 @@ export function pushNotice(list: readonly Notice[], notice: Notice, max = MAX_NO
   return next;
 }
 
-export type DismissReason = "timeout" | "close" | "action" | "removed";
-
-/**
- * Remove a notice. Returns the remaining list and the notice's onExpire callback when it
- * should run (it went away by timeout or close, not by its action or programmatically).
- */
-export function dismissNotice(
-  list: readonly Notice[],
-  id: number,
-  reason: DismissReason
-): { list: Notice[]; expire?: () => void } {
-  const target = list.find((n) => n.id === id);
-  const rest = list.filter((n) => n.id !== id);
-  const expire = target && (reason === "timeout" || reason === "close") ? target.onExpire : undefined;
-  return { list: rest, expire };
-}
+export type DismissReason = "timeout" | "close" | "action";
 
 /** Errors interrupt screen readers; everything else is announced politely. */
 export function noticeRole(level: NoticeLevel): "alert" | "status" {

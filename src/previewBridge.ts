@@ -70,6 +70,12 @@ export function installBrowserPreviewMock() {
 
   const mainRoot = "/demo-vault";
   const plainRoot = "/local-notes";
+  // Stand-in for the backend's sha256 file version.
+  const mockVersion = (text: string) => {
+    let h = 5381;
+    for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+    return `${text.length}-${h.toString(16)}`;
+  };
   // ?mockFail=sync,merge makes those calls fail so error toasts can be reviewed in the browser.
   const mockFail = new Set(
     (new URLSearchParams(window.location.search).get("mockFail") ?? "").split(",").filter(Boolean)
@@ -1076,6 +1082,19 @@ func (s *Server) Search(query string) ([]string, error) {
       if (!(relPath in map)) throw new Error("文件不存在");
       return map[relPath];
     },
+    "AppService.ReadFileVersioned": (rootDir: string, relPath: string) => {
+      const content = handlers["AppService.ReadFile"]!(rootDir, relPath) as string;
+      return { content, version: mockVersion(content) };
+    },
+    // Same contract as the backend: writes only from the version the editor started at.
+    "AppService.SaveFile": (wtPath: string, relPath: string, content: string, baseVersion: string) => {
+      if (!filesByRoot[wtPath]) throw new Error("这份草稿已经不存在（可能已被删除或清理），没有保存");
+      const current = relPath in filesByRoot[wtPath] ? mockVersion(filesByRoot[wtPath][relPath]!) : "";
+      if (current === mockVersion(content)) return { saved: true, conflict: false, version: current, diskChanged: false };
+      if (current !== baseVersion) return { saved: false, conflict: true, version: current, diskChanged: true };
+      handlers["AppService.WriteFile"]!(wtPath, relPath, content);
+      return { saved: true, conflict: false, version: mockVersion(content), diskChanged: false };
+    },
     "AppService.WriteFile": (wtPath: string, relPath: string, content: string) => {
       // Dev-only: set globalThis.__irisMockSaveFailures = n to make the next n saves fail.
       const g = globalThis as { __irisMockSaveFailures?: number };
@@ -1611,6 +1630,20 @@ index 0000000..c51f0a2
       if (!check.safe) throw new Error(check.reason);
       handlers["AppService.DiscardTask"]!(repoPath, taskId);
     },
+    "AppService.DraftSnapshotToken": (_repoPath: string, taskId: string) => {
+      const t = tasks.find((x) => x.id === taskId);
+      if (!t) throw new Error("未找到这份草稿，可能已经删除或清理过了");
+      return mockVersion(JSON.stringify([filesByRoot[t.worktreePath] ?? {}, t.changedFiles]));
+    },
+    "AppService.DiscardTaskIfUnchanged": (repoPath: string, taskId: string, token: string) => {
+      const t = tasks.find((x) => x.id === taskId);
+      if (!t) return { deleted: false, reason: "这份草稿已经不在了" };
+      const now = handlers["AppService.DraftSnapshotToken"]!(repoPath, taskId) as string;
+      if (now !== token) return { deleted: false, reason: "这份草稿在确认之后又有了改动，已保留，没有删除" };
+      handlers["AppService.DiscardTask"]!(repoPath, taskId);
+      delete filesByRoot[t.worktreePath];
+      return { deleted: true };
+    },
     "AppService.DiscardTask": (repoPath: string, taskId: string) => {
       if (repoPath === plainRoot) {
         plainTasks = plainTasks.filter((t) => t.id !== taskId);
@@ -1787,10 +1820,16 @@ index 0000000..c51f0a2
         items,
       };
     },
+    "AppService.CleanupWorktreeSafely": (repoPath: string, worktreePath: string, branch: string, allowExternal: boolean) => {
+      const ext = extraMockStatuses.find((x) => x.worktreePath === worktreePath);
+      if (ext && !ext.canCleanSafely) throw new Error("这份草稿里还有没进入正式版的提交，清理会丢掉它们。");
+      handlers["AppService.CleanupWorktree"]!(repoPath, worktreePath, branch, "", allowExternal, true, false);
+    },
     "AppService.CleanupWorktree": (
       repoPath: string,
       worktreePath: string,
       _branchName: string,
+      _expectedHead: string,
       allowExternal: boolean,
       _deleteBranch: boolean,
       force: boolean
@@ -1827,14 +1866,7 @@ index 0000000..c51f0a2
       let failedCount = 0;
       for (const it of items) {
         try {
-          handlers["AppService.CleanupWorktree"]!(
-            repoPath,
-            it.worktreePath,
-            it.branch,
-            it.allowExternal,
-            it.deleteBranch,
-            it.force
-          );
+          handlers["AppService.CleanupWorktreeSafely"]!(repoPath, it.worktreePath, it.branch, it.allowExternal);
           cleanedCount++;
           results.push({ worktreePath: it.worktreePath, branch: it.branch, success: true });
         } catch (e) {

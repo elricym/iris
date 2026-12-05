@@ -46,6 +46,11 @@ export interface CleanupItemResult {
   error?: string;
 }
 
+export interface DiscardResult {
+  deleted: boolean;
+  reason?: string;
+}
+
 export interface DraftCleanupCheck {
   safe: boolean;
   merged: boolean;
@@ -167,6 +172,13 @@ export interface ResolvedLink {
   line?: number;
 }
 
+export interface SaveResult {
+  saved: boolean;
+  conflict: boolean;
+  version: string;
+  diskChanged: boolean;
+}
+
 export interface SearchHit {
   path: string;
   name: string;
@@ -242,6 +254,11 @@ export interface ToolStatus {
   version: string;
 }
 
+export interface VersionedFile {
+  content: string;
+  version: string;
+}
+
 export interface WorktreeStatus {
   id: string;
   title: string;
@@ -264,6 +281,7 @@ export interface WorktreeStatus {
   unpushedCommits: number;
   isMergedLocally: boolean;
   lastCommitSha?: string;
+  headSha?: string;
   lastCommitMessage?: string;
   lastActivityAt?: string;
   createdAt?: string;
@@ -307,7 +325,12 @@ export const AppService = {
   /** CleanupMergedDraft removes a merged draft after re-checking it; never forces. */
   cleanupMergedDraft: bind<[string, string], void>("AppService.CleanupMergedDraft", (repoPath: string, taskID: string) => [repoPath, taskID]),
   /** CleanupWorktree safely removes a worktree (and optionally its local branch), refusing active Agent directories. */
-  cleanupWorktree: bind<[string, string, string, boolean, boolean, boolean], void>("AppService.CleanupWorktree", (repoPath: string, worktreePath: string, branchName: string, allowExternal: boolean, deleteBranch: boolean, force: boolean) => [repoPath, worktreePath, branchName, allowExternal, deleteBranch, force]),
+  cleanupWorktree: bind<[string, string, string, string, boolean, boolean, boolean], void>("AppService.CleanupWorktree", (repoPath: string, worktreePath: string, branchName: string, expectedHead: string, allowExternal: boolean, deleteBranch: boolean, force: boolean) => [repoPath, worktreePath, branchName, expectedHead, allowExternal, deleteBranch, force]),
+  /**
+   * CleanupWorktreeSafely removes a merged draft after re-checking its real HEAD and files;
+   * never forced, and the branch is only deleted at the verified commit.
+   */
+  cleanupWorktreeSafely: bind<[string, string, string, boolean], void>("AppService.CleanupWorktreeSafely", (repoPath: string, worktreePath: string, branchHint: string, allowExternal: boolean) => [repoPath, worktreePath, branchHint, allowExternal]),
   /** CleanupWorktreesBatch cleans multiple worktrees and reports per-item outcomes. */
   cleanupWorktreesBatch: bind<[string, CleanupItem[]], BatchCleanupResult>("AppService.CleanupWorktreesBatch", (repoPath: string, items: CleanupItem[]) => [repoPath, items]),
   /** CopyText copies text to the native system clipboard. */
@@ -322,6 +345,13 @@ export const AppService = {
   createTask: bind<[string, string], TaskInfo>("AppService.CreateTask", (repoPath: string, title: string) => [repoPath, title]),
   /** DiscardTask deletes a user-managed worktree and its local branch. */
   discardTask: bind<[string, string], void>("AppService.DiscardTask", (repoPath: string, taskID: string) => [repoPath, taskID]),
+  /**
+   * DiscardTaskIfUnchanged deletes a draft only if it is still in the confirmed state and no
+   * AI is working in it; otherwise the draft is kept and the reason returned.
+   */
+  discardTaskIfUnchanged: bind<[string, string, string], DiscardResult>("AppService.DiscardTaskIfUnchanged", (repoPath: string, taskID: string, token: string) => [repoPath, taskID, token]),
+  /** DraftSnapshotToken pins a draft's exact state when the person is asked to discard it. */
+  draftSnapshotToken: bind<[string, string], string>("AppService.DraftSnapshotToken", (repoPath: string, taskID: string) => [repoPath, taskID]),
   /** GenerateMergePrompt returns an up-to-date structured Merge Prompt for taskID. */
   generateMergePrompt: bind<[string, string], string>("AppService.GenerateMergePrompt", (repoPath: string, taskID: string) => [repoPath, taskID]),
   /** GetActiveAgentCount reports how many local Agent CLI processes are currently running. */
@@ -372,6 +402,8 @@ export const AppService = {
   pickRepoFolder: bind<[], string>("AppService.PickRepoFolder", () => []),
   /** ReadFile reads a text/markdown file inside rootDir. */
   readFile: bind<[string, string], string>("AppService.ReadFile", (rootDir: string, relPath: string) => [rootDir, relPath]),
+  /** ReadFileVersioned reads a file together with the version of exactly those bytes. */
+  readFileVersioned: bind<[string, string], VersionedFile>("AppService.ReadFileVersioned", (rootDir: string, relPath: string) => [rootDir, relPath]),
   /** ReconcileTasks refreshes GitHub PR statuses for submitted tasks. */
   reconcileTasks: bind<[string], TaskInfo[]>("AppService.ReconcileTasks", (repoPath: string) => [repoPath]),
   /** RelaunchToUpdate restarts Iris so the staged update replaces the app bundle cleanly. */
@@ -388,6 +420,8 @@ export const AppService = {
   runEditAgent: bind<[string, string, string, string, string, string], void>("AppService.RunEditAgent", (taskID: string, runnerName: string, workDir: string, taskTitle: string, activeFile: string, instruction: string) => [taskID, runnerName, workDir, taskTitle, activeFile, instruction]),
   /** RunMergeAgent launches a local AI Agent CLI (agy, claude, codex, gemini) to execute the merge prompt. */
   runMergeAgent: bind<[string, string, string, string], void>("AppService.RunMergeAgent", (taskID: string, runnerName: string, workDir: string, prompt: string) => [taskID, runnerName, workDir, prompt]),
+  /** SaveFile writes a draft file only if it is still at baseVersion (see SaveResult). */
+  saveFile: bind<[string, string, string, string], SaveResult>("AppService.SaveFile", (worktreePath: string, relPath: string, content: string, baseVersion: string) => [worktreePath, relPath, content, baseVersion]),
   /** SearchFiles searches filenames and Markdown contents inside rootDir. */
   searchFiles: bind<[string, string], SearchHit[]>("AppService.SearchFiles", (rootDir: string, query: string) => [rootDir, query]),
   /** StartUpdateDownload downloads and verifies the discovered update in the background. */

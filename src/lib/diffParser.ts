@@ -65,9 +65,11 @@ const C_ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 1
  * non-ASCII or special characters and core.quotePath is on. Octal escapes are UTF-8 bytes.
  */
 export function unquoteGitPath(raw: string): string {
-  const value = raw.replace(/\t$/, "").trim();
+  // Git ends ---/+++ names that contain a space with one TAB; the name itself may end in
+  // spaces, so only that TAB (and a stray CR) is removed, nothing is trimmed.
+  const value = raw.replace(/\r$/, "").replace(/\t$/, "");
   if (!(value.startsWith('"') && value.endsWith('"') && value.length >= 2)) return value;
-  const body = value.slice(1, -1);
+  const body = Array.from(value.slice(1, -1)); // code points: a raw emoji is one unit, not two
   const bytes: number[] = [];
   const enc = new TextEncoder();
   for (let i = 0; i < body.length; i++) {
@@ -78,7 +80,8 @@ export function unquoteGitPath(raw: string): string {
     }
     const next = body[i + 1] ?? "";
     if (/[0-7]/.test(next)) {
-      const oct = body.slice(i + 1, i + 4).match(/^[0-7]{1,3}/)![0];
+      let oct = "";
+      while (oct.length < 3 && /[0-7]/.test(body[i + 1 + oct.length] ?? "")) oct += body[i + 1 + oct.length];
       bytes.push(parseInt(oct, 8));
       i += oct.length;
     } else if (next in C_ESCAPES) {

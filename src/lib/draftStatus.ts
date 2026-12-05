@@ -37,7 +37,10 @@ export function deriveDraftPhase(input: DraftPhaseInput): DraftPhase {
   const run = (input.mergeRun ?? "").trim().toLowerCase();
   if (run === "running") return "merging";
   // Landed beats everything else: GitHub may keep showing the PR open for a while.
-  if (run === "done" || status === "merged" || pr === "MERGED" || input.mergedLocally) {
+  // An old run's "done" doesn't outrank the backend: once it reports the draft as plain
+  // "draft" again (new commits since the merge), that run no longer describes the tip.
+  const runLanded = run === "done" && status !== "draft";
+  if (runLanded || status === "merged" || pr === "MERGED" || input.mergedLocally) {
     // …unless the draft was edited again after the merge: then it has new work to merge.
     return (input.uncommittedCount ?? 0) > 0 ? "editing" : "merged";
   }

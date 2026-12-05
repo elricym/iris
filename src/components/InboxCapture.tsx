@@ -174,6 +174,7 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
     setSheetOpen(false);
     setPayload(emptyPayload());
     setNote("");
+    setRunnerTouched(false); // a manual pick only lasts for this batch
   }, []);
 
   const removeItem = useCallback((kind: keyof InboxPayload, index: number) => {
@@ -213,6 +214,8 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
       setSheetOpen(false);
       setPayload(emptyPayload());
       setNote("");
+      // The next batch starts from the 默认 AI again (review round 3, I).
+      setRunnerTouched(false);
     } catch (err) {
       onNotify({ level: "error", message: errorMessage("收件整理没有启动", err) });
     } finally {

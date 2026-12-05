@@ -162,7 +162,6 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
   // Batch cleanup dialog state
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchSelectedPaths, setBatchSelectedPaths] = useState<Set<string>>(new Set());
-  const [batchDeleteBranch, setBatchDeleteBranch] = useState(true);
   const [cleaningBatch, setCleaningBatch] = useState(false);
 
   const items = useMemo(() => report?.items ?? [], [report?.items]);
@@ -261,14 +260,22 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
     if (!singleTarget) return;
     setCleaningSingle(true);
     try {
-      await AppService.cleanupWorktree(
-        repo.path,
-        singleTarget.worktreePath,
-        singleTarget.branch,
-        !singleTarget.isManaged,
-        singleDeleteBranch,
-        singleTarget.isDirty ? singleForceDirty : true
-      );
+      if (singleTarget.canCleanSafely) {
+        // Merged / stale: the one safe entry point re-checks the real HEAD and files and never forces.
+        await AppService.cleanupWorktreeSafely(repo.path, singleTarget.worktreePath, singleTarget.branch, !singleTarget.isManaged);
+      } else {
+        // Deleting an unmerged draft the person chose to throw away: refused if it got new
+        // commits since this scan; uncommitted files are only discarded with the checkbox.
+        await AppService.cleanupWorktree(
+          repo.path,
+          singleTarget.worktreePath,
+          singleTarget.branch,
+          singleTarget.headSha ?? "",
+          !singleTarget.isManaged,
+          singleDeleteBranch,
+          singleTarget.isDirty && singleForceDirty
+        );
+      }
       const label = titleOf(singleTarget) || singleTarget.branch;
       setSingleTarget(null);
       await onCleanupDone(`已清理「${label}」并同步最新状态`);
@@ -285,7 +292,6 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
       if (it.isManaged || it.isPrunable) initial.add(it.worktreePath);
     }
     setBatchSelectedPaths(initial);
-    setBatchDeleteBranch(true);
     setBatchOpen(true);
   };
 
@@ -307,7 +313,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
         worktreePath: it.worktreePath,
         branch: it.branch,
         allowExternal: !it.isManaged,
-        deleteBranch: batchDeleteBranch,
+        deleteBranch: true,
         force: false,
       }));
       const res = await AppService.cleanupWorktreesBatch(repo.path, payload);
@@ -995,7 +1001,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
               </div>
             )}
 
-            {singleTarget.branch ? (
+            {singleTarget.branch && !singleTarget.canCleanSafely ? (
               <label className="wt-checkbox-row">
                 <input
                   type="checkbox"
@@ -1100,14 +1106,9 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
             </div>
           ) : null}
 
-          <label className="wt-checkbox-row" style={{ marginTop: 4 }}>
-            <input
-              type="checkbox"
-              checked={batchDeleteBranch}
-              onChange={(e) => setBatchDeleteBranch(e.target.checked)}
-            />
-            <span>同时删除所选草稿的版本记录（Git 分支）</span>
-          </label>
+          <p className="u-hint wt-batch-note">
+            每一份都会在清理前重新确认：改动已在正式版里、没有未提交的文件；版本记录（Git 分支）只有停在已合并的那次提交时才一起删除。
+          </p>
         </div>
       </NativeDialog>
     </div>

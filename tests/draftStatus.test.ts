@@ -115,3 +115,10 @@ describe("status inputs (review findings 4 and 7)", () => {
     expect(overviewPhase({ ...row, isMergedLocally: true, uncommittedCount: 1 })).toBe("editing");
   });
 });
+
+describe("merged, then edited again (review round 3, F)", () => {
+  test("an old run's done doesn't override a draft the backend reports as unmerged again", () => {
+    expect(deriveDraftPhase({ status: "draft", mergeRun: "done" })).toBe("editing");
+    expect(deriveDraftPhase({ status: "submitted", mergeRun: "done" })).toBe("merged");
+  });
+});

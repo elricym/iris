@@ -783,14 +783,6 @@ export const RightPanel = React.memo(function RightPanel({
   };
 
   // --- Submit PR & Merge Handlers ---
-  const isSubmittedStage = Boolean(
-    isEditableTask &&
-      (curSubmitResult ||
-        activeTask?.status === "submitted" ||
-        activeTask?.status === "merged" ||
-        activeTask?.status === "closed" ||
-        activeTask?.pr)
-  );
   // The live PR (refreshed by reconcile) wins over the one cached from the submit response.
   const activePR = activeTask?.pr ?? curSubmitResult?.pr;
   // Merge with the runner picked in the panel, falling back to any installed one.
@@ -798,15 +790,23 @@ export const RightPanel = React.memo(function RightPanel({
     runnerOptions.find((r) => r.id === selectedRunner && r.available) ??
     runnerOptions.find((r) => r.available) ??
     null;
+  const uncommittedCount = activeTask?.changedFiles.filter((f) => !f.committed).length ?? 0;
+  // Status comes from the live task (the backend re-checks "merged" against the real tip),
+  // never from a cached submit response.
   const draftPhase: DraftPhase = deriveDraftPhase({
-    status: curSubmitResult && activeTask?.status === "draft" ? "submitted" : activeTask?.status,
+    status: activeTask?.status,
     prState: activePR?.state,
     prMergeable: activePR?.mergeable,
     prReviewDecision: activePR?.reviewDecision,
     mergeRun: curMergeRun?.status,
     mergedLocally,
-    uncommittedCount: activeTask?.changedFiles.filter((f) => !f.committed).length ?? 0,
+    uncommittedCount,
   });
+  // The merge card (re-run / clean up) only applies to exactly what was submitted. New,
+  // unsubmitted edits go through the full submit path again: commit, push, a new PR.
+  const isSubmittedStage = Boolean(
+    isEditableTask && (draftPhase === "merging" || (draftPhase !== "editing" && uncommittedCount === 0))
+  );
   const isMerged = draftPhase === "merged";
   const phaseInfo = phaseMeta(draftPhase, { hasPR: Boolean(activePR) });
 
@@ -816,6 +816,19 @@ export const RightPanel = React.memo(function RightPanel({
     if (!activeTask || !isEditableTask) return;
     const task = activeTask;
     setSubmitting(true);
+    // A new submission starts a new merge: an earlier run's result no longer describes it.
+    setMergeRuns((prev) => {
+      if (!(task.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[task.id];
+      return next;
+    });
+    setSubmitResults((prev) => {
+      if (!(task.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[task.id];
+      return next;
+    });
     try {
       await onFlushSave();
       const res = await AppService.submitTask(repoPath, task.id, title.trim(), note.trim());
