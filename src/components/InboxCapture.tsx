@@ -65,7 +65,7 @@ const JOB_STATUS_LABEL: Record<InboxJob["status"], string> = {
 };
 
 /**
- * The inbox sheet. Material reaches it only on purpose: dropped on the sheet or on the 收件 button
+ * The inbox sheet. Material reaches it only on purpose: dropped on the sheet, the 文件「+」 button or the running-import button
  * (files arrive as native paths through the window's onFileDrop router, see App), pasted outside
  * text fields, or pasted into the sheet. Dropping a file anywhere else views it instead.
  * Confirming hands everything to the inbox agent, which files it into a fresh isolated draft.

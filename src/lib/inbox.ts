@@ -130,7 +130,7 @@ export function basename(p: string): string {
   return parts[parts.length - 1] || p;
 }
 
-/** Elements marked with this attribute take dropped files for the inbox (the sheet, the 收件 button). */
+/** Elements marked with this attribute take dropped files for the inbox (the sheet, the 文件「+」 button, the running-import button). */
 export const INBOX_DROP_ZONE_ATTR = "data-inbox-drop-zone";
 
 export function isInInboxDropZone(el: Element | null): boolean {

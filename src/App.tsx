@@ -20,6 +20,7 @@ import {
   Moon,
   Orbit,
   PanelLeft,
+  PanelRight,
   Plus,
   RefreshCw,
   RotateCw,
@@ -81,6 +82,7 @@ import { prStateLabel } from "./lib/labels";
 import { deriveDraftPhase, phaseDotClass, phaseMeta, phasePrimaryAction, type DraftPhase } from "./lib/draftStatus";
 import { errorMessage, pushNotice, toNotice, type Notice, type NotifyInput } from "./lib/notify";
 import { Toaster } from "./components/Toaster";
+import { ActionMenu } from "./components/ActionMenu";
 import { initialRightPanelOpen, openRightTab as nextRightPanelState, shouldAutoCollapseSidebar } from "./lib/layout";
 
 type ActiveContext =
@@ -1671,7 +1673,7 @@ export function App() {
     [notify, refreshTasks, repo, showRightTab, switchContext, tasks]
   );
 
-  // --- Dropped files: view them, unless they land on the inbox (its sheet or the 收件 button) ---
+  // --- Dropped files: view them, unless they land on the inbox (its sheet, the 文件「+」 button or the running-import button) ---
   const viewDroppedPaths = useCallback(
     async (paths: string[]) => {
       if (!repo || paths.length === 0) return;
@@ -1679,7 +1681,7 @@ export function App() {
       const target = resolveDroppedFile(first, activeRootDir, repo.path);
       const hidden = (rel: string) => rel.split("/").some((seg) => seg.startsWith(".") || seg === "node_modules");
       if (paths.length > 1) {
-        notify(`一次只能查看一个文件，已打开「${splitPath(first).name}」；想一起整理可以拖到「收件」按钮`);
+        notify(`一次只能查看一个文件，已打开「${splitPath(first).name}」；想一起整理，拖进窗口时放到右半边「交给 Agent 整理导入」`);
       }
       if (target.kind === "external" || hidden(target.rel)) {
         setPreviewPath(first);
@@ -1855,7 +1857,11 @@ export function App() {
         }
         const name = title || t?.title || "收件整理";
         if (status === "done") {
-          ctx.notify(`「${name}」整理完成，点顶部「收件」查看结果`);
+          ctx.notify({
+            level: "success",
+            message: `「${name}」整理完成`,
+            action: { label: "查看结果", run: () => inboxRef.current?.open() },
+          });
         } else if (status === "error") {
           ctx.notify({ level: "error", message: `「${name}」整理出错，原始文件已放进草稿的 inbox/ 目录` });
         }
@@ -2428,6 +2434,9 @@ export function App() {
     : "document-body with-right-wide";
 
   const hasAnyRunningAgent = runningTaskIds.length > 0 || runningSessionKeys.length > 0;
+  // When the AI or merge tab is open it holds the screen's one solid primary action,
+  // so the topbar's primary button steps back to a regular (or soft-active) button.
+  const panelOwnsPrimary = rightPanelOpen && (rightPanelTab === "ai" || rightPanelTab === "submit");
   const runningIngestCount = ingestJobs.filter((j) => j.status === "running").length;
 
   // --- Main App Shell ---
@@ -2649,40 +2658,38 @@ export function App() {
             <div className="nav-section" style={{ flex: 1 }}>
               <div className="nav-section-header">
                 <span>文件</span>
-                <div style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ width: 22, height: 22 }}
-                    onClick={() => startInlineCreate("file", "")}
-                    title={
-                      !isGitRepo
-                        ? "新建文件 (⌘N) · 需先初始化 Git"
-                        : isEditableTask
-                        ? "新建文件 (⌘N)"
-                        : "新建文件 (⌘N) · 将自动创建草稿"
-                    }
-                    aria-label="新建文件"
-                  >
-                    <FilePlus2 size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ width: 22, height: 22 }}
-                    onClick={() => startInlineCreate("folder", "")}
-                    title={
-                      !isGitRepo
-                        ? "新建文件夹 · 需先初始化 Git"
-                        : isEditableTask
-                        ? "新建文件夹"
-                        : "新建文件夹 · 将自动创建草稿"
-                    }
-                    aria-label="新建文件夹"
-                  >
-                    <FolderPlus size={13} />
-                  </button>
-                </div>
+                <ActionMenu
+                  label="新建或导入"
+                  triggerTitle="新建文件、文件夹，或让 Agent 整理导入资料"
+                  triggerClassName={`icon-btn nav-section-btn ${inboxDropHover ? "is-drop-hover" : ""}`}
+                  trigger={<Plus size={13} aria-hidden="true" />}
+                  triggerProps={{ [INBOX_DROP_ZONE_ATTR]: "", ...inboxButtonDropHandlers }}
+                  items={[
+                    {
+                      key: "file",
+                      label: "新建文件",
+                      hint: "⌘N",
+                      icon: <FilePlus2 size={13} />,
+                      title: !isGitRepo ? "需先初始化 Git" : isEditableTask ? undefined : "将自动创建草稿",
+                      onSelect: () => startInlineCreate("file", ""),
+                    },
+                    {
+                      key: "folder",
+                      label: "新建文件夹",
+                      icon: <FolderPlus size={13} />,
+                      title: !isGitRepo ? "需先初始化 Git" : isEditableTask ? undefined : "将自动创建草稿",
+                      onSelect: () => startInlineCreate("folder", ""),
+                    },
+                    {
+                      key: "import",
+                      label: "导入资料…",
+                      icon: <Inbox size={13} />,
+                      title: "把文件、文件夹、链接或文字交给 Agent 整理进项目（也可以直接拖进窗口）",
+                      separatorBefore: true,
+                      onSelect: () => inboxRef.current?.open(),
+                    },
+                  ]}
+                />
               </div>
               <FileTree
                 nodes={files}
@@ -2861,17 +2868,20 @@ export function App() {
                   />
                 ) : null}
 
-                <button
-                  type="button"
-                  className={`btn inbox-topbar-btn ${inboxDropHover ? "is-drop-hover" : ""} ${inboxOpen ? "btn-soft-active" : ""}`}
-                  onClick={() => inboxRef.current?.open()}
-                  title="把文件、文件夹、链接或文字拖到这里（或在空白处 ⌘V），让 Agent 自动整理进项目"
-                  {...{ [INBOX_DROP_ZONE_ATTR]: "" }}
-                  {...inboxButtonDropHandlers}
-                >
-                  {runningIngestCount > 0 ? <span className="pulse-dot" aria-hidden="true" /> : <Inbox size={14} aria-hidden="true" />}
-                  收件
-                </button>
+                {/* Importing is a low-frequency action (文件区「+」→ 导入资料…); the topbar only shows running imports. */}
+                {runningIngestCount > 0 ? (
+                  <button
+                    type="button"
+                    className={`btn inbox-topbar-btn ${inboxDropHover ? "is-drop-hover" : ""} ${inboxOpen ? "btn-soft-active" : ""}`}
+                    onClick={() => inboxRef.current?.open()}
+                    title="Agent 正在整理导入的资料，点击查看进度"
+                    {...{ [INBOX_DROP_ZONE_ATTR]: "" }}
+                    {...inboxButtonDropHandlers}
+                  >
+                    <span className="pulse-dot" aria-hidden="true" />
+                    整理中 {runningIngestCount}
+                  </button>
+                ) : null}
 
                 {/* Direct AI Edit Sidebar Launcher — uses soft active style so only 1 solid btn-primary exists */}
                 <button
@@ -2906,7 +2916,7 @@ export function App() {
                 ) : activeCtx.kind === "main" ? (
                   <button
                     type="button"
-                    className="btn btn-primary"
+                    className={`btn ${panelOwnsPrimary ? "" : "btn-primary"}`}
                     onClick={handleQuickStartEdit}
                     disabled={creatingTask}
                   >
@@ -2916,7 +2926,13 @@ export function App() {
                 ) : isEditableTask && activeTask ? (
                   <button
                     type="button"
-                    className="btn btn-primary"
+                    className={`btn ${
+                      rightPanelOpen && rightPanelTab === "submit"
+                        ? "btn-soft-active"
+                        : panelOwnsPrimary
+                        ? ""
+                        : "btn-primary"
+                    }`}
                     onClick={async () => {
                       await flushSave();
                       if (activePhase === "merged") {
@@ -2935,15 +2951,16 @@ export function App() {
                   </button>
                 ) : null}
 
+                {/* One toggle for the whole right panel; its tabs (AI 修改 / 合并 / 大纲) live inside it. */}
                 <button
                   type="button"
-                  className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
-                  onClick={() => openRightTab("outline")}
-                  title="大纲"
-                  aria-label={rightPanelOpen && rightPanelTab === "outline" ? "隐藏大纲" : "显示大纲"}
-                  aria-pressed={rightPanelOpen && rightPanelTab === "outline"}
+                  className={`icon-btn ${rightPanelOpen ? "is-active" : ""}`}
+                  onClick={() => (rightPanelOpen ? setRightPanelOpen(false) : showRightTab(rightPanelTab))}
+                  title={rightPanelOpen ? "隐藏侧栏" : "显示侧栏（AI 修改 / 合并 / 大纲）"}
+                  aria-label={rightPanelOpen ? "隐藏右侧栏" : "显示右侧栏"}
+                  aria-pressed={rightPanelOpen}
                 >
-                  <ListTree size={16} />
+                  <PanelRight size={16} />
                 </button>
               </>
             )}

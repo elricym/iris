@@ -884,6 +884,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   letter-spacing: 0.02em;
 }
 
+.nav-section-btn {
+  width: 22px;
+  height: 22px;
+}
+
 .nav-item {
   display: flex;
   align-items: center;
@@ -1163,6 +1168,47 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--accent-soft);
   color: var(--accent);
   outline: none;
+}
+
+.tree-context-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.tree-context-item.danger {
+  color: var(--danger);
+}
+
+.tree-context-item.danger:hover,
+.tree-context-item.danger:focus-visible {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.action-menu-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.tree-context-item:hover .action-menu-icon,
+.tree-context-item:focus-visible .action-menu-icon,
+.tree-context-item.danger .action-menu-icon {
+  color: inherit;
+}
+
+.action-menu-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.action-menu-hint {
+  margin-left: 12px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .tree-context-sep {
@@ -6416,8 +6462,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--accent);
 }
 
-/* The 收件 button accepts links and text dragged onto it. */
-.inbox-topbar-btn.is-drop-hover {
+/* The import buttons (文件「+」 and the running-import button) accept links and text dragged onto them. */
+.inbox-topbar-btn.is-drop-hover,
+.nav-section-btn.is-drop-hover {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
