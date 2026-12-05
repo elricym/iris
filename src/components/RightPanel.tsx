@@ -1221,7 +1221,7 @@ export const RightPanel = React.memo(function RightPanel({
             {!isGitRepo ? (
               <div className="rp-empty">
                 <div className="notice-banner">
-                  草稿、查看改动和提交审核都需要 Git。初始化只在本地新建版本记录，不会改动现有文件。
+                  草稿、查看改动和合并都需要 Git。初始化只在本地新建版本记录，不会改动现有文件。
                 </div>
                 <button
                   type="button"

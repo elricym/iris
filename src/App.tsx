@@ -3514,7 +3514,7 @@ export function App() {
       >
         <form id="new-task-form" onSubmit={handleCreateNamedTask}>
           <div className="notice-banner">
-            草稿基于最新正式版，与正式版和其他 AI 任务互不影响；写完后再提交审核。
+            草稿基于最新正式版，与正式版和其他 AI 任务互不影响；写完后再合并到正式版。
           </div>
           <div className="field" style={{ marginBottom: 0 }}>
             <label htmlFor="new-task-title">草稿名称</label>
