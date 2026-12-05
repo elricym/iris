@@ -2605,7 +2605,7 @@ export function App() {
             {/* Drafts: every worktree is a draft, whether you or an agent created it; its conversations live in the right panel */}
             <div className="nav-section">
               <div className="nav-section-header">
-                <span>草稿</span>
+                <span title="正在进行的草稿；已失效或其他人的全部草稿在「草稿总览」">进行中</span>
                 {isGitRepo ? (
                   <button
                     type="button"
@@ -2691,6 +2691,15 @@ export function App() {
                       {showAllDrafts ? "收起" : `显示全部 ${tasks.length} 份草稿`}
                     </button>
                   ) : null}
+                  {/* The overview also lists stale and finished drafts, so its count can be larger. */}
+                  <button
+                    type="button"
+                    className="nav-more-btn"
+                    onClick={() => void switchContext({ kind: "worktrees" }, false)}
+                    title="在草稿总览里查看全部草稿的进度和清理状态 (⌘⇧G)"
+                  >
+                    全部 {Math.max(worktreeReport?.items.length ?? 0, tasks.length)} 份草稿 →
+                  </button>
                 </>
               )}
             </div>
