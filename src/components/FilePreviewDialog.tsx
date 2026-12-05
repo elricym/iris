@@ -6,6 +6,7 @@ import { MarkdownReader } from "./MarkdownReader";
 import { CodeViewer } from "./CodeViewer";
 import { RichFileViewer } from "./RichFileViewer";
 import { splitPath } from "../lib/inbox";
+import type { Notify } from "../lib/notify";
 
 const MAX_TEXT_BYTES = 3 * 1024 * 1024;
 
@@ -21,7 +22,7 @@ interface FilePreviewDialogProps {
   onClose: () => void;
   onSendToInbox: (path: string) => void;
   onOpenAsRepo: (path: string) => void;
-  onNotify: (msg: string) => void;
+  onNotify: Notify;
 }
 
 const noop = () => {};
@@ -77,7 +78,7 @@ export function FilePreviewDialog({ path, onClose, onSendToInbox, onOpenAsRepo, 
     onNotify("已复制到剪贴板");
   };
   const openExternal = () => {
-    AppService.openFileExternal(dir, name).catch((err) => onNotify(`打开失败：${err instanceof Error ? err.message : String(err)}`));
+    AppService.openFileExternal(dir, name).catch((err) => onNotify(`打开失败：${err instanceof Error ? err.message : String(err)}`, "error"));
   };
   const reveal = () => {
     if (path) void AppService.revealInFinder(path);
@@ -115,9 +116,9 @@ export function FilePreviewDialog({ path, onClose, onSendToInbox, onOpenAsRepo, 
       body = (
         <MarkdownReader
           content={loaded.content}
-          onWikiLink={() => onNotify("外部文件里的双链无法跳转")}
+          onWikiLink={() => onNotify("外部文件里的双链无法跳转", "warning")}
           onOpenExternalURL={(url) => void AppService.openExternalURL(url)}
-          onRelativeLink={() => onNotify("外部文件里的相对链接无法跳转")}
+          onRelativeLink={() => onNotify("外部文件里的相对链接无法跳转", "warning")}
         />
       );
     } else if (stat.kind === "code") {

@@ -4,6 +4,7 @@ import { ArrowRight, File as FileIcon, FileText, Folder, GitBranch, Inbox, Link2
 import { AppService, type EnvStatus, type IngestBlob, type IngestResult } from "../mygo";
 import { NativeDialog } from "./NativeDialog";
 import { getRunnerIcon } from "../lib/codeIcons";
+import type { Notify } from "../lib/notify";
 import {
   INBOX_DROP_ZONE_ATTR,
   INBOX_RUNNERS,
@@ -52,7 +53,7 @@ interface InboxCaptureProps {
   onRequestInitGit: () => void;
   onStarted: (res: IngestResult, runner: InboxRunner) => void;
   onOpenJob: (taskId: string) => void;
-  onNotify: (msg: string) => void;
+  onNotify: Notify;
 }
 
 const RUNNER_LABEL: Record<InboxRunner, string> = { agy: "agy", claude: "Claude", codex: "Codex", gemini: "Gemini" };
@@ -183,7 +184,7 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
         blobs.push({ name, base64: await fileToBase64(f) });
       }
       if (tooBig.length > 0) {
-        onNotify(`${tooBig.join("、")} 超过 25MB，请直接从 Finder 拖入`);
+        onNotify(`${tooBig.join("、")} 超过 25MB，请直接从 Finder 拖入`, "warning");
         if (blobs.length === 0 && payload.paths.length + payload.urls.length + payload.texts.length === 0) return;
       }
       const res = await AppService.ingestToProject(repoPath, runner, {
@@ -198,7 +199,7 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
       setPayload(emptyPayload());
       setNote("");
     } catch (err) {
-      onNotify(`收件整理没有启动：${err instanceof Error ? err.message : String(err)}`);
+      onNotify(`收件整理没有启动：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setSubmitting(false);
     }

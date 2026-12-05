@@ -40,6 +40,7 @@ export const WorktreeProgressBar = React.memo(function WorktreeProgressBar({
           .join(" → ")}`
       : statusSummary;
 
+  // Stages read better as a few steps than as a percentage (M3); the bar is only a fallback.
   return (
     <div className={`wt-progress tone-${tone}`} title={stepTooltip}>
       <div className="wt-progress-head">
@@ -47,22 +48,31 @@ export const WorktreeProgressBar = React.memo(function WorktreeProgressBar({
           {isAgentRunning ? <span className="pulse-dot" aria-hidden="true" /> : null}
           <span>{stageLabel}</span>
         </span>
-        <span className="wt-progress-pct" aria-hidden="true">
-          {clamped}%
-        </span>
       </div>
 
-      <div
-        className={`wt-bar-track ${isAgentRunning ? "is-running" : ""}`}
-        role="progressbar"
-        aria-label="Worktree 生命周期进度"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={clamped}
-        aria-valuetext={`${clamped}% · ${statusSummary}`}
-      >
-        <div className="wt-bar-fill" style={{ width: `${clamped}%` }} />
-      </div>
+      {steps.length > 0 ? (
+        <div
+          className={`wt-steps ${isAgentRunning ? "is-running" : ""}`}
+          role="img"
+          aria-label={`草稿进度：${steps.map((s) => s.label).join("、")} · ${statusSummary}`}
+        >
+          {steps.map((s, i) => (
+            <span key={`${s.label}-${i}`} className={`wt-step is-${s.state}`} />
+          ))}
+        </div>
+      ) : (
+        <div
+          className={`wt-bar-track ${isAgentRunning ? "is-running" : ""}`}
+          role="progressbar"
+          aria-label="草稿进度"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={clamped}
+          aria-valuetext={statusSummary}
+        >
+          <div className="wt-bar-fill" style={{ width: `${clamped}%` }} />
+        </div>
+      )}
     </div>
   );
 });
