@@ -7052,3 +7052,31 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/*
+ * L5: long code lines in the reader. The edge fade alone didn't say "scroll me", so code
+ * blocks get an always-visible thin horizontal scrollbar (custom WebKit scrollbars don't
+ * auto-hide like macOS overlay scrollbars).
+ */
+.markdown-prose .cb-content:not([data-wrap]) {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+
+.markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar {
+  height: 10px;
+}
+
+.markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--scrollbar-thumb) 70%, transparent);
+  border: 3px solid var(--code-bg);
+  border-radius: var(--radius-pill);
+}
+
+.markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb);
+}
+
+.markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar-track {
+  background: transparent;
+}
