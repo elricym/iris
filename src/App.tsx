@@ -105,6 +105,8 @@ const SIDEBAR_DEFAULT_WIDTH = 276;
 const SIDEBAR_NARROW_DEFAULT_WIDTH = 232;
 // Drafts listed in the sidebar before "show all" (the open draft always stays visible)
 const SIDEBAR_DRAFT_LIMIT = 8;
+// 「放弃草稿」 is soft for this long: the draft disappears at once but is only deleted afterwards.
+const DISCARD_UNDO_MS = 10000;
 
 type RightPanelSizeMode = "compact" | "wide";
 
@@ -366,6 +368,9 @@ export function App() {
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(null);
   const pendingInlineCreateRef = useRef<InlineCreateState | null>(null);
   const [discardTarget, setDiscardTarget] = useState<TaskInfo | null>(null);
+  // Drafts the user just discarded: hidden right away, deleted when the undo window ends.
+  const [hiddenTaskIds, setHiddenTaskIds] = useState<ReadonlySet<string>>(() => new Set());
+  const pendingDiscardsRef = useRef(new Map<string, { timer: number; run: () => Promise<void> }>());
   const [cleanupTarget, setCleanupTarget] = useState<TaskInfo | null>(null);
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const [relaunchingUpdate, setRelaunchingUpdate] = useState(false);
@@ -430,6 +435,19 @@ export function App() {
   const handleOpenRepoPathRef = useRef<
     (dir: string, options?: { sourceKey?: string; silent?: boolean }) => Promise<boolean>
   >(async () => false);
+  // Run the deletions still waiting in their undo window right away (closing the window / repo).
+  const flushPendingDiscardsRef = useRef(() => {
+    const pending = Array.from(pendingDiscardsRef.current.values());
+    for (const p of pending) {
+      window.clearTimeout(p.timer);
+      void p.run();
+    }
+  });
+  useEffect(() => {
+    const onUnload = () => flushPendingDiscardsRef.current();
+    window.addEventListener("beforeunload", onUnload);
+    return () => window.removeEventListener("beforeunload", onUnload);
+  }, []);
 
   // Theme application
   useEffect(() => {
@@ -445,6 +463,18 @@ export function App() {
     if (activeCtx.kind !== "task") return null;
     return tasks.find((t) => t.id === activeCtx.taskId) ?? null;
   }, [activeCtx, tasks]);
+
+  const liveTasks = useMemo(
+    () => (hiddenTaskIds.size > 0 ? tasks.filter((t) => !hiddenTaskIds.has(t.id)) : tasks),
+    [hiddenTaskIds, tasks]
+  );
+  const liveWorktreeReport = useMemo(
+    () =>
+      worktreeReport && hiddenTaskIds.size > 0
+        ? { ...worktreeReport, items: worktreeReport.items.filter((it) => !hiddenTaskIds.has(it.id)) }
+        : worktreeReport,
+    [hiddenTaskIds, worktreeReport]
+  );
 
   const activeRootDir = useMemo(() => {
     if (activeTask) return activeTask.worktreePath;
@@ -489,7 +519,7 @@ export function App() {
     return set;
   }, [activeTask]);
 
-  const userTasks = useMemo(() => tasks.filter((t) => t.owner === "user"), [tasks]);
+  const userTasks = useMemo(() => liveTasks.filter((t) => t.owner === "user"), [liveTasks]);
   const phaseOf = useCallback(
     (t: TaskInfo): DraftPhase =>
       deriveDraftPhase({
@@ -811,6 +841,7 @@ export function App() {
         }
       } else if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "w" && isMyGo()) {
         e.preventDefault();
+        flushPendingDiscardsRef.current();
         void flushSave().finally(() => {
           void currentWindow.close();
         });
@@ -1074,11 +1105,13 @@ export function App() {
 
   const handleSwitchToRecentRepo = (path: string) => {
     if (openingTarget || path === repo?.path) return;
+    flushPendingDiscardsRef.current();
     void flushSave().finally(() => void handleOpenRepoPath(path));
   };
 
   const handleCloseRepo = () => {
     openSeqRef.current += 1;
+    flushPendingDiscardsRef.current();
     void flushSave().finally(() => {
       setSessionByContext({});
       setAgentSessions([]);
@@ -1933,20 +1966,57 @@ export function App() {
     [notify, refreshTasks, refreshWorktreeStatuses, repo, runBackgroundSync, tasks]
   );
 
+  // M8: discarding is undoable. The draft disappears at once; the worktree is only deleted
+  // after DISCARD_UNDO_MS (or right away when the window / repo closes).
+  const undoDiscard = (task: TaskInfo) => {
+    const pending = pendingDiscardsRef.current.get(task.id);
+    if (!pending) {
+      notify({ level: "warning", message: `「${titleOf(task)}」已经删除，来不及撤销了` });
+      return;
+    }
+    window.clearTimeout(pending.timer);
+    pendingDiscardsRef.current.delete(task.id);
+    setHiddenTaskIds((prev) => {
+      const next = new Set(prev);
+      next.delete(task.id);
+      return next;
+    });
+    void switchContext({ kind: "task", taskId: task.id }, false);
+    notify({ level: "success", message: `已恢复草稿「${titleOf(task)}」` });
+  };
+
   const handleDiscardConfirm = async () => {
     if (!repo || !discardTarget) return;
-    try {
-      await AppService.discardTask(repo.path, discardTarget.id);
-      if (activeCtx.kind === "task" && activeCtx.taskId === discardTarget.id) {
-        setActiveCtx({ kind: "main" });
-      }
-      setDiscardTarget(null);
-      await refreshTasks(repo.path);
-      void refreshWorktreeStatuses(repo.path, false);
-      notify("已删除草稿并清理临时副本");
-    } catch (err) {
-      notify({ level: "error", message: errorMessage("清理失败", err) });
+    const target = discardTarget;
+    const repoPath = repo.path;
+    setDiscardTarget(null);
+    if (activeCtx.kind === "task" && activeCtx.taskId === target.id) {
+      await switchContext({ kind: "main" }, false);
     }
+    setHiddenTaskIds((prev) => new Set(prev).add(target.id));
+    const run = async () => {
+      pendingDiscardsRef.current.delete(target.id);
+      try {
+        await AppService.discardTask(repoPath, target.id);
+      } catch (err) {
+        notify({ level: "error", message: errorMessage(`删除草稿「${titleOf(target)}」失败`, err) });
+      } finally {
+        await refreshTasks(repoPath);
+        void refreshWorktreeStatuses(repoPath, false);
+        setHiddenTaskIds((prev) => {
+          const next = new Set(prev);
+          next.delete(target.id);
+          return next;
+        });
+      }
+    };
+    const timer = window.setTimeout(() => void run(), DISCARD_UNDO_MS);
+    pendingDiscardsRef.current.set(target.id, { timer, run });
+    notify({
+      level: "success",
+      message: `已放弃草稿「${titleOf(target)}」，${DISCARD_UNDO_MS / 1000} 秒内可以撤销`,
+      action: { label: "撤销", run: () => undoDiscard(target) },
+    });
   };
 
   const handleCleanupConfirm = async () => {
@@ -2643,15 +2713,15 @@ export function App() {
                     {initializingGit ? "正在初始化…" : "初始化 Git"}
                   </button>
                 </div>
-              ) : tasks.length === 0 ? (
+              ) : liveTasks.length === 0 ? (
                 <div className="u-hint u-hint-pad">
                   还没有草稿，点「开始编辑」会自动创建
                 </div>
               ) : (
                 <>
                   {(showAllDrafts
-                    ? tasks
-                    : visibleDrafts(tasks, SIDEBAR_DRAFT_LIMIT, activeCtx.kind === "task" ? activeCtx.taskId : null)
+                    ? liveTasks
+                    : visibleDrafts(liveTasks, SIDEBAR_DRAFT_LIMIT, activeCtx.kind === "task" ? activeCtx.taskId : null)
                   ).map((t) => {
                     const isSelected = activeCtx.kind === "task" && activeCtx.taskId === t.id;
                     const activity = draftActivity.get(t.id);
@@ -2692,13 +2762,13 @@ export function App() {
                       </button>
                     );
                   })}
-                  {tasks.length > SIDEBAR_DRAFT_LIMIT ? (
+                  {liveTasks.length > SIDEBAR_DRAFT_LIMIT ? (
                     <button
                       type="button"
                       className="nav-more-btn"
                       onClick={() => setShowAllDrafts((v) => !v)}
                     >
-                      {showAllDrafts ? "收起" : `显示全部 ${tasks.length} 份草稿`}
+                      {showAllDrafts ? "收起" : `显示全部 ${liveTasks.length} 份草稿`}
                     </button>
                   ) : null}
                   {/* The overview also lists stale and finished drafts, so its count can be larger. */}
@@ -2708,7 +2778,7 @@ export function App() {
                     onClick={() => void switchContext({ kind: "worktrees" }, false)}
                     title="在草稿总览里查看全部草稿的进度和清理状态 (⌘⇧G)"
                   >
-                    全部 {Math.max(worktreeReport?.items.length ?? 0, tasks.length)} 份草稿 →
+                    全部 {Math.max(liveWorktreeReport?.items.length ?? 0, liveTasks.length)} 份草稿 →
                   </button>
                 </>
               )}
@@ -3127,7 +3197,7 @@ export function App() {
         {activeCtx.kind === "worktrees" ? (
           <WorktreeStatusPage
             repo={repo}
-            report={worktreeReport}
+            report={liveWorktreeReport}
             loading={loadingWorktrees}
             refreshingRemote={refreshingWorktreesRemote}
             runningTaskIds={runningSet}
@@ -3462,20 +3532,20 @@ export function App() {
         </form>
       </NativeDialog>
 
-      {/* Discard Draft Confirmation Dialog */}
+      {/* Discard Draft Confirmation Dialog (undoable for a few seconds, see handleDiscardConfirm) */}
       <NativeDialog
         open={Boolean(discardTarget)}
         onClose={() => setDiscardTarget(null)}
         title={
           <>
             <Trash2 size={16} className="u-danger" />
-            删除这份草稿？
+            放弃这份草稿？
           </>
         }
         footer={
           <>
-            <button type="button" className="btn btn-danger" onClick={handleDiscardConfirm}>
-              删除草稿
+            <button type="button" className="btn btn-danger" onClick={() => void handleDiscardConfirm()}>
+              放弃草稿
             </button>
             <button
               type="button"
@@ -3490,8 +3560,22 @@ export function App() {
         }
       >
         <p className="dialog-copy">
-          草稿 <strong>「{discardTarget?.title}」</strong> 及其中的所有改动将被永久删除，无法恢复。正式版不受影响。
+          放弃 <strong>「{discardTarget ? titleOf(discardTarget) : ""}」</strong> 后，{DISCARD_UNDO_MS / 1000}{" "}
+          秒内可以撤销；之后这份草稿和其中的改动会被删除。正式版不受影响。
         </p>
+        {discardTarget && discardTarget.changedFiles.length > 0 ? (
+          <div className="discard-files">
+            <div className="u-hint">会丢掉这 {discardTarget.changedFiles.length} 个文件的改动：</div>
+            <ul>
+              {discardTarget.changedFiles.slice(0, 6).map((f) => (
+                <li key={f.path}>{f.path}</li>
+              ))}
+              {discardTarget.changedFiles.length > 6 ? (
+                <li className="u-hint">还有 {discardTarget.changedFiles.length - 6} 个…</li>
+              ) : null}
+            </ul>
+          </div>
+        ) : null}
       </NativeDialog>
 
       {/* Post-Merge Cleanup Confirmation Dialog (P0 Error Prevention!) */}

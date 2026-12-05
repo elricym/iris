@@ -6815,3 +6815,20 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .tree-chevron.is-faint {
   opacity: 0.45;
 }
+
+/* M8: files that would be lost when a draft is discarded */
+.discard-files {
+  margin-top: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+}
+
+.discard-files ul {
+  margin: var(--space-1) 0 0;
+  padding-left: 18px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-2xs);
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
