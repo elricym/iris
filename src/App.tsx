@@ -443,6 +443,8 @@ export function App() {
   const openSeqRef = useRef(0);
   const appShellRef = useRef<HTMLDivElement | null>(null);
   const sidebarRef = useRef<HTMLElement | null>(null);
+  const sidebarToggleRef = useRef<HTMLButtonElement | null>(null);
+  const panelToggleRef = useRef<HTMLButtonElement | null>(null);
   const sidebarResizerRef = useRef<HTMLDivElement | null>(null);
   const sidebarDragRef = useRef<{
     pointerId: number;
@@ -1037,6 +1039,21 @@ export function App() {
       setSidebarOpen(false);
     }
   }, [activeCtx.kind, rightPanelOpen, rightPanelTab, viewportWidth]);
+
+  // Collapsed panels are inert (no ghost Tab stops). If focus was inside one when it closed,
+  // hand it to the button that brings the panel back instead of dropping it on <body>.
+  const focusLostTo = (panel: HTMLElement | null) => {
+    const active = document.activeElement;
+    return !active || active === document.body || Boolean(panel?.contains(active));
+  };
+  useEffect(() => {
+    if (sidebarOpen) return;
+    if (focusLostTo(sidebarRef.current)) requestAnimationFrame(() => sidebarToggleRef.current?.focus());
+  }, [sidebarOpen]);
+  useEffect(() => {
+    if (rightPanelOpen) return;
+    if (focusLostTo(rightPanelRef.current)) requestAnimationFrame(() => panelToggleRef.current?.focus());
+  }, [rightPanelOpen]);
 
   const handleJumpHeading = useCallback((heading: OutlineHeading) => {
     docScrollRef.current?.scrollToHeading(heading);
@@ -2808,6 +2825,7 @@ export function App() {
         className="sidebar"
         aria-label="知识库导航"
         aria-hidden={!sidebarOpen}
+        inert={!sidebarOpen}
       >
         <div className="sidebar-inner">
           {/* Integrated macOS traffic-light strip */}
@@ -3095,6 +3113,7 @@ export function App() {
           <div className="topbar-left">
             {!sidebarOpen ? (
               <button
+                ref={sidebarToggleRef}
                 type="button"
                 className="icon-btn"
                 onClick={() => setSidebarOpen(true)}
@@ -3320,6 +3339,7 @@ export function App() {
                 <button
                   type="button"
                   className={`icon-btn ${panelVisible ? "is-active" : ""}`}
+                  ref={panelToggleRef}
                   onClick={() => (panelVisible ? setRightPanelOpen(false) : showRightTab(outlineUnavailable ? "ai" : rightPanelTab))}
                   title={
                     panelVisible
@@ -3579,6 +3599,7 @@ export function App() {
             mergedLocally={activeTask ? mergedLocallyIds.has(activeTask.id) : false}
             onOpenDiff={handleOpenDiffModal}
             onRevealTab={showRightTab}
+            outlineAvailable={!(outline.length === 0 && Boolean(fileStat) && fileStat?.kind !== "markdown" && fileStat?.kind !== "code")}
             onNotify={notify}
           />
         </div>

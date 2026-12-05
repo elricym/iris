@@ -5513,6 +5513,18 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   cursor: pointer;
 }
 
+/* The generic select:focus-visible rule loses to the rule above (same specificity, later), so
+   this select needs its own focus state (review finding 9). */
+.wt-sort-select select:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.rp-tab.is-unavailable {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .wt-batch-btn {
   height: 28px;
   padding: 0 9px;

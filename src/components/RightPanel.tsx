@@ -157,6 +157,8 @@ interface RightPanelProps {
   /** Git says the open draft's branch is already in the main version (from the drafts report). */
   mergedLocally: boolean;
   onOpenDiff: () => void;
+  /** False when the open file has no outline: the outline tab is skipped and can't hide the panel. */
+  outlineAvailable: boolean;
   /** Open the panel on a tab (and collapse the sidebar on narrow windows). */
   onRevealTab: (tab: RightPanelTab) => void;
   onNotify: Notify;
@@ -242,6 +244,7 @@ export const RightPanel = React.memo(function RightPanel({
   mergedLocally,
   onOpenDiff,
   onRevealTab,
+  outlineAvailable,
   onNotify,
 }: RightPanelProps) {
   const [selectedRunner, setSelectedRunner] = useState<RunnerName>("agy");
@@ -878,6 +881,7 @@ export const RightPanel = React.memo(function RightPanel({
       className={`right-panel ${open ? "is-open" : "is-closed"} ${tab === "outline" ? "compact" : ""}`}
       aria-label="右侧协作栏"
       aria-hidden={!open}
+      inert={!open}
     >
       <div className="right-panel-inner">
         <div className="right-panel-header">
@@ -887,8 +891,8 @@ export const RightPanel = React.memo(function RightPanel({
             aria-label="右侧栏"
             onKeyDown={(e) => {
               // Arrow keys move between tabs and activate them (L6, automatic activation).
-              const order: RightPanelTab[] = ["ai", "submit", "outline"];
-              const idx = order.indexOf(tab);
+              const order: RightPanelTab[] = outlineAvailable ? ["ai", "submit", "outline"] : ["ai", "submit"];
+              const idx = Math.max(0, order.indexOf(tab));
               let next = -1;
               if (e.key === "ArrowRight") next = (idx + 1) % order.length;
               else if (e.key === "ArrowLeft") next = (idx - 1 + order.length) % order.length;
@@ -939,8 +943,10 @@ export const RightPanel = React.memo(function RightPanel({
               data-tab="outline"
               tabIndex={tab === "outline" ? 0 : -1}
               aria-selected={tab === "outline"}
-              className={`rp-tab ${tab === "outline" ? "active" : ""}`}
-              onClick={() => onTabChange("outline")}
+              aria-disabled={!outlineAvailable || undefined}
+              title={outlineAvailable ? undefined : "这个文件没有大纲"}
+              className={`rp-tab ${tab === "outline" ? "active" : ""} ${outlineAvailable ? "" : "is-unavailable"}`}
+              onClick={() => outlineAvailable && onTabChange("outline")}
             >
               <ListTree size={13} />
               <span>大纲</span>
