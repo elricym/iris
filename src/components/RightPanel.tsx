@@ -1280,7 +1280,7 @@ export const RightPanel = React.memo(function RightPanel({
               </div>
             ) : !isEditableTask || !activeTask ? (
               <div className="rp-empty">
-                <p style={{ margin: "0 0 12px", color: "var(--text-secondary)", lineHeight: 1.6 }}>
+                <p className="rp-copy">
                   正式版是只读的。选择一份草稿，或点右上角「开始编辑」创建新草稿后再合并。
                 </p>
                 {userTasks.length > 0 ? (
@@ -1294,7 +1294,7 @@ export const RightPanel = React.memo(function RightPanel({
                         style={{ border: "1px solid var(--border-subtle)" }}
                         onClick={() => onSelectTask(t.id)}
                       >
-                        <span style={{ fontWeight: 500 }}>{t.title}</span>
+                        <span className="u-strong">{t.title}</span>
                         <span className="count-pill accent">{t.changedFiles.length} 个改动</span>
                       </button>
                     ))}
@@ -1339,7 +1339,7 @@ export const RightPanel = React.memo(function RightPanel({
                     ) : null}
                   </div>
                   {activeTask.changedFiles.length === 0 ? (
-                    <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>
+                    <div className="u-hint">
                       暂未检测到新改动，仍可继续提交
                     </div>
                   ) : (
@@ -1501,7 +1501,7 @@ export const RightPanel = React.memo(function RightPanel({
         {tab === "outline" ? (
           <div ref={outlineBodyRef} className="right-panel-body scroller panel-fade">
             {outline.length === 0 ? (
-              <div style={{ fontSize: "12.5px", color: "var(--text-muted)", lineHeight: 1.55 }}>
+              <div className="u-hint rp-outline-empty">
                 {outlineEmptyHint ||
                   (outlineMode === "code" ? "这个文件里没有可显示的符号" : "这篇文档还没有标题")}
               </div>
@@ -1534,7 +1534,7 @@ export const RightPanel = React.memo(function RightPanel({
                 ) : null}
 
                 {filteredOutline.length === 0 ? (
-                  <div style={{ fontSize: "12.5px", color: "var(--text-muted)", padding: "6px 2px" }}>
+                  <div className="u-hint rp-outline-empty is-padded">
                     未找到匹配的符号
                   </div>
                 ) : (

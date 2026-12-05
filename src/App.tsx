@@ -2299,7 +2299,7 @@ export function App() {
       lightDismiss={!relaunchingUpdate}
       title={
         <>
-          <RotateCw size={16} style={{ color: "var(--accent)" }} />
+          <RotateCw size={16} className="u-accent" />
           有 {relaunchConfirmCount ?? 0} 个 AI 任务正在运行
         </>
       }
@@ -2326,7 +2326,7 @@ export function App() {
         </>
       }
     >
-      <p style={{ margin: 0, lineHeight: 1.65 }}>
+      <p className="dialog-copy">
         现在重启会中断正在进行的 AI 修改或合并。可以先等任务结束再点<strong>「重启更新」</strong>；
         下次退出 Iris 时也会自动完成更新。
       </p>
@@ -2420,7 +2420,7 @@ export function App() {
                     onClick={() => void handleOpenRepoPath(r.path)}
                   >
                     <span style={{ fontWeight: 500, display: "inline-flex", alignItems: "center", gap: 7 }}>
-                      {isOpeningThis ? <RefreshCw size={13} className="icon-spin" style={{ color: "var(--accent)" }} /> : null}
+                      {isOpeningThis ? <RefreshCw size={13} className="icon-spin u-accent" /> : null}
                       {r.name}
                     </span>
                     <span className="recent-path">
@@ -2644,7 +2644,7 @@ export function App() {
                   </button>
                 </div>
               ) : tasks.length === 0 ? (
-                <div style={{ padding: "4px 8px", fontSize: "12px", color: "var(--text-muted)" }}>
+                <div className="u-hint u-hint-pad">
                   还没有草稿，点「开始编辑」会自动创建
                 </div>
               ) : (
@@ -2843,7 +2843,7 @@ export function App() {
             {activeCtx.kind === "worktrees" ? (
               <div className="breadcrumb" title={`${repo.name} · ${repo.path}`}>
                 <strong>草稿总览</strong>
-                <span style={{ marginLeft: 8, color: "var(--text-muted)", fontSize: "12px" }}>
+                <span className="breadcrumb-sub">
                   {repo.name}
                   {repo.defaultBranch ? ` · ${repo.defaultBranch}` : ""}
                 </span>
@@ -2852,7 +2852,7 @@ export function App() {
               <div className="breadcrumb" title={activeFile}>
                 <strong>{activeFile ? fileBaseName(activeFile) : "未打开文件"}</strong>
                 {activeFile.includes("/") ? (
-                  <span style={{ marginLeft: 8, color: "var(--text-muted)", fontSize: "12px" }}>
+                  <span className="breadcrumb-sub">
                     {activeFile}
                   </span>
                 ) : null}
@@ -2909,7 +2909,7 @@ export function App() {
             ) : (
               <>
                 {isEditableTask ? (
-                  <span style={{ fontSize: "12px", color: "var(--text-muted)", marginRight: 2 }}>
+                  <span className="save-state">
                     {saveState === "saving"
                       ? "正在保存…"
                       : saveState === "dirty"
@@ -3066,7 +3066,7 @@ export function App() {
                       {activeTask.branch}
                     </span>
                   ) : null}
-                  <span style={{ color: "var(--text-secondary)" }}>
+                  <span className="u-secondary">
                     {activeTask.changedFiles.length > 0
                       ? `${activeTask.changedFiles.length} 个文件有改动`
                       : "暂无改动"}
@@ -3150,8 +3150,8 @@ export function App() {
           style={documentBodyStyle}
         >
           {!activeFile ? (
-            <div className="document-scroll scroller" style={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <div style={{ textAlign: "center", color: "var(--text-muted)" }}>
+            <div className="document-scroll scroller empty-center">
+              <div className="empty-center-inner">
                 <p>从左侧选择一个文件开始阅读</p>
                 <button type="button" className="btn" onClick={() => startInlineCreate("file", "")}>
                   <FilePlus2 size={14} aria-hidden="true" />
@@ -3410,7 +3410,7 @@ export function App() {
         <div className="notice-banner">
           将在当前文件夹中创建本地 Git 仓库（默认分支 <code>main</code>），并把现有文件记录为初始正式版快照。
         </div>
-        <p style={{ margin: 0, lineHeight: 1.65, color: "var(--text-secondary)", fontSize: "13px" }}>
+        <p className="dialog-copy is-secondary">
           <strong>不会修改或删除</strong>任何已有文件，也不会上传到网络。完成后就能新建文件、创建草稿、使用 AI 修改和查看改动。
         </p>
       </NativeDialog>
@@ -3468,7 +3468,7 @@ export function App() {
         onClose={() => setDiscardTarget(null)}
         title={
           <>
-            <Trash2 size={16} style={{ color: "var(--danger)" }} />
+            <Trash2 size={16} className="u-danger" />
             删除这份草稿？
           </>
         }
@@ -3489,7 +3489,7 @@ export function App() {
           </>
         }
       >
-        <p style={{ margin: 0, lineHeight: 1.65 }}>
+        <p className="dialog-copy">
           草稿 <strong>「{discardTarget?.title}」</strong> 及其中的所有改动将被永久删除，无法恢复。正式版不受影响。
         </p>
       </NativeDialog>
@@ -3500,7 +3500,7 @@ export function App() {
         onClose={() => setCleanupTarget(null)}
         title={
           <>
-            <Trash2 size={16} style={{ color: "var(--danger)" }} />
+            <Trash2 size={16} className="u-danger" />
             清理这份草稿？
           </>
         }
@@ -3528,7 +3528,7 @@ export function App() {
             GitHub 或通过 AI 完成合并。
           </div>
         ) : null}
-        <p style={{ margin: 0, lineHeight: 1.65 }}>
+        <p className="dialog-copy">
           将删除草稿 <strong>「{cleanupTarget?.title}」</strong>，并同步最新正式版。
         </p>
       </NativeDialog>

@@ -70,26 +70,25 @@ function inferKindFromName(rawName: string): string {
 }
 
 function renderFileIconByKind(kind: string | undefined, path: string) {
-  const style: React.CSSProperties = { flexShrink: 0 };
   switch (kind) {
     case "markdown":
-      return <FileText size={13.5} style={{ ...style, opacity: 0.9 }} />;
+      return <FileText size={13.5} className="ft-icon" />;
     case "code": {
       const CodeIcon = getCodeLanguageIcon(path);
-      return <CodeIcon size={13.5} style={{ ...style, color: "var(--agent)", opacity: 0.9 }} />;
+      return <CodeIcon size={13.5} className="ft-icon ft-icon-code" />;
     }
     case "html":
-      return <Globe size={13.5} style={{ ...style, color: "var(--accent)", opacity: 0.9 }} />;
+      return <Globe size={13.5} className="ft-icon ft-icon-html" />;
     case "pdf":
-      return <FileText size={13.5} style={{ ...style, color: "var(--danger)", opacity: 0.9 }} />;
+      return <FileText size={13.5} className="ft-icon ft-icon-pdf" />;
     case "image":
-      return <ImageIcon size={13.5} style={{ ...style, color: "var(--success)", opacity: 0.9 }} />;
+      return <ImageIcon size={13.5} className="ft-icon ft-icon-image" />;
     case "media":
-      return <Film size={13.5} style={{ ...style, color: "var(--warning)", opacity: 0.9 }} />;
+      return <Film size={13.5} className="ft-icon ft-icon-media" />;
     case "table":
-      return <TableIcon size={13.5} style={{ ...style, color: "var(--success)", opacity: 0.9 }} />;
+      return <TableIcon size={13.5} className="ft-icon ft-icon-table" />;
     default:
-      return <File size={13.5} style={{ ...style, opacity: 0.55 }} />;
+      return <File size={13.5} className="ft-icon ft-icon-other" />;
   }
 }
 
@@ -192,12 +191,12 @@ function InlineCreateRow({ kind, parentDir, depth, onSubmit, onCancel }: InlineC
         style={{ paddingLeft: `${indentPx}px` }}
       >
         {kind === "folder" ? (
-          <ChevronRight size={13} className="tree-chevron" style={{ opacity: 0.45 }} aria-hidden="true" />
+          <ChevronRight size={13} className="tree-chevron is-faint" aria-hidden="true" />
         ) : null}
         {submitting ? (
-          <RefreshCw size={13.5} className="icon-spin" style={{ color: "var(--accent)", flexShrink: 0 }} aria-hidden="true" />
+          <RefreshCw size={13.5} className="icon-spin ft-icon ft-icon-folder" aria-hidden="true" />
         ) : kind === "folder" ? (
-          <Folder size={14} style={{ flexShrink: 0, color: "var(--accent)" }} aria-hidden="true" />
+          <Folder size={14} className="ft-icon ft-icon-folder" aria-hidden="true" />
         ) : (
           renderFileIconByKind(inferredKind, previewPath)
         )}
@@ -375,9 +374,9 @@ export const FileTree = React.memo(function FileTree({
             >
               <ChevronRight size={13} className={`tree-chevron ${isOpen ? "open" : ""}`} />
               {isOpen ? (
-                <FolderOpen size={14} style={{ flexShrink: 0 }} />
+                <FolderOpen size={14} className="ft-icon" />
               ) : (
-                <Folder size={14} style={{ flexShrink: 0 }} />
+                <Folder size={14} className="ft-icon" />
               )}
               <span className="nav-item-label">{node.name}</span>
             </button>
@@ -440,7 +439,7 @@ export const FileTree = React.memo(function FileTree({
       ) : null}
 
       {nodes.length === 0 && !hasRootInline ? (
-        <div style={{ padding: "8px 10px", fontSize: "12px", color: "var(--text-muted)" }}>
+        <div className="u-hint u-hint-pad">
           当前目录下暂无文件，右键可新建
         </div>
       ) : (
