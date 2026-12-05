@@ -5392,7 +5392,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 /* Compact Worktree Grid Table (immune to colSpan mismatch across breakpoints) */
 .wt-table-wrap {
-  --wt-cols: minmax(0, 1fr) 216px 76px 52px 184px;
+  --wt-cols: minmax(0, 1fr) 220px 76px 52px 148px;
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   background: var(--bg-elevated);
@@ -5400,7 +5400,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .wt-table-wrap.local-only {
-  --wt-cols: minmax(0, 1fr) 224px 56px 184px;
+  --wt-cols: minmax(0, 1fr) 232px 56px 148px;
 }
 
 .wt-table {
@@ -5741,6 +5741,63 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
   white-space: nowrap;
+}
+
+/* Col 2: four-segment stage indicator (编辑 → 合并 → 已合并 → 清理) */
+.wt-stepper {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wt-step {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--border-subtle);
+}
+
+.wt-step.is-done {
+  background: var(--wt-tone);
+}
+
+.wt-step.is-active {
+  background: color-mix(in srgb, var(--wt-tone) 45%, var(--border-subtle));
+}
+
+.wt-stepper.is-running .wt-step.is-active {
+  animation: status-pulse 1.8s ease-in-out infinite;
+}
+
+.wt-step.is-warning {
+  background: var(--warning);
+}
+
+.wt-step.is-muted {
+  background: repeating-linear-gradient(90deg, var(--border-strong) 0 3px, transparent 3px 6px);
+}
+
+/* Col 5: one text action + 「⋯」 menu */
+.wt-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  width: 100%;
+}
+
+.wt-row-primary {
+  min-width: 64px;
+}
+
+.wt-row-primary.is-success {
+  color: var(--success);
+}
+
+.wt-row-primary.is-danger {
+  color: var(--danger);
 }
 
 /* Col 5: Iconized Actions */
@@ -6143,11 +6200,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   }
 
   .wt-table-wrap {
-    --wt-cols: minmax(0, 1fr) 136px 58px 144px;
+    --wt-cols: minmax(0, 1fr) 150px 58px 132px;
   }
 
   .wt-table-wrap.local-only {
-    --wt-cols: minmax(0, 1fr) 150px 144px;
+    --wt-cols: minmax(0, 1fr) 160px 132px;
   }
 
   .wt-th,
