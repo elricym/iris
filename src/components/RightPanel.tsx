@@ -874,10 +874,33 @@ export const RightPanel = React.memo(function RightPanel({
     >
       <div className="right-panel-inner">
         <div className="right-panel-header">
-          <div className="right-panel-tabs" role="tablist">
+          <div
+            className="right-panel-tabs"
+            role="tablist"
+            aria-label="右侧栏"
+            onKeyDown={(e) => {
+              // Arrow keys move between tabs and activate them (L6, automatic activation).
+              const order: RightPanelTab[] = ["ai", "submit", "outline"];
+              const idx = order.indexOf(tab);
+              let next = -1;
+              if (e.key === "ArrowRight") next = (idx + 1) % order.length;
+              else if (e.key === "ArrowLeft") next = (idx - 1 + order.length) % order.length;
+              else if (e.key === "Home") next = 0;
+              else if (e.key === "End") next = order.length - 1;
+              if (next < 0) return;
+              e.preventDefault();
+              const list = e.currentTarget;
+              onTabChange(order[next]!);
+              requestAnimationFrame(() =>
+                list.querySelector<HTMLButtonElement>(`[data-tab="${order[next]}"]`)?.focus()
+              );
+            }}
+          >
             <button
               type="button"
               role="tab"
+              data-tab="ai"
+              tabIndex={tab === "ai" ? 0 : -1}
               aria-selected={tab === "ai"}
               className={`rp-tab ${tab === "ai" ? "active" : ""}`}
               onClick={() => onTabChange("ai")}
@@ -893,6 +916,8 @@ export const RightPanel = React.memo(function RightPanel({
             <button
               type="button"
               role="tab"
+              data-tab="submit"
+              tabIndex={tab === "submit" ? 0 : -1}
               aria-selected={tab === "submit"}
               className={`rp-tab ${tab === "submit" ? "active" : ""}`}
               onClick={() => onTabChange("submit")}
@@ -904,6 +929,8 @@ export const RightPanel = React.memo(function RightPanel({
             <button
               type="button"
               role="tab"
+              data-tab="outline"
+              tabIndex={tab === "outline" ? 0 : -1}
               aria-selected={tab === "outline"}
               className={`rp-tab ${tab === "outline" ? "active" : ""}`}
               onClick={() => onTabChange("outline")}
