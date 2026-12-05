@@ -895,6 +895,10 @@ func (m *Manager) CleanupWorktree(ctx context.Context, repoPath, worktreePath, b
 	if strings.TrimSpace(worktreePath) == "" {
 		return errors.New("缺少 Worktree 目录路径")
 	}
+	// Fail closed: without the commit the person saw, there's nothing to compare against.
+	if strings.TrimSpace(expectedHead) == "" {
+		return errors.New("缺少这份草稿扫描时的提交信息，没有删除。请刷新后再试")
+	}
 
 	normWT := resolvePathAllowMissing(worktreePath)
 	if normWT == root {
@@ -937,7 +941,7 @@ func (m *Manager) CleanupWorktree(ctx context.Context, repoPath, worktreePath, b
 			isManagedMissing := matchedTaskID != "" || strings.HasPrefix(normWT, wtRootPrefix)
 			if isManagedMissing || allowExternal {
 				if deleteBranch && branchName != "" {
-					_, _ = gitcli.RunGit(ctx, root, "branch", "-D", branchName)
+					_, _ = gitcli.DeleteBranchAt(ctx, root, branchName, expectedHead)
 				}
 				if matchedTaskID != "" || branchName != "" {
 					m.mu.Lock()

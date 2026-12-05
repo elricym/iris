@@ -265,10 +265,24 @@ func IsWorktreeClean(ctx context.Context, worktreePath string) (bool, error) {
 
 // DeleteBranchAt deletes refs/heads/<branch> only while it still points at expectedSHA, so
 // commits added after a safety check are never deleted with it. Returns false (no error)
-// when the branch is gone or has moved.
+// when the branch is gone, has moved, is the main branch or is checked out somewhere.
 func DeleteBranchAt(ctx context.Context, repoRoot, branch, expectedSHA string) (bool, error) {
 	if branch == "" || expectedSHA == "" {
 		return false, nil
+	}
+	// Never the main branch, and never a branch some worktree (the main checkout included)
+	// still has checked out.
+	if branch == DefaultBranch(ctx, repoRoot) {
+		return false, nil
+	}
+	wts, err := ListWorktrees(ctx, repoRoot)
+	if err != nil {
+		return false, err
+	}
+	for _, wt := range wts {
+		if wt.Branch == branch {
+			return false, nil
+		}
 	}
 	cur := ResolveRefSHA(ctx, repoRoot, "refs/heads/"+branch)
 	if cur == "" || cur != expectedSHA {

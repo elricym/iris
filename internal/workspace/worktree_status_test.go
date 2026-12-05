@@ -260,7 +260,8 @@ func TestWorktreeStatusTrackingEndToEnd(t *testing.T) {
 	if err := mgr.CleanupWorktree(ctx, repo.Path, mergedExtDir, "ext/merged-feature", "", false, true, false); err == nil {
 		t.Fatalf("must refuse removing external worktree without allowExternal")
 	}
-	if err := mgr.CleanupWorktree(ctx, repo.Path, dirtyTask.WorktreePath, dirtyTask.Branch, "", false, true, false); err == nil {
+	dirtyHead, _, _ := gitcli.WorktreeHead(ctx, dirtyTask.WorktreePath)
+	if err := mgr.CleanupWorktree(ctx, repo.Path, dirtyTask.WorktreePath, dirtyTask.Branch, dirtyHead, false, true, false); err == nil {
 		t.Fatalf("must refuse removing dirty worktree without force")
 	}
 

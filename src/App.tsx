@@ -33,7 +33,6 @@ import {
   AppService,
   events,
   type AgentSession,
-  type DraftCleanupCheck,
   type EnvStatus,
   type FileNode,
   type FileStat,
@@ -92,6 +91,7 @@ import {
 import { hiddenTaskIds as hiddenTaskIdsFor, pendingKey } from "./lib/pendingDeletes";
 import { PendingDeleteController, type DeleteOutcome, type PendingDeleteEntry } from "./lib/pendingDeleteController";
 import { SaveQueue, type SaveOutcome } from "./lib/saveQueue";
+import { currentCleanupCheck, requestCleanupCheck, type CleanupCheckState } from "./lib/cleanupCheck";
 import { decideSaveRetry, saveKey, type FailedSave } from "./lib/saveRetry";
 import { syncOutcome } from "./lib/sync";
 import { Toaster } from "./components/Toaster";
@@ -404,9 +404,7 @@ export function App() {
   const pendingCtl = pendingCtlRef.current;
   const [cleanupTarget, setCleanupTarget] = useState<TaskInfo | null>(null);
   // Fresh backend check for the cleanup dialog: never trust a remembered "merged" (finding 4).
-  const [cleanupCheck, setCleanupCheck] = useState<
-    { taskId: string; result?: DraftCleanupCheck; error?: string } | null
-  >(null);
+  const [cleanupCheckState, setCleanupCheck] = useState<CleanupCheckState | null>(null);
   const [cleaningUp, setCleaningUp] = useState(false);
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const [relaunchingUpdate, setRelaunchingUpdate] = useState(false);
@@ -2294,6 +2292,19 @@ export function App() {
     });
   };
 
+  // Every time the cleanup dialog opens (top bar, merge tab, …) ask the backend afresh,
+  // bound to this repo + draft (lib/cleanupCheck).
+  const cleanupRepoPath = repo?.path;
+  const cleanupTaskId = cleanupTarget?.id;
+  useEffect(() => {
+    if (!cleanupTaskId || !cleanupRepoPath) {
+      setCleanupCheck(null);
+      return;
+    }
+    return requestCleanupCheck(cleanupRepoPath, cleanupTaskId, AppService.checkDraftCleanup, setCleanupCheck);
+  }, [cleanupRepoPath, cleanupTaskId]);
+  const cleanupCheck = currentCleanupCheck(cleanupCheckState, cleanupRepoPath, cleanupTaskId);
+
   const handleCleanupConfirm = async () => {
     if (!repo || !cleanupTarget || cleaningUp) return;
     setCleaningUp(true);
@@ -2315,9 +2326,7 @@ export function App() {
       notify({ level: "error", message: errorMessage("没有清理", err) });
       // Show the latest state in the still-open dialog.
       if (repo && cleanupTarget) {
-        AppService.checkDraftCleanup(repo.path, cleanupTarget.id)
-          .then((result) => setCleanupCheck({ taskId: cleanupTarget.id, result }))
-          .catch(() => {});
+        requestCleanupCheck(repo.path, cleanupTarget.id, AppService.checkDraftCleanup, setCleanupCheck);
       }
     } finally {
       setCleaningUp(false);

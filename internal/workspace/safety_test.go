@@ -351,3 +351,37 @@ func assertNoUserDrafts(t *testing.T, ctx context.Context, mgr *Manager, repoPat
 		}
 	}
 }
+
+func TestDeleteBranchAtNeverMainOrCheckedOut(t *testing.T) {
+	ctx, mgr, repo := newDemo(t)
+	root, _ := gitcli.RepoRoot(ctx, repo.Path)
+	mainTip := gitcli.ResolveRefSHA(ctx, root, "refs/heads/main")
+	if deleted, _ := gitcli.DeleteBranchAt(ctx, root, "main", mainTip); deleted {
+		t.Fatalf("the main branch must never be deleted")
+	}
+	task, err := mgr.CreateTask(ctx, repo.Path, "仍在使用")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tip := gitcli.ResolveRefSHA(ctx, root, "refs/heads/"+task.Branch)
+	if deleted, _ := gitcli.DeleteBranchAt(ctx, root, task.Branch, tip); deleted {
+		t.Fatalf("a branch checked out in a worktree must not be deleted")
+	}
+	if gitcli.ResolveRefSHA(ctx, root, "refs/heads/"+task.Branch) != tip {
+		t.Fatalf("branch was touched")
+	}
+}
+
+func TestOverviewDeleteFailsClosedWithoutExpectedHead(t *testing.T) {
+	ctx, mgr, repo := newDemo(t)
+	task, err := mgr.CreateTask(ctx, repo.Path, "没有扫描提交")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.CleanupWorktree(ctx, repo.Path, task.WorktreePath, task.Branch, "", false, true, true); err == nil {
+		t.Fatalf("an unmerged delete without the scan-time HEAD must be refused")
+	}
+	if _, err := os.Stat(task.WorktreePath); err != nil {
+		t.Fatalf("worktree must survive: %v", err)
+	}
+}
