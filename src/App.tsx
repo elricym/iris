@@ -77,6 +77,7 @@ import { UpdateButton } from "./components/UpdateButton";
 import { RepoMenu } from "./components/RepoMenu";
 import { SyncStatusButton } from "./components/SyncStatusButton";
 import { prStateLabel } from "./lib/labels";
+import { initialRightPanelOpen, openRightTab as nextRightPanelState, shouldAutoCollapseSidebar } from "./lib/layout";
 
 type ActiveContext =
   | { kind: "main" }
@@ -321,7 +322,8 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState<number | null>(() => loadSavedSidebarWidth());
   const [resizingSidebar, setResizingSidebar] = useState(false);
-  const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [rightPanelOpen, setRightPanelOpen] = useState(() => initialRightPanelOpen(window.innerWidth));
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>("outline");
   const [rightPanelWidths, setRightPanelWidths] = useState<SavedRightPanelWidths>(() =>
     loadSavedRightPanelWidths()
@@ -766,8 +768,7 @@ export function App() {
           if (activeCtx.kind === "worktrees") {
             void switchContext({ kind: "main" }, false);
           }
-          setRightPanelTab("ai");
-          setRightPanelOpen(true);
+          showRightTabRef.current("ai");
         }
       } else if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "w" && isMyGo()) {
         e.preventDefault();
@@ -780,17 +781,51 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeCtx.kind, activeFile, flushSave, repo, startInlineCreate, switchContext]);
 
-  const openRightTab = (tab: RightPanelTab) => {
-    if (rightPanelOpen && rightPanelTab === tab) {
-      setRightPanelOpen(false);
-    } else {
-      setRightPanelTab(tab);
-      setRightPanelOpen(true);
-      if (tab !== "outline" && window.innerWidth < 1080) {
-        setSidebarOpen(false);
-      }
+  // Every way of showing a right-panel tab (⌘I, topbar buttons, tracker, inbox) goes through here,
+  // so narrow windows always collapse the sidebar instead of squeezing the document.
+  const rightPanelStateRef = useRef({ open: rightPanelOpen, tab: rightPanelTab });
+  rightPanelStateRef.current = { open: rightPanelOpen, tab: rightPanelTab };
+  const showRightTab = useCallback((tab: RightPanelTab, toggle = false) => {
+    const next = nextRightPanelState(rightPanelStateRef.current, tab, {
+      toggle,
+      viewportWidth: window.innerWidth,
+    });
+    setRightPanelTab(next.tab);
+    setRightPanelOpen(next.open);
+    if (next.collapseSidebar) setSidebarOpen(false);
+  }, []);
+  const showRightTabRef = useRef(showRightTab);
+  showRightTabRef.current = showRightTab;
+  const openRightTab = (tab: RightPanelTab) => showRightTab(tab, true);
+
+  // Re-check the layout when the window is resized or the right panel changes.
+  useEffect(() => {
+    let raf = 0;
+    const onResize = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => setViewportWidth(window.innerWidth));
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", onResize);
+    };
+  }, []);
+  const sidebarOpenRef = useRef(sidebarOpen);
+  sidebarOpenRef.current = sidebarOpen;
+  useEffect(() => {
+    if (
+      shouldAutoCollapseSidebar({
+        viewportWidth,
+        sidebarOpen: sidebarOpenRef.current,
+        rightPanelOpen,
+        rightPanelTab,
+        context: activeCtx.kind,
+      })
+    ) {
+      setSidebarOpen(false);
     }
-  };
+  }, [activeCtx.kind, rightPanelOpen, rightPanelTab, viewportWidth]);
 
   const handleJumpHeading = useCallback((heading: OutlineHeading) => {
     docScrollRef.current?.scrollToHeading(heading);
@@ -1169,14 +1204,10 @@ export function App() {
       }
       if (target) {
         await switchContext(target, true);
-        if (window.innerWidth < 1080) {
-          setSidebarOpen(false);
-        }
       }
-      setRightPanelTab("ai");
-      setRightPanelOpen(true);
+      showRightTab("ai");
     },
-    [activeCtx, switchContext, tasks]
+    [activeCtx, showRightTab, switchContext, tasks]
   );
 
   // Reload tasks, files, and sessions when a resumed Agent session finishes replying
@@ -1415,11 +1446,9 @@ export function App() {
   const handleOpenSubmitFromTracker = useCallback(
     async (item: WorktreeStatus) => {
       await handleOpenWorktreeFromTracker(item);
-      setRightPanelTab("submit");
-      setRightPanelOpen(true);
-      if (window.innerWidth < 1080) setSidebarOpen(false);
+      showRightTab("submit");
     },
-    [handleOpenWorktreeFromTracker]
+    [handleOpenWorktreeFromTracker, showRightTab]
   );
 
   const handleOpenDiffFromTracker = useCallback((item: WorktreeStatus) => {
@@ -1598,11 +1627,9 @@ export function App() {
         return;
       }
       await switchContext({ kind: "task", taskId }, false);
-      setRightPanelTab("ai");
-      setRightPanelOpen(true);
-      if (window.innerWidth < 1080) setSidebarOpen(false);
+      showRightTab("ai");
     },
-    [notify, refreshTasks, repo, switchContext, tasks]
+    [notify, refreshTasks, repo, showRightTab, switchContext, tasks]
   );
 
   // --- Dropped files: view them, unless they land on the inbox (its sheet or the 收件 button) ---
@@ -2871,9 +2898,7 @@ export function App() {
                     className="btn btn-primary"
                     onClick={async () => {
                       await flushSave();
-                      setRightPanelTab("submit");
-                      setRightPanelOpen(true);
-                      if (window.innerWidth < 1080) setSidebarOpen(false);
+                      showRightTab("submit");
                     }}
                   >
                     <GitPullRequest size={14} />

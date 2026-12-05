@@ -6010,6 +6010,42 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   }
 }
 
+/*
+ * Below 1000px the right panel floats over the document as a drawer instead of
+ * taking a grid column, so the text keeps its full width (OVERLAY_PANEL_WIDTH in lib/layout.ts).
+ */
+@media (max-width: 999px) {
+  .document-body.with-right-compact,
+  .document-body.with-right-wide {
+    grid-template-columns: 1fr 0px;
+  }
+
+  .document-body > .right-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    width: min(var(--right-panel-effective-width), calc(100% - 48px));
+    border-left: 1px solid var(--border-strong);
+    background: var(--bg-elevated);
+    box-shadow: -18px 0 40px -24px rgba(20, 12, 40, 0.35);
+    transform: translateX(0);
+    transition: transform 220ms var(--ease-out), visibility 0s linear 0s;
+  }
+
+  .document-body > .right-panel.is-closed {
+    transform: translateX(100%);
+    visibility: hidden;
+    box-shadow: none;
+    transition: transform 220ms var(--ease-out), visibility 0s linear 220ms;
+  }
+
+  .document-body > .right-panel-resizer {
+    display: none;
+  }
+}
+
 /* Intentional Reduced Motion: remove spatial transforms while preserving subtle opacity/color feedback */
 @media (prefers-reduced-motion: reduce) {
   .app-shell,
