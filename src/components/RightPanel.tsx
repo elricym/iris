@@ -44,6 +44,7 @@ import { getRunnerIcon, stripAnsi } from "../lib/codeIcons";
 import { prStateLabel } from "../lib/labels";
 import { agentLabel } from "../lib/drafts";
 import { ConversationSwitcher } from "./ConversationSwitcher";
+import { errorMessage, type Notify } from "../lib/notify";
 
 function AgentLogCodeBlock({
   title,
@@ -143,7 +144,9 @@ interface RightPanelProps {
   onMergeFinished: (taskId: string) => void;
   onRunningTasksChange: (taskIds: string[]) => void;
   onOpenDiff: () => void;
-  onNotify: (msg: string) => void;
+  /** Open the panel on a tab (and collapse the sidebar on narrow windows). */
+  onRevealTab: (tab: RightPanelTab) => void;
+  onNotify: Notify;
 }
 
 const OUTLINE_KIND_META: Record<
@@ -213,6 +216,7 @@ export const RightPanel = React.memo(function RightPanel({
   onMergeFinished,
   onRunningTasksChange,
   onOpenDiff,
+  onRevealTab,
   onNotify,
 }: RightPanelProps) {
   const [selectedRunner, setSelectedRunner] = useState<RunnerName>("agy");
@@ -416,6 +420,24 @@ export const RightPanel = React.memo(function RightPanel({
   onSessionDoneRef.current = onSessionFinished;
   const onMergeDoneRef = useRef(onMergeFinished);
   onMergeDoneRef.current = onMergeFinished;
+  // A failed AI run leaves a persistent error toast that leads back to its log.
+  const reportRunFailedRef = useRef<(taskId: string, mode: "edit" | "merge") => void>(() => {});
+  reportRunFailedRef.current = (taskId, mode) => {
+    const tab: RightPanelTab = mode === "edit" ? "ai" : "submit";
+    onNotify({
+      level: "error",
+      message: mode === "edit" ? "AI 修改没有完成" : "合并没有完成，需要你看一下",
+      action: {
+        label: "查看日志",
+        run: () => {
+          if (activeTaskRef.current?.id !== taskId) onSelectTask(taskId);
+          onRevealTab(tab);
+        },
+      },
+    });
+  };
+  const activeTaskRef = useRef(activeTask);
+  activeTaskRef.current = activeTask;
   const sessionStreamAccumRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
@@ -550,6 +572,8 @@ export const RightPanel = React.memo(function RightPanel({
         });
         if (ev.status === "done") {
           onEditDoneRef.current(tid);
+        } else if (ev.status === "error") {
+          reportRunFailedRef.current(tid, "edit");
         }
       } else {
         if (ev.status === "running") {
@@ -574,6 +598,8 @@ export const RightPanel = React.memo(function RightPanel({
         // "done" is only emitted after the backend has confirmed the draft actually landed.
         if (ev.status === "done") {
           onMergeDoneRef.current(tid);
+        } else if (ev.status === "error") {
+          reportRunFailedRef.current(tid, "merge");
         }
       }
     });
@@ -642,7 +668,7 @@ export const RightPanel = React.memo(function RightPanel({
         ...prev,
         [tid]: { runner: null, status: "error", logs: msg },
       }));
-      onNotify(msg);
+      onNotify({ level: "error", message: msg });
     }
   };
 
@@ -700,7 +726,7 @@ export const RightPanel = React.memo(function RightPanel({
         ...prev,
         [skey]: { runner: null, status: "error", logs: msg },
       }));
-      onNotify(msg);
+      onNotify({ level: "error", message: msg });
     }
   };
 
@@ -748,7 +774,7 @@ export const RightPanel = React.memo(function RightPanel({
         onNotify("已提交。本机没有可用的 AI 助手，可复制指令交给其他 AI 合并");
       }
     } catch (err) {
-      onNotify(`提交失败：${err instanceof Error ? err.message : String(err)}`);
+      onNotify({ level: "error", message: errorMessage("提交失败", err) });
     } finally {
       setSubmitting(false);
     }
@@ -776,7 +802,7 @@ export const RightPanel = React.memo(function RightPanel({
         ...prev,
         [tid]: { runner: null, status: "error", logs: msg },
       }));
-      onNotify(msg);
+      onNotify({ level: "error", message: msg });
     }
   };
 

@@ -70,6 +70,11 @@ export function installBrowserPreviewMock() {
 
   const mainRoot = "/demo-vault";
   const plainRoot = "/local-notes";
+  // ?mockFail=sync,merge makes those calls fail so error toasts can be reviewed in the browser.
+  const mockFail = new Set(
+    (new URLSearchParams(window.location.search).get("mockFail") ?? "").split(",").filter(Boolean)
+  );
+  let mockSyncCalls = 0;
   const task1Root = "/.iris/worktrees/demo/task-roadmap";
   const extRoot = "/tmp/claude-agent-wt";
 
@@ -1000,7 +1005,10 @@ func (s *Server) Search(query string) ([]string, error) {
       touchPreviewRecentRepo(repoInfo);
       return { ...repoInfo };
     },
-    "AppService.SyncRepo": (dir: string) => (dir === plainRoot ? { ...plainRepoInfo } : repoInfo),
+    "AppService.SyncRepo": (dir: string) => {
+      if (mockFail.has("sync") && mockSyncCalls++ > 0) throw new Error("无法连接 github.com（网络不可用）");
+      return dir === plainRoot ? { ...plainRepoInfo } : repoInfo;
+    },
     "AppService.CreateDemoRepo": () => {
       touchPreviewRecentRepo(repoInfo);
       return { ...repoInfo };
@@ -1839,7 +1847,19 @@ index 0000000..c51f0a2
           timestamp: new Date().toISOString(),
         } satisfies LogEvent);
       send("running", `\x1b[36m▸\x1b[39m 已启动本机 ${runner} Agent，正在检查合并冲突...\n`);
-      window.setTimeout(() => send("done", `\x1b[32m✓\x1b[39m 无语义冲突，已完成合并准备。\n`), 900);
+      if (mockFail.has("merge")) {
+        window.setTimeout(
+          () => send("error", `\x1b[33m!\x1b[39m 「项目规划/产品路线图.md」第 12 行和正式版的改动冲突，需要你决定保留哪一版。\n`),
+          900
+        );
+        return;
+      }
+      window.setTimeout(() => {
+        // Like the real backend (markTaskMerged): the draft is merged even if GitHub still shows the PR open.
+        const found = tasks.find((t) => t.id === taskId);
+        if (found) found.status = "merged";
+        send("done", `\x1b[32m✓\x1b[39m 无语义冲突，已合并到正式版。\n`);
+      }, 900);
     },
     "AppService.StopMergeAgent": () => true,
     "AppService.ListAgentSessions": (repoPath: string): AgentSession[] =>

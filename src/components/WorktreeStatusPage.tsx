@@ -33,6 +33,7 @@ import {
 import { WorktreeProgressBar, type ProgressTone } from "./WorktreeProgressBar";
 import { NativeDialog } from "./NativeDialog";
 import { prStateLabel } from "../lib/labels";
+import { errorMessage, type Notify } from "../lib/notify";
 
 type StageFilter = "all" | "in_progress" | "pr_open" | "merged" | "cleanable";
 type OwnerFilter = "all" | "user" | "external";
@@ -54,7 +55,7 @@ interface WorktreeStatusPageProps {
   onOpenDiff: (item: WorktreeStatus) => void;
   onSelectSession: (session: AgentSession) => void;
   onCleanupDone: (summary: string) => Promise<void>;
-  onNotify: (msg: string) => void;
+  onNotify: Notify;
 }
 
 function formatRelativeTime(iso?: string): string {
@@ -281,7 +282,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
       setSingleTarget(null);
       await onCleanupDone(`已清理「${label}」并同步最新状态`);
     } catch (err) {
-      onNotify(`清理失败：${err instanceof Error ? err.message : String(err)}`);
+      onNotify({ level: "error", message: errorMessage("清理失败", err) });
     } finally {
       setCleaningSingle(false);
     }
@@ -326,7 +327,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
         await onCleanupDone(`已批量清理 ${res.cleanedCount} 份草稿，正式版已同步到最新`);
       }
     } catch (err) {
-      onNotify(`批量清理失败：${err instanceof Error ? err.message : String(err)}`);
+      onNotify({ level: "error", message: errorMessage("批量清理失败", err) });
     } finally {
       setCleaningBatch(false);
     }

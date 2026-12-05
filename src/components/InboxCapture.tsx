@@ -23,6 +23,7 @@ import {
   type InboxPayload,
   type InboxRunner,
 } from "../lib/inbox";
+import { errorMessage, type Notify } from "../lib/notify";
 
 export interface InboxJob {
   taskId: string;
@@ -52,7 +53,7 @@ interface InboxCaptureProps {
   onRequestInitGit: () => void;
   onStarted: (res: IngestResult, runner: InboxRunner) => void;
   onOpenJob: (taskId: string) => void;
-  onNotify: (msg: string) => void;
+  onNotify: Notify;
 }
 
 const RUNNER_LABEL: Record<InboxRunner, string> = { agy: "agy", claude: "Claude", codex: "Codex", gemini: "Gemini" };
@@ -198,7 +199,7 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
       setPayload(emptyPayload());
       setNote("");
     } catch (err) {
-      onNotify(`收件整理没有启动：${err instanceof Error ? err.message : String(err)}`);
+      onNotify({ level: "error", message: errorMessage("收件整理没有启动", err) });
     } finally {
       setSubmitting(false);
     }

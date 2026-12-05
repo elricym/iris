@@ -77,6 +77,8 @@ import { UpdateButton } from "./components/UpdateButton";
 import { RepoMenu } from "./components/RepoMenu";
 import { SyncStatusButton } from "./components/SyncStatusButton";
 import { prStateLabel } from "./lib/labels";
+import { errorMessage, pushNotice, toNotice, type Notice, type NotifyInput } from "./lib/notify";
+import { Toaster } from "./components/Toaster";
 import { initialRightPanelOpen, openRightTab as nextRightPanelState, shouldAutoCollapseSidebar } from "./lib/layout";
 
 type ActiveContext =
@@ -374,9 +376,8 @@ export function App() {
   const lastDropZoneRef = useRef<{ zone: DropZone; at: number } | null>(null);
   const ingestTaskIdsRef = useRef<Set<string>>(new Set());
 
-  const [toast, setToast] = useState<string>("");
-  const toastTimerRef = useRef<number | null>(null);
-  const toastHoverRef = useRef(false);
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const noticeSeqRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
   const latestContentRef = useRef<string>("");
   const docScrollRef = useRef<DocumentScrollHandle | null>(null);
@@ -405,20 +406,22 @@ export function App() {
     moved: boolean;
   } | null>(null);
 
-  const scheduleToastClear = useCallback(() => {
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => {
-      if (!toastHoverRef.current) setToast("");
-    }, 3600);
+  // Leveled toasts: errors stay (with 重试 / 查看日志), confirmations fade out.
+  const notify = useCallback((input: NotifyInput) => {
+    noticeSeqRef.current += 1;
+    const notice = toNotice(input, noticeSeqRef.current);
+    setNotices((prev) => pushNotice(prev, notice));
   }, []);
-
-  const notify = useCallback(
-    (msg: string) => {
-      setToast(msg);
-      scheduleToastClear();
-    },
-    [scheduleToastClear]
-  );
+  const dismissNotice = useCallback((id: number) => {
+    setNotices((prev) => prev.filter((n) => n.id !== id));
+  }, []);
+  // Latest versions of a few loaders, so an error toast's 「重试」 runs them again.
+  const refreshTreeRef = useRef<(rootDir: string, preferredFile?: string) => Promise<void>>(async () => {});
+  const flushSaveRef = useRef<(textToSave?: string) => Promise<void>>(async () => {});
+  const runBackgroundSyncRef = useRef<(repoPath: string, silent?: boolean) => Promise<void>>(async () => {});
+  const handleOpenRepoPathRef = useRef<
+    (dir: string, options?: { sourceKey?: string; silent?: boolean }) => Promise<boolean>
+  >(async () => false);
 
   // Theme application
   useEffect(() => {
@@ -562,11 +565,16 @@ export function App() {
           return findFirstMarkdown(list);
         });
       } catch (err) {
-        notify(`读取目录失败：${err instanceof Error ? err.message : String(err)}`);
+        notify({
+          level: "error",
+          message: errorMessage("读取目录失败", err),
+          action: { label: "重试", run: () => void refreshTreeRef.current(rootDir, preferredFile) },
+        });
       }
     },
     [notify]
   );
+  refreshTreeRef.current = refreshTree;
 
   // Load active file metadata, local asset URL (for PDF/HTML/Image/Media), and text content
   const loadFileContent = useCallback(async (rootDir: string, relPath: string) => {
@@ -666,11 +674,16 @@ export function App() {
         await refreshTasks(repo.path);
       } catch (err) {
         setSaveState("dirty");
-        notify(`保存失败：${err instanceof Error ? err.message : String(err)}`);
+        notify({
+          level: "error",
+          message: errorMessage("保存失败", err),
+          action: { label: "重试", run: () => void flushSaveRef.current(body) },
+        });
       }
     },
     [activeFile, activeTask, notify, refreshTasks, repo]
   );
+  flushSaveRef.current = flushSave;
 
   // Safe context & file switchers: always flush pending debounced edits before switching
   const switchContext = useCallback(
@@ -848,7 +861,11 @@ export function App() {
         }
       } catch (err) {
         if (!silent) {
-          notify(`同步失败：${err instanceof Error ? err.message : String(err)}`);
+          notify({
+            level: "error",
+            message: errorMessage("同步失败", err),
+            action: { label: "重试", run: () => void runBackgroundSyncRef.current(repoPath, false) },
+          });
         }
       } finally {
         setSyncing(false);
@@ -856,6 +873,7 @@ export function App() {
     },
     [notify, refreshTree]
   );
+  runBackgroundSyncRef.current = runBackgroundSync;
 
   // Open any local folder immediately (Git repository or plain directory; remote sync runs in background)
   const handleOpenRepoPath = useCallback(
@@ -913,13 +931,18 @@ export function App() {
         if (openSeqRef.current !== seq) return false;
         setOpeningTarget(null);
         if (!silent) {
-          notify(`无法打开文件夹：${err instanceof Error ? err.message : String(err)}`);
+          notify({
+            level: "error",
+            message: errorMessage("无法打开文件夹", err),
+            action: { label: "重试", run: () => void handleOpenRepoPathRef.current(dir, options) },
+          });
         }
         return false;
       }
     },
     [notify, refreshSessions, refreshWorktreeStatuses, runBackgroundSync]
   );
+  handleOpenRepoPathRef.current = handleOpenRepoPath;
 
   // When entering the Worktree Status Tracking page, load local Git state immediately then batch-sync remote PRs
   useEffect(() => {
@@ -998,7 +1021,7 @@ export function App() {
         notify(`已初始化 Git 仓库「${initialized.name}」，现在可以新建文件、开始编辑或使用 AI 修改`);
       }
     } catch (err) {
-      notify(`初始化 Git 失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("初始化 Git 失败", err) });
     } finally {
       setInitializingGit(false);
     }
@@ -1019,7 +1042,7 @@ export function App() {
       }
     } catch (err) {
       setOpeningTarget(null);
-      notify(`选择目录失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("选择目录失败", err) });
     }
   };
 
@@ -1062,7 +1085,7 @@ export function App() {
     } catch (err) {
       if (openSeqRef.current !== seq) return;
       setOpeningTarget(null);
-      notify(`创建示例库失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("创建示例库失败", err) });
     }
   };
 
@@ -1105,7 +1128,7 @@ export function App() {
       setActiveCtx({ kind: "task", taskId: created.id });
       notify(`已为你新建独立草稿「${created.title}」，所有修改与正式版隔离`);
     } catch (err) {
-      notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("创建草稿失败", err) });
     } finally {
       setCreatingTask(false);
     }
@@ -1129,7 +1152,7 @@ export function App() {
       notify(`已自动新建独立草稿「${created.title}」，正在调起 AI 修改`);
       return created;
     } catch (err) {
-      notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("创建草稿失败", err) });
       return null;
     }
   }, [activeFile, activeTask, notify, refreshTasks, repo]);
@@ -1146,7 +1169,7 @@ export function App() {
       await switchContext({ kind: "task", taskId: created.id });
       notify(`已创建独立草稿「${created.title}」`);
     } catch (err) {
-      notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("创建草稿失败", err) });
     } finally {
       setCreatingTask(false);
     }
@@ -1339,7 +1362,7 @@ export function App() {
         const resolved = await AppService.resolveWikiLink(activeRootDir, target);
         await switchFile(resolved);
       } catch {
-        notify(`未找到双链文档 [[${target}]]`);
+        notify({ level: "warning", message: `未找到双链文档 [[${target}]]` });
       }
     },
     [activeRootDir, notify, switchFile]
@@ -1348,7 +1371,7 @@ export function App() {
   const handleOpenExternalURL = useCallback(
     (url: string) => {
       void AppService.openExternalURL(url).catch((err) => {
-        notify(`打开链接失败：${err instanceof Error ? err.message : String(err)}`);
+        notify({ level: "error", message: errorMessage("打开链接失败", err) });
       });
     },
     [notify]
@@ -1376,7 +1399,7 @@ export function App() {
           fragment: resolved.fragment,
         });
       } catch (err) {
-        notify(err instanceof Error ? err.message : `未找到项目内文件：${rawHref}`);
+        notify({ level: "warning", message: err instanceof Error ? err.message : `未找到项目内文件：${rawHref}` });
       }
     },
     [activeFile, activeRootDir, notify, repo?.path, switchFile]
@@ -1516,7 +1539,7 @@ export function App() {
       }
 
       if (next.status === "error" && prev === "downloading") {
-        notify(`更新下载失败：${next.error || "请检查网络后重试"}`);
+        notify({ level: "error", message: `更新下载失败：${next.error || "请检查网络后重试"}` });
         return;
       }
 
@@ -1533,7 +1556,7 @@ export function App() {
             notify("当前构建未启用自动更新通道");
           }
         } else if (next.status === "error") {
-          notify(`检查更新失败：${next.error || "请稍后重试"}`);
+          notify({ level: "error", message: `检查更新失败：${next.error || "请稍后重试"}` });
         }
       }
     };
@@ -1557,7 +1580,7 @@ export function App() {
     try {
       await AppService.startUpdateDownload();
     } catch (err) {
-      notify(`无法开始下载更新：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("无法开始下载更新", err) });
     }
   }, [notify]);
 
@@ -1573,7 +1596,7 @@ export function App() {
       }
     } catch (err) {
       setRelaunchingUpdate(false);
-      notify(`重启更新失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("重启更新失败", err) });
     }
   }, [flushSave, notify]);
 
@@ -1623,7 +1646,7 @@ export function App() {
         list = await refreshTasks(repo.path);
       }
       if (!list.some((t) => t.id === taskId)) {
-        notify("这份整理草稿已不存在（可能已合并或清理）");
+        notify({ level: "warning", message: "这份整理草稿已不存在（可能已合并或清理）" });
         return;
       }
       await switchContext({ kind: "task", taskId }, false);
@@ -1654,7 +1677,7 @@ export function App() {
           return;
         }
       } catch (err) {
-        notify(`无法打开：${err instanceof Error ? err.message : String(err)}`);
+        notify({ level: "error", message: errorMessage("无法打开", err) });
         return;
       }
       if (target.kind === "active" && activeCtx.kind !== "worktrees") {
@@ -1706,7 +1729,7 @@ export function App() {
       lastDropZoneRef.current = null;
       if (files.length === 0) return;
       if (zone === "import") inboxRef.current?.add({ files });
-      else notify("浏览器预览模式拿不到本地文件路径，无法查看；在 Iris 桌面版里可以");
+      else notify({ level: "warning", message: "浏览器预览模式拿不到本地文件路径，无法查看；在 Iris 桌面版里可以" });
     },
     [notify]
   );
@@ -1818,7 +1841,7 @@ export function App() {
         if (status === "done") {
           ctx.notify(`「${name}」整理完成，点顶部「收件」查看结果`);
         } else if (status === "error") {
-          ctx.notify(`「${name}」整理出错，原始文件已放进草稿的 inbox/ 目录`);
+          ctx.notify({ level: "error", message: `「${name}」整理出错，原始文件已放进草稿的 inbox/ 目录` });
         }
       });
     });
@@ -1858,7 +1881,7 @@ export function App() {
       void refreshWorktreeStatuses(repo.path, false);
       notify("已删除草稿并清理临时副本");
     } catch (err) {
-      notify(`清理失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("清理失败", err) });
     }
   };
 
@@ -1878,7 +1901,7 @@ export function App() {
       }
       notify("草稿已清理，正式版已同步到最新");
     } catch (err) {
-      notify(`归档清理失败：${err instanceof Error ? err.message : String(err)}`);
+      notify({ level: "error", message: errorMessage("归档清理失败", err) });
     }
   };
 
@@ -2376,24 +2399,7 @@ export function App() {
           ) : null}
         </div>
         {relaunchConfirmDialog}
-        {toast ? (
-          <div
-            className="toast"
-            role="status"
-            onMouseEnter={() => {
-              toastHoverRef.current = true;
-            }}
-            onMouseLeave={() => {
-              toastHoverRef.current = false;
-              scheduleToastClear();
-            }}
-          >
-            <span>{toast}</span>
-            <button type="button" className="toast-close" aria-label="关闭提示" onClick={() => setToast("")}>
-              <X size={13} />
-            </button>
-          </div>
-        ) : null}
+        <Toaster notices={notices} onDismiss={dismissNotice} />
       </div>
     );
   }
@@ -3077,7 +3083,7 @@ export function App() {
               onActiveLineChange={setActiveCodeLine}
               onOpenExternal={() => {
                 void AppService.openFileExternal(activeRootDir, activeFile).catch((err) =>
-                  notify(`打开失败：${err instanceof Error ? err.message : String(err)}`)
+                  notify({ level: "error", message: errorMessage("打开失败", err) })
                 );
               }}
               onRevealInFinder={() => {
@@ -3146,6 +3152,7 @@ export function App() {
             onMergeFinished={handleMergeFinished}
             onRunningTasksChange={setRunningTaskIds}
             onOpenDiff={handleOpenDiffModal}
+            onRevealTab={showRightTab}
             onNotify={notify}
           />
         </div>
@@ -3393,24 +3400,7 @@ export function App() {
 
       {relaunchConfirmDialog}
 
-      {toast ? (
-        <div
-          className="toast"
-          role="status"
-          onMouseEnter={() => {
-            toastHoverRef.current = true;
-          }}
-          onMouseLeave={() => {
-            toastHoverRef.current = false;
-            scheduleToastClear();
-          }}
-        >
-          <span>{toast}</span>
-          <button type="button" className="toast-close" aria-label="关闭提示" onClick={() => setToast("")}>
-            <X size={13} />
-          </button>
-        </div>
-      ) : null}
+      <Toaster notices={notices} onDismiss={dismissNotice} />
     </div>
   );
 }
