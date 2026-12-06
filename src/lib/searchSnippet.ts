@@ -12,22 +12,21 @@ interface Rule {
   keep?: number;
 }
 
-const RULES: Rule[] = [
-  // Block prefixes: headings, quotes, list bullets / task boxes, ordered list numbers
-  { re: /^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/dg },
+const BLOCK_PREFIX_RE = /^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/dg;
+const INLINE_CODE_RE = /`([^`]+)`/dg;
+
+const INLINE_RULES: Rule[] = [
   // Wiki links: [[target|label]] → label, [[target]] → target
   { re: /\[\[[^\]|]+\|([^\]]+)\]\]/dg, keep: 1 },
   { re: /\[\[([^\]]+)\]\]/dg, keep: 1 },
   // Links and images: [text](url) → text
   { re: /!?\[([^\]]*)\]\([^)]*\)/dg, keep: 1 },
-  // Emphasis / strike / code markers, only as real pairs: a lone "__" (as in __dirname)
-  // or "**" stays as written.
+  // Emphasis / strike markers, only as real pairs: a lone "__" (as in __dirname),
+  // "**" or "*" (as in char *ptr) stays as written.
   { re: /\*\*(?=\S)(.+?)(?<=\S)\*\*/dg, keep: 1 },
   { re: /(?<![\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])/dgu, keep: 1 },
   { re: /~~(?=\S)(.+?)(?<=\S)~~/dg, keep: 1 },
-  { re: /`([^`]+)`/dg, keep: 1 },
-  // Single-star emphasis (*重点*), but not "a * b" or "2*3"
-  { re: /(?<![\p{L}\p{N}*])\*(?=[^\s*])|(?<=[^\s*])\*(?![\p{L}\p{N}*])/dgu },
+  { re: /(?<![\p{L}\p{N}*])\*(?=[^\s*])([^*]+?)(?<=[^\s*])\*(?![\p{L}\p{N}*])/dgu, keep: 1 },
 ];
 
 export interface CleanSnippet {
@@ -52,17 +51,42 @@ export function cleanSearchSnippet(snippet: string, ranges: MatchRange[] = []): 
   u16ToCp.push(chars.length);
   const keep = new Array<boolean>(chars.length).fill(true);
 
-  for (const rule of RULES) {
+  const dropMatch = (start: number, end: number, kept?: [number, number]) => {
+    for (let u = start; u < end; u++) {
+      if (kept && u >= kept[0] && u < kept[1]) continue;
+      keep[u16ToCp[u]!] = false;
+    }
+  };
+
+  // 1. Block prefixes
+  BLOCK_PREFIX_RE.lastIndex = 0;
+  for (const m of snippet.matchAll(BLOCK_PREFIX_RE)) {
+    const start = m.index ?? 0;
+    dropMatch(start, start + m[0].length);
+  }
+
+  // 2. Inline code: strip the backticks, and protect the code inside from other rules.
+  const protectedSpans: Array<[number, number]> = [];
+  INLINE_CODE_RE.lastIndex = 0;
+  for (const m of snippet.matchAll(INLINE_CODE_RE)) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    const kept = m.indices?.[1];
+    dropMatch(start, end, kept);
+    protectedSpans.push([start, end]);
+  }
+  const overlapsProtected = (start: number, end: number) =>
+    protectedSpans.some(([s, e]) => start < e && end > s);
+
+  // 3. Remaining inline Markdown rules
+  for (const rule of INLINE_RULES) {
     rule.re.lastIndex = 0;
     for (const m of snippet.matchAll(rule.re)) {
       const start = m.index ?? 0;
       const end = start + m[0].length;
+      if (overlapsProtected(start, end)) continue;
       const kept = rule.keep !== undefined ? m.indices?.[rule.keep] : undefined;
-      for (let u = start; u < end; u++) {
-        if (kept && u >= kept[0] && u < kept[1]) continue;
-        const cp = u16ToCp[u]!;
-        keep[cp] = false;
-      }
+      dropMatch(start, end, kept);
     }
   }
 

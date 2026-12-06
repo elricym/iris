@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Settings2 } from "lucide-react";
 import type { ProseSize, ProseWidth, Settings, ThemePref } from "../lib/settings";
 
@@ -18,17 +18,48 @@ function Segmented<T extends string>({
   options: Array<{ value: T; label: string; disabled?: boolean; title?: string }>;
   onChange: (v: T) => void;
 }) {
+  const labelId = useId();
+  const enabled = options.filter((o) => !o.disabled);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (enabled.length === 0) return;
+    const idx = Math.max(
+      0,
+      enabled.findIndex((o) => o.value === value)
+    );
+    let next = -1;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (idx + 1) % enabled.length;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = (idx - 1 + enabled.length) % enabled.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = enabled.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    const target = enabled[next]!;
+    const group = e.currentTarget;
+    onChange(target.value);
+    requestAnimationFrame(() =>
+      group.querySelector<HTMLButtonElement>(`[data-value="${target.value}"]`)?.focus()
+    );
+  };
+
   return (
     <div className="settings-row">
-      <span className="settings-label" id={`settings-${label}`}>
+      <span className="settings-label" id={labelId}>
         {label}
       </span>
-      <div className="segmented-control settings-seg" role="radiogroup" aria-labelledby={`settings-${label}`}>
+      <div
+        className="segmented-control settings-seg"
+        role="radiogroup"
+        aria-labelledby={labelId}
+        onKeyDown={handleKeyDown}
+      >
         {options.map((o) => (
           <button
             key={o.value}
             type="button"
             role="radio"
+            data-value={o.value}
+            tabIndex={value === o.value ? 0 : -1}
             aria-checked={value === o.value}
             className={`seg-btn ${value === o.value ? "active" : ""}`}
             disabled={o.disabled}

@@ -168,22 +168,24 @@ class CheckboxWidget extends WidgetType {
 // List markers are measured in the editor's own font (in em, so text size changes keep it right).
 let markerCanvas: CanvasRenderingContext2D | null | undefined;
 const markerWidthCache = new Map<string, number>();
-function markerWidthEm(font: string, marker: string): number {
-  const key = `${font}|${marker}`;
+function markerWidthEm(font: string, marker: string, tabSize: number): number {
+  const expanded = marker.includes("\t") ? marker.replace(/\t/g, " ".repeat(tabSize)) : marker;
+  const key = `${font}|${expanded}`;
   let w = markerWidthCache.get(key);
   if (w === undefined) {
     if (markerCanvas === undefined) markerCanvas = document.createElement("canvas").getContext("2d");
-    if (!markerCanvas) return marker.length * 0.5;
+    if (!markerCanvas) return expanded.length * 0.5;
     markerCanvas.font = `100px ${font}`;
-    w = markerCanvas.measureText(marker).width / 100;
+    w = markerCanvas.measureText(expanded).width / 100;
     markerWidthCache.set(key, w);
   }
   return w;
 }
 
-function buildLivePreviewDecorations(view: EditorView): DecorationSet {
+function buildLivePreviewDecorations(view: EditorView, contentFont: string): DecorationSet {
   const ranges: Range<Decoration>[] = [];
   const doc = view.state.doc;
+  const tabSize = view.state.tabSize;
 
   const activeLines = new Set<number>();
   for (const sel of view.state.selection.ranges) {
@@ -195,7 +197,6 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
   }
 
   let inFence = false;
-  const contentFont = getComputedStyle(view.contentDOM).fontFamily;
 
   for (const { from, to } of view.visibleRanges) {
     const firstLine = doc.lineAt(from).number;
@@ -274,12 +275,17 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
       }
 
       // List items: wrapped lines hang under the text, not under the bullet / number.
-      const liMatch = /^(\s*)([-*+]|\d{1,9}[.)])\s+(\[[ xX]\]\s+)?/.exec(text);
+      const liMatch = /^(\s*)([-*+]|\d{1,9}[.)])\s+(\[[ xX]\](\s+))?/.exec(text);
       if (liMatch && !hMatch) {
+        // Inactive task items replace everything up to "[x]" with a 15px + 6px checkbox widget.
+        const isCheckboxWidget = !isActive && Boolean(liMatch[3]) && /^[-*+]$/.test(liMatch[2] ?? "");
+        const indent = isCheckboxWidget
+          ? `calc(21px + ${markerWidthEm(contentFont, liMatch[4] ?? " ", tabSize).toFixed(3)}em)`
+          : `${markerWidthEm(contentFont, liMatch[0], tabSize).toFixed(3)}em`;
         ranges.push(
           Decoration.line({
             class: "cm-lp-li",
-            attributes: { style: `--lp-indent: ${markerWidthEm(contentFont, liMatch[0]).toFixed(3)}em` },
+            attributes: { style: `--lp-indent: ${indent}` },
           }).range(line.from)
         );
       }
@@ -562,12 +568,14 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 const livePreviewPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
+    contentFont: string;
     constructor(view: EditorView) {
-      this.decorations = buildLivePreviewDecorations(view);
+      this.contentFont = getComputedStyle(view.contentDOM).fontFamily;
+      this.decorations = buildLivePreviewDecorations(view, this.contentFont);
     }
     update(update: ViewUpdate) {
       if (update.docChanged || update.selectionSet || update.viewportChanged) {
-        this.decorations = buildLivePreviewDecorations(update.view);
+        this.decorations = buildLivePreviewDecorations(update.view, this.contentFont);
       }
     }
   },

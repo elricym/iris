@@ -1212,14 +1212,10 @@ export function App() {
       }
       if (target) {
         await switchContext(target, true);
-        if (window.innerWidth < NARROW_SHELL_WIDTH) {
-          setSidebarOpen(false);
-        }
       }
-      setRightPanelTab("ai");
-      setRightPanelOpen(true);
+      revealRightTab("ai");
     },
-    [activeCtx, switchContext, tasks]
+    [activeCtx, revealRightTab, switchContext, tasks]
   );
 
   // Reload tasks, files, and sessions when a resumed Agent session finishes replying
@@ -1388,7 +1384,7 @@ export function App() {
           fragment: resolved.fragment,
         });
       } catch (err) {
-        notify(err instanceof Error ? err.message : `未找到项目内文件：${rawHref}`);
+        notify(err instanceof Error ? err.message : `未找到项目内文件：${rawHref}`, "warning");
       }
     },
     [activeFile, activeRootDir, notify, repo?.path, switchFile]
@@ -1458,11 +1454,9 @@ export function App() {
   const handleOpenSubmitFromTracker = useCallback(
     async (item: WorktreeStatus) => {
       await handleOpenWorktreeFromTracker(item);
-      setRightPanelTab("submit");
-      setRightPanelOpen(true);
-      if (window.innerWidth < NARROW_SHELL_WIDTH) setSidebarOpen(false);
+      revealRightTab("submit");
     },
-    [handleOpenWorktreeFromTracker]
+    [handleOpenWorktreeFromTracker, revealRightTab]
   );
 
   const handleOpenDiffFromTracker = useCallback((item: WorktreeStatus) => {
@@ -1637,18 +1631,16 @@ export function App() {
         list = await refreshTasks(repo.path);
       }
       if (!list.some((t) => t.id === taskId)) {
-        notify("这份整理草稿已不存在（可能已合并或清理）");
+        notify("这份整理草稿已不存在（可能已合并或清理）", "warning");
         return;
       }
       await switchContext({ kind: "task", taskId }, false);
-      setRightPanelTab("ai");
-      setRightPanelOpen(true);
-      if (window.innerWidth < NARROW_SHELL_WIDTH) setSidebarOpen(false);
+      revealRightTab("ai");
     },
-    [notify, refreshTasks, repo, switchContext, tasks]
+    [notify, refreshTasks, repo, revealRightTab, switchContext, tasks]
   );
 
-  // --- Dropped files: view them, unless they land on the inbox (its sheet or the 收件 button) ---
+  // --- Dropped files: view them, unless they land on the inbox (its sheet or the 导入资料 button) ---
   const viewDroppedPaths = useCallback(
     async (paths: string[]) => {
       if (!repo || paths.length === 0) return;
@@ -1658,7 +1650,7 @@ export function App() {
       const hidden = (rel: string) =>
         rel.split("/").some((seg) => seg === ".git" || seg === ".iris-inbox" || seg === "node_modules");
       if (paths.length > 1) {
-        notify(`一次只能查看一个文件，已打开「${splitPath(first).name}」；想一起整理可以拖到「收件」按钮`);
+        notify(`一次只能查看一个文件，已打开「${splitPath(first).name}」；想一起整理可拖到右侧或侧栏「导入资料」按钮`);
       }
       if (target.kind === "external" || hidden(target.rel)) {
         setPreviewPath(first);
@@ -1834,9 +1826,9 @@ export function App() {
         }
         const name = title || t?.title || "收件整理";
         if (status === "done") {
-          ctx.notify(`「${name}」整理完成，点顶部「收件」查看结果`);
+          ctx.notify(`「${name}」整理完成，可在左侧「进行中」或「导入资料」查看结果`, "success");
         } else if (status === "error") {
-          ctx.notify(`「${name}」整理出错，原始文件已放进草稿的 inbox/ 目录`);
+          ctx.notify(`「${name}」整理出错，原始文件已放进草稿的 inbox/ 目录`, "error");
         }
       });
     });
@@ -3124,7 +3116,7 @@ export function App() {
             open={rightPanelOpen}
             tab={rightPanelTab}
             panelRef={rightPanelRef}
-            onTabChange={setRightPanelTab}
+            onTabChange={revealRightTab}
             outlineAvailable={outlineAvailable}
             onClose={handleCloseRightPanel}
             repoPath={repo.path}

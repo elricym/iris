@@ -47,9 +47,19 @@ describe("code is left alone (review finding 11)", () => {
     expect(isMarkdownPath("app/__init__.py")).toBe(false);
   });
 
-  test("a lone __ or ** survives even in Markdown", () => {
+  test("a lone __, ** or * survives even in Markdown", () => {
     expect(cleanSearchSnippet("用 __dirname 拼路径").text).toBe("用 __dirname 拼路径");
     expect(cleanSearchSnippet("指数 2 ** 10 很大").text).toBe("指数 2 ** 10 很大");
     expect(cleanSearchSnippet("这是 __重点__ 内容").text).toBe("这是 重点 内容");
+    expect(cleanSearchSnippet("指针 char *ptr = NULL").text).toBe("指针 char *ptr = NULL");
+    expect(cleanSearchSnippet("单个 *a* 仍可去斜体").text).toBe("单个 a 仍可去斜体");
+  });
+
+  test("inline code protects Markdown-like syntax inside backticks", () => {
+    const raw = "运行 `**bold**` 和 `[a](b)` 以及 `[[wiki]]`";
+    const start = cp(raw.slice(0, raw.indexOf("bold")));
+    const res = cleanSearchSnippet(raw, [{ start, end: start + 4 }]);
+    expect(res.text).toBe("运行 **bold** 和 [a](b) 以及 [[wiki]]");
+    expect(Array.from(res.text).slice(res.ranges[0]!.start, res.ranges[0]!.end).join("")).toBe("bold");
   });
 });

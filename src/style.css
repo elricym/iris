@@ -291,6 +291,7 @@ summary:focus-visible,
 select:focus-visible,
 [role="button"]:focus-visible,
 [role="tab"]:focus-visible,
+[role="radio"]:focus-visible,
 [role="treeitem"]:focus-visible,
 [role="menuitem"]:focus-visible,
 [role="option"]:focus-visible {
@@ -335,6 +336,15 @@ a:focus-visible,
   50% {
     opacity: 0.45;
     transform: scale(1.32);
+  }
+}
+
+@keyframes status-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
   }
 }
 
@@ -1081,8 +1091,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 6px 9px;
-  border: none;
+  padding: 5px 8px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
@@ -1157,8 +1167,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   min-width: 0;
   flex: 1 1 auto;
   height: 26px;
-  padding: 0 8px;
-  border: none;
+  padding: 0 7px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
@@ -1972,7 +1982,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   right: 4px;
   width: 20px;
   height: 20px;
-  border: none;
+  padding: 0;
+  border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
   color: var(--text-muted);
@@ -1998,10 +2009,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 6px;
   width: 100%;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   text-align: left;
-  padding: 5px 8px;
+  padding: 4px 7px;
   border-radius: 5px;
   font-size: 12.5px;
   color: var(--text-secondary);
@@ -2396,9 +2407,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   justify-content: center;
   min-inline-size: 26px;
   min-block-size: 26px;
-  padding: 4px;
+  padding: 3px;
   border-radius: 5px;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -2832,8 +2843,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 8px;
-  border: none;
+  padding: 2px 7px;
+  border: 1px solid transparent;
   border-radius: 5px;
   background: transparent;
   color: var(--text-muted);
@@ -2854,6 +2865,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .diff-mode-btn.is-active {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.diff-mode-btn.is-active:focus-visible {
+  border-color: var(--accent);
 }
 
 .diff-stat-group {
@@ -3427,9 +3442,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 10px;
+  padding: 2px 9px;
   border-radius: var(--radius-sm);
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-sans);
@@ -3855,7 +3870,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   justify-content: center;
   width: 22px;
   height: 22px;
-  border: none;
+  padding: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
@@ -3887,6 +3903,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   padding: 8px 10px 3px;
   margin-top: 4px;
   border-top: 1px solid var(--border-subtle);
+}
+
+.search-section-label:first-child {
+  border-top: none;
+  margin-top: 0;
+  padding-top: 4px;
 }
 
 .search-key-hints {
@@ -4187,8 +4209,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   justify-content: center;
   width: 20px;
   height: 20px;
+  padding: 0;
   border-radius: 4px;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: inherit;
   opacity: 0.72;
@@ -4294,9 +4317,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px;
+  padding: 2px 7px;
   border-radius: 4px;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
   font-size: 12px;
@@ -4314,6 +4337,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--bg-elevated);
   color: var(--text-primary);
   box-shadow: 0 1px 2px rgba(20, 14, 38, 0.08);
+}
+
+.seg-btn.active:focus-visible {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
 }
 
 /* CodeMirror 6 Source Code Host */
@@ -4544,8 +4572,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 /* Sidebar: "show all drafts" toggle */
 .nav-more-btn {
   margin-top: 2px;
-  padding: 4px 8px;
-  border: none;
+  padding: 3px 7px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
@@ -4557,8 +4585,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-.nav-more-btn:hover,
-.nav-more-btn:focus-visible {
+.nav-more-btn:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
@@ -5110,6 +5137,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--accent);
 }
 
+.wt-stage-pill.active:focus-visible {
+  border-color: var(--accent);
+}
+
 .wt-stage-pill.is-cleanable {
   color: var(--success);
 }
@@ -5118,6 +5149,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--success-soft);
   border-color: color-mix(in srgb, var(--success) 32%, transparent);
   color: var(--success);
+}
+
+.wt-stage-pill.is-cleanable.active:focus-visible {
+  border-color: var(--success);
 }
 
 .wt-pill-count {
@@ -5145,12 +5180,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-seg-btn {
   appearance: none;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 500;
-  padding: 3px 8px;
+  padding: 2px 7px;
   border-radius: 5px;
   cursor: pointer;
   white-space: nowrap;
@@ -5165,6 +5200,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--bg-elevated);
   color: var(--text-primary);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.wt-seg-btn.active:focus-visible {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
 }
 
 .wt-search-box {
@@ -5200,7 +5240,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-search-clear {
   appearance: none;
-  border: none;
+  padding: 0;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
   display: inline-flex;
@@ -5420,9 +5461,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-row-title-btn {
   appearance: none;
-  border: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
   background: transparent;
-  padding: 0;
+  padding: 0 2px;
   cursor: pointer;
   text-align: left;
 }
@@ -6174,6 +6216,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
   .pulse-dot,
   .status-dot.is-pulsing,
+  .wt-steps.is-running .wt-step.is-active,
   .wt-bar-track.is-running .wt-bar-fill,
   .toast,
   .doc-enter,
@@ -6290,7 +6333,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   justify-content: center;
   width: 22px;
   height: 22px;
-  border: none;
+  padding: 0;
+  border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
   color: var(--text-muted);
@@ -6326,8 +6370,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 6px 8px;
-  border: none;
+  padding: 5px 7px;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
@@ -6336,8 +6380,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   cursor: pointer;
 }
 
-.inbox-job:hover,
-.inbox-job:focus-visible {
+.inbox-job:hover {
   background: var(--bg-hover);
 }
 
@@ -6565,7 +6608,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .settings-seg .seg-btn {
-  padding: 3px 10px;
+  padding: 2px 9px;
 }
 
 /*
