@@ -33,6 +33,7 @@ import {
 import { WorktreeProgressBar, type ProgressTone } from "./WorktreeProgressBar";
 import { NativeDialog } from "./NativeDialog";
 import { prStateLabel } from "../lib/labels";
+import type { Notify } from "../lib/notify";
 
 type StageFilter = "all" | "in_progress" | "pr_open" | "merged" | "cleanable";
 type OwnerFilter = "all" | "user" | "external";
@@ -54,7 +55,7 @@ interface WorktreeStatusPageProps {
   onOpenDiff: (item: WorktreeStatus) => void;
   onSelectSession: (session: AgentSession) => void;
   onCleanupDone: (summary: string) => Promise<void>;
-  onNotify: (msg: string) => void;
+  onNotify: Notify;
 }
 
 function formatRelativeTime(iso?: string): string {
@@ -100,23 +101,23 @@ function reviewDecisionLabel(decision?: string): string {
 }
 
 function compactStageLabel(item: WorktreeStatus): string {
-  if (item.isPrunable) return item.isLocked ? "失效 · 已锁定" : "可修剪";
+  if (item.isPrunable) return item.isLocked ? "已失效 · 已锁定" : "已失效，可移除";
   if (item.canCleanSafely) {
-    if (item.pr?.state?.toUpperCase() === "CLOSED") return "PR 已关闭 · 可清理";
+    if (item.pr?.state?.toUpperCase() === "CLOSED") return "GitHub 上已关闭 · 可清理";
     return "已合并 · 可清理";
   }
   switch (item.stage) {
     case "merged":
       return item.isDirty ? `已合并 · ${item.uncommittedCount} 未提交` : "已合并 · 已锁定";
     case "pr_open":
-      if (item.pr?.mergeable?.toUpperCase() === "CONFLICTING") return "PR 有冲突";
-      if (item.pr?.reviewDecision?.toUpperCase() === "APPROVED") return "PR 已批准";
-      if (item.pr?.reviewDecision?.toUpperCase() === "CHANGES_REQUESTED") return "PR 需修改";
-      if (item.pr?.isDraft) return "PR 草稿";
-      return "PR 审核中";
+      if (item.pr?.mergeable?.toUpperCase() === "CONFLICTING") return "有冲突，需要你处理";
+      if (item.pr?.reviewDecision?.toUpperCase() === "APPROVED") return "GitHub 已批准";
+      if (item.pr?.reviewDecision?.toUpperCase() === "CHANGES_REQUESTED") return "GitHub 要求修改";
+      if (item.pr?.isDraft) return "GitHub 草稿";
+      return "等待 GitHub 审核";
     case "edited":
       if (item.isDirty) return `已编辑 · ${item.uncommittedCount} 未提交`;
-      if (item.hasRemoteBranch && item.unpushedCommits === 0) return "已推送 · 待提 PR";
+      if (item.hasRemoteBranch && item.unpushedCommits === 0) return "已上传 · 还没合并";
       if (item.commitsAhead > 0) return `已提交 · ↑${item.commitsAhead}`;
       return "已编辑";
     default:
@@ -281,7 +282,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
       setSingleTarget(null);
       await onCleanupDone(`已清理「${label}」并同步最新状态`);
     } catch (err) {
-      onNotify(`清理失败：${err instanceof Error ? err.message : String(err)}`);
+      onNotify(`清理失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setCleaningSingle(false);
     }
@@ -326,7 +327,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
         await onCleanupDone(`已批量清理 ${res.cleanedCount} 份草稿，正式版已同步到最新`);
       }
     } catch (err) {
-      onNotify(`批量清理失败：${err instanceof Error ? err.message : String(err)}`);
+      onNotify(`批量清理失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setCleaningBatch(false);
     }
@@ -360,7 +361,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
   const stageTabs: Array<{ key: StageFilter; label: string; count: number; accent?: "success" }> = [
     { key: "all", label: "全部", count: counts.all },
     { key: "in_progress", label: "编辑中", count: counts.inProgress },
-    ...(hasRemote ? [{ key: "pr_open" as const, label: "PR 中", count: counts.prOpen }] : []),
+    ...(hasRemote ? [{ key: "pr_open" as const, label: "等待审核", count: counts.prOpen }] : []),
     { key: "merged", label: "已合并", count: counts.merged },
     { key: "cleanable", label: "可清理", count: counts.cleanable, accent: "success" as const },
   ];
@@ -519,7 +520,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
             <div className="wt-table" role="table" aria-label="草稿状态列表">
               <div className="wt-thead" role="rowgroup">
                 <div className="wt-tr wt-head-row" role="row">
-                  <div className="wt-th col-name" role="columnheader">草稿 / 分支</div>
+                  <div className="wt-th col-name" role="columnheader">草稿</div>
                   <div className="wt-th col-progress" role="columnheader">进度</div>
                   {hasRemote ? <div className="wt-th col-pr" role="columnheader">PR</div> : null}
                   <div className="wt-th col-time" role="columnheader">更新</div>
@@ -704,8 +705,8 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                                 type="button"
                                 className="wt-icon-btn"
                                 onClick={() => onOpenSubmit(item)}
-                                title={item.stage === "pr_open" ? "审核进度 / AI 合并" : "提交审核 / 创建 PR"}
-                                aria-label={item.stage === "pr_open" ? "审核进度 / AI 合并" : "提交审核 / 创建 PR"}
+                                title={item.stage === "pr_open" ? "合并进度" : "合并到正式版…"}
+                                aria-label={item.stage === "pr_open" ? "合并进度" : "合并到正式版…"}
                               >
                                 {item.stage === "pr_open" ? (
                                   <GitMerge size={14} aria-hidden="true" />

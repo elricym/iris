@@ -10,13 +10,13 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
+  GitMerge,
   GitPullRequest,
   Inbox,
   Layers,
+  Lock,
   ListTree,
   MessageSquareCode,
-  Monitor,
-  Moon,
   Orbit,
   PanelLeft,
   Plus,
@@ -24,7 +24,6 @@ import {
   RotateCw,
   Search,
   SquareTerminal,
-  Sun,
   Trash2,
   X,
 } from "lucide-react";
@@ -77,6 +76,10 @@ import { UpdateButton } from "./components/UpdateButton";
 import { RepoMenu } from "./components/RepoMenu";
 import { SyncStatusButton } from "./components/SyncStatusButton";
 import { prStateLabel } from "./lib/labels";
+import { Toaster } from "./components/Toaster";
+import { SettingsMenu } from "./components/SettingsMenu";
+import { loadSettings, PROSE_SIZE_VALUE, PROSE_WIDTH_VALUE, saveSettings, type Settings } from "./lib/settings";
+import { pushNotice, toNotice, type Notice, type Notify } from "./lib/notify";
 
 type ActiveContext =
   | { kind: "main" }
@@ -96,6 +99,12 @@ const SIDEBAR_DEFAULT_WIDTH = 276;
 const SIDEBAR_NARROW_DEFAULT_WIDTH = 232;
 // Drafts listed in the sidebar before "show all" (the open draft always stays visible)
 const SIDEBAR_DRAFT_LIMIT = 8;
+/** Below this width a wide right panel (AI / merge) collapses the left sidebar. */
+const NARROW_SHELL_WIDTH = 1080;
+/** Below this width the drafts overview collapses the sidebar so long titles fit. */
+const NARROW_OVERVIEW_WIDTH = 960;
+/** The outline panel only opens on its own when the window is at least this wide. */
+const OUTLINE_AUTO_OPEN_WIDTH = 1000;
 
 type RightPanelSizeMode = "compact" | "wide";
 
@@ -321,7 +330,8 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState<number | null>(() => loadSavedSidebarWidth());
   const [resizingSidebar, setResizingSidebar] = useState(false);
-  const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  // The outline starts closed on narrow windows instead of squeezing the text.
+  const [rightPanelWanted, setRightPanelOpen] = useState(() => window.innerWidth >= OUTLINE_AUTO_OPEN_WIDTH);
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>("outline");
   const [rightPanelWidths, setRightPanelWidths] = useState<SavedRightPanelWidths>(() =>
     loadSavedRightPanelWidths()
@@ -333,7 +343,8 @@ export function App() {
   const [sessionByContext, setSessionByContext] = useState<Record<string, string>>({});
   const [showAllDrafts, setShowAllDrafts] = useState(false);
   const [runningSessionKeys, setRunningSessionKeys] = useState<string[]>([]);
-  const [theme, setTheme] = useState<"auto" | "light" | "dark">("auto");
+  const [settings, setSettings] = useState<Settings>(() => loadSettings());
+  const theme = settings.theme;
   const [syncing, setSyncing] = useState(false);
   const [openingTarget, setOpeningTarget] = useState<string | null>(null);
   const [creatingTask, setCreatingTask] = useState(false);
@@ -372,9 +383,8 @@ export function App() {
   const lastDropZoneRef = useRef<{ zone: DropZone; at: number } | null>(null);
   const ingestTaskIdsRef = useRef<Set<string>>(new Set());
 
-  const [toast, setToast] = useState<string>("");
-  const toastTimerRef = useRef<number | null>(null);
-  const toastHoverRef = useRef(false);
+  const [notices, setNotices] = useState<Notice[]>([]);
+  const noticeIdRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
   const latestContentRef = useRef<string>("");
   const docScrollRef = useRef<DocumentScrollHandle | null>(null);
@@ -403,20 +413,14 @@ export function App() {
     moved: boolean;
   } | null>(null);
 
-  const scheduleToastClear = useCallback(() => {
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => {
-      if (!toastHoverRef.current) setToast("");
-    }, 3600);
+  const notify = useCallback<Notify>((msg, level = "info") => {
+    noticeIdRef.current += 1;
+    const notice = toNotice(msg, level, noticeIdRef.current);
+    setNotices((prev) => pushNotice(prev, notice));
   }, []);
-
-  const notify = useCallback(
-    (msg: string) => {
-      setToast(msg);
-      scheduleToastClear();
-    },
-    [scheduleToastClear]
-  );
+  const dismissNotice = useCallback((id: number) => {
+    setNotices((prev) => prev.filter((n) => n.id !== id));
+  }, []);
 
   // Theme application
   useEffect(() => {
@@ -427,6 +431,18 @@ export function App() {
       root.setAttribute("data-theme", theme);
     }
   }, [theme]);
+
+  // Body text size and width from 显示设置, shared by the reader and the editor.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--prose-size", PROSE_SIZE_VALUE[settings.proseSize]);
+    root.style.setProperty("--prose-measure", PROSE_WIDTH_VALUE[settings.proseWidth]);
+  }, [settings.proseSize, settings.proseWidth]);
+
+  const handleSettingsChange = useCallback((next: Settings) => {
+    setSettings(next);
+    saveSettings(next);
+  }, []);
 
   const activeTask = useMemo(() => {
     if (activeCtx.kind !== "task") return null;
@@ -495,6 +511,13 @@ export function App() {
     return "当前文件格式暂不支持大纲";
   }, [fileStat]);
 
+  // CSV, PDF, images and the like have no outline: the outline tab steps aside instead of
+  // holding an empty 330px column. The user's choice comes back with the next document.
+  const outlineAvailable =
+    !fileStat || fileStat.kind === "markdown" || fileStat.kind === "code" || fileStat.kind === "html" ||
+    (fileStat.kind === "image" && fileStat.ext === ".svg");
+  const rightPanelOpen = rightPanelWanted && (rightPanelTab !== "outline" || outlineAvailable);
+
   const activeOutlineId = useMemo(
     () => (isMarkdownFile ? null : findActiveOutlineId(codeOutline, activeCodeLine)),
     [activeCodeLine, codeOutline, isMarkdownFile]
@@ -560,7 +583,7 @@ export function App() {
           return findFirstMarkdown(list);
         });
       } catch (err) {
-        notify(`读取目录失败：${err instanceof Error ? err.message : String(err)}`);
+        notify(`读取目录失败：${err instanceof Error ? err.message : String(err)}`, "error");
       }
     },
     [notify]
@@ -664,7 +687,7 @@ export function App() {
         await refreshTasks(repo.path);
       } catch (err) {
         setSaveState("dirty");
-        notify(`保存失败：${err instanceof Error ? err.message : String(err)}`);
+        notify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
       }
     },
     [activeFile, activeTask, notify, refreshTasks, repo]
@@ -737,6 +760,14 @@ export function App() {
     setInlineCreate(null);
   }, [activeRootDir]);
 
+  // Show a right-panel tab (never toggles). AI / merge are wide, so on narrow windows the
+  // sidebar collapses to keep the document readable; ⌘I and the topbar share this rule.
+  const revealRightTab = useCallback((tab: RightPanelTab) => {
+    setRightPanelTab(tab);
+    setRightPanelOpen(true);
+    if (tab !== "outline" && window.innerWidth < NARROW_SHELL_WIDTH) setSidebarOpen(false);
+  }, []);
+
   // Global keyboard shortcuts (Cmd+K search, Cmd+N new file, Cmd+\ sidebar, Cmd+I AI Edit panel, Cmd+Shift+G worktree tracker, Cmd+W hide window on macOS)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -766,8 +797,7 @@ export function App() {
           if (activeCtx.kind === "worktrees") {
             void switchContext({ kind: "main" }, false);
           }
-          setRightPanelTab("ai");
-          setRightPanelOpen(true);
+          revealRightTab("ai");
         }
       } else if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "w" && isMyGo()) {
         e.preventDefault();
@@ -778,19 +808,32 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeCtx.kind, activeFile, flushSave, repo, startInlineCreate, switchContext]);
+  }, [activeCtx.kind, activeFile, flushSave, repo, revealRightTab, startInlineCreate, switchContext]);
 
   const openRightTab = (tab: RightPanelTab) => {
     if (rightPanelOpen && rightPanelTab === tab) {
       setRightPanelOpen(false);
     } else {
-      setRightPanelTab(tab);
-      setRightPanelOpen(true);
-      if (tab !== "outline" && window.innerWidth < 1080) {
-        setSidebarOpen(false);
-      }
+      revealRightTab(tab);
     }
   };
+
+  // Narrowing the window re-applies the same rule: a wide right panel (or the drafts
+  // overview) collapses the sidebar so the writing area keeps a usable width.
+  useEffect(() => {
+    const onResize = () => {
+      const w = window.innerWidth;
+      const tooNarrow =
+        activeCtx.kind === "worktrees"
+          ? w < NARROW_OVERVIEW_WIDTH
+          : rightPanelOpen && rightPanelTab !== "outline" && w < NARROW_SHELL_WIDTH;
+      if (tooNarrow) setSidebarOpen(false);
+    };
+    // Entering the overview on a narrow window applies it too.
+    if (activeCtx.kind === "worktrees") onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [activeCtx.kind, rightPanelOpen, rightPanelTab]);
 
   const handleJumpHeading = useCallback((heading: OutlineHeading) => {
     docScrollRef.current?.scrollToHeading(heading);
@@ -813,7 +856,7 @@ export function App() {
         }
       } catch (err) {
         if (!silent) {
-          notify(`同步失败：${err instanceof Error ? err.message : String(err)}`);
+          notify(`同步失败：${err instanceof Error ? err.message : String(err)}`, "error");
         }
       } finally {
         setSyncing(false);
@@ -878,7 +921,7 @@ export function App() {
         if (openSeqRef.current !== seq) return false;
         setOpeningTarget(null);
         if (!silent) {
-          notify(`无法打开文件夹：${err instanceof Error ? err.message : String(err)}`);
+          notify(`无法打开文件夹：${err instanceof Error ? err.message : String(err)}`, "error");
         }
         return false;
       }
@@ -963,7 +1006,7 @@ export function App() {
         notify(`已初始化 Git 仓库「${initialized.name}」，现在可以新建文件、开始编辑或使用 AI 修改`);
       }
     } catch (err) {
-      notify(`初始化 Git 失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`初始化 Git 失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setInitializingGit(false);
     }
@@ -984,7 +1027,7 @@ export function App() {
       }
     } catch (err) {
       setOpeningTarget(null);
-      notify(`选择目录失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`选择目录失败：${err instanceof Error ? err.message : String(err)}`, "error");
     }
   };
 
@@ -1027,7 +1070,7 @@ export function App() {
     } catch (err) {
       if (openSeqRef.current !== seq) return;
       setOpeningTarget(null);
-      notify(`创建示例库失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`创建示例库失败：${err instanceof Error ? err.message : String(err)}`, "error");
     }
   };
 
@@ -1070,7 +1113,7 @@ export function App() {
       setActiveCtx({ kind: "task", taskId: created.id });
       notify(`已为你新建独立草稿「${created.title}」，所有修改与正式版隔离`);
     } catch (err) {
-      notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setCreatingTask(false);
     }
@@ -1094,7 +1137,7 @@ export function App() {
       notify(`已自动新建独立草稿「${created.title}」，正在调起 AI 修改`);
       return created;
     } catch (err) {
-      notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`, "error");
       return null;
     }
   }, [activeFile, activeTask, notify, refreshTasks, repo]);
@@ -1111,7 +1154,7 @@ export function App() {
       await switchContext({ kind: "task", taskId: created.id });
       notify(`已创建独立草稿「${created.title}」`);
     } catch (err) {
-      notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
       setCreatingTask(false);
     }
@@ -1169,14 +1212,10 @@ export function App() {
       }
       if (target) {
         await switchContext(target, true);
-        if (window.innerWidth < 1080) {
-          setSidebarOpen(false);
-        }
       }
-      setRightPanelTab("ai");
-      setRightPanelOpen(true);
+      revealRightTab("ai");
     },
-    [activeCtx, switchContext, tasks]
+    [activeCtx, revealRightTab, switchContext, tasks]
   );
 
   // Reload tasks, files, and sessions when a resumed Agent session finishes replying
@@ -1317,7 +1356,7 @@ export function App() {
   const handleOpenExternalURL = useCallback(
     (url: string) => {
       void AppService.openExternalURL(url).catch((err) => {
-        notify(`打开链接失败：${err instanceof Error ? err.message : String(err)}`);
+        notify(`打开链接失败：${err instanceof Error ? err.message : String(err)}`, "error");
       });
     },
     [notify]
@@ -1345,7 +1384,7 @@ export function App() {
           fragment: resolved.fragment,
         });
       } catch (err) {
-        notify(err instanceof Error ? err.message : `未找到项目内文件：${rawHref}`);
+        notify(err instanceof Error ? err.message : `未找到项目内文件：${rawHref}`, "warning");
       }
     },
     [activeFile, activeRootDir, notify, repo?.path, switchFile]
@@ -1405,7 +1444,7 @@ export function App() {
         if (filePath) setActiveFile(filePath);
         await switchContext({ kind: "task", taskId: matched.id }, false);
       } else {
-        notify("没有找到这份草稿，已刷新状态");
+        notify("没有找到这份草稿，已刷新状态", "warning");
         void refreshWorktreeStatuses(repo.path, false);
       }
     },
@@ -1415,11 +1454,9 @@ export function App() {
   const handleOpenSubmitFromTracker = useCallback(
     async (item: WorktreeStatus) => {
       await handleOpenWorktreeFromTracker(item);
-      setRightPanelTab("submit");
-      setRightPanelOpen(true);
-      if (window.innerWidth < 1080) setSidebarOpen(false);
+      revealRightTab("submit");
     },
-    [handleOpenWorktreeFromTracker]
+    [handleOpenWorktreeFromTracker, revealRightTab]
   );
 
   const handleOpenDiffFromTracker = useCallback((item: WorktreeStatus) => {
@@ -1487,7 +1524,7 @@ export function App() {
       }
 
       if (next.status === "error" && prev === "downloading") {
-        notify(`更新下载失败：${next.error || "请检查网络后重试"}`);
+        notify(`更新下载失败：${next.error || "请检查网络后重试"}`, "error");
         return;
       }
 
@@ -1504,7 +1541,7 @@ export function App() {
             notify("当前构建未启用自动更新通道");
           }
         } else if (next.status === "error") {
-          notify(`检查更新失败：${next.error || "请稍后重试"}`);
+          notify(`检查更新失败：${next.error || "请稍后重试"}`, "error");
         }
       }
     };
@@ -1528,7 +1565,7 @@ export function App() {
     try {
       await AppService.startUpdateDownload();
     } catch (err) {
-      notify(`无法开始下载更新：${err instanceof Error ? err.message : String(err)}`);
+      notify(`无法开始下载更新：${err instanceof Error ? err.message : String(err)}`, "error");
     }
   }, [notify]);
 
@@ -1544,7 +1581,7 @@ export function App() {
       }
     } catch (err) {
       setRelaunchingUpdate(false);
-      notify(`重启更新失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`重启更新失败：${err instanceof Error ? err.message : String(err)}`, "error");
     }
   }, [flushSave, notify]);
 
@@ -1594,18 +1631,16 @@ export function App() {
         list = await refreshTasks(repo.path);
       }
       if (!list.some((t) => t.id === taskId)) {
-        notify("这份整理草稿已不存在（可能已合并或清理）");
+        notify("这份整理草稿已不存在（可能已合并或清理）", "warning");
         return;
       }
       await switchContext({ kind: "task", taskId }, false);
-      setRightPanelTab("ai");
-      setRightPanelOpen(true);
-      if (window.innerWidth < 1080) setSidebarOpen(false);
+      revealRightTab("ai");
     },
-    [notify, refreshTasks, repo, switchContext, tasks]
+    [notify, refreshTasks, repo, revealRightTab, switchContext, tasks]
   );
 
-  // --- Dropped files: view them, unless they land on the inbox (its sheet or the 收件 button) ---
+  // --- Dropped files: view them, unless they land on the inbox (its sheet or the 导入资料 button) ---
   const viewDroppedPaths = useCallback(
     async (paths: string[]) => {
       if (!repo || paths.length === 0) return;
@@ -1615,7 +1650,7 @@ export function App() {
       const hidden = (rel: string) =>
         rel.split("/").some((seg) => seg === ".git" || seg === ".iris-inbox" || seg === "node_modules");
       if (paths.length > 1) {
-        notify(`一次只能查看一个文件，已打开「${splitPath(first).name}」；想一起整理可以拖到「收件」按钮`);
+        notify(`一次只能查看一个文件，已打开「${splitPath(first).name}」；想一起整理可拖到右侧或侧栏「导入资料」按钮`);
       }
       if (target.kind === "external" || hidden(target.rel)) {
         setPreviewPath(first);
@@ -1629,7 +1664,7 @@ export function App() {
           return;
         }
       } catch (err) {
-        notify(`无法打开：${err instanceof Error ? err.message : String(err)}`);
+        notify(`无法打开：${err instanceof Error ? err.message : String(err)}`, "error");
         return;
       }
       if (target.kind === "active" && activeCtx.kind !== "worktrees") {
@@ -1681,7 +1716,7 @@ export function App() {
       lastDropZoneRef.current = null;
       if (files.length === 0) return;
       if (zone === "import") inboxRef.current?.add({ files });
-      else notify("浏览器预览模式拿不到本地文件路径，无法查看；在 Iris 桌面版里可以");
+      else notify("浏览器预览模式拿不到本地文件路径，无法查看；在 Iris 桌面版里可以", "warning");
     },
     [notify]
   );
@@ -1791,9 +1826,9 @@ export function App() {
         }
         const name = title || t?.title || "收件整理";
         if (status === "done") {
-          ctx.notify(`「${name}」整理完成，点顶部「收件」查看结果`);
+          ctx.notify(`「${name}」整理完成，可在左侧「进行中」或「导入资料」查看结果`, "success");
         } else if (status === "error") {
-          ctx.notify(`「${name}」整理出错，原始文件已放进草稿的 inbox/ 目录`);
+          ctx.notify(`「${name}」整理出错，原始文件已放进草稿的 inbox/ 目录`, "error");
         }
       });
     });
@@ -1813,7 +1848,7 @@ export function App() {
   const handleMergeFinished = useCallback(
     async (_taskId: string) => {
       if (!repo) return;
-      notify("已确认合并完成");
+      notify("已合并到正式版", "success");
       await refreshTasks(repo.path);
       void refreshWorktreeStatuses(repo.path, false);
       void runBackgroundSync(repo.path, true);
@@ -1833,7 +1868,7 @@ export function App() {
       void refreshWorktreeStatuses(repo.path, false);
       notify("已删除草稿并清理临时副本");
     } catch (err) {
-      notify(`清理失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`清理失败：${err instanceof Error ? err.message : String(err)}`, "error");
     }
   };
 
@@ -1853,12 +1888,8 @@ export function App() {
       }
       notify("草稿已清理，正式版已同步到最新");
     } catch (err) {
-      notify(`归档清理失败：${err instanceof Error ? err.message : String(err)}`);
+      notify(`归档清理失败：${err instanceof Error ? err.message : String(err)}`, "error");
     }
-  };
-
-  const cycleTheme = () => {
-    setTheme((prev) => (prev === "auto" ? "light" : prev === "light" ? "dark" : "auto"));
   };
 
   const commitSidebarWidth = useCallback((next: number | null) => {
@@ -2159,8 +2190,6 @@ export function App() {
     [activeRightPanelWidth]
   );
 
-  const ThemeIcon = theme === "auto" ? Monitor : theme === "dark" ? Moon : Sun;
-  const themeLabel = theme === "auto" ? "跟随系统" : theme === "light" ? "浅色" : "深色";
 
   const searchScopeLabel = activeTask
     ? activeTask.owner === "user"
@@ -2351,24 +2380,7 @@ export function App() {
           ) : null}
         </div>
         {relaunchConfirmDialog}
-        {toast ? (
-          <div
-            className="toast"
-            role="status"
-            onMouseEnter={() => {
-              toastHoverRef.current = true;
-            }}
-            onMouseLeave={() => {
-              toastHoverRef.current = false;
-              scheduleToastClear();
-            }}
-          >
-            <span>{toast}</span>
-            <button type="button" className="toast-close" aria-label="关闭提示" onClick={() => setToast("")}>
-              <X size={13} />
-            </button>
-          </div>
-        ) : null}
+        <Toaster notices={notices} onDismiss={dismissNotice} />
       </div>
     );
   }
@@ -2418,15 +2430,7 @@ export function App() {
               <PanelLeft size={15} />
             </button>
             <div className="sidebar-actions">
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={cycleTheme}
-                title={`切换主题（当前：${themeLabel}）`}
-                aria-label={`切换主题，当前为${themeLabel}`}
-              >
-                <ThemeIcon size={14} />
-              </button>
+              <SettingsMenu settings={settings} onChange={handleSettingsChange} />
             </div>
           </div>
 
@@ -2468,9 +2472,10 @@ export function App() {
                 <span className={`status-dot ${isGitRepo ? "main" : "plain"}`} />
                 <span className="nav-item-label">{isGitRepo ? "最新正式版" : "浏览文件夹"}</span>
                 <span
-                  className={`count-pill ${isGitRepo ? "success" : ""}`}
+                  className="count-pill readonly-pill"
                   title={isGitRepo ? "正式版只读，编辑会自动创建草稿" : "初始化 Git 后才能编辑"}
                 >
+                  <Lock size={10} aria-hidden="true" />
                   只读
                 </span>
               </button>
@@ -2479,7 +2484,7 @@ export function App() {
                   type="button"
                   className={`nav-item ${activeCtx.kind === "worktrees" ? "active" : ""}`}
                   onClick={() => void switchContext({ kind: "worktrees" }, false)}
-                  title="查看全部草稿的进度、审核与清理状态 (⌘⇧G)"
+                  title="查看全部草稿的进度、合并与清理状态 (⌘⇧G)"
                 >
                   <Layers size={14} className="nav-item-icon" aria-hidden="true" />
                   <span className="nav-item-label">草稿总览</span>
@@ -2507,7 +2512,7 @@ export function App() {
             {/* Drafts: every worktree is a draft, whether you or an agent created it; its conversations live in the right panel */}
             <div className="nav-section">
               <div className="nav-section-header">
-                <span>草稿</span>
+                <span>进行中</span>
                 {isGitRepo ? (
                   <button
                     type="button"
@@ -2595,6 +2600,16 @@ export function App() {
                       {showAllDrafts ? "收起" : `显示全部 ${tasks.length} 份草稿`}
                     </button>
                   ) : null}
+                  {/* The overview also lists drafts that are merged or finished; say so instead of looking like drafts went missing */}
+                  {(worktreeReport?.items.length ?? 0) > tasks.length ? (
+                    <button
+                      type="button"
+                      className="nav-more-btn"
+                      onClick={() => void switchContext({ kind: "worktrees" }, false)}
+                    >
+                      草稿总览里共 {worktreeReport?.items.length} 份 →
+                    </button>
+                  ) : null}
                 </>
               )}
             </div>
@@ -2635,6 +2650,17 @@ export function App() {
                     aria-label="新建文件夹"
                   >
                     <FolderPlus size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`icon-btn nav-section-btn ${inboxDropHover ? "is-drop-hover" : ""}`}
+                    onClick={() => inboxRef.current?.open()}
+                    title="导入资料：把文件、文件夹、链接或文字拖到这里（或在空白处 ⌘V），让 Agent 整理进项目"
+                    aria-label="导入资料"
+                    {...{ [INBOX_DROP_ZONE_ATTR]: "" }}
+                    {...inboxButtonDropHandlers}
+                  >
+                    <Inbox size={13} />
                   </button>
                 </div>
               </div>
@@ -2815,17 +2841,18 @@ export function App() {
                   />
                 ) : null}
 
-                <button
-                  type="button"
-                  className={`btn inbox-topbar-btn ${inboxDropHover ? "is-drop-hover" : ""} ${inboxOpen ? "btn-soft-active" : ""}`}
-                  onClick={() => inboxRef.current?.open()}
-                  title="把文件、文件夹、链接或文字拖到这里（或在空白处 ⌘V），让 Agent 自动整理进项目"
-                  {...{ [INBOX_DROP_ZONE_ATTR]: "" }}
-                  {...inboxButtonDropHandlers}
-                >
-                  {runningIngestCount > 0 ? <span className="pulse-dot" aria-hidden="true" /> : <Inbox size={14} aria-hidden="true" />}
-                  收件
-                </button>
+                {/* Importing is occasional, so it lives in the file area; the topbar only shows it while it runs */}
+                {runningIngestCount > 0 || inboxOpen ? (
+                  <button
+                    type="button"
+                    className="btn btn-soft-active"
+                    onClick={() => inboxRef.current?.open()}
+                    title={runningIngestCount > 0 ? "Agent 正在整理导入的资料，点击查看" : "导入资料"}
+                  >
+                    {runningIngestCount > 0 ? <span className="pulse-dot" aria-hidden="true" /> : <Inbox size={14} aria-hidden="true" />}
+                    {runningIngestCount > 0 ? "整理中" : "导入资料"}
+                  </button>
+                ) : null}
 
                 {/* Direct AI Edit Sidebar Launcher — uses soft active style so only 1 solid btn-primary exists */}
                 <button
@@ -2868,20 +2895,17 @@ export function App() {
                     {creatingTask ? "正在创建草稿…" : "开始编辑"}
                   </button>
                 ) : isEditableTask && activeTask ? (
+                  // While the merge tab is open its own button is the primary action, so this one goes soft.
                   <button
                     type="button"
-                    className="btn btn-primary"
+                    className={`btn ${rightPanelOpen && rightPanelTab === "submit" ? "btn-soft-active" : "btn-primary"}`}
                     onClick={async () => {
                       await flushSave();
-                      setRightPanelTab("submit");
-                      setRightPanelOpen(true);
-                      if (window.innerWidth < 1080) setSidebarOpen(false);
+                      revealRightTab("submit");
                     }}
                   >
-                    <GitPullRequest size={14} />
-                    {activeTask.status === "submitted" || activeTask.pr
-                      ? "审核进度"
-                      : "提交审核"}
+                    <GitMerge size={14} aria-hidden="true" />
+                    {activeTask.status === "submitted" || activeTask.pr ? "合并进度" : "合并到正式版…"}
                   </button>
                 ) : null}
 
@@ -2889,7 +2913,8 @@ export function App() {
                   type="button"
                   className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
                   onClick={() => openRightTab("outline")}
-                  title="大纲"
+                  disabled={!outlineAvailable}
+                  title={outlineAvailable ? "大纲" : "这个文件没有大纲"}
                   aria-label={rightPanelOpen && rightPanelTab === "outline" ? "隐藏大纲" : "显示大纲"}
                   aria-pressed={rightPanelOpen && rightPanelTab === "outline"}
                 >
@@ -3054,7 +3079,7 @@ export function App() {
               onActiveLineChange={setActiveCodeLine}
               onOpenExternal={() => {
                 void AppService.openFileExternal(activeRootDir, activeFile).catch((err) =>
-                  notify(`打开失败：${err instanceof Error ? err.message : String(err)}`)
+                  notify(`打开失败：${err instanceof Error ? err.message : String(err)}`, "error")
                 );
               }}
               onRevealInFinder={() => {
@@ -3091,7 +3116,8 @@ export function App() {
             open={rightPanelOpen}
             tab={rightPanelTab}
             panelRef={rightPanelRef}
-            onTabChange={setRightPanelTab}
+            onTabChange={revealRightTab}
+            outlineAvailable={outlineAvailable}
             onClose={handleCloseRightPanel}
             repoPath={repo.path}
             isGitRepo={isGitRepo}
@@ -3279,7 +3305,7 @@ export function App() {
       >
         <form id="new-task-form" onSubmit={handleCreateNamedTask}>
           <div className="notice-banner">
-            草稿基于最新正式版，与正式版和其他 AI 任务互不影响；写完后再提交审核。
+            草稿基于最新正式版，与正式版和其他 AI 任务互不影响；写完后再合并到正式版。
           </div>
           <div className="field" style={{ marginBottom: 0 }}>
             <label htmlFor="new-task-title">草稿名称</label>
@@ -3370,24 +3396,7 @@ export function App() {
 
       {relaunchConfirmDialog}
 
-      {toast ? (
-        <div
-          className="toast"
-          role="status"
-          onMouseEnter={() => {
-            toastHoverRef.current = true;
-          }}
-          onMouseLeave={() => {
-            toastHoverRef.current = false;
-            scheduleToastClear();
-          }}
-        >
-          <span>{toast}</span>
-          <button type="button" className="toast-close" aria-label="关闭提示" onClick={() => setToast("")}>
-            <X size={13} />
-          </button>
-        </div>
-      ) : null}
+      <Toaster notices={notices} onDismiss={dismissNotice} />
     </div>
   );
 }
