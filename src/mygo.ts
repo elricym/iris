@@ -46,6 +46,13 @@ export interface CleanupItemResult {
   error?: string;
 }
 
+export interface CommitMainResult {
+  committed: boolean;
+  pushed: boolean;
+  pushError?: string;
+  status: MainBranchStatus;
+}
+
 export interface EnvStatus {
   git: ToolStatus;
   gh: ToolStatus;
@@ -113,6 +120,14 @@ export interface LogEvent {
   status: string;
   chunk: string;
   timestamp: string;
+}
+
+export interface MainBranchStatus {
+  branch: string;
+  dirty: boolean;
+  changedFiles: ChangedFile[];
+  unpushedCount: number;
+  hasRemote: boolean;
 }
 
 export interface MatchRange {
@@ -292,6 +307,8 @@ export const AppService = {
   cleanupWorktree: bind<[string, string, string, boolean, boolean, boolean], void>("AppService.CleanupWorktree", (repoPath: string, worktreePath: string, branchName: string, allowExternal: boolean, deleteBranch: boolean, force: boolean) => [repoPath, worktreePath, branchName, allowExternal, deleteBranch, force]),
   /** CleanupWorktreesBatch cleans multiple worktrees and reports per-item outcomes. */
   cleanupWorktreesBatch: bind<[string, CleanupItem[]], BatchCleanupResult>("AppService.CleanupWorktreesBatch", (repoPath: string, items: CleanupItem[]) => [repoPath, items]),
+  /** CommitMain commits uncommitted changes directly on the main branch and optionally pushes to origin. */
+  commitMain: bind<[string, string, boolean], CommitMainResult>("AppService.CommitMain", (repoPath: string, message: string, push: boolean) => [repoPath, message, push]),
   /** CopyText copies text to the native system clipboard. */
   copyText: bind<[string], void>("AppService.CopyText", (text: string) => [text]),
   /** CreateDemoRepo initializes or opens the built-in sample Git knowledge base. */
@@ -302,6 +319,8 @@ export const AppService = {
   createFile: bind<[string, string, string], string>("AppService.CreateFile", (worktreePath: string, relPath: string, initialContent: string) => [worktreePath, relPath, initialContent]),
   /** CreateTask spawns a fresh isolated Git worktree abstracted as a Task. */
   createTask: bind<[string, string], TaskInfo>("AppService.CreateTask", (repoPath: string, title: string) => [repoPath, title]),
+  /** DiscardMainChanges reverts all uncommitted changes on the main branch without deleting the repository. */
+  discardMainChanges: bind<[string], MainBranchStatus>("AppService.DiscardMainChanges", (repoPath: string) => [repoPath]),
   /** DiscardTask deletes a user-managed worktree and its local branch. */
   discardTask: bind<[string, string], void>("AppService.DiscardTask", (repoPath: string, taskID: string) => [repoPath, taskID]),
   /** GenerateMergePrompt returns an up-to-date structured Merge Prompt for taskID. */
@@ -310,6 +329,8 @@ export const AppService = {
   getActiveAgentCount: bind<[], number>("AppService.GetActiveAgentCount", () => []),
   /** GetFileURL returns a local loopback URL for natively rendering PDF, HTML (with relative assets), images, and media. */
   getFileURL: bind<[string, string], string>("AppService.GetFileURL", (rootDir: string, relPath: string) => [rootDir, relPath]),
+  /** GetMainBranchStatus inspects uncommitted changes and unpushed commits on the main branch. */
+  getMainBranchStatus: bind<[string], MainBranchStatus>("AppService.GetMainBranchStatus", (repoPath: string) => [repoPath]),
   /** GetRecentRepos lists recently opened repositories. */
   getRecentRepos: bind<[], RecentRepo[]>("AppService.GetRecentRepos", () => []),
   /** GetSessionMessages loads the most recent cleaned user/assistant messages for a discovered Agent session. */
@@ -341,6 +362,8 @@ export const AppService = {
   listFiles: bind<[string], FileNode[]>("AppService.ListFiles", (rootDir: string) => [rootDir]),
   /** ListTasks returns all user Tasks and external Agent worktrees for repoPath. */
   listTasks: bind<[string], TaskInfo[]>("AppService.ListTasks", (repoPath: string) => [repoPath]),
+  /** MoveMainChangesToDraft moves uncommitted main-branch changes into a fresh isolated draft worktree. */
+  moveMainChangesToDraft: bind<[string, string], TaskInfo>("AppService.MoveMainChangesToDraft", (repoPath: string, title: string) => [repoPath, title]),
   /**
    * OpenExternalURL opens a URL (e.g. a link in Markdown or a GitHub PR) in Google Chrome on macOS
    * (falling back to the system default browser if Chrome is unavailable).
@@ -366,7 +389,7 @@ export const AppService = {
   resumeAgentSession: bind<[string, string, string, string, string], void>("AppService.ResumeAgentSession", (sessionKey: string, agentName: string, sessionID: string, workDir: string, message: string) => [sessionKey, agentName, sessionID, workDir, message]),
   /** RevealInFinder reveals a file or worktree directory in Finder / file explorer. */
   revealInFinder: bind<[string], void>("AppService.RevealInFinder", (path: string) => [path]),
-  /** RunEditAgent launches a local AI Agent CLI (e.g. agy, claude, codex) to edit files inside a Task worktree. */
+  /** RunEditAgent launches a local AI Agent CLI (e.g. agy, claude, codex) to edit files inside a Task worktree or main branch. */
   runEditAgent: bind<[string, string, string, string, string, string], void>("AppService.RunEditAgent", (taskID: string, runnerName: string, workDir: string, taskTitle: string, activeFile: string, instruction: string) => [taskID, runnerName, workDir, taskTitle, activeFile, instruction]),
   /** RunMergeAgent launches a local AI Agent CLI (agy, claude, codex, gemini) to execute the merge prompt. */
   runMergeAgent: bind<[string, string, string, string], void>("AppService.RunMergeAgent", (taskID: string, runnerName: string, workDir: string, prompt: string) => [taskID, runnerName, workDir, prompt]),

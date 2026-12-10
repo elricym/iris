@@ -1,11 +1,14 @@
 import type {
   AgentSession,
   BatchCleanupResult,
+  ChangedFile,
   CleanupItem,
+  CommitMainResult,
   EnvStatus,
   FileNode,
   FileStat,
   LogEvent,
+  MainBranchStatus,
   MatchRange,
   RecentRepo,
   RepoInfo,
@@ -1551,6 +1554,54 @@ index 0000000..c51f0a2
           extraMockStatuses = extraMockStatuses.filter((s) => s.worktreePath !== target.worktreePath);
         }
       }
+    },
+    "AppService.GetMainBranchStatus": (repoPath: string): MainBranchStatus => {
+      const curFiles = filesByRoot[repoPath] ?? {};
+      const origFiles = repoPath === mainRoot ? baseFiles : {};
+      const changed: ChangedFile[] = [];
+      for (const [p, v] of Object.entries(curFiles)) {
+        if (!(p in origFiles)) {
+          changed.push({ path: p, status: "added", committed: false });
+        } else if (origFiles[p] !== v) {
+          changed.push({ path: p, status: "modified", committed: false });
+        }
+      }
+      for (const p of Object.keys(origFiles)) {
+        if (!(p in curFiles)) {
+          changed.push({ path: p, status: "deleted", committed: false });
+        }
+      }
+      return {
+        branch: "main",
+        dirty: changed.length > 0,
+        changedFiles: changed,
+        unpushedCount: 0,
+        hasRemote: repoPath === mainRoot,
+      };
+    },
+    "AppService.CommitMain": (repoPath: string, message: string, push: boolean): CommitMainResult => {
+      if (!message.trim()) throw new Error("请输入提交说明");
+      if (repoPath === mainRoot && filesByRoot[mainRoot]) {
+        Object.assign(baseFiles, filesByRoot[mainRoot]);
+      }
+      const status = handlers["AppService.GetMainBranchStatus"]!(repoPath) as MainBranchStatus;
+      return { committed: true, pushed: push && status.hasRemote, status };
+    },
+    "AppService.DiscardMainChanges": (repoPath: string): MainBranchStatus => {
+      if (repoPath === mainRoot) {
+        filesByRoot[mainRoot] = { ...baseFiles };
+      }
+      return handlers["AppService.GetMainBranchStatus"]!(repoPath) as MainBranchStatus;
+    },
+    "AppService.MoveMainChangesToDraft": (repoPath: string, title: string): TaskInfo => {
+      const created = handlers["AppService.CreateTask"]!(repoPath, title || "从主分支转出的草稿") as TaskInfo;
+      if (repoPath === mainRoot && filesByRoot[mainRoot]) {
+        filesByRoot[created.worktreePath] = { ...filesByRoot[mainRoot] };
+        const st = handlers["AppService.GetMainBranchStatus"]!(repoPath) as MainBranchStatus;
+        created.changedFiles = st.changedFiles;
+        filesByRoot[mainRoot] = { ...baseFiles };
+      }
+      return created;
     },
     "AppService.GetWorktreeStatuses": (repoPath: string, refreshRemote: boolean): WorktreeStatusReport => {
       const nowIso = new Date().toISOString();

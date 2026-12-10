@@ -24,12 +24,13 @@ type PromptInput struct {
 	HasRemotePR  bool   `json:"hasRemotePr"`
 }
 
-// EditPromptInput carries context for invoking an AI agent to directly edit files in a Task worktree.
+// EditPromptInput carries context for invoking an AI agent to directly edit files in a Task worktree or main branch.
 type EditPromptInput struct {
 	WorktreePath string `json:"worktreePath"`
 	TaskTitle    string `json:"taskTitle"`
 	ActiveFile   string `json:"activeFile"`
 	Instruction  string `json:"instruction"`
+	IsMainBranch bool   `json:"isMainBranch,omitempty"`
 }
 
 // LogEvent streams real-time progress from a local Agent CLI run to the frontend.
@@ -74,13 +75,19 @@ func BuildMergePrompt(in PromptInput) string {
 	return b.String()
 }
 
-// BuildEditPrompt generates a focused prompt for an AI Agent to edit documents inside a Task worktree.
+// BuildEditPrompt generates a focused prompt for an AI Agent to edit documents inside a Task worktree or main branch.
 func BuildEditPrompt(in EditPromptInput) string {
 	var b strings.Builder
 
-	b.WriteString("你正在 Iris 的隔离草稿沙盒（Git Worktree）中协助用户直接修改知识库文档。\n\n")
-	b.WriteString("## 当前工作上下文\n")
-	fmt.Fprintf(&b, "- **沙盒目录**：`%s`（请仅在此目录内修改文件，不要执行 git push 或合并主分支）\n", in.WorktreePath)
+	if in.IsMainBranch {
+		b.WriteString("你正在 Iris 的**主分支工作目录**中协助用户直接修改知识库文档（用户已显式确认直接修改主分支）。\n\n")
+		b.WriteString("## 当前工作上下文\n")
+		fmt.Fprintf(&b, "- **主分支目录**：`%s`（请仅在此目录内修改目标文件，严禁执行 git push、git commit、切换分支或删除无关文件）\n", in.WorktreePath)
+	} else {
+		b.WriteString("你正在 Iris 的隔离草稿沙盒（Git Worktree）中协助用户直接修改知识库文档。\n\n")
+		b.WriteString("## 当前工作上下文\n")
+		fmt.Fprintf(&b, "- **沙盒目录**：`%s`（请仅在此目录内修改文件，不要执行 git push 或合并主分支）\n", in.WorktreePath)
+	}
 	if strings.TrimSpace(in.TaskTitle) != "" {
 		fmt.Fprintf(&b, "- **当前任务**：%s\n", strings.TrimSpace(in.TaskTitle))
 	}
