@@ -328,6 +328,34 @@ func (s *AppService) CleanupWorktreesBatch(repoPath string, items []workspace.Cl
 	return res, nil
 }
 
+// GetMainBranchStatus inspects uncommitted changes and unpushed commits on the main branch.
+func (s *AppService) GetMainBranchStatus(repoPath string) (workspace.MainBranchStatus, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return s.wm.GetMainBranchStatus(ctx, repoPath)
+}
+
+// CommitMain commits uncommitted changes directly on the main branch and optionally pushes to origin.
+func (s *AppService) CommitMain(repoPath, message string, push bool) (workspace.CommitMainResult, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	return s.wm.CommitMain(ctx, repoPath, message, push)
+}
+
+// DiscardMainChanges reverts all uncommitted changes on the main branch without deleting the repository.
+func (s *AppService) DiscardMainChanges(repoPath string) (workspace.MainBranchStatus, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return s.wm.DiscardMainChanges(ctx, repoPath)
+}
+
+// MoveMainChangesToDraft moves uncommitted main-branch changes into a fresh isolated draft worktree.
+func (s *AppService) MoveMainChangesToDraft(repoPath, title string) (workspace.TaskInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	return s.wm.MoveMainChangesToDraft(ctx, repoPath, title)
+}
+
 // RunMergeAgent launches a local AI Agent CLI (agy, claude, codex, gemini) to execute the merge prompt.
 func (s *AppService) RunMergeAgent(taskID, runnerName, workDir, prompt string) error {
 	if workDir == "" || prompt == "" {
@@ -354,10 +382,10 @@ func (s *AppService) RunMergeAgent(taskID, runnerName, workDir, prompt string) e
 	})
 }
 
-// RunEditAgent launches a local AI Agent CLI (e.g. agy, claude, codex) to edit files inside a Task worktree.
+// RunEditAgent launches a local AI Agent CLI (e.g. agy, claude, codex) to edit files inside a Task worktree or main branch.
 func (s *AppService) RunEditAgent(taskID, runnerName, workDir, taskTitle, activeFile, instruction string) error {
 	if workDir == "" {
-		return errors.New("缺少草稿沙盒目录")
+		return errors.New("缺少工作目录")
 	}
 	if instruction == "" {
 		return errors.New("请输入修改指令")
@@ -367,6 +395,7 @@ func (s *AppService) RunEditAgent(taskID, runnerName, workDir, taskTitle, active
 		TaskTitle:    taskTitle,
 		ActiveFile:   activeFile,
 		Instruction:  instruction,
+		IsMainBranch: taskID == "__main__",
 	})
 	return s.runner.Start(taskID, "edit", runnerName, workDir, prompt, func(ev agent.LogEvent) {
 		if win := s.getWindow(); win != nil {

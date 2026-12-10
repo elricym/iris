@@ -1,15 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   Copy,
   ExternalLink,
   FileDiff,
   GitBranch,
+  GitCommitHorizontal,
   GitMerge,
   ListTree,
   MessageSquare,
   MessageSquareCode,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Square,
@@ -23,6 +26,7 @@ import {
   type AgentSession,
   type EnvStatus,
   type LogEvent,
+  type MainBranchStatus,
   type SessionMessage,
   type SubmitResult,
   type TaskInfo,
@@ -41,7 +45,7 @@ import {
 import { useHighlightedCode } from "../hooks/useHighlightedCode";
 import { getRunnerIcon, stripAnsi } from "../lib/codeIcons";
 import { prStateLabel } from "../lib/labels";
-import { agentLabel } from "../lib/drafts";
+import { agentLabel, MAIN_EDIT_TASK_ID } from "../lib/drafts";
 import type { Notify } from "../lib/notify";
 import { ConversationSwitcher } from "./ConversationSwitcher";
 
@@ -146,6 +150,11 @@ interface RightPanelProps {
   onRunningTasksChange: (taskIds: string[]) => void;
   onOpenDiff: () => void;
   onNotify: Notify;
+  isMainEditing: boolean;
+  mainBranchStatus: MainBranchStatus | null;
+  onMainStatusChanged: () => Promise<void> | void;
+  onMoveMainToDraft: () => Promise<void>;
+  onRequestDiscardMain: () => void;
 }
 
 const OUTLINE_KIND_META: Record<
@@ -222,6 +231,11 @@ export const RightPanel = React.memo(function RightPanel({
   onRunningTasksChange,
   onOpenDiff,
   onNotify,
+  isMainEditing,
+  mainBranchStatus,
+  onMainStatusChanged,
+  onMoveMainToDraft,
+  onRequestDiscardMain,
 }: RightPanelProps) {
   const [selectedRunner, setSelectedRunner] = useState<RunnerName>("agy");
   const [instruction, setInstruction] = useState("");
@@ -229,9 +243,24 @@ export const RightPanel = React.memo(function RightPanel({
   const [outlineQuery, setOutlineQuery] = useState("");
   const outlineBodyRef = useRef<HTMLDivElement>(null);
 
+  // Explicit opt-in for running AI directly on the main branch (always defaults to false -> isolated draft)
+  const [allowDirectMainAI, setAllowDirectMainAI] = useState(false);
+
+  // Main-branch direct commit state
+  const [mainCommitMsg, setMainCommitMsg] = useState("");
+  const [mainPushAfterCommit, setMainPushAfterCommit] = useState(false);
+  const [committingMain, setCommittingMain] = useState(false);
+  const [mainPushError, setMainPushError] = useState("");
+  const [movingMainToDraft, setMovingMainToDraft] = useState(false);
+
   useEffect(() => {
     setOutlineQuery("");
   }, [activeFile]);
+
+  useEffect(() => {
+    setAllowDirectMainAI(false);
+    setMainPushError("");
+  }, [repoPath, isMainEditing]);
 
   const filteredOutline = useMemo(() => {
     const q = outlineQuery.trim().toLowerCase();
@@ -285,7 +314,18 @@ export const RightPanel = React.memo(function RightPanel({
   const mergeLogRef = useRef<HTMLPreElement>(null);
 
   const isEditableTask = Boolean(activeTask && activeTask.owner === "user");
-  const currentTaskId = isEditableTask && activeTask ? activeTask.id : "";
+  const isMainContext = !activeTask && isGitRepo;
+  const isMainDirectEdit = isMainContext && isMainEditing;
+  const mainBranchName = mainBranchStatus?.branch || "main";
+  const mainHasChanges = Boolean(mainBranchStatus?.dirty);
+  const mainHasUnpushed = Boolean((mainBranchStatus?.unpushedCount ?? 0) > 0);
+  const showMainSubmitPanel = isMainContext && (isMainEditing || mainHasUnpushed);
+  const currentTaskId =
+    isEditableTask && activeTask
+      ? activeTask.id
+      : isMainDirectEdit
+      ? MAIN_EDIT_TASK_ID
+      : "";
 
   const curEditRun = currentTaskId ? editRuns[currentTaskId] : undefined;
   const curMergeRun = currentTaskId ? mergeRuns[currentTaskId] : undefined;
@@ -620,15 +660,28 @@ export const RightPanel = React.memo(function RightPanel({
     const text = instruction.trim();
     if (!text) return;
 
-    let targetTask = isEditableTask ? activeTask : null;
-    if (targetTask) {
+    let tid = "";
+    let workDir = "";
+    let taskTitle = "";
+
+    if (isEditableTask && activeTask) {
       await onFlushSave();
+      tid = activeTask.id;
+      workDir = activeTask.worktreePath;
+      taskTitle = activeTask.title;
+    } else if (isMainDirectEdit && allowDirectMainAI) {
+      await onFlushSave();
+      tid = MAIN_EDIT_TASK_ID;
+      workDir = repoPath;
+      taskTitle = `主分支 (${mainBranchName})`;
     } else {
-      targetTask = await onEnsureTaskForAI();
+      const targetTask = await onEnsureTaskForAI();
       if (!targetTask) return;
+      tid = targetTask.id;
+      workDir = targetTask.worktreePath;
+      taskTitle = targetTask.title;
     }
 
-    const tid = targetTask.id;
     setEditRuns((prev) => ({
       ...prev,
       [tid]: { runner: selectedRunner, status: "running", logs: "" },
@@ -638,8 +691,8 @@ export const RightPanel = React.memo(function RightPanel({
       await AppService.runEditAgent(
         tid,
         selectedRunner,
-        targetTask.worktreePath,
-        targetTask.title,
+        workDir,
+        taskTitle,
         activeFile,
         text
       );
@@ -651,6 +704,52 @@ export const RightPanel = React.memo(function RightPanel({
         [tid]: { runner: null, status: "error", logs: msg },
       }));
       onNotify(msg, "error");
+    }
+  };
+
+  const handleCommitMain = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!repoPath || committingMain) return;
+    const onlyPush = !mainHasChanges && mainHasUnpushed;
+    const msg = mainCommitMsg.trim();
+    if (!onlyPush && !msg) {
+      onNotify("请输入提交说明", "error");
+      return;
+    }
+    setCommittingMain(true);
+    setMainPushError("");
+    try {
+      await onFlushSave();
+      const shouldPush = onlyPush ? true : mainPushAfterCommit;
+      const res = await AppService.commitMain(repoPath, msg, shouldPush);
+      if (res.committed) {
+        setMainCommitMsg("");
+      }
+      await onMainStatusChanged();
+      if (res.pushError) {
+        setMainPushError(res.pushError);
+        onNotify(res.committed ? "已提交到本地主分支，但推送远端失败" : "推送远端主分支失败", "error");
+      } else if (res.committed && res.pushed) {
+        onNotify(`已提交并推送到主分支 (${mainBranchName})`, "success");
+      } else if (res.committed) {
+        onNotify(`已提交到本地主分支 (${mainBranchName})`, "success");
+      } else if (res.pushed) {
+        onNotify(`已推送本地提交到主分支 (${mainBranchName})`, "success");
+      }
+    } catch (err) {
+      onNotify(`提交失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    } finally {
+      setCommittingMain(false);
+    }
+  };
+
+  const handleMoveMainToDraftClick = async () => {
+    if (movingMainToDraft) return;
+    setMovingMainToDraft(true);
+    try {
+      await onMoveMainToDraft();
+    } finally {
+      setMovingMainToDraft(false);
     }
   };
 
@@ -860,8 +959,12 @@ export const RightPanel = React.memo(function RightPanel({
               className={`rp-tab ${tab === "submit" ? "active" : ""}`}
               onClick={() => onTabChange("submit")}
             >
-              <GitMerge size={13} aria-hidden="true" />
-              <span>合并</span>
+              {showMainSubmitPanel ? (
+                <GitCommitHorizontal size={13} aria-hidden="true" />
+              ) : (
+                <GitMerge size={13} aria-hidden="true" />
+              )}
+              <span>{showMainSubmitPanel ? "提交" : "合并"}</span>
               {mergeRunning ? <span className="pulse-dot" /> : null}
             </button>
             <button
@@ -1070,7 +1173,32 @@ export const RightPanel = React.memo(function RightPanel({
                   </div>
                 </div>
 
-                {!isEditableTask ? (
+                {isMainDirectEdit ? (
+                  <div className={`notice-banner ${allowDirectMainAI ? "warn" : ""}`} style={{ marginBottom: 12 }}>
+                    {allowDirectMainAI ? (
+                      <>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, marginBottom: 4 }}>
+                          <AlertTriangle size={13} aria-hidden="true" />
+                          AI 将直接修改主分支（{mainBranchName}）
+                        </div>
+                        不会创建隔离草稿；AI 不会自动提交或推送，改完后你可以检查改动、提交、转为草稿或撤销。
+                      </>
+                    ) : (
+                      <>
+                        当前处于主分支直改模式。为安全起见，AI 修改仍默认先创建<strong>独立草稿</strong>执行，避免误改正式版。
+                      </>
+                    )}
+                    <label className="main-ai-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={allowDirectMainAI}
+                        disabled={editRunning}
+                        onChange={(e) => setAllowDirectMainAI(e.target.checked)}
+                      />
+                      <span>直接让 {selectedRunnerLabel} 修改主分支（{mainBranchName}），不建草稿</span>
+                    </label>
+                  </div>
+                ) : !isEditableTask ? (
                   <div className="notice-banner" style={{ marginBottom: 12 }}>
                     {activeTask?.owner === "external"
                       ? "这份草稿由 Agent 创建，在 Iris 中只读。"
@@ -1137,7 +1265,9 @@ export const RightPanel = React.memo(function RightPanel({
                     ) : (
                       <>
                         <Send size={13} />
-                        让 {selectedRunnerLabel} 修改
+                        {isMainDirectEdit && allowDirectMainAI
+                          ? `让 ${selectedRunnerLabel} 直接改主分支`
+                          : `让 ${selectedRunnerLabel} 修改`}
                       </>
                     )}
                   </button>
@@ -1169,15 +1299,24 @@ export const RightPanel = React.memo(function RightPanel({
                   />
                 ) : null}
 
-                {curEditRun?.status === "done" && isEditableTask ? (
+                {curEditRun?.status === "done" && (isEditableTask || isMainDirectEdit) ? (
                   <div className="rp-next-actions">
                     <button type="button" className="btn btn-sm" onClick={onOpenDiff}>
                       <FileDiff size={13} />
                       查看改动
                     </button>
                     <button type="button" className="btn btn-sm" onClick={() => onTabChange("submit")}>
-                      <GitMerge size={13} aria-hidden="true" />
-                      去合并
+                      {isMainDirectEdit ? (
+                        <>
+                          <GitCommitHorizontal size={13} aria-hidden="true" />
+                          去提交
+                        </>
+                      ) : (
+                        <>
+                          <GitMerge size={13} aria-hidden="true" />
+                          去合并
+                        </>
+                      )}
                     </button>
                   </div>
                 ) : null}
@@ -1219,6 +1358,154 @@ export const RightPanel = React.memo(function RightPanel({
                   </button>
                 ) : null}
               </div>
+            ) : showMainSubmitPanel ? (
+              <form onSubmit={handleCommitMain}>
+                <div className="notice-banner warn">
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, marginBottom: 4 }}>
+                    <AlertTriangle size={13} aria-hidden="true" />
+                    正在直接操作主分支（{mainBranchName}）
+                  </div>
+                  提交会直接写入本地正式版历史。如果改动变大或远端开启了分支保护，可随时点下方「转为独立草稿」。
+                </div>
+
+                {mainHasChanges ? (
+                  <div className="rp-section">
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
+                      <span className="rp-label" style={{ marginBottom: 0 }}>
+                        未提交改动（{mainBranchStatus?.changedFiles.length ?? 0} 个文件）
+                      </span>
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenDiff}>
+                        <FileDiff size={12} aria-hidden="true" />
+                        查看改动
+                      </button>
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                      {(mainBranchStatus?.changedFiles ?? []).slice(0, 8).map((f) => (
+                        <button
+                          key={f.path}
+                          type="button"
+                          className="recent-row"
+                          style={{ padding: "5px 8px", border: "1px solid var(--border-subtle)" }}
+                          onClick={() => onSelectFile(f.path)}
+                          title={f.path}
+                        >
+                          <span style={{ fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {f.path}
+                          </span>
+                          <span className="count-pill warn">{f.status}</span>
+                        </button>
+                      ))}
+                      {(mainBranchStatus?.changedFiles.length ?? 0) > 8 ? (
+                        <span style={{ fontSize: 12, color: "var(--text-muted)", paddingLeft: 4 }}>
+                          还有 {(mainBranchStatus?.changedFiles.length ?? 0) - 8} 个文件，点「查看改动」浏览全部
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : mainHasUnpushed ? (
+                  <div className="notice-banner" style={{ marginBottom: 12 }}>
+                    本地主分支有 <strong>{mainBranchStatus?.unpushedCount}</strong> 个尚未推送到远端的提交。
+                  </div>
+                ) : (
+                  <div className="notice-banner" style={{ marginBottom: 12 }}>
+                    主分支目前还没有改动。直接编辑文档保存后，即可在这里提交或转为草稿。
+                  </div>
+                )}
+
+                {mainHasChanges ? (
+                  <div className="field">
+                    <label htmlFor="rp-main-commit-msg">提交说明</label>
+                    <input
+                      id="rp-main-commit-msg"
+                      className="input"
+                      value={mainCommitMsg}
+                      onChange={(e) => setMainCommitMsg(e.target.value)}
+                      placeholder="例如：docs: 修正正文错别字"
+                      disabled={committingMain}
+                      required
+                    />
+                  </div>
+                ) : null}
+
+                {mainHasChanges && mainBranchStatus?.hasRemote ? (
+                  <label className="main-ai-checkbox" style={{ marginTop: 0, marginBottom: 12, paddingTop: 0, borderTop: "none" }}>
+                    <input
+                      type="checkbox"
+                      checked={mainPushAfterCommit}
+                      disabled={committingMain}
+                      onChange={(e) => setMainPushAfterCommit(e.target.checked)}
+                    />
+                    <span>提交后立即推送到远端 <code>origin/{mainBranchName}</code></span>
+                  </label>
+                ) : null}
+
+                {mainPushError ? (
+                  <div className="notice-banner warn" style={{ marginBottom: 12 }}>
+                    {mainPushError}
+                  </div>
+                ) : null}
+
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  style={{ width: "100%" }}
+                  disabled={
+                    committingMain ||
+                    (!mainHasChanges && !mainHasUnpushed) ||
+                    (mainHasChanges && !mainCommitMsg.trim())
+                  }
+                >
+                  {committingMain ? (
+                    <>
+                      <RefreshCw size={13} className="icon-spin" />
+                      正在提交…
+                    </>
+                  ) : mainHasChanges ? (
+                    <>
+                      <GitCommitHorizontal size={14} aria-hidden="true" />
+                      {mainPushAfterCommit && mainBranchStatus?.hasRemote
+                        ? `提交并推送到 ${mainBranchName}`
+                        : `提交到本地 ${mainBranchName}`}
+                    </>
+                  ) : mainHasUnpushed ? (
+                    <>
+                      <GitCommitHorizontal size={14} aria-hidden="true" />
+                      推送 {mainBranchStatus?.unpushedCount} 个本地提交
+                    </>
+                  ) : (
+                    <>
+                      <GitCommitHorizontal size={14} aria-hidden="true" />
+                      暂无可提交改动
+                    </>
+                  )}
+                </button>
+
+                {mainHasChanges ? (
+                  <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      style={{ flex: 1 }}
+                      disabled={movingMainToDraft || committingMain}
+                      onClick={() => void handleMoveMainToDraftClick()}
+                      title="把当前未提交改动迁移到新草稿分支，主分支恢复干净"
+                    >
+                      <GitBranch size={13} aria-hidden="true" />
+                      {movingMainToDraft ? "正在转草稿…" : "转为独立草稿"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      disabled={committingMain || movingMainToDraft}
+                      onClick={onRequestDiscardMain}
+                      title="撤销主分支上的全部未提交改动"
+                    >
+                      <RotateCcw size={13} aria-hidden="true" />
+                      撤销改动
+                    </button>
+                  </div>
+                ) : null}
+              </form>
             ) : !isEditableTask || !activeTask ? (
               <div className="rp-empty">
                 <p className="rp-copy">

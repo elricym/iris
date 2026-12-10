@@ -770,6 +770,43 @@ func PushBranch(ctx context.Context, worktreePath, branchName string) error {
 	return err
 }
 
+// CurrentBranch returns the currently checked-out branch name in dir (empty if detached).
+func CurrentBranch(ctx context.Context, dir string) string {
+	out, err := RunGit(ctx, dir, "symbolic-ref", "--short", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// UnpushedCount returns the number of local commits ahead of the upstream tracking branch (or origin/<branch>).
+func UnpushedCount(ctx context.Context, dir, branch string) int {
+	if out, err := RunGit(ctx, dir, "rev-list", "--count", "@{u}..HEAD"); err == nil {
+		if n, parseErr := strconv.Atoi(strings.TrimSpace(out)); parseErr == nil && n >= 0 {
+			return n
+		}
+	}
+	if branch != "" {
+		if out, err := RunGit(ctx, dir, "rev-list", "--count", "origin/"+branch+"..HEAD"); err == nil {
+			if n, parseErr := strconv.Atoi(strings.TrimSpace(out)); parseErr == nil && n >= 0 {
+				return n
+			}
+		}
+	}
+	return 0
+}
+
+// DiscardWorkingTreeChanges reverts all tracked and untracked uncommitted changes in dir without touching commits.
+func DiscardWorkingTreeChanges(ctx context.Context, dir string) error {
+	if _, err := RunGit(ctx, dir, "reset", "--hard", "HEAD"); err != nil {
+		return err
+	}
+	if _, err := RunGit(ctx, dir, "clean", "-fd"); err != nil {
+		return err
+	}
+	return nil
+}
+
 const prJSONFields = "number,url,title,state,mergeable,isDraft,reviewDecision,headRefName,baseRefName,updatedAt,mergedAt,closedAt"
 
 // GetPRStatus fetches PR metadata for branchName using `gh pr view`.

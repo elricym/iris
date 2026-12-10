@@ -11,6 +11,9 @@ export type DraftContextKey = string;
 
 export const MAIN_CONTEXT_KEY: DraftContextKey = "main";
 
+/** Synthetic task ID used when an AI edit agent runs directly on the main branch. */
+export const MAIN_EDIT_TASK_ID = "__main__";
+
 export function draftContextKey(taskId: string | null | undefined): DraftContextKey {
   return taskId ? `task:${taskId}` : MAIN_CONTEXT_KEY;
 }

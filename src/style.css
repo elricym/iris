@@ -941,6 +941,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .status-dot.main { background: var(--success); }
+.status-dot.main-editing { background: var(--warning); }
 .status-dot.plain { background: var(--text-muted); }
 .status-dot.draft { background: var(--accent); }
 .status-dot.submitted { background: var(--warning); }
@@ -978,6 +979,14 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .count-pill.success {
   background: var(--success-soft);
   color: var(--success);
+}
+
+.count-pill.warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: var(--warning-soft);
+  color: var(--warning);
 }
 
 /* FileTree with smooth chevron & folder expand */
@@ -1356,6 +1365,38 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .context-banner.external {
   background: var(--agent-soft);
   color: var(--text-primary);
+}
+
+.context-banner.main-warn {
+  background: var(--warning-soft);
+  color: var(--text-primary);
+  border-bottom-color: color-mix(in srgb, var(--warning) 28%, var(--border-subtle));
+}
+
+.context-banner.main-warn .context-banner-warn-icon {
+  color: var(--warning);
+  flex-shrink: 0;
+}
+
+.main-ai-checkbox {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border-subtle) 85%, transparent);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.main-ai-checkbox input[type="checkbox"] {
+  margin-top: 2px;
+  accent-color: var(--warning);
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 .context-banner-info {

@@ -90,6 +90,25 @@ func TestBuildEditPrompt(t *testing.T) {
 			t.Fatalf("edit prompt missing %q:\n%s", want, prompt)
 		}
 	}
+
+	mainPrompt := BuildEditPrompt(EditPromptInput{
+		WorktreePath: "/tmp/repo-main",
+		TaskTitle:    "主分支 (main)",
+		ActiveFile:   "README.md",
+		Instruction:  "修正错别字",
+		IsMainBranch: true,
+	})
+	for _, want := range []string{
+		"/tmp/repo-main",
+		"主分支工作目录",
+		"严禁执行 git push、git commit、切换分支",
+		"`README.md`",
+		"修正错别字",
+	} {
+		if !strings.Contains(mainPrompt, want) {
+			t.Fatalf("main edit prompt missing %q:\n%s", want, mainPrompt)
+		}
+	}
 }
 
 func TestRunnerStartStreamingErrorAndStop(t *testing.T) {
