@@ -150,7 +150,7 @@ interface RightPanelProps {
   onRunningTasksChange: (taskIds: string[]) => void;
   onOpenDiff: () => void;
   onNotify: Notify;
-  isMainEditing: boolean;
+  isMainContext: boolean;
   mainBranchStatus: MainBranchStatus | null;
   onMainStatusChanged: () => Promise<void> | void;
   onMoveMainToDraft: () => Promise<void>;
@@ -233,7 +233,7 @@ export const RightPanel = React.memo(function RightPanel({
   onRunningTasksChange,
   onOpenDiff,
   onNotify,
-  isMainEditing,
+  isMainContext,
   mainBranchStatus,
   onMainStatusChanged,
   onMoveMainToDraft,
@@ -261,7 +261,7 @@ export const RightPanel = React.memo(function RightPanel({
 
   useEffect(() => {
     setAllowDirectMainAI(false);
-  }, [repoPath, isMainEditing, activeTask?.id]);
+  }, [repoPath, isMainContext, activeTask?.id]);
 
   useEffect(() => {
     setMainPushError("");
@@ -321,16 +321,13 @@ export const RightPanel = React.memo(function RightPanel({
   const mergeLogRef = useRef<HTMLPreElement>(null);
 
   const isEditableTask = Boolean(activeTask && activeTask.owner === "user");
-  const isMainContext = !activeTask && isGitRepo;
-  const isMainDirectEdit = isMainContext && isMainEditing;
   const mainBranchName = mainBranchStatus?.branch || "main";
   const mainHasChanges = Boolean(mainBranchStatus?.dirty);
   const mainHasUnpushed = Boolean((mainBranchStatus?.unpushedCount ?? 0) > 0);
-  const showMainSubmitPanel = isMainContext && (isMainEditing || mainHasChanges || mainHasUnpushed);
   const currentTaskId =
     isEditableTask && activeTask
       ? activeTask.id
-      : isMainDirectEdit
+      : isMainContext
       ? MAIN_EDIT_TASK_ID
       : "";
 
@@ -676,7 +673,7 @@ export const RightPanel = React.memo(function RightPanel({
       tid = activeTask.id;
       workDir = activeTask.worktreePath;
       taskTitle = activeTask.title;
-    } else if (isMainDirectEdit && allowDirectMainAI) {
+    } else if (isMainContext && allowDirectMainAI) {
       tid = MAIN_EDIT_TASK_ID;
       workDir = repoPath;
       taskTitle = `主分支 (${mainBranchName})`;
@@ -964,12 +961,12 @@ export const RightPanel = React.memo(function RightPanel({
               className={`rp-tab ${tab === "submit" ? "active" : ""}`}
               onClick={() => onTabChange("submit")}
             >
-              {showMainSubmitPanel ? (
+              {isMainContext ? (
                 <GitCommitHorizontal size={13} aria-hidden="true" />
               ) : (
                 <GitMerge size={13} aria-hidden="true" />
               )}
-              <span>{showMainSubmitPanel ? "提交" : "合并"}</span>
+              <span>{isMainContext ? "提交" : "合并"}</span>
               {mergeRunning ? <span className="pulse-dot" /> : null}
             </button>
             <button
@@ -1178,7 +1175,7 @@ export const RightPanel = React.memo(function RightPanel({
                   </div>
                 </div>
 
-                {isMainDirectEdit ? (
+                {isMainContext ? (
                   <div className={`notice-banner ${allowDirectMainAI ? "warn" : ""}`} style={{ marginBottom: 12 }}>
                     {allowDirectMainAI ? (
                       <>
@@ -1207,7 +1204,7 @@ export const RightPanel = React.memo(function RightPanel({
                   <div className="notice-banner" style={{ marginBottom: 12 }}>
                     {activeTask?.owner === "external"
                       ? "这份草稿由 Agent 创建，在 Iris 中只读。"
-                      : "当前是只读的正式版。"}
+                      : "当前文件夹只读。"}
                     发送后会先自动创建<strong>草稿</strong>，再让 {selectedRunnerLabel} 在草稿里修改，正式版不受影响。
                   </div>
                 ) : null}
@@ -1270,7 +1267,7 @@ export const RightPanel = React.memo(function RightPanel({
                     ) : (
                       <>
                         <Send size={13} />
-                        {isMainDirectEdit && allowDirectMainAI
+                        {isMainContext && allowDirectMainAI
                           ? `让 ${selectedRunnerLabel} 直接改主分支`
                           : `让 ${selectedRunnerLabel} 修改`}
                       </>
@@ -1304,14 +1301,14 @@ export const RightPanel = React.memo(function RightPanel({
                   />
                 ) : null}
 
-                {curEditRun?.status === "done" && (isEditableTask || isMainDirectEdit) ? (
+                {curEditRun?.status === "done" && (isEditableTask || isMainContext) ? (
                   <div className="rp-next-actions">
                     <button type="button" className="btn btn-sm" onClick={onOpenDiff}>
                       <FileDiff size={13} />
                       查看改动
                     </button>
                     <button type="button" className="btn btn-sm" onClick={() => onTabChange("submit")}>
-                      {isMainDirectEdit ? (
+                      {isMainContext ? (
                         <>
                           <GitCommitHorizontal size={13} aria-hidden="true" />
                           去提交
@@ -1363,7 +1360,7 @@ export const RightPanel = React.memo(function RightPanel({
                   </button>
                 ) : null}
               </div>
-            ) : showMainSubmitPanel ? (
+            ) : isMainContext ? (
               <form onSubmit={handleCommitMain}>
                 <div className="notice-banner warn">
                   <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, marginBottom: 4 }}>
@@ -1514,7 +1511,7 @@ export const RightPanel = React.memo(function RightPanel({
             ) : !isEditableTask || !activeTask ? (
               <div className="rp-empty">
                 <p className="rp-copy">
-                  点「编辑主分支」直接修改本地文件，或点「新建草稿」在独立副本里编辑后再合并。
+                  打开主分支可直接修改本地文件，或点「新建草稿」在独立副本里编辑后再合并。
                 </p>
                 {userTasks.length > 0 ? (
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>

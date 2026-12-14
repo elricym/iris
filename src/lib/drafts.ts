@@ -1,8 +1,8 @@
-import type { AgentSession, TaskInfo } from "../mygo";
+import type { AgentSession, RepoInfo, TaskInfo } from "../mygo";
 
 /**
  * In Iris a worktree *is* a draft: every conversation belongs either to one draft
- * (its `taskId`) or to the read-only main version. These helpers keep that single
+ * (its `taskId`) or to the main version. These helpers keep that single
  * mapping in one place for the sidebar, the right panel and context switching.
  */
 
@@ -120,4 +120,15 @@ export function formatRelativeTime(iso: string, now: number = Date.now()): strin
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const dd = String(d.getDate()).padStart(2, "0");
   return `${mm}-${dd}`;
+}
+
+// Never fall back to writing main while a draft is unavailable or still loading.
+export function editableRoot(
+  context: "main" | "task" | "worktrees",
+  repo: Pick<RepoInfo, "isGitRepo" | "path"> | null,
+  task: Pick<TaskInfo, "owner" | "worktreePath"> | null
+): string {
+  if (context === "main" && repo?.isGitRepo) return repo.path;
+  if (context === "task" && task?.owner === "user") return task.worktreePath;
+  return "";
 }

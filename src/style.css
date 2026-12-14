@@ -941,7 +941,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .status-dot.main { background: var(--success); }
-.status-dot.main-editing { background: var(--warning); }
 .status-dot.plain { background: var(--text-muted); }
 .status-dot.draft { background: var(--accent); }
 .status-dot.submitted { background: var(--warning); }
@@ -1376,11 +1375,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .context-banner.main-summary {
   color: var(--text-secondary);
   background: var(--bg-canvas);
-}
-
-.mode-badge.editing {
-  color: var(--warning-text);
-  background: var(--warning-soft);
 }
 
 .branch-name {

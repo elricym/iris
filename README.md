@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>A desktop workspace for writing docs with people and multiple AI agents.</b><br />
-  Read by default, edit the local main branch directly, or work with AI in an isolated draft and review before merging.
+  Open a file and edit the local main branch directly, or work with AI in an isolated draft and review before merging.
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@ In practice, though, a few things get in the way:
 
 | The situation | What you'd usually do | In Iris |
 | --- | --- | --- |
-| You just want to **read** a doc, but you get raw Markdown with no outline and links you can't click | Switch editors, install plugins, or read it on GitHub | The default view is a formatted **read-only reader** with an outline, `[[wiki links]]`, code highlighting, and previews for PDFs, images and tables |
+| You just want to **read** a doc, but you get raw Markdown with no outline and links you can't click | Switch editors, install plugins, or read it on GitHub | The default view is a formatted **live preview** with an outline, `[[wiki links]]`, code highlighting, and previews for PDFs, images and tables |
 | You want to change one sentence but are afraid of messing up the main branch, and `branch` / `worktree` mean nothing to you | Learn Git first, or edit the main folder and hope for the best | Click **New draft**. Iris quietly creates an **isolated draft** (a Git worktree). The main version doesn't change at all |
 | Several agents are editing the same repo, overwriting each other, and you can't tell who is changing what | Create worktrees by hand, open a terminal per agent, keep track of paths | Every draft is isolated by design. Iris also **finds** worktrees and sessions that outside agents are already using and shows them in the sidebar |
 | You ask an AI to edit a doc, and a chat dialog takes over the whole screen | Switch to a terminal and wait | The right panel runs your local `claude` / `codex` / `agy` / `gemini` **in the background**. You keep reading and writing while its output streams in |
@@ -46,7 +46,7 @@ In short: **Iris uses Git as a safety net you never have to see.** Non-engineers
 
 ```mermaid
 flowchart LR
-    A["📖 Main version (read-only by default)<br/>your repo folder"] -- "New draft / ⌘I" --> B["✏️ Isolated draft<br/>~/.iris/worktrees/…"]
+    A["📖 Main version<br/>your repo folder"] -- "New draft / ⌘I" --> B["✏️ Isolated draft<br/>~/.iris/worktrees/…"]
     B -- "you edit" --> B
     B -- "AI edit in the right panel<br/>claude / codex / agy / gemini" --> B
     B -- "Submit for review<br/>commit + push + PR" --> C["🔍 In review"]
@@ -56,11 +56,11 @@ flowchart LR
 
 **Three core ideas:**
 
-1. **Main version**: the contents of your repo folder. It opens read-only. Choose **Edit main branch** to autosave changes locally. **Finish editing** returns to reading and keeps your changes. Commit and push are separate actions. If the repo has a remote, Iris syncs it safely in the background: only `fetch` plus a `--ff-only` fast-forward, and never when the main folder has uncommitted changes.
+1. **Main version**: the contents of your repo folder. Open a file and type to autosave changes locally. Commit and push are separate actions. If the repo has a remote, Iris syncs it safely in the background: only `fetch` plus a `--ff-only` fast-forward, and never when the main folder has uncommitted changes.
 2. **Draft**: when you choose New draft, Iris creates a Git worktree on its own branch (`task/<time>-<title>`) under `~/.iris/worktrees/<repo-hash>/`. It is fully isolated from the main version and from other drafts. Changes save automatically as you type, and you can view the diff at any time.
 3. **Review and merge**: when you submit, Iris pushes and opens a PR if the repo has a GitHub remote. For a local-only repo, it commits to the draft branch. You can then have a local agent merge it using the instructions Iris generates, or copy those instructions to any agent you like.
 
-> The app's interface is currently in Chinese. Button names in this README are translated; the on-screen labels are: Edit main branch = 编辑主分支, New draft = 新建草稿, AI edit = AI 修改, Submit for review = 提交审核, Main version = 正式版, Draft = 草稿.
+> The app's interface is currently in Chinese. Button names in this README are translated; the on-screen labels are: New draft = 新建草稿, AI edit = AI 修改, Submit for review = 提交审核, Main version = 正式版, Draft = 草稿.
 
 ---
 
@@ -80,7 +80,7 @@ flowchart LR
 - CodeMirror 6 inline live preview: what you see is close to the rendered result, but the file stays plain Markdown.
 - Debounced autosave. Changes are written to disk before you switch files or close the window (`⌘W`).
 - A per-file diff of each draft against the main version.
-- Creating a file or folder in read-only mode opens a draft. In direct editing mode it writes to the local repository.
+- New files and folders go directly into the current checkout.
 
 ### AI collaboration: edits beside you, no interruptions
 
@@ -122,8 +122,8 @@ Download the latest `iris-<version>-arm64.dmg` from [GitHub Releases](https://gi
 ### First run
 
 1. Open Iris and pick a folder (or open the sample knowledge base).
-2. Browse the file tree on the left. What you see is the read-only main version.
-3. Choose **Edit main branch** or **New draft**, or press `⌘I` to open the AI panel.
+2. Browse the file tree on the left. Open a file to edit it in place.
+3. Type directly on the main branch, choose **New draft** for isolation, or press `⌘I` to open the AI panel.
 4. For direct edits, review the changes and commit locally. Push when ready. For drafts, review the merge panel before starting the merge.
 
 ### Keyboard shortcuts

@@ -358,9 +358,9 @@ func (m *Manager) CreateDemoRepo(ctx context.Context) (RepoInfo, error) {
 
 ## 核心工作方式
 
-1. **默认只读主视图**：你现在看到的是干净、实时同步的正式版内容。
-2. **点编辑 = 自动开启 Task**：点击右上角 **「开始编辑」**，应用会在后台自动创建一个隔离的 Git Worktree 草稿沙盒，完全不会和正在干活的 AI Agent 互相覆盖。
-3. **完成任务 = 提交 PR + AI 合并**：写完后点击 **「完成并提交」**，一键生成 PR 与结构化 Merge Prompt，或直接唤起本机 Claude / Codex 帮你检查格式并合并。
+1. **直接编辑**：打开主分支里的文件即可修改，改动自动保存到本地。
+2. **独立草稿**：点「新建草稿」从已提交的版本开始，或在提交面板将现有改动转为草稿。
+3. **提交与推送**：先查看改动，再决定是否提交到本地或推送到远端。
 
 ## 快速跳转
 
@@ -374,7 +374,7 @@ func (m *Manager) CreateDemoRepo(ctx context.Context) (RepoInfo, error) {
 
 ## Phase 1：最小可用闭环
 
-- [x] 只读主视图自动同步主干
+- [x] 主视图自动同步主干
 - [x] 点击编辑自动创建 Worktree Task 沙盒
 - [x] 侧边栏并行展示个人 Tasks 与外部 Agent Worktrees
 - [x] 提交 PR + 一键复制 Merge Prompt / 唤起本地 Agent CLI
@@ -386,7 +386,7 @@ func (m *Manager) CreateDemoRepo(ctx context.Context) (RepoInfo, error) {
 - [ ] 粘贴图片自动归档至相对路径
 
 ` + "```mermaid\n" + `flowchart LR
-  Read[只读正式版] --> Task[Worktree 草稿任务]
+  Read[主分支] --> Task[Worktree 草稿任务]
   Task --> PR[自动提交 PR]
   PR --> Agent[Agent 智能合并]
   Agent --> Read
@@ -408,7 +408,7 @@ func (m *Manager) CreateDemoRepo(ctx context.Context) (RepoInfo, error) {
 - 确定使用 MyGo + CodeMirror 6 构建轻量桌面端
 
 ### 待办
-- 试着点击右上角 **「开始编辑」**，修改本段内容并体验完整的 Task 提交流程！
+- 试着直接修改本段内容，然后点击「查看改动」。
 `,
 	}
 

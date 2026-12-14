@@ -128,7 +128,7 @@ bun run dev:web && go test -v ./...
 无语言标注的纯代码块（悬停或聚焦显示浮动复制栏）：
 
 \`\`\`
-status=ready · workspace=/demo-vault · mode=read-only
+status=ready · workspace=/demo-vault · mode=autosave
 \`\`\`
 
 ## 快速跳转
@@ -144,7 +144,7 @@ status=ready · workspace=/demo-vault · mode=read-only
 
 ## Phase 1：最小可用闭环
 
-- [x] 只读主视图自动同步主干
+- [x] 主视图自动同步主干
 - [x] 点击编辑自动创建独立草稿副本
 - [x] 侧边栏并行展示个人草稿与外部 AI 进展
 - [x] 支持 Code 语法高亮、HTML 网页渲染、PDF 与 CSV 表格
@@ -289,7 +289,7 @@ func (s *Server) Search(query string) ([]string, error) {
       "设计稿/架构示意图.svg": `<svg xmlns="http://www.w3.org/2000/svg" width="520" height="220" viewBox="0 0 520 220">
   <rect width="520" height="220" rx="16" fill="#f3eff8"/>
   <rect x="28" y="76" width="124" height="68" rx="12" fill="#ffffff" stroke="#7c5cbf" stroke-width="2"/>
-  <text x="90" y="106" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="600" fill="#1e1a28">只读正式版</text>
+  <text x="90" y="106" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="600" fill="#1e1a28">主分支</text>
   <text x="90" y="126" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#584f6b">origin/main</text>
   <line x1="152" y1="110" x2="196" y2="110" stroke="#7c5cbf" stroke-width="2"/>
   <rect x="198" y="76" width="124" height="68" rx="12" fill="#7c5cbf"/>
