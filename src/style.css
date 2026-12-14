@@ -986,7 +986,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 3px;
   background: var(--warning-soft);
-  color: var(--warning);
+  color: var(--warning-text);
 }
 
 /* FileTree with smooth chevron & folder expand */
@@ -1373,9 +1373,34 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border-bottom-color: color-mix(in srgb, var(--warning) 28%, var(--border-subtle));
 }
 
-.context-banner.main-warn .context-banner-warn-icon {
-  color: var(--warning);
-  flex-shrink: 0;
+.context-banner.main-summary {
+  color: var(--text-secondary);
+  background: var(--bg-canvas);
+}
+
+.mode-badge.editing {
+  color: var(--warning-text);
+  background: var(--warning-soft);
+}
+
+.branch-name {
+  max-width: min(18vw, 220px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+}
+
+.save-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 940px) {
+  .topbar-right { gap: 4px; }
+  .topbar-right .btn { padding-inline: 8px; }
+  .context-banner { padding-inline: 10px; gap: 6px; }
+  .context-banner-info { column-gap: 6px; row-gap: 2px; }
 }
 
 .main-ai-checkbox {
@@ -4154,7 +4179,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   margin-bottom: 12px;
   background: color-mix(in srgb, var(--accent) 6%, transparent);
   border: 1px solid transparent;
-  border-left: 3px solid color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--text-secondary);
 }
 
@@ -4193,6 +4217,16 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   max-width: min(560px, calc(100vw - 32px));
   z-index: 50;
   pointer-events: none;
+}
+
+/* Keep notices clear of the commit and AI controls in narrow windows. */
+@media (max-width: 1080px) {
+  .app-shell:has(.with-right-wide) .toast-stack {
+    left: 16px;
+    translate: none;
+    max-width: 46vw;
+    align-items: flex-start;
+  }
 }
 
 .toast {

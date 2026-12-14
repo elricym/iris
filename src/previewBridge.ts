@@ -90,7 +90,7 @@ export function installBrowserPreviewMock() {
 
 ## 核心工作方式
 
-1. **默认只读正式版**：你现在看到的是干净、实时同步的正式版内容。
+1. **选择编辑方式**：直接编辑主分支并保存到本地，或新建独立草稿，审阅后再合并。
 2. **多格式原生渲染**：支持 Markdown Live Preview、源码语法高亮、HTML 网页预览、PDF 文档、SVG/图片与 CSV 表格。
 3. **非阻塞提交审核与 AI 合并**：写完后在右侧栏直接提交审核，并调起本机 \`agy\` 协助检查格式、处理冲突并合并。
 
@@ -346,7 +346,8 @@ func (s *Server) Search(query string) ([]string, error) {
     },
   };
 
-  const baseFiles = filesByRoot[mainRoot] ?? {};
+  let baseFiles = { ...filesByRoot[mainRoot] };
+  let unpushedCount = 0;
   filesByRoot[task1Root] = {
     ...baseFiles,
     "项目规划/产品路线图.md":
@@ -1461,7 +1462,7 @@ func (s *Server) Search(query string) ([]string, error) {
       }
       const id = "task-" + Date.now();
       const wt = `/.iris/worktrees/${repoPath === plainRoot ? "plain" : "demo"}/${id}`;
-      filesByRoot[wt] = { ...(filesByRoot[repoPath] ?? baseFiles) };
+      filesByRoot[wt] = { ...(repoPath === mainRoot ? baseFiles : filesByRoot[repoPath]) };
       const next: TaskInfo = {
         id,
         title,
@@ -1575,17 +1576,20 @@ index 0000000..c51f0a2
         branch: "main",
         dirty: changed.length > 0,
         changedFiles: changed,
-        unpushedCount: 0,
+        unpushedCount,
         hasRemote: repoPath === mainRoot,
       };
     },
     "AppService.CommitMain": (repoPath: string, message: string, push: boolean): CommitMainResult => {
-      if (!message.trim()) throw new Error("请输入提交说明");
+      const { dirty } = handlers["AppService.GetMainBranchStatus"]!(repoPath) as MainBranchStatus;
+      if (dirty && !message.trim()) throw new Error("请输入提交说明");
       if (repoPath === mainRoot && filesByRoot[mainRoot]) {
-        Object.assign(baseFiles, filesByRoot[mainRoot]);
+        baseFiles = { ...filesByRoot[mainRoot] };
+        if (dirty) unpushedCount++;
+        if (push) unpushedCount = 0;
       }
       const status = handlers["AppService.GetMainBranchStatus"]!(repoPath) as MainBranchStatus;
-      return { committed: true, pushed: push && status.hasRemote, status };
+      return { committed: dirty, pushed: push && status.hasRemote, status };
     },
     "AppService.DiscardMainChanges": (repoPath: string): MainBranchStatus => {
       if (repoPath === mainRoot) {

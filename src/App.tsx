@@ -1,8 +1,9 @@
+import { SaveQueue } from "./lib/saveQueue";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currentWindow, isMyGo, onFileDrop } from "mygo-runtime";
 import {
-  AlertTriangle,
   Asterisk,
+  BookOpen,
   CheckCircle2,
   Compass,
   Edit3,
@@ -28,7 +29,6 @@ import {
   Search,
   SquareTerminal,
   Trash2,
-  Unlock,
   X,
 } from "lucide-react";
 import {
@@ -106,6 +106,7 @@ const SIDEBAR_NARROW_DEFAULT_WIDTH = 232;
 // Drafts listed in the sidebar before "show all" (the open draft always stays visible)
 const SIDEBAR_DRAFT_LIMIT = 8;
 /** Below this width a wide right panel (AI / merge) collapses the left sidebar. */
+const MAX_TEXT_BYTES = 3 * 1024 * 1024;
 const NARROW_SHELL_WIDTH = 1080;
 /** Below this width the drafts overview collapses the sidebar so long titles fit. */
 const NARROW_OVERVIEW_WIDTH = 960;
@@ -331,7 +332,7 @@ export function App() {
   const [content, setContent] = useState<string>("");
   const [codeOutline, setCodeOutline] = useState<OutlineHeading[]>([]);
   const [activeCodeLine, setActiveCodeLine] = useState<number>(0);
-  const [saveState, setSaveState] = useState<"saved" | "saving" | "dirty">("saved");
+  const [saveState, setSaveState] = useState<"saved" | "saving" | "dirty" | "error">("saved");
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState<number | null>(() => loadSavedSidebarWidth());
@@ -392,7 +393,9 @@ export function App() {
   const [notices, setNotices] = useState<Notice[]>([]);
   const noticeIdRef = useRef(0);
   const saveTimerRef = useRef<number | null>(null);
-  const latestContentRef = useRef<string>("");
+  const [saves] = useState(() => new SaveQueue());
+  const loadSeq = useRef(0);
+  const [loadedKey, setLoadedKey] = useState("");
   const docScrollRef = useRef<DocumentScrollHandle | null>(null);
   const pendingScrollRatioRef = useRef<number | null>(null);
   const pendingLinkTargetRef = useRef<{ line?: number; fragment?: string } | null>(null);
@@ -462,7 +465,6 @@ export function App() {
 
   const [mainBranchStatus, setMainBranchStatus] = useState<MainBranchStatus | null>(null);
   const [mainEditUnlocked, setMainEditUnlocked] = useState(false);
-  const [mainEditConfirmOpen, setMainEditConfirmOpen] = useState(false);
   const [discardMainOpen, setDiscardMainOpen] = useState(false);
   const [discardingMain, setDiscardingMain] = useState(false);
   const [movingMainToDraft, setMovingMainToDraft] = useState(false);
@@ -482,11 +484,14 @@ export function App() {
   const mainHasChanges = Boolean(mainBranchStatus?.dirty);
   const mainHasUnpushed = Boolean((mainBranchStatus?.unpushedCount ?? 0) > 0);
   const mainAIRunning = runningSet.has(MAIN_EDIT_TASK_ID);
-  const isMainEditing = Boolean(isGitRepo && (mainEditUnlocked || mainHasChanges || mainAIRunning));
+  const isMainEditing = Boolean(isGitRepo && mainEditUnlocked);
   const showMainInProgress = Boolean(
     isGitRepo && (mainEditUnlocked || mainHasChanges || mainHasUnpushed || mainAIRunning)
   );
   const isEditableMain = Boolean(activeCtx.kind === "main" && isMainEditing);
+  useEffect(() => {
+    if (activeCtx.kind !== "main" && !mainAIRunning) setMainEditUnlocked(false);
+  }, [activeCtx.kind, mainAIRunning]);
   const isEditableCurrent = isEditableTask || isEditableMain;
 
   const mainDiffTask = useMemo<TaskInfo | null>(() => {
@@ -572,10 +577,13 @@ export function App() {
     [activeCodeLine, codeOutline, isMarkdownFile]
   );
 
+  const statusSeq = useRef(0);
   const refreshMainBranchStatus = useCallback(async (repoPath: string) => {
     if (!repoPath) return null;
+    const seq = ++statusSeq.current;
     try {
       const st = await AppService.getMainBranchStatus(repoPath);
+      if (seq !== statusSeq.current) return null;
       setMainBranchStatus(st);
       setRepo((prev) =>
         prev && prev.path === repoPath && prev.mainDirty !== st.dirty
@@ -587,6 +595,12 @@ export function App() {
       return null;
     }
   }, []);
+
+  useEffect(() => {
+    if (!repo?.path || !isGitRepo) return;
+    void refreshMainBranchStatus(repo.path);
+    return () => { statusSeq.current++; };
+  }, [repo?.path, isGitRepo, refreshMainBranchStatus]);
 
   // Refresh tasks list (and main-branch status so external edits are picked up immediately)
   const refreshTasks = useCallback(async (repoPath: string) => {
@@ -659,39 +673,25 @@ export function App() {
 
   // Load active file metadata, local asset URL (for PDF/HTML/Image/Media), and text content
   const loadFileContent = useCallback(async (rootDir: string, relPath: string) => {
-    if (!rootDir || !relPath) {
-      setFileStat(null);
-      setFileUrl("");
-      setContent("");
-      latestContentRef.current = "";
-      return;
-    }
+    if (!rootDir || !relPath || saves.dirty) return;
+    const seq = ++loadSeq.current;
     try {
       const stat = await AppService.statFile(rootDir, relPath);
-      setFileStat(stat);
-
       const needsUrl =
         stat.kind === "pdf" ||
         stat.kind === "image" ||
         stat.kind === "media" ||
         stat.kind === "html";
 
-      if (needsUrl) {
-        const url = await AppService.getFileURL(rootDir, relPath).catch(() => "");
-        setFileUrl(url);
-      } else {
-        setFileUrl("");
-      }
-
+      const url = needsUrl ? await AppService.getFileURL(rootDir, relPath).catch(() => "") : "";
       const readableText = !stat.isBinary || stat.ext === ".svg";
-      if (readableText && stat.size <= 3 * 1024 * 1024) {
-        const text = await AppService.readFile(rootDir, relPath);
-        setContent(text);
-        latestContentRef.current = text;
-      } else {
-        setContent("");
-        latestContentRef.current = "";
-      }
+      const text = readableText && stat.size <= MAX_TEXT_BYTES
+        ? await AppService.readFile(rootDir, relPath) : "";
+      if (seq !== loadSeq.current || saves.dirty) return;
+      setFileStat(stat);
+      setFileUrl(url);
+      setContent(text);
+      setLoadedKey(`${rootDir}::${relPath}`);
       setSaveState("saved");
 
       if (pendingLinkTargetRef.current) {
@@ -716,6 +716,7 @@ export function App() {
       }
     } catch {
       const tree = await AppService.listFiles(rootDir);
+      if (seq !== loadSeq.current || saves.dirty) return;
       setFiles(tree ?? []);
       const fallback = findFirstMarkdown(tree ?? []);
       if (fallback && fallback !== relPath) {
@@ -724,10 +725,11 @@ export function App() {
         setFileStat(null);
         setFileUrl("");
         setContent("");
-        latestContentRef.current = "";
+        setLoadedKey("");
+        setActiveFile("");
       }
     }
-  }, []);
+  }, [saves]);
 
   useEffect(() => {
     if (!activeRootDir) return;
@@ -736,51 +738,44 @@ export function App() {
 
   useEffect(() => {
     if (!activeRootDir || !activeFile) return;
-    loadFileContent(activeRootDir, activeFile);
+    void loadFileContent(activeRootDir, activeFile);
+    return () => { loadSeq.current++; };
   }, [activeRootDir, activeFile, loadFileContent]);
 
-  // Auto-save inside active user Task worktree OR unlocked main branch
-  const flushSave = useCallback(
-    async (textToSave?: string) => {
-      if (saveTimerRef.current) {
-        window.clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
+  const flushSave = useCallback(async () => {
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = null;
+    if (!saves.dirty) return true;
+    setSaveState("saving");
+    try {
+      await saves.flush();
+      setNotices((prev) => prev.filter((notice) => !notice.message.startsWith("保存失败：")));
+      setSaveState("saved");
+      if (repo) {
+        if (isEditableMain) void refreshMainBranchStatus(repo.path);
+        else void refreshTasks(repo.path);
       }
-      if (!activeFile || !repo) return;
-      const targetDir = isEditableTask && activeTask
-        ? activeTask.worktreePath
-        : isEditableMain
-        ? repo.path
-        : "";
-      if (!targetDir) return;
-      const body = textToSave ?? latestContentRef.current;
-      setSaveState("saving");
-      try {
-        await AppService.writeFile(targetDir, activeFile, body);
-        setSaveState("saved");
-        await refreshTasks(repo.path);
-      } catch (err) {
-        setSaveState("dirty");
-        notify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
-      }
-    },
-    [activeFile, activeTask, isEditableMain, isEditableTask, notify, refreshTasks, repo]
-  );
+      return true;
+    } catch (err) {
+      setSaveState("error");
+      notify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      return false;
+    }
+  }, [saves, notify, isEditableMain, refreshMainBranchStatus, refreshTasks, repo]);
 
   // Safe context & file switchers: always flush pending debounced edits before switching
   const switchContext = useCallback(
     async (next: ActiveContext, preserveScroll = false) => {
-      if (saveTimerRef.current || saveState === "dirty") {
-        await flushSave();
-      }
+      if (!(await flushSave())) return;
       if (preserveScroll) {
         pendingScrollRatioRef.current = docScrollRef.current?.getScrollRatio() ?? 0;
       } else {
         pendingScrollRatioRef.current = null;
       }
       setActiveCtx(next);
+      return true;
     },
-    [flushSave, saveState]
+    [flushSave]
   );
 
   const switchFile = useCallback(
@@ -793,26 +788,24 @@ export function App() {
         }
         return;
       }
-      if (saveTimerRef.current || saveState === "dirty") {
-        await flushSave();
-      }
+      if (!(await flushSave())) return;
       pendingScrollRatioRef.current = null;
       pendingLinkTargetRef.current = linkTarget && (linkTarget.line || linkTarget.fragment) ? linkTarget : null;
       setActiveFile(relPath);
     },
-    [activeFile, flushSave, saveState]
+    [activeFile, flushSave]
   );
 
   // Flush unsaved debounced edits before window unload
   useEffect(() => {
     const onBeforeUnload = () => {
-      if (saveTimerRef.current) {
+      if (saves.dirty) {
         void flushSave();
       }
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [flushSave]);
+  }, [flushSave, saves]);
 
   const startInlineCreate = useCallback(
     (kind: "file" | "folder", parentDir = "") => {
@@ -839,7 +832,7 @@ export function App() {
   const revealRightTab = useCallback((tab: RightPanelTab) => {
     setRightPanelTab(tab);
     setRightPanelOpen(true);
-    if (tab !== "outline" && window.innerWidth < NARROW_SHELL_WIDTH) setSidebarOpen(false);
+    if (window.innerWidth < (tab === "outline" ? 940 : NARROW_SHELL_WIDTH)) setSidebarOpen(false);
   }, []);
 
   // Global keyboard shortcuts (Cmd+K search, Cmd+N new file, Cmd+\ sidebar, Cmd+I AI Edit panel, Cmd+Shift+G worktree tracker, Cmd+W hide window on macOS)
@@ -875,7 +868,8 @@ export function App() {
         }
       } else if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "w" && isMyGo()) {
         e.preventDefault();
-        void flushSave().finally(() => {
+        void flushSave().then((ok) => {
+          if (!ok) return;
           void currentWindow.close();
         });
       }
@@ -900,7 +894,7 @@ export function App() {
       const tooNarrow =
         activeCtx.kind === "worktrees"
           ? w < NARROW_OVERVIEW_WIDTH
-          : rightPanelOpen && rightPanelTab !== "outline" && w < NARROW_SHELL_WIDTH;
+          : rightPanelOpen && w < (rightPanelTab === "outline" ? 940 : NARROW_SHELL_WIDTH);
       if (tooNarrow) setSidebarOpen(false);
     };
     // Entering the overview on a narrow window applies it too.
@@ -922,6 +916,7 @@ export function App() {
         setRepo((cur) => (cur && cur.path === synced.path ? synced : cur));
         const updatedTasks = await AppService.reconcileTasks(repoPath);
         setTasks(updatedTasks ?? []);
+        void refreshMainBranchStatus(repoPath);
         if (synced.lastSync.updated) {
           await refreshTree(synced.path);
           notify(`已同步：${synced.lastSync.message}`);
@@ -936,7 +931,7 @@ export function App() {
         setSyncing(false);
       }
     },
-    [notify, refreshTree]
+    [notify, refreshTree, refreshMainBranchStatus]
   );
 
   // Open any local folder immediately (Git repository or plain directory; remote sync runs in background)
@@ -1077,7 +1072,7 @@ export function App() {
           }`
         );
       } else {
-        notify(`已初始化 Git 仓库「${initialized.name}」，现在可以新建文件、开始编辑或使用 AI 修改`);
+        notify(`已初始化 Git 仓库「${initialized.name}」，可以编辑主分支或新建草稿`);
       }
     } catch (err) {
       notify(`初始化 Git 失败：${err instanceof Error ? err.message : String(err)}`, "error");
@@ -1088,9 +1083,7 @@ export function App() {
 
   const handlePickRepo = async () => {
     if (openingTarget) return;
-    if (saveTimerRef.current || saveState === "dirty") {
-      await flushSave();
-    }
+    if (!(await flushSave())) return;
     setOpeningTarget("__pick__");
     try {
       const dir = await AppService.pickRepoFolder();
@@ -1107,14 +1100,16 @@ export function App() {
 
   const handleSwitchToRecentRepo = (path: string) => {
     if (openingTarget || path === repo?.path) return;
-    void flushSave().finally(() => void handleOpenRepoPath(path));
+    void flushSave().then((ok) => { if (ok) void handleOpenRepoPath(path); });
   };
 
   const handleCloseRepo = () => {
     openSeqRef.current += 1;
-    void flushSave().finally(() => {
+    void flushSave().then((ok) => {
+      if (!ok) return;
       setSessionByContext({});
       setAgentSessions([]);
+      setNotices([]);
       setWorktreeReport(null);
       setRepo(null);
     });
@@ -1140,7 +1135,7 @@ export function App() {
       void refreshSessions(info.path);
       void refreshWorktreeStatuses(info.path, false);
       void AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
-      notify("已打开示例知识库，试试右上角的「开始编辑」或「AI 修改」");
+      notify("已打开示例知识库，试试右上角的「编辑主分支」或「AI 修改」");
     } catch (err) {
       if (openSeqRef.current !== seq) return;
       setOpeningTarget(null);
@@ -1149,7 +1144,7 @@ export function App() {
   };
 
   const handleSyncRepo = async () => {
-    if (!repo || syncing) return;
+    if (!repo || syncing || !(await flushSave())) return;
     void refreshSessions(repo.path);
     if (!repo.isGitRepo) {
       if (activeRootDir) {
@@ -1170,7 +1165,7 @@ export function App() {
     }
   };
 
-  // Seamless 1-click "Start Editing" from Read-Only Main View -> preserves scroll position
+  // Create an isolated draft and preserve the current reading position.
   const handleQuickStartEdit = async () => {
     if (!repo || creatingTask) return;
     if (!repo.isGitRepo) {
@@ -1185,7 +1180,7 @@ export function App() {
       await refreshTasks(repo.path);
       pendingScrollRatioRef.current = ratio;
       setActiveCtx({ kind: "task", taskId: created.id });
-      notify(`已为你新建独立草稿「${created.title}」，所有修改与正式版隔离`);
+      notify(`已新建独立草稿「${created.title}」`);
     } catch (err) {
       notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`, "error");
     } finally {
@@ -1206,6 +1201,7 @@ export function App() {
       const suggested = activeFile ? `AI 修改 ${fileBaseName(activeFile)}` : "AI 协作草稿";
       const created = await AppService.createTask(repo.path, suggested);
       await refreshTasks(repo.path);
+      if (!(await flushSave())) return null;
       pendingScrollRatioRef.current = ratio;
       setActiveCtx({ kind: "task", taskId: created.id });
       notify(`已自动新建独立草稿「${created.title}」，正在调起 AI 修改`);
@@ -1214,11 +1210,11 @@ export function App() {
       notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`, "error");
       return null;
     }
-  }, [activeFile, activeTask, notify, refreshTasks, repo]);
+  }, [activeFile, activeTask, flushSave, notify, refreshTasks, repo]);
 
   const handleCreateNamedTask = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!repo || !newTaskTitle.trim()) return;
+    if (!repo || !newTaskTitle.trim() || !(await flushSave())) return;
     setCreatingTask(true);
     try {
       const created = await AppService.createTask(repo.path, newTaskTitle.trim());
@@ -1236,43 +1232,36 @@ export function App() {
 
   const handleEditorChange = useCallback(
     (next: string) => {
+      if (!isEditableCurrent || !activeRootDir || !activeFile) return;
       setContent(next);
-      latestContentRef.current = next;
+      loadSeq.current++;
+      saves.enqueue(() => AppService.writeFile(activeRootDir, activeFile, next));
       setSaveState("dirty");
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => {
-        void flushSave(next);
+        void flushSave();
       }, 450);
     },
-    [flushSave]
+    [activeRootDir, activeFile, isEditableCurrent, saves, flushSave]
   );
 
-  const handleConfirmUnlockMain = () => {
-    setMainEditConfirmOpen(false);
-    setMainEditUnlocked(true);
-    setActiveCtx({ kind: "main" });
-    notify(`已解锁主分支（${mainBranchName}）直接编辑，请注意所有修改将直接作用于正式版`, "info");
+  const toggleMainEditing = async () => {
+    if (isMainEditing && !(await flushSave())) return;
+    const ratio = docScrollRef.current?.getScrollRatio() ?? 0;
+    setMainEditUnlocked(!isMainEditing);
+    requestAnimationFrame(() => docScrollRef.current?.setScrollRatio(ratio));
   };
 
   const handleMainStatusChanged = useCallback(async () => {
     if (!repo) return;
-    const st = await refreshMainBranchStatus(repo.path);
-    if (st && !st.dirty && st.unpushedCount === 0) {
-      setMainEditUnlocked(false);
-    }
-    await refreshTree(repo.path);
-    if (activeCtx.kind === "main" && activeFile) {
-      await loadFileContent(repo.path, activeFile);
-    }
-  }, [activeCtx.kind, activeFile, loadFileContent, refreshMainBranchStatus, refreshTree, repo]);
+    await refreshMainBranchStatus(repo.path);
+  }, [refreshMainBranchStatus, repo]);
 
   const handleMoveMainToDraft = useCallback(async () => {
     if (!repo || movingMainToDraft) return;
     setMovingMainToDraft(true);
     try {
-      if (saveTimerRef.current || saveState === "dirty") {
-        await flushSave();
-      }
+      if (!(await flushSave())) return;
       const ratio = docScrollRef.current?.getScrollRatio() ?? 0;
       const suggested = activeFile ? `主分支转出：${fileBaseName(activeFile)}` : "从主分支转出的草稿";
       const created = await AppService.moveMainChangesToDraft(repo.path, suggested);
@@ -1287,16 +1276,13 @@ export function App() {
     } finally {
       setMovingMainToDraft(false);
     }
-  }, [activeFile, flushSave, movingMainToDraft, notify, refreshTasks, refreshWorktreeStatuses, repo, saveState]);
+  }, [activeFile, flushSave, movingMainToDraft, notify, refreshTasks, refreshWorktreeStatuses, repo]);
 
   const handleDiscardMainConfirm = useCallback(async () => {
     if (!repo || discardingMain) return;
     setDiscardingMain(true);
     try {
-      if (saveTimerRef.current) {
-        window.clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
+      if (!(await flushSave())) return;
       await AppService.discardMainChanges(repo.path);
       setDiscardMainOpen(false);
       setMainEditUnlocked(false);
@@ -1312,7 +1298,7 @@ export function App() {
     } finally {
       setDiscardingMain(false);
     }
-  }, [activeCtx.kind, activeFile, discardingMain, loadFileContent, mainBranchName, notify, refreshTasks, refreshTree, repo]);
+  }, [activeCtx.kind, activeFile, discardingMain, flushSave, loadFileContent, mainBranchName, notify, refreshTasks, refreshTree, repo]);
 
   // Reload document, tree, and changed files automatically when AI finishes editing
   const handleAgentEditFinished = useCallback(
@@ -1361,9 +1347,7 @@ export function App() {
       } else if (activeCtx.kind !== "main") {
         target = { kind: "main" };
       }
-      if (target) {
-        await switchContext(target, true);
-      }
+      if (target && !(await switchContext(target, true))) return;
       revealRightTab("ai");
     },
     [activeCtx, revealRightTab, switchContext, tasks]
@@ -1425,9 +1409,7 @@ export function App() {
 
       let autoCreatedTask: TaskInfo | null = null;
       try {
-        if (saveTimerRef.current || saveState === "dirty") {
-          await flushSave();
-        }
+        if (!(await flushSave())) throw new Error("请先保存当前文件");
 
         let targetTask: TaskInfo | null = isEditableTask ? activeTask : null;
         let targetDir = isEditableTask && activeTask ? activeTask.worktreePath : isEditableMain ? repo.path : "";
@@ -1477,7 +1459,7 @@ export function App() {
         throw err instanceof Error ? err : new Error(String(err));
       }
     },
-    [activeTask, files, flushSave, isEditableCurrent, isEditableMain, isEditableTask, notify, refreshTasks, refreshTree, repo, saveState]
+    [activeTask, files, flushSave, isEditableCurrent, isEditableMain, isEditableTask, notify, refreshTasks, refreshTree, repo]
   );
 
   const handleCancelInlineCreate = useCallback(() => {
@@ -1726,7 +1708,10 @@ export function App() {
     setRelaunchConfirmCount(null);
     setRelaunchingUpdate(true);
     try {
-      await flushSave();
+      if (!(await flushSave())) {
+        setRelaunchingUpdate(false);
+        return;
+      }
       await AppService.relaunchToUpdate();
       if (!isMyGo()) {
         notify("预览模式：已模拟重启并完成更新");
@@ -1825,8 +1810,7 @@ export function App() {
         return;
       }
       // In the main version (from a draft or the drafts overview): switch there and open it.
-      setActiveFile(target.rel);
-      await switchContext({ kind: "main" }, false);
+      if (await switchContext({ kind: "main" }, false)) setActiveFile(target.rel);
       if (target.kind === "main" && activeCtx.kind === "task") {
         notify(`「${splitPath(first).name}」在正式版里，已切换到正式版查看`);
       }
@@ -1979,7 +1963,7 @@ export function App() {
         }
         const name = title || t?.title || "收件整理";
         if (status === "done") {
-          ctx.notify(`「${name}」整理完成，可在左侧「进行中」或「导入资料」查看结果`, "success");
+          ctx.notify(`「${name}」整理完成，可在左侧「草稿」或「导入资料」查看结果`, "success");
         } else if (status === "error") {
           ctx.notify(`「${name}」整理出错，原始文件已放进草稿的 inbox/ 目录`, "error");
         }
@@ -2010,7 +1994,7 @@ export function App() {
   );
 
   const handleDiscardConfirm = async () => {
-    if (!repo || !discardTarget) return;
+    if (!repo || !discardTarget || !(await flushSave())) return;
     try {
       await AppService.discardTask(repo.path, discardTarget.id);
       if (activeCtx.kind === "task" && activeCtx.taskId === discardTarget.id) {
@@ -2026,7 +2010,7 @@ export function App() {
   };
 
   const handleCleanupConfirm = async () => {
-    if (!repo || !cleanupTarget) return;
+    if (!repo || !cleanupTarget || !(await flushSave())) return;
     try {
       await AppService.discardTask(repo.path, cleanupTarget.id);
       setCleanupTarget(null);
@@ -2430,8 +2414,7 @@ export function App() {
               <h1 className="welcome-title">Iris</h1>
             </div>
             <p className="welcome-sub">
-              安静、零心智负担的团队文档空间。阅读时永远保持最新正式版；点击编辑自动隔离为独立草稿，支持在右侧直接让
-              AI 协助润色修改，并无冲突合并回正式版。
+              打开文件夹开始阅读。小改动可以直接编辑主分支，也可以新建独立草稿，和 AI 一起修改后再合并。
             </p>
           </div>
 
@@ -2623,23 +2606,15 @@ export function App() {
                 onClick={() => void switchContext({ kind: "main" }, true)}
               >
                 <span className={`status-dot ${isGitRepo ? (isMainEditing ? "main-editing" : "main") : "plain"}`} />
-                <span className="nav-item-label">{isGitRepo ? "最新正式版" : "浏览文件夹"}</span>
-                {isMainEditing ? (
-                  <span
-                    className="count-pill warn"
-                    title={`正在直接修改主分支（${mainBranchName}），改动会直接影响正式版`}
-                  >
-                    <AlertTriangle size={10} aria-hidden="true" />
-                    直改中
+                <span className="nav-item-label">{isGitRepo ? "主分支" : "浏览文件夹"}</span>
+                {mainHasChanges || mainHasUnpushed ? (
+                  <span className="count-pill warn">
+                    {mainHasChanges ? `${mainBranchStatus?.changedFiles.length} 未提交` : `↑${mainBranchStatus?.unpushedCount} 待推送`}
                   </span>
+                ) : isMainEditing ? (
+                  <span className="count-pill warn">编辑中</span>
                 ) : (
-                  <span
-                    className="count-pill readonly-pill"
-                    title={isGitRepo ? "正式版默认只读；可新建草稿，或解锁直接修改主分支" : "初始化 Git 后才能编辑"}
-                  >
-                    <Lock size={10} aria-hidden="true" />
-                    只读
-                  </span>
+                  <span className="count-pill readonly-pill"><Lock size={10} />只读</span>
                 )}
               </button>
               {isGitRepo ? (
@@ -2672,10 +2647,10 @@ export function App() {
               ) : null}
             </div>
 
-            {/* Drafts: every worktree is a draft, whether you or an agent created it; plus main branch when directly edited/dirty */}
+            {/* Drafts, including external agent worktrees */}
             <div className="nav-section">
               <div className="nav-section-header">
-                <span>进行中</span>
+                <span>草稿</span>
                 {isGitRepo ? (
                   <button
                     type="button"
@@ -2703,44 +2678,12 @@ export function App() {
                     {initializingGit ? "正在初始化…" : "初始化 Git"}
                   </button>
                 </div>
-              ) : !showMainInProgress && tasks.length === 0 ? (
+              ) : tasks.length === 0 ? (
                 <div style={{ padding: "4px 8px", fontSize: "12px", color: "var(--text-muted)" }}>
-                  还没有草稿，点「开始编辑」会自动创建
+                  点右上角的 + 新建独立草稿
                 </div>
               ) : (
                 <>
-                  {showMainInProgress ? (
-                    <button
-                      type="button"
-                      className={`nav-item ${activeCtx.kind === "main" ? "active" : ""}`}
-                      onClick={() => void switchContext({ kind: "main" }, true)}
-                      title={`直接修改主分支（${mainBranchName}）\n注意：改动会直接影响正式版\n路径：${repo?.path ?? ""}`}
-                    >
-                      <span className={`status-dot main-editing ${mainAIRunning ? "is-pulsing" : ""}`} />
-                      <span className="nav-item-label">主分支 ({mainBranchName})</span>
-                      <span className="count-pill warn" title="直接作用于主分支，请注意核对改动">
-                        <AlertTriangle size={10} aria-hidden="true" />
-                        主分支
-                      </span>
-                      {mainAIRunning ? (
-                        <span className="count-pill accent">AI 中</span>
-                      ) : mainHasChanges ? (
-                        <span
-                          className="count-pill warn"
-                          title={`${mainBranchStatus?.changedFiles.length ?? 0} 个未提交改动`}
-                        >
-                          {mainBranchStatus?.changedFiles.length ?? 0}
-                        </span>
-                      ) : mainHasUnpushed ? (
-                        <span
-                          className="count-pill warn"
-                          title={`${mainBranchStatus?.unpushedCount ?? 0} 个本地提交尚未推送`}
-                        >
-                          ↑{mainBranchStatus?.unpushedCount}
-                        </span>
-                      ) : null}
-                    </button>
-                  ) : null}
                   {(showAllDrafts
                     ? tasks
                     : visibleDrafts(tasks, SIDEBAR_DRAFT_LIMIT, activeCtx.kind === "task" ? activeCtx.taskId : null)
@@ -2822,7 +2765,7 @@ export function App() {
                     title={
                       !isGitRepo
                         ? "新建文件 (⌘N) · 需先初始化 Git"
-                        : isEditableTask
+                        : isEditableCurrent
                         ? "新建文件 (⌘N)"
                         : "新建文件 (⌘N) · 将自动创建草稿"
                     }
@@ -2838,7 +2781,7 @@ export function App() {
                     title={
                       !isGitRepo
                         ? "新建文件夹 · 需先初始化 Git"
-                        : isEditableTask
+                        : isEditableCurrent
                         ? "新建文件夹"
                         : "新建文件夹 · 将自动创建草稿"
                     }
@@ -2932,6 +2875,8 @@ export function App() {
                   ? "task"
                   : isExternalAgent
                   ? "external"
+                  : isEditableMain
+                  ? "editing"
                   : isGitRepo
                   ? "main"
                   : "plain"
@@ -2944,7 +2889,7 @@ export function App() {
                 : isExternalAgent
                 ? "Agent 草稿"
                 : isGitRepo
-                ? "正式版"
+                ? isEditableMain ? "主分支编辑" : "主分支"
                 : "本地文件夹"}
             </span>
 
@@ -3016,14 +2961,10 @@ export function App() {
               </>
             ) : (
               <>
-                {isEditableCurrent ? (
-                  <span style={{ fontSize: "12px", color: "var(--text-muted)", marginRight: 2 }}>
-                    {saveState === "saving"
-                      ? "正在保存…"
-                      : saveState === "dirty"
-                      ? "未保存"
-                      : "已保存"}
-                  </span>
+                {saveState === "error" ? (
+                  <button className="btn btn-sm btn-danger" onClick={() => void flushSave()}>保存失败，重试</button>
+                ) : saveState !== "saved" ? (
+                  <span className="save-label" role="status">{saveState === "saving" ? "保存中…" : "未保存"}</span>
                 ) : null}
 
                 {!sidebarOpen ? (
@@ -3079,37 +3020,18 @@ export function App() {
                       </>
                     )}
                   </button>
-                ) : activeCtx.kind === "main" && isMainEditing ? (
-                  <button
-                    type="button"
-                    className={`btn ${rightPanelOpen && rightPanelTab === "submit" ? "btn-soft-active" : "btn-primary"}`}
-                    onClick={async () => {
-                      await flushSave();
-                      revealRightTab("submit");
-                    }}
-                  >
-                    <GitCommitHorizontal size={14} aria-hidden="true" />
-                    提交到主分支…
-                  </button>
                 ) : activeCtx.kind === "main" ? (
                   <>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => setMainEditConfirmOpen(true)}
-                      title={`解锁并直接修改主分支（${mainBranchName}）`}
-                    >
-                      <Unlock size={13} aria-hidden="true" />
-                      直接改主分支
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={handleQuickStartEdit}
-                      disabled={creatingTask}
-                    >
-                      <Edit3 size={14} />
-                      {creatingTask ? "正在创建草稿…" : "开始编辑"}
+                    {!isMainEditing && (
+                      <button type="button" className="btn" onClick={handleQuickStartEdit} disabled={creatingTask}
+                        title="在独立草稿中编辑，合并后才会影响主分支">
+                        <GitBranch size={14} />{creatingTask ? "创建中…" : "新建草稿"}
+                      </button>
+                    )}
+                    <button type="button" className={`btn ${showMainInProgress ? "" : "btn-primary"}`}
+                      onClick={toggleMainEditing} disabled={creatingTask || mainAIRunning || movingMainToDraft}
+                      title={isMainEditing ? "保存到本地并返回阅读，保留未提交改动" : `直接编辑 ${mainBranchName}，自动保存到本地，不自动提交或推送`}>
+                      {isMainEditing ? <><BookOpen size={14} />完成编辑</> : <><Edit3 size={14} />编辑主分支</>}
                     </button>
                   </>
                 ) : isEditableTask && activeTask ? (
@@ -3118,7 +3040,7 @@ export function App() {
                     type="button"
                     className={`btn ${rightPanelOpen && rightPanelTab === "submit" ? "btn-soft-active" : "btn-primary"}`}
                     onClick={async () => {
-                      await flushSave();
+                      if (!(await flushSave())) return;
                       revealRightTab("submit");
                     }}
                   >
@@ -3209,66 +3131,28 @@ export function App() {
                 </div>
               </div>
             ) : activeCtx.kind === "main" && showMainInProgress ? (
-              <div className="context-banner main-warn" role="status">
-                <div className="context-banner-info">
-                  <AlertTriangle size={14} className="context-banner-warn-icon" aria-hidden="true" />
-                  <strong title={`当前直接操作主分支目录：${repo?.path ?? ""}`}>
-                    正在直接修改主分支（{mainBranchName}）
-                  </strong>
-                  <span style={{ color: "var(--text-secondary)" }}>
-                    改动会直接影响正式版
-                    {mainHasChanges
-                      ? ` · ${mainBranchStatus?.changedFiles.length ?? 0} 个文件有改动`
-                      : mainHasUnpushed
-                      ? ` · ${mainBranchStatus?.unpushedCount ?? 0} 个本地提交待推送`
-                      : " · 暂无改动"}
-                  </span>
+              <div className={`context-banner ${isMainEditing ? "main-warn" : "main-summary"}`}>
+                <div className="context-banner-info" role="status">
+                  <GitBranch size={14} aria-hidden="true" />
+                  <strong className="branch-name" title={mainBranchName}>{mainBranchName}</strong>
+                  {mainAIRunning ? "AI 正在修改主分支" : isMainEditing ? "自动保存到本地" : "只读"}
+                  {mainHasChanges && <span>{mainBranchStatus?.changedFiles.length} 个文件未提交</span>}
+                  {mainHasUnpushed && <span>{mainBranchStatus?.unpushedCount} 个提交待推送</span>}
                 </div>
-
                 <div className="context-banner-actions">
-                  {mainHasChanges ? (
-                    <>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => setDiffOpen(true)}
-                      >
-                        <FileDiff size={13} aria-hidden="true" />
-                        查看改动
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={movingMainToDraft}
-                        onClick={() => void handleMoveMainToDraft()}
-                        title="将当前未提交改动迁移到新独立草稿，主分支恢复干净"
-                      >
-                        <GitBranch size={13} aria-hidden="true" />
-                        {movingMainToDraft ? "正在转草稿…" : "转为草稿"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-danger btn-sm"
-                        onClick={() => setDiscardMainOpen(true)}
-                        title="撤销主分支上的全部未提交改动"
-                      >
-                        <RotateCcw size={13} aria-hidden="true" />
-                        撤销改动
-                      </button>
-                    </>
-                  ) : mainEditUnlocked && !mainAIRunning ? (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => {
-                        setMainEditUnlocked(false);
-                        notify(`已恢复主分支（${mainBranchName}）为只读保护模式`);
-                      }}
-                    >
-                      <Lock size={13} aria-hidden="true" />
-                      锁定回只读
+                  {mainHasChanges && (
+                    <button type="button" className="btn btn-sm" onClick={async () => {
+                      if (await flushSave()) handleOpenDiffModal();
+                    }}><FileDiff size={13} />查看改动</button>
+                  )}
+                  {mainHasChanges || mainHasUnpushed ? (
+                    <button type="button" className={`btn btn-sm ${rightPanelOpen && rightPanelTab === "submit" ? "btn-soft-active" : "btn-primary"}`}
+                      disabled={mainAIRunning} onClick={async () => {
+                        if (await flushSave()) revealRightTab("submit");
+                      }}>
+                      <GitCommitHorizontal size={13} />{mainHasChanges ? "提交…" : "推送…"}
                     </button>
-                  ) : null}
+                  ) : <span>不会自动提交或推送</span>}
                 </div>
               </div>
             ) : null}
@@ -3311,7 +3195,11 @@ export function App() {
                 </button>
               </div>
             </div>
-          ) : !fileStat || fileStat.kind === "markdown" ? (
+          ) : !fileStat || loadedKey !== `${activeRootDir}::${activeFile}` ? (
+            <div className="document-scroll" role="status">正在读取文件…</div>
+          ) : !fileStat.isBinary && fileStat.size > MAX_TEXT_BYTES && fileStat.kind !== "html" ? (
+            <div className="document-scroll">文件超过 3 MB，请使用外部编辑器打开。</div>
+          ) : fileStat.kind === "markdown" ? (
             isEditableCurrent ? (
               <MarkdownEditor
                 ref={docScrollRef}
@@ -3338,7 +3226,7 @@ export function App() {
               value={content}
               filePath={activeFile}
               fileKey={`${activeRootDir}::${activeFile}`}
-              readOnly={!isEditableCurrent}
+              readOnly={!isEditableCurrent || fileStat.size > MAX_TEXT_BYTES}
               onChange={handleEditorChange}
               onSaveNow={() => void flushSave()}
               onCopy={(text) => {
@@ -3355,7 +3243,7 @@ export function App() {
               content={content}
               fileUrl={fileUrl}
               fileKey={`${activeRootDir}::${activeFile}`}
-              readOnly={!isEditableCurrent}
+              readOnly={!isEditableCurrent || fileStat.size > MAX_TEXT_BYTES}
               onChange={handleEditorChange}
               onSaveNow={() => void flushSave()}
               onCopy={(text) => {
@@ -3683,57 +3571,6 @@ export function App() {
         ) : null}
         <p style={{ margin: 0, lineHeight: 1.65 }}>
           将删除草稿 <strong>「{cleanupTarget?.title}」</strong>，并同步最新正式版。
-        </p>
-      </NativeDialog>
-
-      {/* Unlock Direct Main-Branch Editing Confirmation Dialog */}
-      <NativeDialog
-        open={mainEditConfirmOpen}
-        onClose={() => setMainEditConfirmOpen(false)}
-        title={
-          <>
-            <AlertTriangle size={16} style={{ color: "var(--warning)" }} />
-            直接修改主分支（{mainBranchName}）？
-          </>
-        }
-        footer={
-          <>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => {
-                setMainEditConfirmOpen(false);
-                void handleQuickStartEdit();
-              }}
-            >
-              <GitBranch size={13} aria-hidden="true" />
-              改为新建草稿
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setMainEditConfirmOpen(false)}
-              data-autofocus=""
-              autoFocus
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={handleConfirmUnlockMain}
-            >
-              <Unlock size={13} aria-hidden="true" />
-              确认直接修改主分支
-            </button>
-          </>
-        }
-      >
-        <div className="notice-banner warn" style={{ marginBottom: 10 }}>
-          改动将<strong>直接写入本地主分支（正式版）</strong>，不会创建隔离草稿。
-        </div>
-        <p style={{ margin: 0, lineHeight: 1.65, color: "var(--text-secondary)" }}>
-          适合小幅修正或个人知识库。如需多人协作审查或避免直接影响正式版，建议改用独立草稿；修改过程中也可以随时一键将改动「转为草稿」或「撤销改动」。
         </p>
       </NativeDialog>
 

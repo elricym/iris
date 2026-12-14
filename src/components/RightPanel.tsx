@@ -142,7 +142,7 @@ interface RightPanelProps {
   onRelativeLink?: (href: string) => void;
   onJumpHeading: (heading: OutlineHeading) => void;
   onEnsureTaskForAI: () => Promise<TaskInfo | null>;
-  onFlushSave: () => Promise<void>;
+  onFlushSave: () => Promise<boolean>;
   onSubmitted: (res: SubmitResult) => void;
   onRequestCleanup: (task: TaskInfo) => void;
   onAgentEditFinished: (taskId: string) => void;
@@ -156,6 +156,8 @@ interface RightPanelProps {
   onMoveMainToDraft: () => Promise<void>;
   onRequestDiscardMain: () => void;
 }
+
+const changeLabels: Record<string, string> = { added: "新增", modified: "修改", deleted: "删除", renamed: "重命名" };
 
 const OUTLINE_KIND_META: Record<
   OutlineSymbolKind,
@@ -259,8 +261,13 @@ export const RightPanel = React.memo(function RightPanel({
 
   useEffect(() => {
     setAllowDirectMainAI(false);
+  }, [repoPath, isMainEditing, activeTask?.id]);
+
+  useEffect(() => {
     setMainPushError("");
-  }, [repoPath, isMainEditing]);
+    setMainPushAfterCommit(false);
+    setMainCommitMsg("");
+  }, [repoPath]);
 
   const filteredOutline = useMemo(() => {
     const q = outlineQuery.trim().toLowerCase();
@@ -319,7 +326,7 @@ export const RightPanel = React.memo(function RightPanel({
   const mainBranchName = mainBranchStatus?.branch || "main";
   const mainHasChanges = Boolean(mainBranchStatus?.dirty);
   const mainHasUnpushed = Boolean((mainBranchStatus?.unpushedCount ?? 0) > 0);
-  const showMainSubmitPanel = isMainContext && (isMainEditing || mainHasUnpushed);
+  const showMainSubmitPanel = isMainContext && (isMainEditing || mainHasChanges || mainHasUnpushed);
   const currentTaskId =
     isEditableTask && activeTask
       ? activeTask.id
@@ -664,13 +671,12 @@ export const RightPanel = React.memo(function RightPanel({
     let workDir = "";
     let taskTitle = "";
 
+    if (!(await onFlushSave())) return;
     if (isEditableTask && activeTask) {
-      await onFlushSave();
       tid = activeTask.id;
       workDir = activeTask.worktreePath;
       taskTitle = activeTask.title;
     } else if (isMainDirectEdit && allowDirectMainAI) {
-      await onFlushSave();
       tid = MAIN_EDIT_TASK_ID;
       workDir = repoPath;
       taskTitle = `主分支 (${mainBranchName})`;
@@ -719,10 +725,11 @@ export const RightPanel = React.memo(function RightPanel({
     setCommittingMain(true);
     setMainPushError("");
     try {
-      await onFlushSave();
+      if (!(await onFlushSave())) return;
       const shouldPush = onlyPush ? true : mainPushAfterCommit;
       const res = await AppService.commitMain(repoPath, msg, shouldPush);
       if (res.committed) {
+        setMainPushAfterCommit(false);
         setMainCommitMsg("");
       }
       await onMainStatusChanged();
@@ -770,9 +777,7 @@ export const RightPanel = React.memo(function RightPanel({
     if (!text) return;
 
     const skey = activeSession.key;
-    if (isEditableTask) {
-      await onFlushSave();
-    }
+    if (!(await onFlushSave())) return;
 
     setSessionInput("");
     sessionStreamAccumRef.current[skey] = "";
@@ -845,7 +850,7 @@ export const RightPanel = React.memo(function RightPanel({
     const task = activeTask;
     setSubmitting(true);
     try {
-      await onFlushSave();
+      if (!(await onFlushSave())) return;
       const res = await AppService.submitTask(repoPath, task.id, title.trim(), note.trim());
       setSubmitResults((prev) => ({ ...prev, [task.id]: res }));
       setPrompts((prev) => ({ ...prev, [task.id]: res.prompt }));
@@ -1185,7 +1190,7 @@ export const RightPanel = React.memo(function RightPanel({
                       </>
                     ) : (
                       <>
-                        当前处于主分支直改模式。为安全起见，AI 修改仍默认先创建<strong>独立草稿</strong>执行，避免误改正式版。
+                        AI 默认在<strong>独立草稿</strong>里修改，不包含主分支未提交的改动。
                       </>
                     )}
                     <label className="main-ai-checkbox">
@@ -1195,7 +1200,7 @@ export const RightPanel = React.memo(function RightPanel({
                         disabled={editRunning}
                         onChange={(e) => setAllowDirectMainAI(e.target.checked)}
                       />
-                      <span>直接让 {selectedRunnerLabel} 修改主分支（{mainBranchName}），不建草稿</span>
+                      <span>允许 {selectedRunnerLabel} 直接编辑 {mainBranchName}</span>
                     </label>
                   </div>
                 ) : !isEditableTask ? (
@@ -1363,9 +1368,9 @@ export const RightPanel = React.memo(function RightPanel({
                 <div className="notice-banner warn">
                   <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, marginBottom: 4 }}>
                     <AlertTriangle size={13} aria-hidden="true" />
-                    正在直接操作主分支（{mainBranchName}）
+                    主分支（{mainBranchName}）
                   </div>
-                  提交会直接写入本地正式版历史。如果改动变大或远端开启了分支保护，可随时点下方「转为独立草稿」。
+                  {mainHasChanges ? "提交会包含所有未提交的文件，包括在其他应用中所做的改动。" : "只有推送后，远端仓库才会更新。"}
                 </div>
 
                 {mainHasChanges ? (
@@ -1392,7 +1397,7 @@ export const RightPanel = React.memo(function RightPanel({
                           <span style={{ fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                             {f.path}
                           </span>
-                          <span className="count-pill warn">{f.status}</span>
+                          <span className="count-pill warn">{changeLabels[f.status] ?? f.status}</span>
                         </button>
                       ))}
                       {(mainBranchStatus?.changedFiles.length ?? 0) > 8 ? (
@@ -1509,7 +1514,7 @@ export const RightPanel = React.memo(function RightPanel({
             ) : !isEditableTask || !activeTask ? (
               <div className="rp-empty">
                 <p className="rp-copy">
-                  正式版是只读的。选择一份草稿，或点右上角「开始编辑」创建新草稿后再合并。
+                  点「编辑主分支」直接修改本地文件，或点「新建草稿」在独立副本里编辑后再合并。
                 </p>
                 {userTasks.length > 0 ? (
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
