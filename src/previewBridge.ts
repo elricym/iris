@@ -686,6 +686,18 @@ func (s *Server) Search(query string) ([]string, error) {
     },
   ];
 
+  // ListTasks also exposes every live worktree in the desktop app.
+  for (const item of extraMockStatuses) {
+    if (item.isPrunable) continue;
+    filesByRoot[item.worktreePath] = { ...baseFiles };
+    tasks.push({
+      ...item,
+      status: item.stage === "pr_open" ? "submitted" : item.isMergedLocally ? "merged" : "draft",
+      createdAt: item.createdAt ?? "",
+      updatedAt: item.lastActivityAt ?? "",
+    });
+  }
+
   const repoInfo: RepoInfo = {
     path: mainRoot,
     name: "团队产品知识库",
@@ -1668,6 +1680,8 @@ index 0000000..c51f0a2
 
       const items: WorktreeStatus[] = [
         ...tasks.map((t): WorktreeStatus => {
+          const fixture = extraMockStatuses.find((item) => item.id === t.id);
+          if (fixture) return { ...fixture, changedFiles: t.changedFiles };
           const isExternal = t.owner === "external";
           if (t.pr && t.pr.state === "OPEN") {
             return {
@@ -1754,7 +1768,7 @@ index 0000000..c51f0a2
             warnings: isExternal ? ["落后 main 1 次提交"] : undefined,
           };
         }),
-        ...extraMockStatuses,
+        ...extraMockStatuses.filter((item) => item.isPrunable),
       ];
 
       items.sort((a, b) => {
@@ -1792,6 +1806,7 @@ index 0000000..c51f0a2
         if (extFound.isDirty && !force) {
           throw new Error("该 Worktree 存在未提交改动，如需丢弃未提交内容请勾选强制清理");
         }
+        tasks = tasks.filter((t) => t.worktreePath !== worktreePath);
         extraMockStatuses = extraMockStatuses.filter((s) => s.worktreePath !== worktreePath);
         return;
       }

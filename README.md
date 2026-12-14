@@ -37,7 +37,7 @@ In short: **Iris uses Git as a safety net you never have to see.** Non-engineers
 
 ### Who it's for
 
-- **Non-engineers who are afraid of breaking the repo** (product managers, operators, researchers, writers): three steps, *read → new draft → submit for review*, cover the whole workflow. Every risky action (deleting a draft, merging) asks for confirmation, and worktrees created by outside agents are protected from deletion.
+- **Non-engineers who are afraid of breaking the repo** (product managers, operators, researchers, writers): three steps, *read → new draft → submit for review*, cover the whole workflow. Every risky action (deleting a draft, merging) asks for confirmation, and external worktrees are unchecked by default during batch cleanup.
 - **Heavy users running several agents at once**: one window shows every draft, whether you or an agent created it, together with its conversations, which files it changed and how it differs from the main version.
 
 ---
@@ -132,6 +132,7 @@ Download the latest `iris-<version>-arm64.dmg` from [GitHub Releases](https://gi
 | --- | --- |
 | `⌘K` | Search files and full text (`↑` / `↓` / `Enter` to pick) |
 | `⌘N` | New file in the current folder |
+| `⌘⇧G` | Toggle the draft overview while keeping your document open. Select a draft for files, conversations, merge and cleanup actions. |
 | `⌘I` | Open **AI edit** in the right panel |
 | `⌘\` | Show / hide the left sidebar |
 | `⌘W` | Save, then close the window |
@@ -151,7 +152,7 @@ Download the latest `iris-<version>-arm64.dmg` from [GitHub Releases](https://gi
 **What Iris never does:**
 
 - Overwrite uncommitted changes during sync. Iris only fast-forwards a clean working tree.
-- Delete worktrees created by outside agents: cleanup only applies to drafts Iris created.
+- Automatically remove external worktrees. Batch cleanup leaves them unchecked by default.
 - Upload your documents: every AI call goes through a CLI already installed and signed in on your machine. Iris has no server of its own.
 
 **Security boundaries:**

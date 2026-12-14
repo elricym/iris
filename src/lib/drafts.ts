@@ -1,4 +1,4 @@
-import type { AgentSession, RepoInfo, TaskInfo } from "../mygo";
+import type { AgentSession, RepoInfo, TaskInfo, WorktreeStatus } from "../mygo";
 
 /**
  * In Iris a worktree *is* a draft: every conversation belongs either to one draft
@@ -74,7 +74,7 @@ export function summarizeDraftActivity(
 }
 
 /**
- * Drafts shown in the sidebar before "show all": the first `limit` in backend order,
+ * Drafts shown in the sidebar: the first `limit` in the supplied order,
  * plus the active draft when it would otherwise be hidden.
  */
 export function visibleDrafts(
@@ -131,4 +131,36 @@ export function editableRoot(
   if (context === "main" && repo?.isGitRepo) return repo.path;
   if (context === "task" && task?.owner === "user") return task.worktreePath;
   return "";
+}
+
+// A worktree can have multiple conversations. Any one of them can block cleanup.
+export function busyDraftKeys(
+  taskIds: ReadonlySet<string>,
+  sessions: readonly AgentSession[],
+  runningSessions: ReadonlySet<string>
+): Set<string> {
+  const busy = new Set(taskIds);
+  for (const session of sessions) {
+    if (session.status !== "running" && !runningSessions.has(session.key)) continue;
+    if (session.taskId) busy.add(session.taskId);
+    if (session.worktreePath) busy.add(session.worktreePath);
+  }
+  return busy;
+}
+
+export function recentDrafts(
+  tasks: readonly TaskInfo[],
+  statuses: readonly Pick<WorktreeStatus, "worktreePath" | "lastActivityAt" | "canCleanSafely">[],
+  busy: ReadonlySet<string>,
+  currentId: string | null,
+  limit: number
+): TaskInfo[] {
+  const byPath = new Map(statuses.map((item) => [item.worktreePath, item]));
+  const active = tasks.filter((task) =>
+    task.id === currentId || busy.has(task.id) || busy.has(task.worktreePath) ||
+    !byPath.get(task.worktreePath)?.canCleanSafely
+  );
+  const updated = (task: TaskInfo) => Date.parse(byPath.get(task.worktreePath)?.lastActivityAt || task.updatedAt) || 0;
+  active.sort((a, b) => updated(b) - updated(a));
+  return visibleDrafts(active, limit, currentId);
 }

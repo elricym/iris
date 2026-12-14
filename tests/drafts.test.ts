@@ -8,6 +8,8 @@ import {
   sessionContextKey,
   sessionsForContext,
   summarizeDraftActivity,
+  busyDraftKeys,
+  recentDrafts,
   visibleDrafts,
 } from "../src/lib/drafts";
 
@@ -144,5 +146,28 @@ describe("editableRoot", () => {
     expect(editableRoot("task", repo, null)).toBe("");
     expect(editableRoot("worktrees", repo, null)).toBe("");
     expect(editableRoot("main", { ...repo, isGitRepo: false }, null)).toBe("");
+  });
+});
+
+describe("draft overview and sidebar", () => {
+  test("a running conversation blocks cleanup even if another session is idle", () => {
+    const busy = busyDraftKeys(new Set(["manual"]), [
+      session({ key: "idle", taskId: "a", worktreePath: "/a" }),
+      session({ key: "live", taskId: "a", worktreePath: "/a" }),
+      session({ key: "other", status: "running", worktreePath: "/b" }),
+    ], new Set(["live"]));
+    expect([...busy]).toEqual(["manual", "a", "/a", "/b"]);
+  });
+
+  test("prefer recent activity, omit settled drafts, keep the open draft and respect busy paths", () => {
+    const tasks = ["a", "b", "c", "d"].map((id) => ({ ...draft(id), worktreePath: "/" + id }));
+    const statuses = tasks.map((t, i) => ({
+      worktreePath: t.worktreePath,
+      lastActivityAt: new Date(i * 1000).toISOString(),
+      canCleanSafely: t.id !== "b",
+    }));
+    const shown = recentDrafts(tasks, statuses, new Set(["/c"]), "a", 2);
+    expect(shown.map((t) => t.id)).toEqual(["c", "b", "a"]);
+    expect(tasks.map((t) => t.id)).toEqual(["a", "b", "c", "d"]);
   });
 });

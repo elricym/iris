@@ -2,6 +2,7 @@ import { SaveQueue } from "./lib/saveQueue";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currentWindow, isMyGo, onFileDrop } from "mygo-runtime";
 import {
+  ArrowLeft,
   Asterisk,
   CheckCircle2,
   Compass,
@@ -54,7 +55,8 @@ import {
   sessionContextKey,
   sessionsForContext,
   summarizeDraftActivity,
-  visibleDrafts,
+  busyDraftKeys,
+  recentDrafts,
 } from "./lib/drafts";
 import { WorktreeStatusPage } from "./components/WorktreeStatusPage";
 import { FileTree, type InlineCreateState } from "./components/FileTree";
@@ -102,13 +104,11 @@ const SIDEBAR_MIN_WIDTH = 200;
 const SIDEBAR_MAX_WIDTH = 520;
 const SIDEBAR_DEFAULT_WIDTH = 276;
 const SIDEBAR_NARROW_DEFAULT_WIDTH = 232;
-// Drafts listed in the sidebar before "show all" (the open draft always stays visible)
-const SIDEBAR_DRAFT_LIMIT = 8;
+// Keep room for files. The overview lists all drafts.
+const SIDEBAR_DRAFT_LIMIT = 4;
 /** Below this width a wide right panel (AI / merge) collapses the left sidebar. */
 const MAX_TEXT_BYTES = 3 * 1024 * 1024;
 const NARROW_SHELL_WIDTH = 1080;
-/** Below this width the drafts overview collapses the sidebar so long titles fit. */
-const NARROW_OVERVIEW_WIDTH = 960;
 /** The outline panel only opens on its own when the window is at least this wide. */
 const OUTLINE_AUTO_OPEN_WIDTH = 1000;
 
@@ -322,7 +322,13 @@ export function App() {
   const [recentRepos, setRecentRepos] = useState<RecentRepo[]>([]);
   const [repo, setRepo] = useState<RepoInfo | null>(null);
   const [tasks, setTasks] = useState<TaskInfo[]>([]);
-  const [activeCtx, setActiveCtx] = useState<ActiveContext>({ kind: "main" });
+  // The overview sits above the current document, preserving its editor and AI sessions.
+  const [overviewOpen, setOverviewOpen] = useState(false);
+  const [activeCtx, setDocumentContext] = useState<Exclude<ActiveContext, { kind: "worktrees" }>>({ kind: "main" });
+  const setActiveCtx = useCallback((next: Exclude<ActiveContext, { kind: "worktrees" }>) => {
+    setOverviewOpen(false);
+    setDocumentContext(next);
+  }, []);
 
   const [files, setFiles] = useState<FileNode[]>([]);
   const [activeFile, setActiveFile] = useState<string>("");
@@ -347,7 +353,6 @@ export function App() {
   const [agentSessions, setAgentSessions] = useState<AgentSession[]>([]);
   // Selected conversation per draft (`task:<id>`) or main version (`main`), so each draft remembers its own
   const [sessionByContext, setSessionByContext] = useState<Record<string, string>>({});
-  const [showAllDrafts, setShowAllDrafts] = useState(false);
   const [runningSessionKeys, setRunningSessionKeys] = useState<string[]>([]);
   const [settings, setSettings] = useState<Settings>(() => loadSettings());
   const theme = settings.theme;
@@ -370,7 +375,6 @@ export function App() {
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [inlineCreate, setInlineCreate] = useState<InlineCreateState | null>(null);
   const pendingInlineCreateRef = useRef<InlineCreateState | null>(null);
-  const [discardTarget, setDiscardTarget] = useState<TaskInfo | null>(null);
   const [cleanupTarget, setCleanupTarget] = useState<TaskInfo | null>(null);
   const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const [relaunchingUpdate, setRelaunchingUpdate] = useState(false);
@@ -534,6 +538,15 @@ export function App() {
     }
     return set;
   }, [activeCtx.kind, activeTask, mainBranchStatus]);
+
+  const busyDrafts = useMemo(
+    () => busyDraftKeys(runningSet, agentSessions, runningSessionSet),
+    [runningSet, agentSessions, runningSessionSet]
+  );
+  const sidebarDrafts = useMemo(
+    () => recentDrafts(tasks, worktreeReport?.items ?? [], busyDrafts, activeTask?.id ?? null, SIDEBAR_DRAFT_LIMIT),
+    [activeTask, busyDrafts, tasks, worktreeReport]
+  );
 
   const userTasks = useMemo(() => tasks.filter((t) => t.owner === "user"), [tasks]);
 
@@ -762,6 +775,10 @@ export function App() {
   const switchContext = useCallback(
     async (next: ActiveContext, preserveScroll = false) => {
       if (!(await flushSave())) return;
+      if (next.kind === "worktrees") {
+        setOverviewOpen(true);
+        return true;
+      }
       if (preserveScroll) {
         pendingScrollRatioRef.current = docScrollRef.current?.getScrollRatio() ?? 0;
       } else {
@@ -775,6 +792,7 @@ export function App() {
 
   const switchFile = useCallback(
     async (relPath: string, linkTarget?: { line?: number; fragment?: string }) => {
+      setOverviewOpen(false);
       if (relPath === activeFile) {
         if (linkTarget?.line && linkTarget.line > 0) {
           docScrollRef.current?.scrollToLine?.(linkTarget.line);
@@ -805,6 +823,7 @@ export function App() {
   const startInlineCreate = useCallback(
     (kind: "file" | "folder", parentDir = "") => {
       if (!repo) return;
+      setOverviewOpen(false);
       const cleanDir = parentDir.replace(/^\/+|\/+$/g, "");
       if (!repo.isGitRepo) {
         pendingInlineCreateRef.current = { kind, parentDir: cleanDir };
@@ -840,7 +859,7 @@ export function App() {
         e.preventDefault();
         if (repo) {
           void switchContext(
-            activeCtx.kind === "worktrees" ? { kind: "main" } : { kind: "worktrees" },
+            overviewOpen ? activeCtx : { kind: "worktrees" },
             false
           );
         }
@@ -856,9 +875,7 @@ export function App() {
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "i") {
         e.preventDefault();
         if (repo) {
-          if (activeCtx.kind === "worktrees") {
-            void switchContext({ kind: "main" }, false);
-          }
+          setOverviewOpen(false);
           revealRightTab("ai");
         }
       } else if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "w" && isMyGo()) {
@@ -871,7 +888,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeCtx.kind, activeFile, flushSave, repo, revealRightTab, startInlineCreate, switchContext]);
+  }, [activeCtx, overviewOpen, activeFile, flushSave, repo, revealRightTab, startInlineCreate, switchContext]);
 
   const openRightTab = (tab: RightPanelTab) => {
     if (rightPanelOpen && rightPanelTab === tab) {
@@ -881,22 +898,17 @@ export function App() {
     }
   };
 
-  // Narrowing the window re-applies the same rule: a wide right panel (or the drafts
-  // overview) collapses the sidebar so the writing area keeps a usable width.
   useEffect(() => {
+    if (overviewOpen) return;
     const onResize = () => {
-      const w = window.innerWidth;
-      const tooNarrow =
-        activeCtx.kind === "worktrees"
-          ? w < NARROW_OVERVIEW_WIDTH
-          : rightPanelOpen && w < (rightPanelTab === "outline" ? 940 : NARROW_SHELL_WIDTH);
-      if (tooNarrow) setSidebarOpen(false);
+      if (rightPanelOpen && window.innerWidth < (rightPanelTab === "outline" ? 940 : NARROW_SHELL_WIDTH)) {
+        setSidebarOpen(false);
+      }
     };
-    // Entering the overview on a narrow window applies it too.
-    if (activeCtx.kind === "worktrees") onResize();
+    onResize();
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, [activeCtx.kind, rightPanelOpen, rightPanelTab]);
+  }, [overviewOpen, rightPanelOpen, rightPanelTab]);
 
   const handleJumpHeading = useCallback((heading: OutlineHeading) => {
     docScrollRef.current?.scrollToHeading(heading);
@@ -999,7 +1011,7 @@ export function App() {
 
   // When entering the Worktree Status Tracking page, load local Git state immediately then batch-sync remote PRs
   useEffect(() => {
-    if (activeCtx.kind !== "worktrees" || !repo?.path || !repo.isGitRepo) return;
+    if (!overviewOpen || !repo?.path || !repo.isGitRepo) return;
     let cancelled = false;
     void (async () => {
       await refreshWorktreeStatuses(repo.path, false);
@@ -1010,7 +1022,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeCtx.kind, refreshWorktreeStatuses, repo?.hasRemote, repo?.isGitRepo, repo?.path]);
+  }, [overviewOpen, refreshWorktreeStatuses, repo?.hasRemote, repo?.isGitRepo, repo?.path]);
 
   // Initial environment check + auto-restore last opened session repository
   useEffect(() => {
@@ -1339,6 +1351,7 @@ export function App() {
         target = { kind: "main" };
       }
       if (target && !(await switchContext(target, true))) return;
+      setOverviewOpen(false);
       revealRightTab("ai");
     },
     [activeCtx, revealRightTab, switchContext, tasks]
@@ -1526,12 +1539,9 @@ export function App() {
 
   const handleSelectFileClick = useCallback(
     (relPath: string) => {
-      if (activeCtx.kind === "worktrees") {
-        setActiveCtx({ kind: "main" });
-      }
       void switchFile(relPath);
     },
-    [activeCtx.kind, switchFile]
+    [switchFile]
   );
 
   // "New conversation": forget the selected conversation of the current draft only
@@ -1567,8 +1577,9 @@ export function App() {
       }
       const matched = list.find((t) => t.id === item.id || t.worktreePath === item.worktreePath);
       if (matched) {
+        if (!(await switchContext({ kind: "task", taskId: matched.id }, false))) return false;
         if (filePath) setActiveFile(filePath);
-        await switchContext({ kind: "task", taskId: matched.id }, false);
+        return true;
       } else {
         notify("没有找到这份草稿，已刷新状态", "warning");
         void refreshWorktreeStatuses(repo.path, false);
@@ -1579,8 +1590,7 @@ export function App() {
 
   const handleOpenSubmitFromTracker = useCallback(
     async (item: WorktreeStatus) => {
-      await handleOpenWorktreeFromTracker(item);
-      revealRightTab("submit");
+      if (await handleOpenWorktreeFromTracker(item)) revealRightTab("submit");
     },
     [handleOpenWorktreeFromTracker, revealRightTab]
   );
@@ -1608,14 +1618,17 @@ export function App() {
       if (!repo) return;
       const synced = await AppService.syncRepo(repo.path).catch(() => null);
       if (synced) setRepo(synced);
-      await Promise.all([
+      const [remaining] = await Promise.all([
         refreshTasks(repo.path),
         refreshSessions(repo.path),
         refreshWorktreeStatuses(repo.path, false),
       ]);
+      if (activeTask && !remaining.some((task) => task.id === activeTask.id)) {
+        setDocumentContext({ kind: "main" });
+      }
       notify(summary);
     },
-    [notify, refreshSessions, refreshTasks, refreshWorktreeStatuses, repo]
+    [activeTask, notify, refreshSessions, refreshTasks, refreshWorktreeStatuses, repo]
   );
 
   const handleRefreshWorktreesFromPage = useCallback(
@@ -1796,7 +1809,7 @@ export function App() {
         notify(`无法打开：${err instanceof Error ? err.message : String(err)}`, "error");
         return;
       }
-      if (target.kind === "active" && activeCtx.kind !== "worktrees") {
+      if (target.kind === "active") {
         await switchFile(target.rel);
         return;
       }
@@ -1983,22 +1996,6 @@ export function App() {
     },
     [notify, refreshTasks, refreshWorktreeStatuses, repo, runBackgroundSync]
   );
-
-  const handleDiscardConfirm = async () => {
-    if (!repo || !discardTarget || !(await flushSave())) return;
-    try {
-      await AppService.discardTask(repo.path, discardTarget.id);
-      if (activeCtx.kind === "task" && activeCtx.taskId === discardTarget.id) {
-        setActiveCtx({ kind: "main" });
-      }
-      setDiscardTarget(null);
-      await refreshTasks(repo.path);
-      void refreshWorktreeStatuses(repo.path, false);
-      notify("已删除草稿并清理临时副本");
-    } catch (err) {
-      notify(`清理失败：${err instanceof Error ? err.message : String(err)}`, "error");
-    }
-  };
 
   const handleCleanupConfirm = async () => {
     if (!repo || !cleanupTarget || !(await flushSave())) return;
@@ -2593,7 +2590,7 @@ export function App() {
               </div>
               <button
                 type="button"
-                className={`nav-item ${activeCtx.kind === "main" ? "active" : ""}`}
+                className={`nav-item ${!overviewOpen && activeCtx.kind === "main" ? "active" : ""}`}
                 onClick={() => void switchContext({ kind: "main" }, true)}
               >
                 <span className={`status-dot ${isGitRepo ? "main" : "plain"}`} />
@@ -2611,29 +2608,13 @@ export function App() {
               {isGitRepo ? (
                 <button
                   type="button"
-                  className={`nav-item ${activeCtx.kind === "worktrees" ? "active" : ""}`}
+                  className={`nav-item ${overviewOpen ? "active" : ""}`}
                   onClick={() => void switchContext({ kind: "worktrees" }, false)}
                   title="查看全部草稿的进度、合并与清理状态 (⌘⇧G)"
                 >
                   <Layers size={14} className="nav-item-icon" aria-hidden="true" />
                   <span className="nav-item-label">草稿总览</span>
-                  {(() => {
-                    const cleanableCount = (worktreeReport?.items ?? []).filter(
-                      (it) => it.canCleanSafely
-                    ).length;
-                    const totalCount = worktreeReport?.items.length ?? tasks.length;
-                    if (cleanableCount > 0) {
-                      return (
-                        <span className="count-pill success" title={`${cleanableCount} 个可安全清理`}>
-                          {cleanableCount} 可清理
-                        </span>
-                      );
-                    }
-                    if (totalCount > 0) {
-                      return <span className="count-pill">{totalCount}</span>;
-                    }
-                    return null;
-                  })()}
+                  <span className="count-pill">{worktreeReport?.items.length ?? tasks.length}</span>
                 </button>
               ) : null}
             </div>
@@ -2641,7 +2622,7 @@ export function App() {
             {/* Drafts, including external agent worktrees */}
             <div className="nav-section">
               <div className="nav-section-header">
-                <span>草稿</span>
+                <span>最近草稿</span>
                 {isGitRepo ? (
                   <button
                     type="button"
@@ -2669,84 +2650,60 @@ export function App() {
                     {initializingGit ? "正在初始化…" : "初始化 Git"}
                   </button>
                 </div>
-              ) : tasks.length === 0 ? (
+              ) : sidebarDrafts.length === 0 ? (
                 <div style={{ padding: "4px 8px", fontSize: "12px", color: "var(--text-muted)" }}>
-                  点右上角的 + 新建独立草稿
+                  暂无活跃草稿
                 </div>
               ) : (
-                <>
-                  {(showAllDrafts
-                    ? tasks
-                    : visibleDrafts(tasks, SIDEBAR_DRAFT_LIMIT, activeCtx.kind === "task" ? activeCtx.taskId : null)
-                  ).map((t) => {
-                    const isSelected = activeCtx.kind === "task" && activeCtx.taskId === t.id;
-                    const activity = draftActivity.get(t.id);
-                    const isRunning = runningSet.has(t.id) || Boolean(activity?.replying);
-                    const byAgent = t.owner === "external";
-                    const creator = byAgent ? (activity ? agentLabel(activity.latestAgent) : "Agent") : "";
-                    const dotClass = byAgent
-                      ? "external"
-                      : t.status === "merged"
-                      ? "merged"
-                      : t.status === "submitted"
-                      ? "submitted"
-                      : "draft";
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        className={`nav-item ${isSelected ? "active" : ""}`}
-                        onClick={() => void switchContext({ kind: "task", taskId: t.id }, true)}
-                        title={`${t.title}${byAgent ? `\n由 ${creator} 创建，在 Iris 中只读` : ""}${
-                          t.branch ? `\n分支：${t.branch}` : ""
-                        }\n路径：${t.worktreePath}`}
-                      >
-                        <span className={`status-dot ${dotClass} ${isRunning ? "is-pulsing" : ""}`} />
-                        <span className="nav-item-label">{t.title}</span>
-                        {byAgent ? (
-                          <span className={`agent-mini-tag ${activity ? `agent-${activity.latestAgent}` : ""}`}>
-                            {creator}
-                          </span>
-                        ) : null}
-                        {isRunning ? (
-                          <span className="count-pill accent">AI 中</span>
-                        ) : t.pr ? (
-                          <span className="count-pill accent">#{t.pr.number}</span>
-                        ) : t.changedFiles.length > 0 ? (
-                          <span className="count-pill accent" title={`${t.changedFiles.length} 个改动`}>
-                            {t.changedFiles.length}
-                          </span>
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                  {tasks.length > SIDEBAR_DRAFT_LIMIT ? (
+                sidebarDrafts.map((t) => {
+                  const isSelected = !overviewOpen && activeCtx.kind === "task" && activeCtx.taskId === t.id;
+                  const activity = draftActivity.get(t.id);
+                  const isRunning = busyDrafts.has(t.id) || busyDrafts.has(t.worktreePath);
+                  const byAgent = t.owner === "external";
+                  const creator = byAgent ? (activity ? agentLabel(activity.latestAgent) : "Agent") : "";
+                  const dotClass = byAgent
+                    ? "external"
+                    : t.status === "merged"
+                    ? "merged"
+                    : t.status === "submitted"
+                    ? "submitted"
+                    : "draft";
+                  return (
                     <button
+                      key={t.id}
                       type="button"
-                      className="nav-more-btn"
-                      onClick={() => setShowAllDrafts((v) => !v)}
+                      className={`nav-item ${isSelected ? "active" : ""}`}
+                      onClick={() => void switchContext({ kind: "task", taskId: t.id }, true)}
+                      title={`${t.title}${byAgent ? `\n由 ${creator} 创建，在 Iris 中只读` : ""}${
+                        t.branch ? `\n分支：${t.branch}` : ""
+                      }\n路径：${t.worktreePath}`}
                     >
-                      {showAllDrafts ? "收起" : `显示全部 ${tasks.length} 份草稿`}
+                      <span className={`status-dot ${dotClass} ${isRunning ? "is-pulsing" : ""}`} />
+                      <span className="nav-item-label">{t.title}</span>
+                      {byAgent ? (
+                        <span className={`agent-mini-tag ${activity ? `agent-${activity.latestAgent}` : ""}`}>
+                          {creator}
+                        </span>
+                      ) : null}
+                      {isRunning ? (
+                        <span className="count-pill accent">AI 中</span>
+                      ) : t.pr ? (
+                        <span className="count-pill accent">#{t.pr.number}</span>
+                      ) : t.changedFiles.length > 0 ? (
+                        <span className="count-pill accent" title={`${t.changedFiles.length} 个改动`}>
+                          {t.changedFiles.length}
+                        </span>
+                      ) : null}
                     </button>
-                  ) : null}
-                  {/* The overview also lists drafts that are merged or finished; say so instead of looking like drafts went missing */}
-                  {(worktreeReport?.items.length ?? 0) > tasks.length ? (
-                    <button
-                      type="button"
-                      className="nav-more-btn"
-                      onClick={() => void switchContext({ kind: "worktrees" }, false)}
-                    >
-                      草稿总览里共 {worktreeReport?.items.length} 份 →
-                    </button>
-                  ) : null}
-                </>
+                  );
+                })
               )}
             </div>
 
             {/* File Tree */}
             <div className="nav-section" style={{ flex: 1 }}>
               <div className="nav-section-header">
-                <span>文件</span>
+                <span>{overviewOpen ? (activeTask ? "当前草稿文件" : "主分支文件") : "文件"}</span>
                 <div style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
                   <button
                     type="button"
@@ -2858,52 +2815,31 @@ export function App() {
               </button>
             ) : null}
 
-            <span
-              className={`mode-badge ${
-                activeCtx.kind === "worktrees"
-                  ? "task"
-                  : isEditableTask
-                  ? "task"
-                  : isExternalAgent
-                  ? "external"
-                  : isGitRepo
-                  ? "main"
-                  : "plain"
-              }`}
-            >
-              {activeCtx.kind === "worktrees"
-                ? "总览"
-                : isEditableTask
-                ? "草稿"
-                : isExternalAgent
-                ? "Agent 草稿"
-                : isGitRepo
-                ? "主分支"
-                : "本地文件夹"}
-            </span>
-
-            {activeCtx.kind === "worktrees" ? (
-              <div className="breadcrumb" title={`${repo.name} · ${repo.path}`}>
-                <strong>草稿总览</strong>
-                <span style={{ marginLeft: 8, color: "var(--text-muted)", fontSize: "12px" }}>
-                  {repo.name}
-                  {repo.defaultBranch ? ` · ${repo.defaultBranch}` : ""}
-                </span>
-              </div>
+            {overviewOpen ? (
+              <>
+                <button type="button" className="icon-btn" onClick={() => setOverviewOpen(false)}
+                  aria-label="返回文档" title={`返回 ${activeFile || "工作区"} (⌘⇧G)`}>
+                  <ArrowLeft size={16} />
+                </button>
+                <div className="breadcrumb"><strong>草稿总览</strong></div>
+              </>
             ) : (
-              <div className="breadcrumb" title={activeFile}>
-                <strong>{activeFile ? fileBaseName(activeFile) : "未打开文件"}</strong>
-                {activeFile.includes("/") ? (
-                  <span style={{ marginLeft: 8, color: "var(--text-muted)", fontSize: "12px" }}>
-                    {activeFile}
-                  </span>
-                ) : null}
-              </div>
+              <>
+                <span className={`mode-badge ${isEditableTask ? "task" : isExternalAgent ? "external" : isGitRepo ? "main" : "plain"}`}>
+                  {isEditableTask ? "草稿" : isExternalAgent ? "Agent 草稿" : isGitRepo ? "主分支" : "本地文件夹"}
+                </span>
+                <div className="breadcrumb" title={activeFile}>
+                  <strong>{activeFile ? fileBaseName(activeFile) : "未打开文件"}</strong>
+                  {activeFile.includes("/") && (
+                    <span className="breadcrumb-folder">{activeFile.slice(0, activeFile.lastIndexOf("/"))}</span>
+                  )}
+                </div>
+              </>
             )}
           </div>
 
           <div className="topbar-right">
-            {activeCtx.kind === "worktrees" ? (
+            {overviewOpen ? (
               <>
                 {!sidebarOpen ? (
                   <UpdateButton
@@ -3053,6 +2989,7 @@ export function App() {
 
         {/* Smooth Grid-Animated Task / External Agent / Direct Main-Branch Warning Context Banner */}
         <div
+          style={overviewOpen ? { display: "none" } : undefined}
           className={`context-banner-wrap ${
             (activeTask && activeCtx.kind === "task") || (activeCtx.kind === "main" && showMainInProgress)
               ? "open"
@@ -3063,12 +3000,14 @@ export function App() {
             {activeTask && activeCtx.kind === "task" ? (
               <div className={`context-banner ${isEditableTask ? "task" : "external"}`}>
                 <div className="context-banner-info">
-                  <GitBranch size={14} />
-                  <strong
-                    title={`${activeTask.branch ? `分支：${activeTask.branch}\n` : ""}路径：${activeTask.worktreePath}`}
+                  <button type="button" className="draft-breadcrumb"
+                    onClick={() => void switchContext({ kind: "worktrees" })}
+                    title={`打开草稿总览\n${activeTask.branch ? `分支：${activeTask.branch}\n` : ""}路径：${activeTask.worktreePath}`}
                   >
-                    {activeTask.title}
-                  </strong>
+                    <GitBranch size={14} />
+                    <span>{activeTask.title}</span>
+                    <Layers size={13} aria-label="草稿总览" />
+                  </button>
                   <span style={{ color: "var(--text-secondary)" }}>
                     {activeTask.changedFiles.length > 0
                       ? `${activeTask.changedFiles.length} 个文件有改动`
@@ -3078,9 +3017,10 @@ export function App() {
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
+                      title={prStateLabel(activeTask.pr.state)}
                       onClick={() => activeTask.pr && AppService.openExternalURL(activeTask.pr.url)}
                     >
-                      PR #{activeTask.pr.number} · {prStateLabel(activeTask.pr.state)}
+                      #{activeTask.pr.number}
                     </button>
                   ) : null}
                 </div>
@@ -3089,31 +3029,11 @@ export function App() {
                   <button
                     type="button"
                     className="btn btn-sm"
-                    onClick={() => setDiffOpen(true)}
+                    onClick={async () => { if (await flushSave()) handleOpenDiffModal(); }}
                   >
                     <FileDiff size={13} aria-hidden="true" />
                     查看改动
                   </button>
-                  {isEditableTask ? (
-                    <button
-                      type="button"
-                      className="btn btn-danger btn-sm"
-                      onClick={() => setDiscardTarget(activeTask)}
-                      title="删除这份草稿及其全部改动"
-                    >
-                      <Trash2 size={13} aria-hidden="true" />
-                      放弃草稿
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => AppService.revealInFinder(activeTask.worktreePath)}
-                    >
-                      <FolderOpen size={13} aria-hidden="true" />
-                      在 Finder 中显示
-                    </button>
-                  )}
                 </div>
               </div>
             ) : activeCtx.kind === "main" && showMainInProgress ? (
@@ -3145,15 +3065,15 @@ export function App() {
           </div>
         </div>
 
-        {/* Main Body: Full-Page Worktree Status Tracker OR Document Body + Non-Blocking Right Panel */}
-        {activeCtx.kind === "worktrees" ? (
+        {/* Keep editor history, scroll and running conversations mounted behind the overview. */}
+        {overviewOpen ? (
           <WorktreeStatusPage
             repo={repo}
+            currentPath={activeTask?.worktreePath}
             report={worktreeReport}
             loading={loadingWorktrees}
             refreshingRemote={refreshingWorktreesRemote}
-            runningTaskIds={runningSet}
-            runningSessionKeys={runningSessionSet}
+            busyDrafts={busyDrafts}
             agentSessions={agentSessions}
             onRefresh={handleRefreshWorktreesFromPage}
             onCreateTask={() => setNewTaskOpen(true)}
@@ -3165,11 +3085,11 @@ export function App() {
             onCleanupDone={handleWorktreeCleanupDone}
             onNotify={notify}
           />
-        ) : (
+        ) : null}
         <div
           ref={documentBodyRef}
           className={`${bodyGridClass} ${resizingRightPanel ? "is-resizing-right-panel" : ""}`}
-          style={documentBodyStyle}
+          style={overviewOpen ? { ...documentBodyStyle, display: "none" } : documentBodyStyle}
         >
           {!activeFile ? (
             <div className="document-scroll scroller" style={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
@@ -3318,7 +3238,6 @@ export function App() {
             onRequestDiscardMain={() => setDiscardMainOpen(true)}
           />
         </div>
-        )}
       </main>
 
       {fileDragging && !inboxOpen && !previewPath ? (
@@ -3487,38 +3406,6 @@ export function App() {
             />
           </div>
         </form>
-      </NativeDialog>
-
-      {/* Discard Draft Confirmation Dialog */}
-      <NativeDialog
-        open={Boolean(discardTarget)}
-        onClose={() => setDiscardTarget(null)}
-        title={
-          <>
-            <Trash2 size={16} style={{ color: "var(--danger)" }} />
-            删除这份草稿？
-          </>
-        }
-        footer={
-          <>
-            <button type="button" className="btn btn-danger" onClick={handleDiscardConfirm}>
-              删除草稿
-            </button>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => setDiscardTarget(null)}
-              data-autofocus=""
-              autoFocus
-            >
-              保留草稿
-            </button>
-          </>
-        }
-      >
-        <p style={{ margin: 0, lineHeight: 1.65 }}>
-          草稿 <strong>「{discardTarget?.title}」</strong> 及其中的所有改动将被永久删除，无法恢复。正式版不受影响。
-        </p>
       </NativeDialog>
 
       {/* Post-Merge Cleanup Confirmation Dialog (P0 Error Prevention!) */}
