@@ -90,7 +90,7 @@ export function installBrowserPreviewMock() {
 
 ## 核心工作方式
 
-1. **默认只读正式版**：你现在看到的是干净、实时同步的正式版内容。
+1. **选择编辑方式**：直接编辑主分支并保存到本地，或新建独立草稿，审阅后再合并。
 2. **多格式原生渲染**：支持 Markdown Live Preview、源码语法高亮、HTML 网页预览、PDF 文档、SVG/图片与 CSV 表格。
 3. **非阻塞提交审核与 AI 合并**：写完后在右侧栏直接提交审核，并调起本机 \`agy\` 协助检查格式、处理冲突并合并。
 
@@ -128,7 +128,7 @@ bun run dev:web && go test -v ./...
 无语言标注的纯代码块（悬停或聚焦显示浮动复制栏）：
 
 \`\`\`
-status=ready · workspace=/demo-vault · mode=read-only
+status=ready · workspace=/demo-vault · mode=autosave
 \`\`\`
 
 ## 快速跳转
@@ -144,7 +144,7 @@ status=ready · workspace=/demo-vault · mode=read-only
 
 ## Phase 1：最小可用闭环
 
-- [x] 只读主视图自动同步主干
+- [x] 主视图自动同步主干
 - [x] 点击编辑自动创建独立草稿副本
 - [x] 侧边栏并行展示个人草稿与外部 AI 进展
 - [x] 支持 Code 语法高亮、HTML 网页渲染、PDF 与 CSV 表格
@@ -289,7 +289,7 @@ func (s *Server) Search(query string) ([]string, error) {
       "设计稿/架构示意图.svg": `<svg xmlns="http://www.w3.org/2000/svg" width="520" height="220" viewBox="0 0 520 220">
   <rect width="520" height="220" rx="16" fill="#f3eff8"/>
   <rect x="28" y="76" width="124" height="68" rx="12" fill="#ffffff" stroke="#7c5cbf" stroke-width="2"/>
-  <text x="90" y="106" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="600" fill="#1e1a28">只读正式版</text>
+  <text x="90" y="106" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="600" fill="#1e1a28">主分支</text>
   <text x="90" y="126" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#584f6b">origin/main</text>
   <line x1="152" y1="110" x2="196" y2="110" stroke="#7c5cbf" stroke-width="2"/>
   <rect x="198" y="76" width="124" height="68" rx="12" fill="#7c5cbf"/>
@@ -346,7 +346,8 @@ func (s *Server) Search(query string) ([]string, error) {
     },
   };
 
-  const baseFiles = filesByRoot[mainRoot] ?? {};
+  let baseFiles = { ...filesByRoot[mainRoot] };
+  let unpushedCount = 0;
   filesByRoot[task1Root] = {
     ...baseFiles,
     "项目规划/产品路线图.md":
@@ -684,6 +685,18 @@ func (s *Server) Search(query string) ([]string, error) {
       cleanReason: "目录已不存在，可安全修剪 Git 残留记录",
     },
   ];
+
+  // ListTasks also exposes every live worktree in the desktop app.
+  for (const item of extraMockStatuses) {
+    if (item.isPrunable) continue;
+    filesByRoot[item.worktreePath] = { ...baseFiles };
+    tasks.push({
+      ...item,
+      status: item.stage === "pr_open" ? "submitted" : item.isMergedLocally ? "merged" : "draft",
+      createdAt: item.createdAt ?? "",
+      updatedAt: item.lastActivityAt ?? "",
+    });
+  }
 
   const repoInfo: RepoInfo = {
     path: mainRoot,
@@ -1461,7 +1474,7 @@ func (s *Server) Search(query string) ([]string, error) {
       }
       const id = "task-" + Date.now();
       const wt = `/.iris/worktrees/${repoPath === plainRoot ? "plain" : "demo"}/${id}`;
-      filesByRoot[wt] = { ...(filesByRoot[repoPath] ?? baseFiles) };
+      filesByRoot[wt] = { ...(repoPath === mainRoot ? baseFiles : filesByRoot[repoPath]) };
       const next: TaskInfo = {
         id,
         title,
@@ -1575,17 +1588,20 @@ index 0000000..c51f0a2
         branch: "main",
         dirty: changed.length > 0,
         changedFiles: changed,
-        unpushedCount: 0,
+        unpushedCount,
         hasRemote: repoPath === mainRoot,
       };
     },
     "AppService.CommitMain": (repoPath: string, message: string, push: boolean): CommitMainResult => {
-      if (!message.trim()) throw new Error("请输入提交说明");
+      const { dirty } = handlers["AppService.GetMainBranchStatus"]!(repoPath) as MainBranchStatus;
+      if (dirty && !message.trim()) throw new Error("请输入提交说明");
       if (repoPath === mainRoot && filesByRoot[mainRoot]) {
-        Object.assign(baseFiles, filesByRoot[mainRoot]);
+        baseFiles = { ...filesByRoot[mainRoot] };
+        if (dirty) unpushedCount++;
+        if (push) unpushedCount = 0;
       }
       const status = handlers["AppService.GetMainBranchStatus"]!(repoPath) as MainBranchStatus;
-      return { committed: true, pushed: push && status.hasRemote, status };
+      return { committed: dirty, pushed: push && status.hasRemote, status };
     },
     "AppService.DiscardMainChanges": (repoPath: string): MainBranchStatus => {
       if (repoPath === mainRoot) {
@@ -1664,6 +1680,8 @@ index 0000000..c51f0a2
 
       const items: WorktreeStatus[] = [
         ...tasks.map((t): WorktreeStatus => {
+          const fixture = extraMockStatuses.find((item) => item.id === t.id);
+          if (fixture) return { ...fixture, changedFiles: t.changedFiles };
           const isExternal = t.owner === "external";
           if (t.pr && t.pr.state === "OPEN") {
             return {
@@ -1750,7 +1768,7 @@ index 0000000..c51f0a2
             warnings: isExternal ? ["落后 main 1 次提交"] : undefined,
           };
         }),
-        ...extraMockStatuses,
+        ...extraMockStatuses.filter((item) => item.isPrunable),
       ];
 
       items.sort((a, b) => {
@@ -1788,6 +1806,7 @@ index 0000000..c51f0a2
         if (extFound.isDirty && !force) {
           throw new Error("该 Worktree 存在未提交改动，如需丢弃未提交内容请勾选强制清理");
         }
+        tasks = tasks.filter((t) => t.worktreePath !== worktreePath);
         extraMockStatuses = extraMockStatuses.filter((s) => s.worktreePath !== worktreePath);
         return;
       }

@@ -1,8 +1,8 @@
-import type { AgentSession, TaskInfo } from "../mygo";
+import type { AgentSession, RepoInfo, TaskInfo, WorktreeStatus } from "../mygo";
 
 /**
  * In Iris a worktree *is* a draft: every conversation belongs either to one draft
- * (its `taskId`) or to the read-only main version. These helpers keep that single
+ * (its `taskId`) or to the main version. These helpers keep that single
  * mapping in one place for the sidebar, the right panel and context switching.
  */
 
@@ -74,7 +74,7 @@ export function summarizeDraftActivity(
 }
 
 /**
- * Drafts shown in the sidebar before "show all": the first `limit` in backend order,
+ * Drafts shown in the sidebar: the first `limit` in the supplied order,
  * plus the active draft when it would otherwise be hidden.
  */
 export function visibleDrafts(
@@ -120,4 +120,47 @@ export function formatRelativeTime(iso: string, now: number = Date.now()): strin
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const dd = String(d.getDate()).padStart(2, "0");
   return `${mm}-${dd}`;
+}
+
+// Never fall back to writing main while a draft is unavailable or still loading.
+export function editableRoot(
+  context: "main" | "task" | "worktrees",
+  repo: Pick<RepoInfo, "isGitRepo" | "path"> | null,
+  task: Pick<TaskInfo, "owner" | "worktreePath"> | null
+): string {
+  if (context === "main" && repo?.isGitRepo) return repo.path;
+  if (context === "task" && task?.owner === "user") return task.worktreePath;
+  return "";
+}
+
+// A worktree can have multiple conversations. Any one of them can block cleanup.
+export function busyDraftKeys(
+  taskIds: ReadonlySet<string>,
+  sessions: readonly AgentSession[],
+  runningSessions: ReadonlySet<string>
+): Set<string> {
+  const busy = new Set(taskIds);
+  for (const session of sessions) {
+    if (session.status !== "running" && !runningSessions.has(session.key)) continue;
+    if (session.taskId) busy.add(session.taskId);
+    if (session.worktreePath) busy.add(session.worktreePath);
+  }
+  return busy;
+}
+
+export function recentDrafts(
+  tasks: readonly TaskInfo[],
+  statuses: readonly Pick<WorktreeStatus, "worktreePath" | "lastActivityAt" | "canCleanSafely">[],
+  busy: ReadonlySet<string>,
+  currentId: string | null,
+  limit: number
+): TaskInfo[] {
+  const byPath = new Map(statuses.map((item) => [item.worktreePath, item]));
+  const active = tasks.filter((task) =>
+    task.id === currentId || busy.has(task.id) || busy.has(task.worktreePath) ||
+    !byPath.get(task.worktreePath)?.canCleanSafely
+  );
+  const updated = (task: TaskInfo) => Date.parse(byPath.get(task.worktreePath)?.lastActivityAt || task.updatedAt) || 0;
+  active.sort((a, b) => updated(b) - updated(a));
+  return visibleDrafts(active, limit, currentId);
 }

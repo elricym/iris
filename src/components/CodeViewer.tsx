@@ -1,5 +1,5 @@
 import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { Compartment, EditorState, StateEffect, StateField } from "@codemirror/state";
+import { Compartment, EditorState, Transaction, StateEffect, StateField } from "@codemirror/state";
 import {
   Decoration,
   EditorView,
@@ -232,7 +232,7 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
         saveKeymap,
         keymap.of([...historyKeymap, indentWithTab]),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
+          if (update.docChanged && !update.transactions.some((tr) => tr.annotation(Transaction.remote))) {
             onChangeRef.current?.(update.state.doc.toString());
           }
         })
@@ -314,7 +314,10 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
     if (!view) return;
     const cur = view.state.doc.toString();
     if (cur !== value) {
-      view.dispatch({ changes: { from: 0, to: cur.length, insert: value } });
+      view.dispatch({
+        annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
+        changes: { from: 0, to: cur.length, insert: value },
+      });
     }
   }, [value]);
 

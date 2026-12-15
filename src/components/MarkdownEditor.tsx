@@ -1,5 +1,5 @@
 import React, { useEffect, useImperativeHandle, useRef } from "react";
-import { EditorState, Range } from "@codemirror/state";
+import { EditorState, Transaction, Range } from "@codemirror/state";
 import {
   Decoration,
   DecorationSet,
@@ -724,7 +724,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
           livePreviewPlugin,
           linkClickHandler,
           EditorView.updateListener.of((update) => {
-            if (update.docChanged) {
+            if (update.docChanged && !update.transactions.some((tr) => tr.annotation(Transaction.remote))) {
               onChangeRef.current(update.state.doc.toString());
             }
           }),
@@ -747,6 +747,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
       const cur = view.state.doc.toString();
       if (cur !== value) {
         view.dispatch({
+          annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
           changes: { from: 0, to: cur.length, insert: value },
         });
       }

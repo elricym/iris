@@ -1,6 +1,6 @@
 # Iris Development and Review Guide
 
-> A desktop document collaboration workspace built on `egoist/mygo` (pure Go, zero CGO, native system WebView) + React 19 + TypeScript + CodeMirror 6. Its core model is: **read-only main version + automatically isolated Git worktree drafts + non-blocking AI edits in the right panel (`agy`/`claude`/`codex`) with reviewed merges**.
+> A desktop document collaboration workspace built on `egoist/mygo` (pure Go, zero CGO, native system WebView) + React 19 + TypeScript + CodeMirror 6. Its core model is: **direct local editing by default + isolated Git worktree drafts + non-blocking AI edits in the right panel (`agy`/`claude`/`codex`) with reviewed merges**.
 
 ---
 

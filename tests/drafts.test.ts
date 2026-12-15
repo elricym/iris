@@ -3,10 +3,13 @@ import type { AgentSession, TaskInfo } from "../src/mygo";
 import {
   MAIN_CONTEXT_KEY,
   draftContextKey,
+  editableRoot,
   formatRelativeTime,
   sessionContextKey,
   sessionsForContext,
   summarizeDraftActivity,
+  busyDraftKeys,
+  recentDrafts,
   visibleDrafts,
 } from "../src/lib/drafts";
 
@@ -123,5 +126,48 @@ describe("formatRelativeTime", () => {
     expect(formatRelativeTime("2026-12-03T11:15:00Z", now)).toBe("45分钟前");
     expect(formatRelativeTime("2026-12-03T09:00:00Z", now)).toBe("3小时前");
     expect(formatRelativeTime("2026-12-01T12:00:00Z", now)).toBe("2天前");
+  });
+});
+
+describe("editableRoot", () => {
+  const repo = { path: "/repo", isGitRepo: true };
+
+  test("opening main immediately targets the local checkout", () => {
+    expect(editableRoot("main", repo, null)).toBe("/repo");
+  });
+
+  test("a user draft writes only to its own worktree", () => {
+    const task = { owner: "user", worktreePath: "/draft" };
+    expect(editableRoot("task", repo, task)).toBe("/draft");
+  });
+
+  test("external and missing drafts, overview and plain folders stay read-only", () => {
+    expect(editableRoot("task", repo, draft("agent", "external"))).toBe("");
+    expect(editableRoot("task", repo, null)).toBe("");
+    expect(editableRoot("worktrees", repo, null)).toBe("");
+    expect(editableRoot("main", { ...repo, isGitRepo: false }, null)).toBe("");
+  });
+});
+
+describe("draft overview and sidebar", () => {
+  test("a running conversation blocks cleanup even if another session is idle", () => {
+    const busy = busyDraftKeys(new Set(["manual"]), [
+      session({ key: "idle", taskId: "a", worktreePath: "/a" }),
+      session({ key: "live", taskId: "a", worktreePath: "/a" }),
+      session({ key: "other", status: "running", worktreePath: "/b" }),
+    ], new Set(["live"]));
+    expect([...busy]).toEqual(["manual", "a", "/a", "/b"]);
+  });
+
+  test("prefer recent activity, omit settled drafts, keep the open draft and respect busy paths", () => {
+    const tasks = ["a", "b", "c", "d"].map((id) => ({ ...draft(id), worktreePath: "/" + id }));
+    const statuses = tasks.map((t, i) => ({
+      worktreePath: t.worktreePath,
+      lastActivityAt: new Date(i * 1000).toISOString(),
+      canCleanSafely: t.id !== "b",
+    }));
+    const shown = recentDrafts(tasks, statuses, new Set(["/c"]), "a", 2);
+    expect(shown.map((t) => t.id)).toEqual(["c", "b", "a"]);
+    expect(tasks.map((t) => t.id)).toEqual(["a", "b", "c", "d"]);
   });
 });
