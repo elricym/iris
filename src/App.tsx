@@ -5,6 +5,8 @@ import {
   ArrowLeft,
   Asterisk,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Compass,
   FileDiff,
   FilePlus2,
@@ -323,10 +325,12 @@ export function App() {
   const [repo, setRepo] = useState<RepoInfo | null>(null);
   const [tasks, setTasks] = useState<TaskInfo[]>([]);
   // The overview sits above the current document, preserving its editor and AI sessions.
+  const [draftsExpanded, setDraftsExpanded] = useState(true);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [activeCtx, setDocumentContext] = useState<Exclude<ActiveContext, { kind: "worktrees" }>>({ kind: "main" });
   const setActiveCtx = useCallback((next: Exclude<ActiveContext, { kind: "worktrees" }>) => {
     setOverviewOpen(false);
+    if (next.kind === "task") setDraftsExpanded(true);
     setDocumentContext(next);
   }, []);
 
@@ -2593,7 +2597,7 @@ export function App() {
                 className={`nav-item ${!overviewOpen && activeCtx.kind === "main" ? "active" : ""}`}
                 onClick={() => void switchContext({ kind: "main" }, true)}
               >
-                <span className={`status-dot ${isGitRepo ? "main" : "plain"}`} />
+                {isGitRepo ? <GitBranch size={14} /> : <FolderOpen size={14} />}
                 <span className="nav-item-label">{isGitRepo ? "主分支" : "浏览文件夹"}</span>
                 {mainHasChanges || mainHasUnpushed ? (
                   <span className="count-pill warn">
@@ -2605,38 +2609,39 @@ export function App() {
                   <span className="count-pill readonly-pill"><Lock size={10} />只读</span>
                 )}
               </button>
-              {isGitRepo ? (
-                <button
-                  type="button"
-                  className={`nav-item ${overviewOpen ? "active" : ""}`}
-                  onClick={() => void switchContext({ kind: "worktrees" }, false)}
-                  title="查看全部草稿的进度、合并与清理状态 (⌘⇧G)"
-                >
-                  <Layers size={14} className="nav-item-icon" aria-hidden="true" />
-                  <span className="nav-item-label">草稿总览</span>
-                  <span className="count-pill">{worktreeReport?.items.length ?? tasks.length}</span>
-                </button>
-              ) : null}
-            </div>
-
-            {/* Drafts, including external agent worktrees */}
-            <div className="nav-section">
-              <div className="nav-section-header">
-                <span>最近草稿</span>
-                {isGitRepo ? (
+              {isGitRepo && (
+                <div className="draft-nav-row">
                   <button
                     type="button"
                     className="icon-btn"
-                    style={{ width: 22, height: 22 }}
+                    aria-expanded={draftsExpanded}
+                    aria-controls="recent-drafts"
+                    aria-label={draftsExpanded ? "收起最近草稿" : "展开最近草稿"}
+                    onClick={() => setDraftsExpanded((open) => !open)}
+                  >
+                    {draftsExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  </button>
+                  <button
+                    type="button"
+                    className={`nav-item ${overviewOpen ? "active" : ""}`}
+                    aria-current={overviewOpen ? "page" : undefined}
+                    onClick={() => void switchContext({ kind: "worktrees" })}
+                    title="查看全部草稿的进度、合并与清理状态 (⌘⇧G)"
+                  >
+                    <span className="nav-item-label">草稿总览</span>
+                    <span className="count-pill">{worktreeReport?.items.length ?? tasks.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
                     onClick={() => setNewTaskOpen(true)}
                     title="新建草稿"
                     aria-label="新建草稿"
                   >
-                    <Plus size={13} />
+                    <Plus size={14} />
                   </button>
-                ) : null}
-              </div>
-
+                </div>
+              )}
               {!isGitRepo ? (
                 <div className="sidebar-init-card">
                   <p>初始化 Git 后，就能创建草稿、使用 AI 修改。</p>
@@ -2650,60 +2655,66 @@ export function App() {
                     {initializingGit ? "正在初始化…" : "初始化 Git"}
                   </button>
                 </div>
-              ) : sidebarDrafts.length === 0 ? (
-                <div style={{ padding: "4px 8px", fontSize: "12px", color: "var(--text-muted)" }}>
-                  暂无活跃草稿
-                </div>
               ) : (
-                sidebarDrafts.map((t) => {
-                  const isSelected = !overviewOpen && activeCtx.kind === "task" && activeCtx.taskId === t.id;
-                  const activity = draftActivity.get(t.id);
-                  const isRunning = busyDrafts.has(t.id) || busyDrafts.has(t.worktreePath);
-                  const byAgent = t.owner === "external";
-                  const creator = byAgent ? (activity ? agentLabel(activity.latestAgent) : "Agent") : "";
-                  const dotClass = byAgent
-                    ? "external"
-                    : t.status === "merged"
-                    ? "merged"
-                    : t.status === "submitted"
-                    ? "submitted"
-                    : "draft";
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      className={`nav-item ${isSelected ? "active" : ""}`}
-                      onClick={() => void switchContext({ kind: "task", taskId: t.id }, true)}
-                      title={`${t.title}${byAgent ? `\n由 ${creator} 创建，在 Iris 中只读` : ""}${
-                        t.branch ? `\n分支：${t.branch}` : ""
-                      }\n路径：${t.worktreePath}`}
-                    >
-                      <span className={`status-dot ${dotClass} ${isRunning ? "is-pulsing" : ""}`} />
-                      <span className="nav-item-label">{t.title}</span>
-                      {byAgent ? (
-                        <span className={`agent-mini-tag ${activity ? `agent-${activity.latestAgent}` : ""}`}>
-                          {creator}
-                        </span>
-                      ) : null}
-                      {isRunning ? (
-                        <span className="count-pill accent">AI 中</span>
-                      ) : t.pr ? (
-                        <span className="count-pill accent">#{t.pr.number}</span>
-                      ) : t.changedFiles.length > 0 ? (
-                        <span className="count-pill accent" title={`${t.changedFiles.length} 个改动`}>
-                          {t.changedFiles.length}
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })
+                <div id="recent-drafts" role="group" aria-label="最近草稿" hidden={!draftsExpanded}>
+                  {sidebarDrafts.length === 0 ? (
+                    <div style={{ padding: "4px 8px", fontSize: "12px", color: "var(--text-muted)" }}>
+                      暂无活跃草稿
+                    </div>
+                  ) : (
+                    sidebarDrafts.map((t) => {
+                      const isSelected = !overviewOpen && activeCtx.kind === "task" && activeCtx.taskId === t.id;
+                      const activity = draftActivity.get(t.id);
+                      const isRunning = busyDrafts.has(t.id) || busyDrafts.has(t.worktreePath);
+                      const byAgent = t.owner === "external";
+                      const creator = byAgent ? (activity ? agentLabel(activity.latestAgent) : "Agent") : "";
+                      const dotClass = byAgent
+                        ? "external"
+                        : t.status === "merged"
+                        ? "merged"
+                        : t.status === "submitted"
+                        ? "submitted"
+                        : "draft";
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          className={`nav-item ${isSelected ? "active" : ""}`}
+                          onClick={() => void switchContext({ kind: "task", taskId: t.id }, true)}
+                          title={`${t.title}${byAgent ? `\n由 ${creator} 创建，在 Iris 中只读` : ""}${
+                            t.branch ? `\n分支：${t.branch}` : ""
+                          }\n路径：${t.worktreePath}`}
+                        >
+                          <span className={`status-dot ${dotClass} ${isRunning ? "is-pulsing" : ""}`} />
+                          <span className="nav-item-label">{t.title}</span>
+                          {byAgent ? (
+                            <span className={`agent-mini-tag ${activity ? `agent-${activity.latestAgent}` : ""}`}>
+                              {creator}
+                            </span>
+                          ) : null}
+                          {isRunning ? (
+                            <span className="count-pill accent">AI 中</span>
+                          ) : t.pr ? (
+                            <span className="count-pill accent">#{t.pr.number}</span>
+                          ) : t.changedFiles.length > 0 ? (
+                            <span className="count-pill accent" title={`${t.changedFiles.length} 个改动`}>
+                              {t.changedFiles.length}
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
               )}
             </div>
 
             {/* File Tree */}
             <div className="nav-section" style={{ flex: 1 }}>
               <div className="nav-section-header">
-                <span>{overviewOpen ? (activeTask ? "当前草稿文件" : "主分支文件") : "文件"}</span>
+                <span className="nav-item-label" title={activeTask?.title}>
+                  {activeTask ? `文件 · ${activeTask.title}` : isGitRepo ? "文件 · 主分支" : "文件"}
+                </span>
                 <div style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
                   <button
                     type="button"

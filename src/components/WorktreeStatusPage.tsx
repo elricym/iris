@@ -508,13 +508,17 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                     <span className="wt-entry-meta">
                       {owner} · {entry.changedFiles.length} 个文件
                       {entry.pr && ` · #${entry.pr.number}`}
-                      {running && <span className="pulse-dot" />}
+                      <time> · {formatRelativeTime(entry.lastActivityAt || entry.createdAt)}</time>
                     </span>
                   </span>
-                  <span className="wt-entry-state">
-                    <span>{running ? "AI 正在修改" : compactStageLabel(entry)}</span>
-                    <time>{formatRelativeTime(entry.lastActivityAt || entry.createdAt)}</time>
-                  </span>
+                  <WorktreeProgressBar
+                    steps={entry.steps}
+                    percent={entry.progressPercent}
+                    stageLabel={running ? "AI 正在修改" : compactStageLabel(entry)}
+                    statusSummary={entry.statusSummary}
+                    tone={tone}
+                    isAgentRunning={running}
+                  />
                   <ChevronRight size={14} aria-hidden="true" />
                 </button>
               );
