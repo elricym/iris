@@ -550,6 +550,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 12px;
   padding: 15px 20px;
   border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
 }
 
 .dialog-title {
@@ -571,7 +572,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .dialog-body {
   padding: 18px 20px;
   overflow-y: auto;
-  flex: 1;
+  /* Use flex-basis: auto rather than flex: 1 (0%) so older WebKit doesn't collapse
+     body height to 0 inside <dialog>'s fit-content column flex container. */
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .dialog-footer {
@@ -582,6 +586,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   padding: 13px 20px;
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-sidebar);
+  flex-shrink: 0;
 }
 
 /* App Shell Layout with smooth sidebar transition & drag resize */
@@ -3992,7 +3997,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   flex-direction: column;
   gap: 3px;
   overflow-y: auto;
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   max-height: min(440px, 56vh);
   padding-right: 2px;
