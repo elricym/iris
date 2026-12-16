@@ -193,3 +193,16 @@
 .cm-editor-host .cm-table-row .note-pin {
   top: 8px;
 }
+.note-choices {
+  display: grid;
+  max-height: min(260px, 50vh);
+  max-width: min(320px, 85vw);
+  overflow-y: auto;
+}
+.note-choices button {
+  justify-content: flex-start;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.note-choices .note-dot { flex-shrink: 0; }

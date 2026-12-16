@@ -1,3 +1,5 @@
+import { frontMatter } from "./frontMatter";
+import { annotationSegments, noteClass } from "./annotations";
 import type { Annotation } from "../mygo";
 
 // Index rendered text in source order. Renderer whitespace and fenced-code controls
@@ -12,11 +14,12 @@ export function visibleSource(doc: string) {
 
 export function indexReader(root: HTMLElement, source: string, notes: Annotation[]) {
   const doc = visibleSource(source);
+  const segments = annotationSegments(notes);
   const positions = new WeakMap<Node, number>();
   const marks: HTMLElement[] = [];
   const pinned = new Set<string>();
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let cursor = 0;
+  let cursor = frontMatter(source)?.body ?? 0;
   const nodes: Text[] = [];
   while (walker.nextNode()) nodes.push(walker.currentNode as Text);
   for (const node of nodes) {
@@ -32,7 +35,7 @@ export function indexReader(root: HTMLElement, source: string, notes: Annotation
     positions.set(node, start);
     let tail = node;
     let offset = start;
-    for (const note of notes) {
+    for (const note of segments) {
       if (note.from < 0 || note.to <= offset || note.from >= cursor) continue;
       if (note.from > offset) {
         tail = tail.splitText(note.from - offset);
@@ -47,12 +50,13 @@ export function indexReader(root: HTMLElement, source: string, notes: Annotation
       }
       const mark = document.createElement("mark");
       mark.className = noteClass(note);
-      if (note.comment && !pinned.has(note.id)) {
+      for (const comment of note.comments) {
+        if (pinned.has(comment.id)) continue;
         mark.classList.add("note-pin");
-        pinned.add(note.id);
+        pinned.add(comment.id);
       }
-      mark.dataset.noteId = note.id;
-      mark.title = note.comment;
+      mark.dataset.noteId = note.ids;
+      mark.title = note.comments.map((n) => n.comment).join("\n");
       part.replaceWith(mark);
       mark.append(part);
       marks.push(mark);
@@ -72,8 +76,4 @@ export function indexReader(root: HTMLElement, source: string, notes: Annotation
       for (const p of parents) p?.normalize();
     },
   };
-}
-
-export function noteClass(note: Annotation) {
-  return "iris-note note-" + note.color + (note.comment ? " has-comment" : "");
 }

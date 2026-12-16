@@ -6441,3 +6441,35 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   line-height: 0;
   overflow: hidden;
 }
+
+.md-properties-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  margin: 0 0 8px;
+  padding: 3px 7px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--text-muted);
+  font: 500 12px/1.5 var(--font-sans);
+  cursor: pointer;
+}
+.md-properties-toggle::-webkit-details-marker { display: none; }
+.md-properties-toggle::before { content: "▸"; }
+.md-properties[open] .md-properties-toggle::before,
+.md-properties-toggle[aria-expanded="true"]::before { content: "▾"; }
+.md-properties-toggle:hover,
+.md-properties-toggle:focus-visible {
+  background: var(--bg-hover);
+  border-color: var(--border-subtle);
+}
+.md-properties pre,
+.cm-editor-host .md-property-line,
+.cm-editor-host .md-property-line span {
+  font: 400 13px/1.65 var(--font-mono);
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

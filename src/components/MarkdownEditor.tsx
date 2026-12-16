@@ -1,3 +1,4 @@
+import { frontMatterPreview } from "../lib/frontMatterPreview";
 import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
 import { annotationMarks } from "../lib/annotationMarks";
 import { tablePreview } from "../lib/markdownTables";
@@ -199,6 +200,7 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
     }
   }
 
+  const metadataLines = view.state.field(frontMatterPreview).info?.lines ?? 0;
   let inFence = false;
 
   for (const { from, to } of view.visibleRanges) {
@@ -206,13 +208,17 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
     const lastLine = doc.lineAt(to).number;
 
     inFence = false;
-    for (let ln = 1; ln < firstLine; ln++) {
+    for (let ln = metadataLines + 1; ln < firstLine; ln++) {
       const t = doc.line(ln).text.trimStart();
       if (t.startsWith("```") || t.startsWith("~~~")) inFence = !inFence;
     }
 
     for (let ln = firstLine; ln <= lastLine; ln++) {
       const line = doc.line(ln);
+      if (ln <= metadataLines) {
+        ranges.push(Decoration.line({class:"md-property-line"}).range(line.from));
+        continue;
+      }
       const text = line.text;
       const trimmed = text.trimStart();
 
@@ -743,6 +749,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
           markdown({ base: markdownLanguage, codeLanguages: languages }),
           syntaxHighlighting(editorialHighlight),
           EditorView.lineWrapping,
+          frontMatterPreview,
           livePreviewPlugin,
           noteMarks,
           tablePreview,

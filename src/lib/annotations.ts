@@ -52,3 +52,48 @@ export function remap(doc: string, note: Annotation, changes: ChangeDesc): Annot
   if (from >= to) return { ...note, from: -1, to: -1 };
   return { ...note, ...anchor(doc, { from, to }) };
 }
+
+// Render adjacent, non-nested spans so overlapping ranges use one background
+// while every original annotation stays independently editable.
+export function annotationSegments(notes: Annotation[]) {
+  const events = new Map<number, Annotation[]>();
+  for (const note of notes) {
+    if (note.from < 0 || note.to <= note.from) continue;
+    for (const pos of [note.from, note.to]) {
+      const entries = events.get(pos) ?? [];
+      entries.push(note);
+      events.set(pos, entries);
+    }
+  }
+  const active = new Set<Annotation>();
+  const segments = [];
+  let from = 0;
+  for (const to of [...events.keys()].sort((a, b) => a - b)) {
+    if (active.size) {
+      const items = [...active].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      segments.push({
+        from,
+        to,
+        ids: items.map((n) => n.id).join(" "),
+        color: items[0]!.color,
+        comments: items.filter((n) => n.comment),
+      });
+    }
+    for (const note of events.get(to)!) {
+      if (note.from === to) active.add(note);
+      else active.delete(note);
+    }
+    from = to;
+  }
+  return segments;
+}
+
+export type AnnotationSegment = ReturnType<typeof annotationSegments>[number];
+
+export function noteClass(segment: AnnotationSegment) {
+  return "iris-note note-" + segment.color + (segment.comments.length ? " has-comment" : "");
+}
+
+export function exactNote(notes: Annotation[], span: Span) {
+  return notes.find((n) => n.from === span.from && n.to === span.to);
+}

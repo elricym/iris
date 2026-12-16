@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { AppService, type Annotation } from "../mygo";
 import type { Notes } from "../hooks/useAnnotations";
-import { colors, type Span } from "../lib/annotations";
+import { colors, exactNote, type Span } from "../lib/annotations";
 import { indexReader } from "../lib/readerNotes";
 import {
   blocks,
@@ -33,12 +33,13 @@ export interface NoteProps {
   onAI: (text: string) => void;
 }
 
-type Menu = "tools" | "blocks" | "colors" | "link" | "comment";
+type Menu = "choose" | "tools" | "blocks" | "colors" | "link" | "comment";
 type Popup = Span & {
   x: number;
   top: number;
   bottom: number;
   note?: Annotation;
+  choices?: Annotation[];
   menu: Menu;
   text: string;
 };
@@ -94,7 +95,7 @@ export function SelectionToolbar({
     }
     const timer = setTimeout(() => {
       const mark = Array.from(host.current?.querySelectorAll<HTMLElement>(".iris-note") ?? []).find(
-        (el) => el.dataset.noteId === note.id && !el.closest(".cm-table-syntax"),
+        (el) => el.dataset.noteId?.split(" ").includes(note.id) && !el.closest(".cm-table-syntax"),
       );
       if (!mark) {
         latest.current.error("当前视图无法显示该批注");
@@ -147,7 +148,9 @@ export function SelectionToolbar({
     function click(e: MouseEvent) {
       if (!window.getSelection()?.isCollapsed) return;
       const target = (e.target as HTMLElement).closest<HTMLElement>(".iris-note, .note-pin");
-      const note = latest.current.notes.find((n) => n.id === target?.dataset.noteId);
+      const ids = target?.dataset.noteId?.split(" ");
+      const choices = latest.current.notes.filter((n) => ids?.includes(n.id));
+      const note = choices[0];
       if (!note || !target || e.metaKey || e.ctrlKey) return;
       clearTimeout(timer);
       e.preventDefault();
@@ -156,7 +159,8 @@ export function SelectionToolbar({
       setPopup({
         ...note,
         note,
-        menu: note.comment ? "comment" : "tools",
+        choices,
+        menu: choices.length > 1 ? "choose" : note.comment ? "comment" : "tools",
         text: note.comment,
         x: e.clientX,
         top: rect.top,
@@ -234,17 +238,13 @@ export function SelectionToolbar({
   }, [popup]);
 
   if (!popup) return null;
-  const { menu, note, text, from, to } = popup;
+  const { menu, text, from, to } = popup;
+  const note = popup.note ?? exactNote(notes.notes, popup);
   function open(menu: Menu) {
-    setPopup((p) => p && { ...p, menu });
+    setPopup((p) => p && { ...p, menu, text: menu === "comment" ? (note?.comment ?? "") : p.text });
   }
   const quote = notes.doc.slice(from, to);
-  const overlaps = !note && notes.notes.some((n) => n.from >= 0 && n.from < to && n.to > from);
   function save(shade: string, comment: string) {
-    if (overlaps) {
-      notes.error("部分文字已有标注，请点击高亮编辑或重新选择");
-      return;
-    }
     notes.update({ from, to }, shade, comment, note);
     close();
     if (!view) window.getSelection()?.removeAllRanges();
@@ -275,9 +275,31 @@ export function SelectionToolbar({
         if ((e.target as HTMLElement).closest("button")) e.preventDefault();
       }}
     >
+      {menu === "choose" && (
+        <div className="note-choices scroller">
+          {popup.choices?.map((item) => (
+            <button
+              key={item.id}
+              onClick={() =>
+                setPopup({
+                  ...popup,
+                  from: item.from,
+                  to: item.to,
+                  note: item,
+                  menu: item.comment ? "comment" : "tools",
+                  text: item.comment,
+                })
+              }
+            >
+              <span className={"note-dot note-" + item.color} />
+              <span>{item.comment || item.quote}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {menu === "tools" && (
         <>
-          {view && !note && (
+          {view && !popup.note && (
             <>
               <button onClick={() => open("blocks")} title="段落类型">
                 {blockIndex(view.state) >= 1 && blockIndex(view.state) <= 4
@@ -332,10 +354,14 @@ export function SelectionToolbar({
               <button title="高亮颜色" aria-label="高亮颜色" onClick={() => open("colors")}>
                 <ChevronDown />
               </button>
-              <button title="添加批注" aria-label="添加批注" onClick={() => open("comment")}>
+              <button
+                title={note?.comment ? "编辑批注" : "添加批注"}
+                aria-label={note?.comment ? "编辑批注" : "添加批注"}
+                onClick={() => open("comment")}
+              >
                 <MessageSquarePlus />
               </button>
-              {note && (
+              {note && !note.comment && (
                 <button
                   title="移除高亮"
                   aria-label="移除高亮"
@@ -347,7 +373,7 @@ export function SelectionToolbar({
                   <Trash2 />
                 </button>
               )}
-              {notes.pending && !note && !overlaps && (
+              {notes.pending && !popup.note && (
                 <button
                   onClick={() => {
                     const n = notes.pending!;
