@@ -1,3 +1,5 @@
+import type { NoteProps } from "./SelectionToolbar";
+import { AnnotationPanel } from "./AnnotationPanel";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -101,7 +103,7 @@ function AgentLogCodeBlock({
   );
 }
 
-export type RightPanelTab = "ai" | "submit" | "outline";
+export type RightPanelTab = "ai" | "submit" | "outline" | "notes";
 type RunnerName = "agy" | "claude" | "codex" | "gemini";
 
 interface TaskRunState {
@@ -111,6 +113,8 @@ interface TaskRunState {
 }
 
 interface RightPanelProps {
+  annotationProps?: NoteProps;
+  aiSelection?: { text: string };
   open: boolean;
   tab: RightPanelTab;
   panelRef?: React.Ref<HTMLElement>;
@@ -196,6 +200,8 @@ function defaultRunner(env: EnvStatus | null): RunnerName {
 }
 
 export const RightPanel = React.memo(function RightPanel({
+  annotationProps,
+  aiSelection,
   open,
   tab,
   panelRef,
@@ -308,6 +314,14 @@ export const RightPanel = React.memo(function RightPanel({
   const [sessionInput, setSessionInput] = useState("");
   const sessionInputRef = useRef<HTMLTextAreaElement>(null);
   const sessionThreadRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!aiSelection) return;
+    const append = (prev: string) => prev ? prev + "\n\n" + aiSelection.text : aiSelection.text;
+    if (activeSession) setSessionInput(append);
+    else setInstruction(append);
+    requestAnimationFrame(() => (activeSession ? sessionInputRef : instructionRef).current?.focus());
+  }, [aiSelection]);
 
   // Submit PR state
   const [title, setTitle] = useState("");
@@ -907,7 +921,7 @@ export const RightPanel = React.memo(function RightPanel({
   return (
     <aside
       ref={panelRef}
-      className={`right-panel ${open ? "is-open" : "is-closed"} ${tab === "outline" ? "compact" : ""}`}
+      className={`right-panel ${open ? "is-open" : "is-closed"} ${tab === "outline" || tab === "notes" ? "compact" : ""}`}
       aria-label="右侧协作栏"
       aria-hidden={!open}
     >
@@ -920,6 +934,7 @@ export const RightPanel = React.memo(function RightPanel({
             onKeyDown={(e) => {
               // Arrow keys move between tabs and activate them.
               const order: RightPanelTab[] = outlineAvailable ? ["ai", "submit", "outline"] : ["ai", "submit"];
+              if (annotationProps) order.push("notes");
               const idx = Math.max(0, order.indexOf(tab));
               let next = -1;
               if (e.key === "ArrowRight") next = (idx + 1) % order.length;
@@ -983,6 +998,15 @@ export const RightPanel = React.memo(function RightPanel({
               <ListTree size={13} />
               <span>大纲</span>
             </button>
+            {annotationProps && (
+              <button type="button" role="tab" data-tab="notes"
+                tabIndex={tab === "notes" ? 0 : -1}
+                aria-selected={tab === "notes"}
+                className={`rp-tab ${tab === "notes" ? "active" : ""}`}
+                onClick={() => onTabChange("notes")}>
+                批注 {annotationProps.notes.notes.length || ""}
+              </button>
+            )}
           </div>
 
           <button
@@ -1718,6 +1742,7 @@ export const RightPanel = React.memo(function RightPanel({
           </div>
         ) : null}
 
+        {tab === "notes" && annotationProps && <AnnotationPanel key={activeFile} {...annotationProps} />}
         {/* TAB 3: Clickable Document / Code Symbol Outline */}
         {tab === "outline" ? (
           <div ref={outlineBodyRef} className="right-panel-body scroller panel-fade">

@@ -1,0 +1,186 @@
+.selection-box {
+  position: fixed;
+  z-index: 150;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: calc(100vw - 16px);
+  padding: 4px;
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  box-shadow: 0 4px 18px rgb(23 13 42 / 14%);
+  font-size: 13px;
+}
+.selection-box button,
+.annotation-panel button:not(.btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 6px;
+  color: inherit;
+  cursor: pointer;
+}
+.selection-box button:hover,
+.annotation-panel button:hover {
+  background: var(--bg-hover);
+}
+.selection-box button:focus-visible,
+.annotation-panel button:focus-visible,
+.selection-box button[aria-pressed="true"],
+.annotation-panel button[aria-pressed="true"] {
+  color: var(--accent-ink);
+  background: var(--bg-active);
+  border-color: var(--border-strong);
+}
+.selection-box button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.selection-box svg {
+  width: 15px;
+  height: 15px;
+}
+.selection-box i {
+  height: 16px;
+  margin: 0 3px;
+  border-left: 1px solid var(--border-subtle);
+}
+.selection-box .note-ai {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+.note-blocks {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+}
+.selection-box form {
+  width: min(280px, 85vw);
+  padding: 5px;
+}
+.selection-box form div {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.selection-box :is(input, textarea) {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  width: 100%;
+  padding: 8px;
+  font: inherit;
+  color: inherit;
+  resize: vertical;
+  margin-bottom: 6px;
+}
+.selection-box :is(input, textarea):focus {
+  border-color: var(--accent);
+}
+.note-yellow {
+  --ink: #f7c337;
+}
+.note-green {
+  --ink: #4fc387;
+}
+.note-blue {
+  --ink: #56a8fb;
+}
+.note-purple {
+  --ink: #b285ef;
+}
+.note-red {
+  --ink: #f37878;
+}
+.note-dot {
+  border-radius: 50%;
+  width: 17px;
+  height: 17px;
+  background: var(--ink);
+}
+.selection-box svg.note-yellow,
+.selection-box svg[class*="note-"] {
+  border-bottom: 3px solid var(--ink);
+}
+.iris-note {
+  background-color: color-mix(in srgb, var(--ink) 34%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.iris-note.has-comment {
+  text-decoration: underline dotted var(--accent);
+  text-underline-offset: 3px;
+}
+.iris-note:hover {
+  background-color: color-mix(in srgb, var(--ink) 52%, transparent);
+}
+.annotation-panel {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.note-filters,
+.note-row {
+  display: flex;
+  align-items: flex-start;
+}
+.annotation-panel p,
+.note-row small {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.note-row {
+  padding: 9px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+.annotation-panel .note-row .note-jump {
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.note-quote {
+  border-left: 3px solid var(--ink);
+  padding-left: 7px;
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.right-panel-header:has([data-tab="notes"]) .rp-tab {
+  padding-inline: 4px;
+}
+.right-panel-header:has([data-tab="notes"]) .rp-tab svg {
+  display: none;
+}
+/* Position the comment indicator in the existing document gutter without adding
+   text nodes to the Markdown or changing the editor's line measurements. */
+.cm-editor-host .cm-line:has(.has-comment),
+.markdown-prose .md-html-chunk:has(.has-comment) {
+  position: relative;
+}
+.iris-note.has-comment::after {
+  content: "";
+  position: absolute;
+  right: -18px;
+  margin-top: 0.42em;
+  width: 11px;
+  height: 9px;
+  background: var(--accent);
+  clip-path: polygon(0 0, 100% 0, 100% 78%, 48% 78%, 17% 100%, 17% 78%, 0 78%);
+}

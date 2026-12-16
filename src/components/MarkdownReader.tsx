@@ -1,3 +1,4 @@
+import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
 import React, { useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { marked, Renderer, type Token, type Tokens, type TokensList } from "marked";
 import DOMPurify from "dompurify";
@@ -15,6 +16,7 @@ export interface DocumentScrollHandle {
 }
 
 interface MarkdownReaderProps {
+  annotationProps?: NoteProps;
   content: string;
   onWikiLink: (target: string) => void;
   onOpenExternalURL: (url: string) => void;
@@ -184,7 +186,7 @@ function renderSegments(segments: RenderedSegment[], keyPrefix = "seg"): React.R
  * while keeping heading IDs deterministic for outline navigation and native text selection.
  */
 export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownReaderProps>(
-  function MarkdownReader({ content, onWikiLink, onOpenExternalURL, onRelativeLink }, ref) {
+  function MarkdownReader({ annotationProps, content, onWikiLink, onOpenExternalURL, onRelativeLink }, ref) {
     const scrollRef = useRef<HTMLDivElement>(null);
 
     const scrollToElement = (el: HTMLElement) => {
@@ -340,6 +342,7 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
     };
 
     return (
+      <>
       <div ref={scrollRef} className="document-scroll scroller doc-enter">
         <div className="document-measure">
           <article className="markdown-prose" onClick={handleClick}>
@@ -347,6 +350,8 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
           </article>
         </div>
       </div>
+      {annotationProps && <SelectionToolbar host={scrollRef} {...annotationProps} />}
+      </>
     );
   }
 );

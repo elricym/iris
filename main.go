@@ -810,3 +810,11 @@ func main() {
 		log.Fatal(err)
 	}
 }
+
+func (s *AppService) ReadAnnotations(root, path string) ([]workspace.Annotation, error) {
+	return s.wm.ReadAnnotations(root, path)
+}
+
+func (s *AppService) SaveAnnotations(root, path string, notes []workspace.Annotation) error {
+	return s.wm.SaveAnnotations(root, path, notes)
+}

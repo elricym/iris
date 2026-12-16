@@ -1,3 +1,4 @@
+import { useAnnotations } from "./hooks/useAnnotations";
 import { SaveQueue } from "./lib/saveQueue";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currentWindow, isMyGo, onFileDrop } from "mygo-runtime";
@@ -582,7 +583,12 @@ export function App() {
   const outlineAvailable =
     !fileStat || fileStat.kind === "markdown" || fileStat.kind === "code" || fileStat.kind === "html" ||
     (fileStat.kind === "image" && fileStat.ext === ".svg");
-  const rightPanelOpen = rightPanelWanted && (rightPanelTab !== "outline" || outlineAvailable);
+  const notePath = fileStat?.kind === "markdown" && fileStat.size <= MAX_TEXT_BYTES &&
+    loadedKey === `${activeRootDir}::${activeFile}` ? activeFile : "";
+  const annotations = useAnnotations(activeRootDir, notePath, content, msg => notify(msg, "error"));
+  const [aiSelection, setAISelection] = useState<{ text: string }>();
+  useEffect(() => { setAISelection(undefined); }, [activeRootDir, activeFile]);
+  const rightPanelOpen = (rightPanelTab !== "notes" || !!notePath) && rightPanelWanted && (rightPanelTab !== "outline" || outlineAvailable);
 
   const activeOutlineId = useMemo(
     () => (isMarkdownFile ? null : findActiveOutlineId(codeOutline, activeCodeLine)),
@@ -850,12 +856,21 @@ export function App() {
   const revealRightTab = useCallback((tab: RightPanelTab) => {
     setRightPanelTab(tab);
     setRightPanelOpen(true);
-    if (window.innerWidth < (tab === "outline" ? 940 : NARROW_SHELL_WIDTH)) setSidebarOpen(false);
+    if (window.innerWidth < ((tab === "outline" || tab === "notes") ? 940 : NARROW_SHELL_WIDTH)) setSidebarOpen(false);
   }, []);
+
+  const annotationProps = {
+    notes: annotations,
+    onAI: (text: string) => {
+      setAISelection({ text: `文件：${activeFile}\n${text}` });
+      revealRightTab("ai");
+    },
+  };
 
   // Global keyboard shortcuts (Cmd+K search, Cmd+N new file, Cmd+\ sidebar, Cmd+I AI Edit panel, Cmd+Shift+G worktree tracker, Cmd+W hide window on macOS)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         if (repo) setSearchOpen(true);
@@ -905,7 +920,7 @@ export function App() {
   useEffect(() => {
     if (overviewOpen) return;
     const onResize = () => {
-      if (rightPanelOpen && window.innerWidth < (rightPanelTab === "outline" ? 940 : NARROW_SHELL_WIDTH)) {
+      if (rightPanelOpen && window.innerWidth < ((rightPanelTab === "outline" || rightPanelTab === "notes") ? 940 : NARROW_SHELL_WIDTH)) {
         setSidebarOpen(false);
       }
     };
@@ -2161,7 +2176,7 @@ export function App() {
     [sidebarWidth]
   );
 
-  const rightPanelSizeMode: RightPanelSizeMode = rightPanelTab === "outline" ? "compact" : "wide";
+  const rightPanelSizeMode: RightPanelSizeMode = (rightPanelTab === "outline" || rightPanelTab === "notes") ? "compact" : "wide";
   const activeRightPanelWidth = rightPanelWidths[rightPanelSizeMode] ?? null;
 
   const commitRightPanelWidth = useCallback((mode: RightPanelSizeMode, next: number | null) => {
@@ -2515,7 +2530,7 @@ export function App() {
 
   const bodyGridClass = !rightPanelOpen
     ? "document-body"
-    : rightPanelTab === "outline"
+    : rightPanelTab === "outline" || rightPanelTab === "notes"
     ? "document-body with-right-compact"
     : "document-body with-right-wide";
 
@@ -3119,6 +3134,7 @@ export function App() {
           ) : fileStat.kind === "markdown" ? (
             isEditableCurrent ? (
               <MarkdownEditor
+                {...annotationProps}
                 ref={docScrollRef}
                 value={content}
                 fileKey={`${activeRootDir}::${activeFile}`}
@@ -3130,6 +3146,8 @@ export function App() {
               />
             ) : (
               <MarkdownReader
+                key={loadedKey}
+                annotationProps={annotationProps}
                 ref={docScrollRef}
                 content={content}
                 onWikiLink={handleWikiLink}
@@ -3205,6 +3223,8 @@ export function App() {
           ) : null}
 
           <RightPanel
+            annotationProps={notePath ? annotationProps : undefined}
+            aiSelection={aiSelection}
             open={rightPanelOpen}
             tab={rightPanelTab}
             panelRef={rightPanelRef}

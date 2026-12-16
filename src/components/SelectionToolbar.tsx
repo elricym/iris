@@ -1,0 +1,476 @@
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import { EditorView } from "@codemirror/view";
+import {
+  Bold,
+  ChevronDown,
+  Code,
+  Copy,
+  Highlighter,
+  Italic,
+  Link2,
+  MessageSquarePlus,
+  Sparkles,
+  Strikethrough,
+  Trash2,
+} from "lucide-react";
+import { AppService, type Annotation } from "../mygo";
+import type { Notes } from "../hooks/useAnnotations";
+import { colors, type Span } from "../lib/annotations";
+import { indexReader } from "../lib/readerNotes";
+import {
+  blocks,
+  blockIndex,
+  formatBlock,
+  activeFormat,
+  formatInline,
+  type Inline,
+} from "../lib/markdownFormat";
+import "./annotations.css";
+
+export interface NoteProps {
+  notes: Notes;
+  onAI: (text: string) => void;
+}
+
+type Menu = "tools" | "blocks" | "colors" | "link" | "comment";
+type Popup = Span & {
+  x: number;
+  top: number;
+  bottom: number;
+  note?: Annotation;
+  menu: Menu;
+  text: string;
+};
+const inline = [
+  ["bold", "加粗", Bold],
+  ["italic", "斜体", Italic],
+  ["strike", "删除线", Strikethrough],
+  ["code", "行内代码", Code],
+] as const;
+
+export function SelectionToolbar({
+  notes,
+  onAI,
+  host,
+  editor,
+}: NoteProps & {
+  host: RefObject<HTMLDivElement | null>;
+  editor?: RefObject<EditorView | null>;
+}) {
+  const [popup, setPopup] = useState<Popup>();
+  const [color, setColor] = useState(() => localStorage.getItem("iris.highlight") || "yellow");
+  const box = useRef<HTMLDivElement>(null);
+  const reader = useRef<ReturnType<typeof indexReader> | null>(null);
+  const view = editor?.current;
+  const lastDoc = useRef(notes.doc);
+  useLayoutEffect(() => {
+    if (lastDoc.current === notes.doc) return;
+    lastDoc.current = notes.doc;
+    setPopup((p) => {
+      if (!p || p.note || !editor?.current) return undefined;
+      const sel = editor.current.state.selection.main;
+      return !sel.empty && sel.from === p.from && sel.to === p.to ? p : undefined;
+    });
+  }, [notes.doc, editor]);
+  const close = () => setPopup(undefined);
+  const latest = useRef(notes);
+  latest.current = notes;
+
+  useLayoutEffect(() => {
+    if (editor || !host.current) return;
+    const index = indexReader(host.current, notes.doc, notes.notes);
+    reader.current = index;
+    return () => index.clear();
+  }, [editor, host, notes.doc, notes.notes]);
+
+  useEffect(() => {
+    if (!notes.jump) return;
+    const note = latest.current.notes.find((n) => n.id === notes.jump?.id);
+    if (!note || note.from < 0) return;
+    const v = editor?.current;
+    if (v) {
+      v.dispatch({ effects: EditorView.scrollIntoView(note.from, { y: "center" }) });
+    }
+    const timer = setTimeout(() => {
+      const mark = Array.from(host.current?.querySelectorAll<HTMLElement>(".iris-note") ?? []).find(
+        (el) => el.dataset.noteId === note.id,
+      );
+      if (!mark) {
+        latest.current.error("当前视图无法显示该批注");
+        return;
+      }
+      mark.scrollIntoView({ block: "center", behavior: "smooth" });
+      mark.animate([{ backgroundColor: "var(--accent)" }, { backgroundColor: "transparent" }], {
+        duration: 850,
+      });
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [notes.jump, host, editor]);
+
+  useEffect(() => {
+    const root = host.current!;
+    let timer = 0;
+    function show(menu: Menu = "tools") {
+      const selection = window.getSelection();
+      const v = editor?.current;
+      if (
+        !selection?.rangeCount ||
+        selection.isCollapsed ||
+        !root.contains(selection.anchorNode) ||
+        !root.contains(selection.focusNode)
+      )
+        return;
+      const range = selection.getRangeAt(0);
+      const span = v?.state.selection.main ?? reader.current?.span(range);
+      if (!span || span.to <= span.from || !latest.current.doc.slice(span.from, span.to).trim()) return;
+      const rect = range.getBoundingClientRect();
+      setPopup({
+        from: span.from,
+        to: span.to,
+        x: rect.left + rect.width / 2,
+        top: rect.top,
+        bottom: rect.bottom,
+        menu,
+        text: "",
+      });
+    }
+    function queue() {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => show(), 120);
+    }
+    function down(e: PointerEvent) {
+      if (box.current?.contains(e.target as Node)) return;
+      clearTimeout(timer);
+      close();
+    }
+    function click(e: MouseEvent) {
+      if (!window.getSelection()?.isCollapsed) return;
+      const target = (e.target as HTMLElement).closest<HTMLElement>(".iris-note");
+      const note = latest.current.notes.find((n) => n.id === target?.dataset.noteId);
+      if (!note || !target || e.metaKey || e.ctrlKey) return;
+      clearTimeout(timer);
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = target.getBoundingClientRect();
+      setPopup({
+        ...note,
+        note,
+        menu: note.comment ? "comment" : "tools",
+        text: note.comment,
+        x: e.clientX,
+        top: rect.top,
+        bottom: rect.bottom,
+      });
+    }
+    function keys(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        clearTimeout(timer);
+        if (box.current) {
+          e.preventDefault();
+          if (editor?.current) editor.current.focus();
+          close();
+        }
+        return;
+      }
+      if (e.key === "Tab" && !e.shiftKey && box.current && root.contains(e.target as Node)) {
+        e.preventDefault();
+        box.current.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+        return;
+      }
+      const v = editor?.current;
+      if (!v || !v.hasFocus || v.state.selection.main.empty || !(e.metaKey || e.ctrlKey) || e.altKey)
+        return;
+      const key = e.key.toLowerCase();
+      if (e.shiftKey ? key !== "k" : key !== "i" && key !== "b") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (key === "k") show("link");
+      else {
+        const transaction = formatInline(v.state, key === "i" ? "italic" : "bold");
+        if (transaction) v.dispatch(transaction);
+        queue();
+      }
+    }
+    function keyup(e: KeyboardEvent) {
+      if (
+        (e.shiftKey && e.key.startsWith("Arrow")) ||
+        ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a")
+      )
+        queue();
+      else if (!window.getSelection()?.toString()) close();
+    }
+    function dismiss() {
+      setPopup((p) => (p?.menu === "comment" || p?.menu === "link" ? p : undefined));
+    }
+    root.addEventListener("pointerup", queue);
+    root.addEventListener("keyup", keyup);
+    root.addEventListener("click", click, true);
+    root.addEventListener("scroll", dismiss, true);
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("keydown", keys, true);
+    window.addEventListener("resize", dismiss);
+    return () => {
+      clearTimeout(timer);
+      root.removeEventListener("pointerup", queue);
+      root.removeEventListener("keyup", keyup);
+      root.removeEventListener("click", click, true);
+      root.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("keydown", keys, true);
+      window.removeEventListener("resize", dismiss);
+    };
+  }, [host, editor]);
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!popup || !el) return;
+    el.style.left =
+      Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, popup.x - el.offsetWidth / 2)) + "px";
+    const above = popup.top - el.offsetHeight - 8;
+    el.style.top =
+      Math.max(8, Math.min(innerHeight - el.offsetHeight - 8, above >= 8 ? above : popup.bottom + 8)) +
+      "px";
+  }, [popup]);
+
+  if (!popup) return null;
+  const { menu, note, text, from, to } = popup;
+  function open(menu: Menu) {
+    setPopup((p) => p && { ...p, menu });
+  }
+  const quote = notes.doc.slice(from, to);
+  const overlaps = !note && notes.notes.some((n) => n.from >= 0 && n.from < to && n.to > from);
+  function save(shade: string, comment: string) {
+    if (overlaps) {
+      notes.error("部分文字已有标注，请点击高亮编辑或重新选择");
+      return;
+    }
+    notes.update({ from, to }, shade, comment, note);
+    close();
+    if (!view) window.getSelection()?.removeAllRanges();
+    else view.dispatch({ selection: { anchor: to } });
+  }
+  function format(kind: Inline) {
+    if (!view) return;
+    if (kind === "link" && /^(?!https?:|mailto:|file:)[a-z][a-z0-9+.-]*:/i.test(text.trim())) {
+      notes.error("请选择网页、邮件或本地文件链接");
+      return;
+    }
+    const spec = formatInline(view.state, kind, text.trim());
+    if (!spec) return;
+    view.dispatch(spec);
+    view.focus();
+    const sel = view.state.selection.main;
+    setPopup((p) => p && { ...p, from: sel.from, to: sel.to, menu: "tools", text: "" });
+  }
+  const activeColor = note?.color ?? color;
+  const multi = quote.includes("\n");
+  return createPortal(
+    <div
+      className="selection-box no-drag"
+      ref={box}
+      role="group"
+      aria-label="选区操作"
+      onMouseDown={(e) => {
+        if ((e.target as HTMLElement).closest("button")) e.preventDefault();
+      }}
+    >
+      {menu === "tools" && (
+        <>
+          {view && !note && (
+            <>
+              <button onClick={() => open("blocks")} title="段落类型">
+                {blockIndex(view.state) >= 1 && blockIndex(view.state) <= 4
+                  ? "H" + blockIndex(view.state)
+                  : (blocks[blockIndex(view.state)] ?? "标题")}
+                <ChevronDown />
+              </button>
+              <i />
+              {inline.map(([kind, label, Icon]) => (
+                <button
+                  key={kind}
+                  title={label}
+                  aria-label={label}
+                  disabled={multi}
+                  aria-pressed={activeFormat(view.state, kind)}
+                  onClick={() => format(kind)}
+                >
+                  <Icon />
+                </button>
+              ))}
+              <button
+                disabled={multi}
+                title="插入链接"
+                aria-label="插入链接"
+                onClick={() => open("link")}
+              >
+                <Link2 />
+              </button>
+              <i />
+            </>
+          )}
+          {!view && (
+            <button
+              onClick={() => {
+                void AppService.copyText(window.getSelection()?.toString() || quote);
+                close();
+              }}
+            >
+              <Copy />
+              复制
+            </button>
+          )}
+          {notes.ready && (
+            <>
+              <button
+                title="高亮"
+                aria-label="高亮"
+                onClick={() => (note ? open("colors") : save(color, ""))}
+              >
+                <Highlighter className={"note-" + activeColor} />
+              </button>
+              <button title="高亮颜色" aria-label="高亮颜色" onClick={() => open("colors")}>
+                <ChevronDown />
+              </button>
+              <button title="添加批注" aria-label="添加批注" onClick={() => open("comment")}>
+                <MessageSquarePlus />
+              </button>
+              {note && (
+                <button
+                  title="移除高亮"
+                  aria-label="移除高亮"
+                  onClick={() => {
+                    notes.remove(note.id);
+                    close();
+                  }}
+                >
+                  <Trash2 />
+                </button>
+              )}
+              {notes.pending && !note && !overlaps && (
+                <button
+                  onClick={() => {
+                    const n = notes.pending!;
+                    notes.update({ from, to }, n.color, n.comment, n);
+                    close();
+                  }}
+                >
+                  关联原文
+                </button>
+              )}
+              <i />
+            </>
+          )}
+          <button
+            className="note-ai"
+            onClick={() => {
+              onAI(
+                view
+                  ? "请修改以下选中文字：\n" + quote
+                  : "请只解释以下选中文字，不要修改文件：\n" + quote,
+              );
+              close();
+            }}
+          >
+            <Sparkles />
+            {view ? "AI 修改" : "询问 AI"}
+          </button>
+        </>
+      )}
+      {menu === "blocks" && view && (
+        <div className="note-blocks">
+          {blocks.map((label, index) => (
+            <button
+              key={label}
+              aria-pressed={index === blockIndex(view.state)}
+              onClick={() => {
+                view.dispatch(formatBlock(view.state, index));
+                view.focus();
+                close();
+              }}
+            >
+              {index >= 1 && index <= 4 ? "H" + index + " " : ""}
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {menu === "colors" &&
+        Object.entries(colors).map(([shade, label]) => (
+          <button
+            key={shade}
+            title={label + "色"}
+            aria-label={label + "色"}
+            aria-pressed={shade === activeColor}
+            onClick={() => {
+              localStorage.setItem("iris.highlight", shade);
+              setColor(shade);
+              save(shade, text.trim() || note?.comment || "");
+            }}
+          >
+            <span className={"note-dot note-" + shade} />
+          </button>
+        ))}
+      {(menu === "comment" || menu === "link") && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!text.trim()) return;
+            if (menu === "comment") save(activeColor, text.trim());
+            else format("link");
+          }}
+        >
+          {menu === "comment" ? (
+            <textarea
+              autoFocus
+              aria-label="批注"
+              placeholder="写下批注…"
+              rows={3}
+              value={text}
+              onChange={(e) => setPopup({ ...popup, text: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
+            />
+          ) : (
+            <input
+              autoFocus
+              aria-label="链接地址"
+              placeholder="https:// 或相对路径"
+              value={text}
+              onChange={(e) => setPopup({ ...popup, text: e.target.value })}
+            />
+          )}
+          <div>
+            {note && (
+              <>
+                <button type="button" onClick={() => open("colors")}>
+                  颜色
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    notes.remove(note.id);
+                    close();
+                  }}
+                >
+                  删除
+                </button>
+              </>
+            )}
+            <button type="button" onClick={close}>
+              取消
+            </button>
+            <button className="note-ai" disabled={!text.trim()}>
+              保存 ↵
+            </button>
+          </div>
+        </form>
+      )}
+    </div>,
+    document.body,
+  );
+}

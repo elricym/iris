@@ -1,5 +1,7 @@
+import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
+import { noteClass } from "../lib/readerNotes";
 import React, { useEffect, useImperativeHandle, useRef } from "react";
-import { EditorState, Transaction, Range } from "@codemirror/state";
+import { StateEffect, StateField, EditorState, Transaction, Range } from "@codemirror/state";
 import {
   Decoration,
   DecorationSet,
@@ -41,7 +43,7 @@ const editorialHighlight = HighlightStyle.define([
   { tag: [tags.operator, tags.punctuation], color: "var(--text-secondary)" },
 ]);
 
-interface MarkdownEditorProps {
+interface MarkdownEditorProps extends NoteProps {
   value: string;
   fileKey: string;
   onChange: (next: string) => void;
@@ -462,7 +464,7 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
         );
       }
 
-      const boldRe = /\*\*([^*]+)\*\*/g;
+      const boldRe = /([*]{2,3})([^*]+)\1/g;
       while ((m = boldRe.exec(text)) !== null) {
         const localStart = m.index;
         const localEnd = localStart + m[0].length;
@@ -475,12 +477,14 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
         }
         const start = line.from + localStart;
         const end = line.from + localEnd;
+        const width = m[1]!.length;
+        const cls = width === 3 ? "cm-lp-strong cm-lp-em" : "cm-lp-strong";
         if (!isActive) {
-          ranges.push(Decoration.replace({}).range(start, start + 2));
-          ranges.push(Decoration.mark({ class: "cm-lp-strong" }).range(start + 2, end - 2));
-          ranges.push(Decoration.replace({}).range(end - 2, end));
+          ranges.push(Decoration.replace({}).range(start, start + width));
+          ranges.push(Decoration.mark({ class: cls }).range(start + width, end - width));
+          ranges.push(Decoration.replace({}).range(end - width, end));
         } else {
-          ranges.push(Decoration.mark({ class: "cm-lp-strong" }).range(start, end));
+          ranges.push(Decoration.mark({ class: cls }).range(start, end));
         }
       }
 
@@ -584,11 +588,25 @@ const livePreviewPlugin = ViewPlugin.fromClass(
   }
 );
 
+const replaceMarks = StateEffect.define<DecorationSet>();
+const noteMarks = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(current, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(replaceMarks)) return effect.value;
+    }
+    return current.map(transaction.changes);
+  },
+  provide: field => EditorView.decorations.from(field),
+});
+
 export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEditorProps>(
   function MarkdownEditor(
-    { value, fileKey, onChange, onSaveNow, onWikiLink, onOpenExternalURL, onRelativeLink },
+    { notes, onAI, value, fileKey, onChange, onSaveNow, onWikiLink, onOpenExternalURL, onRelativeLink },
     ref
   ) {
+    const notesRef = useRef(notes);
+    notesRef.current = notes;
     const hostRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
     const onChangeRef = useRef(onChange);
@@ -681,6 +699,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
           if (e.button !== 0) return false;
           const target = e.target as HTMLElement;
 
+          if (!e.metaKey && !e.ctrlKey && target.closest(".iris-note")) return false;
           const extEl = target.closest<HTMLElement>("[data-external-url]");
           if (extEl?.dataset.externalUrl && (extEl.dataset.liveLink === "true" || e.metaKey || e.ctrlKey)) {
             e.preventDefault();
@@ -722,10 +741,13 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
           syntaxHighlighting(editorialHighlight),
           EditorView.lineWrapping,
           livePreviewPlugin,
+          noteMarks,
           linkClickHandler,
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((tr) => tr.annotation(Transaction.remote))) {
-              onChangeRef.current(update.state.doc.toString());
+              const next = update.state.doc.toString();
+              notesRef.current.mapChanges(next, update.changes);
+              onChangeRef.current(next);
             }
           }),
         ],
@@ -753,6 +775,20 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
       }
     }, [value]);
 
-    return <div ref={hostRef} className="cm-editor-host scroller doc-enter" />;
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      const ranges = notes.notes.filter(n => n.from >= 0 && n.to > n.from && n.to <= view.state.doc.length)
+        .map(n => Decoration.mark({
+          class: noteClass(n),
+          attributes: { "data-note-id": n.id, title: n.comment },
+        }).range(n.from,n.to));
+      view.dispatch({ effects: replaceMarks.of(Decoration.set(ranges, true)) });
+    }, [fileKey, notes.notes]);
+
+    return <>
+      <div ref={hostRef} className="cm-editor-host scroller doc-enter" />
+      <SelectionToolbar key={fileKey} host={hostRef} editor={viewRef} notes={notes} onAI={onAI} />
+    </>;
   }
 );
