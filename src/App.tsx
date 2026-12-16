@@ -1,9 +1,12 @@
+import { useMarkdownMode } from "./hooks/useMarkdownMode";
+import { useAnnotations } from "./hooks/useAnnotations";
 import { SaveQueue } from "./lib/saveQueue";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currentWindow, isMyGo, onFileDrop } from "mygo-runtime";
 import {
   ArrowLeft,
   Asterisk,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -23,6 +26,7 @@ import {
   MessageSquareCode,
   Orbit,
   PanelLeft,
+  PencilLine,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -582,7 +586,12 @@ export function App() {
   const outlineAvailable =
     !fileStat || fileStat.kind === "markdown" || fileStat.kind === "code" || fileStat.kind === "html" ||
     (fileStat.kind === "image" && fileStat.ext === ".svg");
-  const rightPanelOpen = rightPanelWanted && (rightPanelTab !== "outline" || outlineAvailable);
+  const markdownPath = fileStat?.kind === "markdown" && fileStat.size <= MAX_TEXT_BYTES &&
+    loadedKey === `${activeRootDir}::${activeFile}` ? activeFile : "";
+  const annotations = useAnnotations(activeRootDir, markdownPath, content, msg => notify(msg, "error"));
+  const [aiSelection, setAISelection] = useState<{ text: string }>();
+  useEffect(() => { setAISelection(undefined); }, [activeRootDir, activeFile]);
+  const rightPanelOpen = (rightPanelTab !== "notes" || !!markdownPath) && rightPanelWanted && (rightPanelTab !== "outline" || outlineAvailable);
 
   const activeOutlineId = useMemo(
     () => (isMarkdownFile ? null : findActiveOutlineId(codeOutline, activeCodeLine)),
@@ -850,8 +859,20 @@ export function App() {
   const revealRightTab = useCallback((tab: RightPanelTab) => {
     setRightPanelTab(tab);
     setRightPanelOpen(true);
-    if (window.innerWidth < (tab === "outline" ? 940 : NARROW_SHELL_WIDTH)) setSidebarOpen(false);
+    if (window.innerWidth < ((tab === "outline" || tab === "notes") ? 940 : NARROW_SHELL_WIDTH)) setSidebarOpen(false);
   }, []);
+
+  const markdownMode = useMarkdownMode(
+    markdownPath ? loadedKey : "", isEditableCurrent, docScrollRef, flushSave
+  );
+
+  const annotationProps = {
+    notes: annotations,
+    onAI: (text: string) => {
+      setAISelection({ text: `文件：${activeFile}\n${text}` });
+      revealRightTab("ai");
+    },
+  };
 
   // Global keyboard shortcuts (Cmd+K search, Cmd+N new file, Cmd+\ sidebar, Cmd+I AI Edit panel, Cmd+Shift+G worktree tracker, Cmd+W hide window on macOS)
   useEffect(() => {
@@ -905,7 +926,7 @@ export function App() {
   useEffect(() => {
     if (overviewOpen) return;
     const onResize = () => {
-      if (rightPanelOpen && window.innerWidth < (rightPanelTab === "outline" ? 940 : NARROW_SHELL_WIDTH)) {
+      if (rightPanelOpen && window.innerWidth < ((rightPanelTab === "outline" || rightPanelTab === "notes") ? 940 : NARROW_SHELL_WIDTH)) {
         setSidebarOpen(false);
       }
     };
@@ -1150,7 +1171,7 @@ export function App() {
       void refreshSessions(info.path);
       void refreshWorktreeStatuses(info.path, false);
       void AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
-      notify("已打开示例知识库，直接修改正文会自动保存到本地主分支");
+      notify("已打开示例知识库。双击 Markdown 正文即可编辑，修改会自动保存到本地主分支。");
     } catch (err) {
       if (openSeqRef.current !== seq) return;
       setOpeningTarget(null);
@@ -2161,7 +2182,7 @@ export function App() {
     [sidebarWidth]
   );
 
-  const rightPanelSizeMode: RightPanelSizeMode = rightPanelTab === "outline" ? "compact" : "wide";
+  const rightPanelSizeMode: RightPanelSizeMode = (rightPanelTab === "outline" || rightPanelTab === "notes") ? "compact" : "wide";
   const activeRightPanelWidth = rightPanelWidths[rightPanelSizeMode] ?? null;
 
   const commitRightPanelWidth = useCallback((mode: RightPanelSizeMode, next: number | null) => {
@@ -2515,7 +2536,7 @@ export function App() {
 
   const bodyGridClass = !rightPanelOpen
     ? "document-body"
-    : rightPanelTab === "outline"
+    : rightPanelTab === "outline" || rightPanelTab === "notes"
     ? "document-body with-right-compact"
     : "document-body with-right-wide";
 
@@ -2897,6 +2918,17 @@ export function App() {
               </>
             ) : (
               <>
+                {markdownMode.start && (
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${markdownMode.active ? "btn-soft-active" : ""}`}
+                    title={markdownMode.active ? "保存并返回阅读" : "编辑 Markdown，也可双击正文"}
+                    onClick={() => markdownMode.active ? void markdownMode.finish() : markdownMode.start?.()}
+                  >
+                    {markdownMode.active ? <BookOpen size={14} /> : <PencilLine size={14} />}
+                    {markdownMode.active ? "完成" : "编辑"}
+                  </button>
+                )}
                 {saveState === "error" ? (
                   <button className="btn btn-sm btn-danger" onClick={() => void flushSave()}>保存失败，重试</button>
                 ) : saveState !== "saved" ? (
@@ -3117,11 +3149,14 @@ export function App() {
           ) : !fileStat.isBinary && fileStat.size > MAX_TEXT_BYTES && fileStat.kind !== "html" ? (
             <div className="document-scroll">文件超过 3 MB，请使用外部编辑器打开。</div>
           ) : fileStat.kind === "markdown" ? (
-            isEditableCurrent ? (
+            markdownMode.active ? (
               <MarkdownEditor
+                start={markdownMode.active}
+                onFinish={() => void markdownMode.finish()}
+                {...annotationProps}
                 ref={docScrollRef}
                 value={content}
-                fileKey={`${activeRootDir}::${activeFile}`}
+                fileKey={loadedKey}
                 onChange={handleEditorChange}
                 onSaveNow={() => void flushSave()}
                 onWikiLink={handleWikiLink}
@@ -3130,6 +3165,8 @@ export function App() {
               />
             ) : (
               <MarkdownReader
+                key={loadedKey}
+                annotationProps={{ ...annotationProps, onEdit: markdownMode.start }}
                 ref={docScrollRef}
                 content={content}
                 onWikiLink={handleWikiLink}
@@ -3205,6 +3242,8 @@ export function App() {
           ) : null}
 
           <RightPanel
+            annotationProps={markdownPath ? annotationProps : undefined}
+            aiSelection={aiSelection}
             open={rightPanelOpen}
             tab={rightPanelTab}
             panelRef={rightPanelRef}

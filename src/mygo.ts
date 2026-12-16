@@ -19,6 +19,18 @@ export interface AgentSession {
   updatedAt: string;
 }
 
+export interface Annotation {
+  id: string;
+  quote: string;
+  prefix: string;
+  suffix: string;
+  from: number;
+  to: number;
+  color: string;
+  comment: string;
+  createdAt: string;
+}
+
 export interface BatchCleanupResult {
   cleanedCount: number;
   failedCount: number;
@@ -375,6 +387,7 @@ export const AppService = {
   openRepo: bind<[string], RepoInfo>("AppService.OpenRepo", (dir: string) => [dir]),
   /** PickRepoFolder opens a native directory picker dialog and returns the selected path (or empty string if cancelled). */
   pickRepoFolder: bind<[], string>("AppService.PickRepoFolder", () => []),
+  readAnnotations: bind<[string, string], Annotation[]>("AppService.ReadAnnotations", (root: string, path: string) => [root, path]),
   /** ReadFile reads a text/markdown file inside rootDir. */
   readFile: bind<[string, string], string>("AppService.ReadFile", (rootDir: string, relPath: string) => [rootDir, relPath]),
   /** ReconcileTasks refreshes GitHub PR statuses for submitted tasks. */
@@ -393,6 +406,7 @@ export const AppService = {
   runEditAgent: bind<[string, string, string, string, string, string], void>("AppService.RunEditAgent", (taskID: string, runnerName: string, workDir: string, taskTitle: string, activeFile: string, instruction: string) => [taskID, runnerName, workDir, taskTitle, activeFile, instruction]),
   /** RunMergeAgent launches a local AI Agent CLI (agy, claude, codex, gemini) to execute the merge prompt. */
   runMergeAgent: bind<[string, string, string, string], void>("AppService.RunMergeAgent", (taskID: string, runnerName: string, workDir: string, prompt: string) => [taskID, runnerName, workDir, prompt]),
+  saveAnnotations: bind<[string, string, Annotation[]], void>("AppService.SaveAnnotations", (root: string, path: string, notes: Annotation[]) => [root, path, notes]),
   /** SearchFiles searches filenames and Markdown contents inside rootDir. */
   searchFiles: bind<[string, string], SearchHit[]>("AppService.SearchFiles", (rootDir: string, query: string) => [rootDir, query]),
   /** StartUpdateDownload downloads and verifies the discovered update in the background. */

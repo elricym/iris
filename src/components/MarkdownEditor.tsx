@@ -1,3 +1,6 @@
+import type { MarkdownEditStart } from "../hooks/useMarkdownMode";
+import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
+import { annotationLayer, syncAnnotations } from "../lib/annotationMarks";
 import React, { useEffect, useImperativeHandle, useRef } from "react";
 import { EditorState, Transaction, Range } from "@codemirror/state";
 import {
@@ -41,7 +44,9 @@ const editorialHighlight = HighlightStyle.define([
   { tag: [tags.operator, tags.punctuation], color: "var(--text-secondary)" },
 ]);
 
-interface MarkdownEditorProps {
+interface MarkdownEditorProps extends NoteProps {
+  start: MarkdownEditStart;
+  onFinish: () => void;
   value: string;
   fileKey: string;
   onChange: (next: string) => void;
@@ -586,9 +591,13 @@ const livePreviewPlugin = ViewPlugin.fromClass(
 
 export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEditorProps>(
   function MarkdownEditor(
-    { value, fileKey, onChange, onSaveNow, onWikiLink, onOpenExternalURL, onRelativeLink },
+    { notes, onAI, start, onFinish, value, fileKey, onChange, onSaveNow, onWikiLink, onOpenExternalURL, onRelativeLink },
     ref
   ) {
+    const finishRef = useRef(onFinish);
+    finishRef.current = onFinish;
+    const notesRef = useRef(notes);
+    notesRef.current = notes;
     const hostRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
     const onChangeRef = useRef(onChange);
@@ -681,6 +690,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
           if (e.button !== 0) return false;
           const target = e.target as HTMLElement;
 
+          if (!e.metaKey && !e.ctrlKey && target.closest(".iris-note")) return false;
           const extEl = target.closest<HTMLElement>("[data-external-url]");
           if (extEl?.dataset.externalUrl && (extEl.dataset.liveLink === "true" || e.metaKey || e.ctrlKey)) {
             e.preventDefault();
@@ -714,18 +724,30 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
 
       const state = EditorState.create({
         doc: value,
+        selection: start.span ? { anchor: start.span.from, head: start.span.to } : undefined,
         extensions: [
           history(),
           saveKeymap,
           keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+          keymap.of([{
+            key: "Escape",
+            run: (view) => {
+              if (!view.state.selection.main.empty || view.composing) return false;
+              finishRef.current();
+              return true;
+            },
+          }]),
           markdown({ base: markdownLanguage, codeLanguages: languages }),
           syntaxHighlighting(editorialHighlight),
           EditorView.lineWrapping,
           livePreviewPlugin,
+          annotationLayer,
           linkClickHandler,
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((tr) => tr.annotation(Transaction.remote))) {
-              onChangeRef.current(update.state.doc.toString());
+              const next = update.state.doc.toString();
+              onChangeRef.current(next);
+              notesRef.current.mapChanges(next, update.changes);
             }
           }),
         ],
@@ -733,6 +755,21 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
 
       const view = new EditorView({ state, parent });
       viewRef.current = view;
+      // Wait for the mounted view (including StrictMode's effect replay). A
+      // format chosen in the reader is the first undoable editor transaction.
+      queueMicrotask(() => {
+        if (viewRef.current !== view || view.state.doc !== state.doc) return;
+        if (start.format) view.dispatch(start.format);
+        if (start.span) {
+          view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: "center" }) });
+        } else if (start.ratio > 0) {
+          parent.scrollTop = start.ratio * (parent.scrollHeight - parent.clientHeight);
+          const rect = parent.getBoundingClientRect();
+          const pos = view.posAtCoords({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }, false);
+          view.dispatch({ selection: { anchor: pos } });
+        }
+        view.focus();
+      });
 
       return () => {
         view.destroy();
@@ -745,7 +782,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
       const view = viewRef.current;
       if (!view) return;
       const cur = view.state.doc.toString();
-      if (cur !== value) {
+      if (cur !== value.replace(/\r\n?/g, "\n")) {
         view.dispatch({
           annotations: [Transaction.remote.of(true), Transaction.addToHistory.of(false)],
           changes: { from: 0, to: cur.length, insert: value },
@@ -753,6 +790,15 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
       }
     }, [value]);
 
-    return <div ref={hostRef} className="cm-editor-host scroller doc-enter" />;
+    useEffect(() => {
+      if (viewRef.current) syncAnnotations(viewRef.current, notes.notes);
+    }, [fileKey, notes.notes]);
+
+    return (
+      <>
+        <div ref={hostRef} className="cm-editor-host scroller doc-enter" />
+        <SelectionToolbar key={fileKey} host={hostRef} editor={viewRef} notes={notes} onAI={onAI} />
+      </>
+    );
   }
 );

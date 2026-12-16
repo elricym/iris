@@ -1062,6 +1062,10 @@ func (s *Server) Search(query string) ([]string, error) {
       return "";
     },
     "AppService.OpenFileExternal": () => {},
+    "AppService.ReadAnnotations": (root:string,path:string) =>
+      JSON.parse(localStorage.getItem("preview.notes."+JSON.stringify([root,path])) ?? "[]"),
+    "AppService.SaveAnnotations": (root:string,path:string,notes:unknown) =>
+      localStorage.setItem("preview.notes."+JSON.stringify([root,path]),JSON.stringify(notes)),
     "AppService.ReadFile": (rootDir: string, relPath: string) => {
       const map = filesByRoot[rootDir] ?? {};
       if (!(relPath in map)) throw new Error("文件不存在");

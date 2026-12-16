@@ -1,3 +1,5 @@
+import { readerLineTarget } from "../lib/readerNotes";
+import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
 import React, { useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { marked, Renderer, type Token, type Tokens, type TokensList } from "marked";
 import DOMPurify from "dompurify";
@@ -15,6 +17,7 @@ export interface DocumentScrollHandle {
 }
 
 interface MarkdownReaderProps {
+  annotationProps?: NoteProps;
   content: string;
   onWikiLink: (target: string) => void;
   onOpenExternalURL: (url: string) => void;
@@ -184,7 +187,7 @@ function renderSegments(segments: RenderedSegment[], keyPrefix = "seg"): React.R
  * while keeping heading IDs deterministic for outline navigation and native text selection.
  */
 export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownReaderProps>(
-  function MarkdownReader({ content, onWikiLink, onOpenExternalURL, onRelativeLink }, ref) {
+  function MarkdownReader({ annotationProps, content, onWikiLink, onOpenExternalURL, onRelativeLink }, ref) {
     const scrollRef = useRef<HTMLDivElement>(null);
 
     const scrollToElement = (el: HTMLElement) => {
@@ -193,6 +196,12 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
       el.classList.remove("heading-flash");
       void el.offsetWidth;
       el.classList.add("heading-flash");
+    };
+
+    const scrollToLine = (line: number) => {
+      if (!scrollRef.current) return;
+      const target = readerLineTarget(scrollRef.current, content, line);
+      if (target) scrollToElement(target);
     };
 
     const scrollToAnchorFragment = (rawFragment: string) => {
@@ -207,6 +216,10 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
       const trimmedFrag = frag.trim();
       if (!trimmedFrag) return;
       let headingEl = root.querySelector<HTMLElement>(`#${CSS.escape(trimmedFrag)}`);
+      if (!headingEl && /^L[1-9]\d*$/i.test(trimmedFrag)) {
+        scrollToLine(Number(trimmedFrag.slice(1)));
+        return;
+      }
       if (!headingEl) {
         const targetSlug = slugifyHeading(trimmedFrag);
         const lowerFrag = trimmedFrag.toLowerCase();
@@ -225,6 +238,7 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
     };
 
     useImperativeHandle(ref, () => ({
+      scrollToLine,
       scrollToHeading(heading: OutlineHeading) {
         const root = scrollRef.current;
         if (!root) return;
@@ -340,13 +354,16 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
     };
 
     return (
-      <div ref={scrollRef} className="document-scroll scroller doc-enter">
-        <div className="document-measure">
-          <article className="markdown-prose" onClick={handleClick}>
-            {renderSegments(segments)}
-          </article>
+      <>
+        <div ref={scrollRef} className="document-scroll scroller doc-enter">
+          <div className="document-measure">
+            <article className="markdown-prose" onClick={handleClick}>
+              {renderSegments(segments)}
+            </article>
+          </div>
         </div>
-      </div>
+        {annotationProps && <SelectionToolbar host={scrollRef} {...annotationProps} />}
+      </>
     );
   }
 );

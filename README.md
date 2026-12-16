@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>A desktop workspace for writing docs with people and multiple AI agents.</b><br />
-  Open a file and edit the local main branch directly, or work with AI in an isolated draft and review before merging.
+  Double-click Markdown text to edit the local main branch directly, or work with AI in an isolated draft and review before merging.
 </p>
 
 <p align="center">
@@ -56,7 +56,7 @@ flowchart LR
 
 **Three core ideas:**
 
-1. **Main version**: the contents of your repo folder. Open a file and type to autosave changes locally. Commit and push are separate actions. If the repo has a remote, Iris syncs it safely in the background: only `fetch` plus a `--ff-only` fast-forward, and never when the main folder has uncommitted changes.
+1. **Main version**: the contents of your repo folder. Markdown opens in reading view. Edits autosave locally. Commit and push are separate actions. If the repo has a remote, Iris syncs it safely in the background: only `fetch` plus a `--ff-only` fast-forward, and never when the main folder has uncommitted changes.
 2. **Draft**: when you choose New draft, Iris creates a Git worktree on its own branch (`task/<time>-<title>`) under `~/.iris/worktrees/<repo-hash>/`. It is fully isolated from the main version and from other drafts. Changes save automatically as you type, and you can view the diff at any time.
 3. **Review and merge**: when you submit, Iris pushes and opens a PR if the repo has a GitHub remote. For a local-only repo, it commits to the draft branch. You can then have a local agent merge it using the instructions Iris generates, or copy those instructions to any agent you like.
 
@@ -77,6 +77,7 @@ flowchart LR
 
 ### Editing: change things without worry
 
+- On main or in your own draft, double-click Markdown text or click **Edit** (编辑). Applying formatting to selected text also starts an undoable edit. Click **Done** (完成) to save and return to reading.
 - CodeMirror 6 inline live preview: what you see is close to the rendered result, but the file stays plain Markdown.
 - Debounced autosave. Changes are written to disk before you switch files or close the window (`⌘W`).
 - A per-file diff of each draft against the main version.
@@ -122,7 +123,7 @@ Download the latest `iris-<version>-arm64.dmg` from [GitHub Releases](https://gi
 ### First run
 
 1. Open Iris and pick a folder (or open the sample knowledge base).
-2. Browse the file tree on the left. Open a file to edit it in place.
+2. Browse the file tree on the left. Double-click Markdown text to edit it in place.
 3. Type directly on the main branch, choose **New draft** for isolation, or press `⌘I` to open the AI panel.
 4. For direct edits, review the changes and commit locally. Push when ready. For drafts, review the merge panel before starting the merge.
 
