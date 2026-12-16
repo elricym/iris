@@ -1,3 +1,4 @@
+import { listRows } from "../lib/markdownLists";
 import { frontMatterPreview } from "../lib/frontMatterPreview";
 import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
 import { annotationMarks } from "../lib/annotationMarks";
@@ -16,7 +17,7 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { searchKeymap } from "@codemirror/search";
 import {
@@ -169,27 +170,10 @@ class CheckboxWidget extends WidgetType {
  *   while applying rich visual typography and interactive checkboxes.
  * - On the active cursor line: reveals the raw Markdown tokens cleanly for exact editing.
  */
-// List markers are measured in the editor's own font (in em, so text size changes keep it right).
-let markerCanvas: CanvasRenderingContext2D | null | undefined;
-const markerWidthCache = new Map<string, number>();
-function markerWidthEm(font: string, marker: string, tabSize: number): number {
-  const expanded = marker.includes("\t") ? marker.replace(/\t/g, " ".repeat(tabSize)) : marker;
-  const key = `${font}|${expanded}`;
-  let w = markerWidthCache.get(key);
-  if (w === undefined) {
-    if (markerCanvas === undefined) markerCanvas = document.createElement("canvas").getContext("2d");
-    if (!markerCanvas) return expanded.length * 0.5;
-    markerCanvas.font = `100px ${font}`;
-    w = markerCanvas.measureText(expanded).width / 100;
-    markerWidthCache.set(key, w);
-  }
-  return w;
-}
-
-function buildLivePreviewDecorations(view: EditorView, contentFont: string): DecorationSet {
+function buildLivePreviewDecorations(view: EditorView): DecorationSet {
   const ranges: Range<Decoration>[] = [];
   const doc = view.state.doc;
-  const tabSize = view.state.tabSize;
+  const lists = listRows(view.state,view.viewport.from,view.viewport.to);
 
   // CodeMirror retains its last selection after blur, including a default
   // cursor at offset zero on initial load. Only an editing caret reveals syntax.
@@ -285,20 +269,27 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
         ranges.push(Decoration.line({ class: `cm-lp-line-h${level}` }).range(line.from));
       }
 
-      // List items: wrapped lines hang under the text, not under the bullet / number.
-      const liMatch = /^(\s*)([-*+]|\d{1,9}[.)])\s+(\[[ xX]\](\s+))?/.exec(text);
-      if (liMatch && !hMatch) {
-        // Inactive task items replace everything up to "[x]" with a 15px + 6px checkbox widget.
-        const isCheckboxWidget = !isActive && Boolean(liMatch[3]) && /^[-*+]$/.test(liMatch[2] ?? "");
-        const indent = isCheckboxWidget
-          ? `calc(21px + ${markerWidthEm(contentFont, liMatch[4] ?? " ", tabSize).toFixed(3)}em)`
-          : `${markerWidthEm(contentFont, liMatch[0], tabSize).toFixed(3)}em`;
-        ranges.push(
-          Decoration.line({
-            class: "cm-lp-li",
-            attributes: { style: `--lp-indent: ${indent}` },
-          }).range(line.from)
-        );
+      const row = lists.get(line.from);
+      // Keep markers visible while typing in the body. Moving the caret into
+      // the prefix exposes the original indentation, delimiter and task state.
+      const editingPrefix = row && isActive && view.state.selection.ranges.some(
+        sel => sel.empty && sel.head >= line.from && sel.head < row.content
+      );
+      if (row && !editingPrefix) {
+        const task = row.checkbox !== undefined;
+        ranges.push(Decoration.line({
+          class: "cm-lp-li",
+          attributes: {
+            "data-list-marker": task ? "" : row.label,
+            style: `--list-inset:${row.inset}em;--marker-width:${row.width}em`,
+          },
+        }).range(line.from));
+        if (row.content > line.from) {
+          const widget = row.checkbox === undefined ? undefined : new CheckboxWidget(
+            doc.sliceString(row.checkbox, row.checkbox + 3).toLowerCase() === "[x]", row.checkbox
+          );
+          ranges.push(Decoration.replace({widget}).range(line.from, row.content));
+        }
       }
 
       // 2. Blockquotes
@@ -308,18 +299,6 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
         if (!isActive) {
           ranges.push(Decoration.replace({}).range(line.from, line.from + qMatch[0].length));
         }
-      }
-
-      // 3. Task checkboxes (- [ ] / - [x])
-      const cbMatch = /^(\s*[-*+]\s+)(\[[ xX]\])/.exec(text);
-      if (cbMatch && cbMatch[1] && cbMatch[2] && !isActive) {
-        const boxStart = line.from + cbMatch[1].length;
-        const checked = cbMatch[2].toLowerCase() === "[x]";
-        ranges.push(
-          Decoration.replace({
-            widget: new CheckboxWidget(checked, boxStart),
-          }).range(line.from, boxStart + 3)
-        );
       }
 
       // 4. Inline patterns: `code`, [label](url), bare URLs, **bold**, *italic*, ~~strike~~, [[WikiLink]]
@@ -498,6 +477,7 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
       }
 
       const italicRe = /(?<!\*)\*(?!\*)([^*\n]+)(?<!\*)\*(?!\*)/g;
+      if (row) italicRe.lastIndex = row.content - line.from;
       while ((m = italicRe.exec(text)) !== null) {
         const localStart = m.index;
         const localEnd = localStart + m[0].length;
@@ -581,14 +561,13 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
 const livePreviewPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
-    contentFont: string;
     constructor(view: EditorView) {
-      this.contentFont = getComputedStyle(view.contentDOM).fontFamily;
-      this.decorations = buildLivePreviewDecorations(view, this.contentFont);
+      this.decorations = buildLivePreviewDecorations(view);
     }
     update(update: ViewUpdate) {
-      if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged) {
-        this.decorations = buildLivePreviewDecorations(update.view, this.contentFont);
+      if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged ||
+          syntaxTree(update.startState) !== syntaxTree(update.state)) {
+        this.decorations = buildLivePreviewDecorations(update.view);
       }
     }
   },

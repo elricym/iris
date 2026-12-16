@@ -22,13 +22,28 @@ export function indexReader(root: HTMLElement, source: string, notes: Annotation
   let cursor = frontMatter(source)?.body ?? 0;
   const nodes: Text[] = [];
   while (walker.nextNode()) nodes.push(walker.currentNode as Text);
-  for (const node of nodes) {
+  const splitParents = new Set<HTMLElement>();
+  for (let node of nodes) {
     if (!node.data.trim() || !node.parentElement?.closest(".md-html-chunk")) continue;
+    // Marked removes the list indentation after a soft break. Map each
+    // rendered line independently so source offsets still include it.
+    if (node.parentElement.closest("li") && node.data.includes("\n")) {
+      splitParents.add(node.parentElement);
+      for (const part of node.data.split("\n").slice(0, -1)) {
+        const rest = node.splitText(part.length + 1);
+        indexText(node);
+        node = rest;
+      }
+    }
+    indexText(node);
+  }
+  function indexText(node: Text) {
+    if (!node.data.trim()) return;
     const text = node.data;
     let start = doc.indexOf(text, cursor);
     if (start === -1) {
       const trimmed = doc.indexOf(text.trim(), cursor);
-      if (trimmed < 0) continue;
+      if (trimmed < 0) return;
       start = trimmed - text.indexOf(text.trim());
     }
     cursor = start + text.length;
@@ -73,6 +88,7 @@ export function indexReader(root: HTMLElement, source: string, notes: Annotation
     clear() {
       const parents = new Set(marks.map((m) => m.parentElement));
       for (const mark of marks) mark.replaceWith(...mark.childNodes);
+      for (const p of splitParents) parents.add(p);
       for (const p of parents) p?.normalize();
     },
   };

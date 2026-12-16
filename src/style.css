@@ -2281,25 +2281,39 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   margin: 0 0 1.05rem;
 }
 
-.markdown-prose ul, .markdown-prose ol {
+.markdown-prose :is(ul, ol) {
   margin: 0 0 1.05rem;
-  padding-left: 1.5rem;
+  padding-inline-start: 1.6em;
 }
-
+.markdown-prose li :is(ul, ol) {
+  margin-block: 0.15em;
+}
+.markdown-prose ul { list-style-type: disc; }
+.markdown-prose li ul { list-style-type: circle; }
+.markdown-prose li li ul { list-style-type: square; }
 .markdown-prose li {
-  margin: 0.3rem 0;
+  margin-block: 0.15em;
+  padding-inline-start: 0.15em;
 }
-
-.markdown-prose li:has(> input[type="checkbox"]) {
+.markdown-prose li::marker {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.markdown-prose li:has(> input[type="checkbox"], > p:first-child > input[type="checkbox"]) {
   list-style: none;
-  margin-left: -1.35rem;
+  position: relative;
 }
-
-.markdown-prose li > input[type="checkbox"] {
+.markdown-prose li > input[type="checkbox"],
+.markdown-prose li > p:first-child > input[type="checkbox"] {
+  position: absolute;
+  left: -1.32em;
+  top: calc(0.89em - 7.5px);
+  margin: 0;
+  font-size: inherit;
   width: 15px;
   height: 15px;
-  vertical-align: -2px;
-  margin-right: 7px;
+  accent-color: var(--accent);
 }
 
 .markdown-prose blockquote {
@@ -3726,10 +3740,22 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   padding-top: 0.7rem;
 }
 
-/* Hanging indent: --lp-indent is the measured marker width, set per line by the editor */
+/* Reserve the marker column for the entire line, including wrapped text. */
 .cm-editor-host .cm-line.cm-lp-li {
-  padding-left: calc(6px + var(--lp-indent, 1.2em));
-  text-indent: calc(-1 * var(--lp-indent, 1.2em));
+  position: relative;
+  padding-left: calc(6px + var(--list-inset) + var(--marker-width));
+}
+.cm-editor-host .cm-lp-li::before {
+  content: attr(data-list-marker);
+  position: absolute;
+  left: calc(6px + var(--list-inset));
+  width: calc(var(--marker-width) - 0.45em);
+  text-align: right;
+  color: var(--text-secondary);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  user-select: none;
 }
 
 .cm-lp-strong {
@@ -3842,11 +3868,15 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .cm-lp-checkbox {
+  position: absolute;
+  left: calc(6px + var(--list-inset) + var(--marker-width) - 0.45em - 15px);
+  top: calc(0.89em - 7.5px);
+  font-size: inherit;
   width: 15px;
   height: 15px;
-  vertical-align: -2px;
-  margin-right: 6px;
+  margin: 0;
   cursor: pointer;
+  accent-color: var(--accent);
 }
 
 /* Welcome Screen */
