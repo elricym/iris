@@ -1,0 +1,652 @@
+import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeftRight,
+  BookOpen,
+  Columns2,
+  Copy,
+  File,
+  FilePlus2,
+  FileText,
+  Film,
+  Globe,
+  Image as ImageIcon,
+  PencilLine,
+  Search,
+  Table as TableIcon,
+  X,
+} from "lucide-react";
+import { AppService, type FileStat } from "../mygo";
+import { SaveQueue } from "../lib/saveQueue";
+import { useMarkdownMode } from "../hooks/useMarkdownMode";
+import { useAnnotations } from "../hooks/useAnnotations";
+import { findActiveOutlineId } from "../lib/codeOutline";
+import { getCodeLanguageIcon } from "../lib/codeIcons";
+import type { Notify } from "../lib/notify";
+import type { PaneSide } from "../lib/splitView";
+import { MarkdownEditor } from "./MarkdownEditor";
+import {
+  MarkdownReader,
+  extractOutline,
+  type DocumentScrollHandle,
+  type OutlineHeading,
+} from "./MarkdownReader";
+import { CodeViewer } from "./CodeViewer";
+import { RichFileViewer } from "./RichFileViewer";
+import type { NoteProps } from "./SelectionToolbar";
+
+export const MAX_TEXT_BYTES = 3 * 1024 * 1024;
+
+export type PaneSaveState = "saved" | "saving" | "dirty" | "error";
+
+export interface PaneSnapshot {
+  filePath: string;
+  fileStat: FileStat | null;
+  loadedKey: string;
+  markdownPath: string;
+  saveState: PaneSaveState;
+  outline: OutlineHeading[];
+  outlineMode: "markdown" | "code";
+  outlineEmptyHint: string;
+  outlineAvailable: boolean;
+  activeOutlineId: string | null;
+  markdownEditing: boolean;
+  canEditMarkdown: boolean;
+  annotationProps?: NoteProps;
+}
+
+export interface DocumentPaneHandle {
+  flushSave: () => Promise<boolean>;
+  reload: () => Promise<void>;
+  getScrollRatio: () => number;
+  setScrollRatio: (ratio: number) => void;
+  scrollToHeading: (heading: OutlineHeading) => void;
+  scrollToLine: (line: number) => void;
+  scrollToAnchor: (fragment: string) => void;
+  startEdit: () => void;
+  finishEdit: () => Promise<void>;
+  syncExternalContent: (targetRoot: string, targetPath: string, nextContent: string) => void;
+  isDirty: () => boolean;
+}
+
+export interface DocumentPaneProps {
+  side: PaneSide;
+  rootDir: string;
+  filePath: string;
+  editRoot: string;
+  isActive: boolean;
+  showHeader: boolean;
+  isModified: boolean;
+  siblingFile?: string;
+  pendingLinkTarget?: { line?: number; fragment?: string; nonce: number } | null;
+  pendingScrollRatio?: { ratio: number; nonce: number } | null;
+  onActivate: (side: PaneSide) => void;
+  onSnapshotChange: (side: PaneSide, snapshot: PaneSnapshot) => void;
+  onSaved: (side: PaneSide) => void;
+  onContentEdited?: (side: PaneSide, rootDir: string, filePath: string, nextContent: string) => void;
+  onFileMissing: (side: PaneSide, rootDir: string, filePath: string) => void;
+  onWikiLink: (side: PaneSide, target: string) => void;
+  onOpenExternalURL: (url: string) => void;
+  onRelativeLink: (side: PaneSide, fromFile: string, href: string) => void;
+  onAISelection: (side: PaneSide, filePath: string, text: string) => void;
+  onNotify: Notify;
+  onDismissSaveErrors: () => void;
+  onRequestCreateFile: () => void;
+  onRequestSearch: () => void;
+  onDuplicateSibling?: () => void;
+  onSwapPanes?: () => void;
+  onClosePane?: (side: PaneSide) => void;
+  onHeaderPointerDown?: (side: PaneSide, e: React.PointerEvent<HTMLDivElement>) => void;
+}
+
+function fileDisplayName(relPath: string): string {
+  return relPath.split("/").pop() ?? relPath;
+}
+
+function renderPaneFileIcon(kind: string | undefined, path: string) {
+  const style: React.CSSProperties = { flexShrink: 0 };
+  switch (kind) {
+    case "markdown":
+      return <FileText size={13} style={{ ...style, opacity: 0.85 }} aria-hidden="true" />;
+    case "code": {
+      const CodeIcon = getCodeLanguageIcon(path);
+      return <CodeIcon size={13} style={{ ...style, color: "var(--agent)", opacity: 0.9 }} aria-hidden="true" />;
+    }
+    case "html":
+      return <Globe size={13} style={{ ...style, color: "var(--accent)", opacity: 0.9 }} aria-hidden="true" />;
+    case "pdf":
+      return <FileText size={13} style={{ ...style, color: "var(--danger)", opacity: 0.9 }} aria-hidden="true" />;
+    case "image":
+      return <ImageIcon size={13} style={{ ...style, color: "var(--success)", opacity: 0.9 }} aria-hidden="true" />;
+    case "media":
+      return <Film size={13} style={{ ...style, color: "var(--warning)", opacity: 0.9 }} aria-hidden="true" />;
+    case "table":
+      return <TableIcon size={13} style={{ ...style, color: "var(--success)", opacity: 0.9 }} aria-hidden="true" />;
+    default:
+      return <File size={13} style={{ ...style, opacity: 0.6 }} aria-hidden="true" />;
+  }
+}
+
+export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPaneProps>(function DocumentPane(
+  {
+    side,
+    rootDir,
+    filePath,
+    editRoot,
+    isActive,
+    showHeader,
+    isModified,
+    siblingFile,
+    pendingLinkTarget,
+    pendingScrollRatio,
+    onActivate,
+    onSnapshotChange,
+    onSaved,
+    onContentEdited,
+    onFileMissing,
+    onWikiLink,
+    onOpenExternalURL,
+    onRelativeLink,
+    onAISelection,
+    onNotify,
+    onDismissSaveErrors,
+    onRequestCreateFile,
+    onRequestSearch,
+    onDuplicateSibling,
+    onSwapPanes,
+    onClosePane,
+    onHeaderPointerDown,
+  },
+  ref
+) {
+  const [fileStat, setFileStat] = useState<FileStat | null>(null);
+  const [fileUrl, setFileUrl] = useState<string>("");
+  const [content, setContent] = useState<string>("");
+  const [loadedKey, setLoadedKey] = useState<string>("");
+  const [codeOutline, setCodeOutline] = useState<OutlineHeading[]>([]);
+  const [activeCodeLine, setActiveCodeLine] = useState<number>(0);
+  const [saveState, setSaveState] = useState<PaneSaveState>("saved");
+
+  const [saves] = useState(() => new SaveQueue());
+  const saveTimerRef = useRef<number | null>(null);
+  const loadSeqRef = useRef(0);
+  const docScrollRef = useRef<DocumentScrollHandle | null>(null);
+  const pendingLinkRef = useRef<{ line?: number; fragment?: string } | null>(null);
+  const pendingScrollRef = useRef<number | null>(null);
+  const lastConsumedLinkNonceRef = useRef(0);
+  const lastConsumedScrollNonceRef = useRef(0);
+  const currentRef = useRef({ rootDir, filePath, loadedKey });
+  currentRef.current = { rootDir, filePath, loadedKey };
+
+  if (pendingLinkTarget && pendingLinkTarget.nonce !== lastConsumedLinkNonceRef.current) {
+    lastConsumedLinkNonceRef.current = pendingLinkTarget.nonce;
+    pendingLinkRef.current =
+      pendingLinkTarget.line || pendingLinkTarget.fragment
+        ? { line: pendingLinkTarget.line, fragment: pendingLinkTarget.fragment }
+        : null;
+  }
+
+  if (pendingScrollRatio && pendingScrollRatio.nonce !== lastConsumedScrollNonceRef.current) {
+    lastConsumedScrollNonceRef.current = pendingScrollRatio.nonce;
+    pendingScrollRef.current = pendingScrollRatio.ratio;
+  }
+
+  const isEditableCurrent = Boolean(editRoot);
+  const isMarkdownFile = !fileStat || fileStat.kind === "markdown";
+
+  useEffect(() => {
+    setCodeOutline([]);
+    setActiveCodeLine(0);
+  }, [rootDir, filePath]);
+
+  const loadFileContent = useCallback(
+    async (targetRoot: string, targetPath: string) => {
+      if (!targetRoot || !targetPath) {
+        setFileStat(null);
+        setFileUrl("");
+        setContent("");
+        setLoadedKey("");
+        setSaveState("saved");
+        return;
+      }
+      if (saves.dirty) return;
+      const seq = ++loadSeqRef.current;
+      try {
+        const stat = await AppService.statFile(targetRoot, targetPath);
+        const needsUrl =
+          stat.kind === "pdf" ||
+          stat.kind === "image" ||
+          stat.kind === "media" ||
+          stat.kind === "html";
+
+        const url = needsUrl ? await AppService.getFileURL(targetRoot, targetPath).catch(() => "") : "";
+        const readableText = !stat.isBinary || stat.ext === ".svg";
+        const text =
+          readableText && stat.size <= MAX_TEXT_BYTES
+            ? await AppService.readFile(targetRoot, targetPath)
+            : "";
+        if (seq !== loadSeqRef.current || saves.dirty) return;
+        setFileStat(stat);
+        setFileUrl(url);
+        setContent(text);
+        setLoadedKey(`${targetRoot}::${targetPath}`);
+        setSaveState("saved");
+
+        if (pendingLinkRef.current) {
+          const target = pendingLinkRef.current;
+          pendingLinkRef.current = null;
+          pendingScrollRef.current = null;
+          requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+              if (target.line && target.line > 0) {
+                docScrollRef.current?.scrollToLine?.(target.line);
+              } else if (target.fragment) {
+                docScrollRef.current?.scrollToAnchor?.(target.fragment);
+              }
+            });
+          });
+        } else if (pendingScrollRef.current !== null) {
+          const ratio = pendingScrollRef.current;
+          pendingScrollRef.current = null;
+          requestAnimationFrame(() => {
+            docScrollRef.current?.setScrollRatio(ratio);
+          });
+        }
+      } catch {
+        if (seq !== loadSeqRef.current || saves.dirty) return;
+        setFileStat(null);
+        setFileUrl("");
+        setContent("");
+        setLoadedKey("");
+        onFileMissing(side, targetRoot, targetPath);
+      }
+    },
+    [onFileMissing, saves, side]
+  );
+
+  useEffect(() => {
+    void loadFileContent(rootDir, filePath);
+    return () => {
+      loadSeqRef.current++;
+    };
+  }, [rootDir, filePath, loadFileContent]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const flushSave = useCallback(async () => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (!saves.dirty) return true;
+    setSaveState("saving");
+    try {
+      await saves.flush();
+      onDismissSaveErrors();
+      setSaveState("saved");
+      onSaved(side);
+      return true;
+    } catch (err) {
+      setSaveState("error");
+      onNotify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      return false;
+    }
+  }, [onDismissSaveErrors, onNotify, onSaved, saves, side]);
+
+  const handleEditorChange = useCallback(
+    (next: string) => {
+      if (!editRoot || !filePath) return;
+      setContent(next);
+      loadSeqRef.current++;
+      saves.enqueue(() => AppService.writeFile(editRoot, filePath, next));
+      setSaveState("dirty");
+      onContentEdited?.(side, editRoot, filePath, next);
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => {
+        void flushSave();
+      }, 450);
+    },
+    [editRoot, filePath, flushSave, onContentEdited, saves, side]
+  );
+
+  const markdownPath =
+    fileStat?.kind === "markdown" &&
+    fileStat.size <= MAX_TEXT_BYTES &&
+    loadedKey === `${rootDir}::${filePath}`
+      ? filePath
+      : "";
+
+  const handleAnnotationError = useCallback((msg: string) => onNotify(msg, "error"), [onNotify]);
+  const annotations = useAnnotations(rootDir, markdownPath, content, handleAnnotationError);
+
+  const markdownMode = useMarkdownMode(
+    markdownPath ? loadedKey : "",
+    isEditableCurrent,
+    docScrollRef,
+    flushSave
+  );
+
+  const handleSelectionAI = useCallback(
+    (text: string) => {
+      onAISelection(side, filePath, text);
+    },
+    [filePath, onAISelection, side]
+  );
+
+  const annotationProps: NoteProps = useMemo(
+    () => ({
+      notes: annotations,
+      onAI: handleSelectionAI,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      annotations.doc,
+      annotations.ready,
+      annotations.notes,
+      annotations.pending,
+      annotations.jump,
+      handleSelectionAI,
+    ]
+  );
+
+  const outline = useMemo(
+    () => (isMarkdownFile ? extractOutline(content) : codeOutline),
+    [codeOutline, content, isMarkdownFile]
+  );
+  const outlineMode: "markdown" | "code" = isMarkdownFile ? "markdown" : "code";
+  const outlineEmptyHint = useMemo(() => {
+    if (!fileStat || fileStat.kind === "markdown") return "当前文档暂无标题大纲";
+    if (fileStat.kind === "code") return "当前代码暂无可提取符号";
+    if (fileStat.kind === "html" || (fileStat.kind === "image" && fileStat.ext === ".svg")) {
+      return "切换到「源码」视图可查看结构大纲";
+    }
+    return "当前文件格式暂不支持大纲";
+  }, [fileStat]);
+
+  const outlineAvailable =
+    !fileStat ||
+    fileStat.kind === "markdown" ||
+    fileStat.kind === "code" ||
+    fileStat.kind === "html" ||
+    (fileStat.kind === "image" && fileStat.ext === ".svg");
+
+  const activeOutlineId = useMemo(
+    () => (isMarkdownFile ? null : findActiveOutlineId(codeOutline, activeCodeLine)),
+    [activeCodeLine, codeOutline, isMarkdownFile]
+  );
+
+  const markdownEditing = Boolean(markdownMode.active);
+  const canEditMarkdown = Boolean(markdownMode.start);
+
+  useEffect(() => {
+    onSnapshotChange(side, {
+      filePath,
+      fileStat,
+      loadedKey,
+      markdownPath,
+      saveState,
+      outline,
+      outlineMode,
+      outlineEmptyHint,
+      outlineAvailable,
+      activeOutlineId,
+      markdownEditing,
+      canEditMarkdown,
+      annotationProps: markdownPath ? annotationProps : undefined,
+    });
+  }, [
+    activeOutlineId,
+    annotationProps,
+    canEditMarkdown,
+    filePath,
+    fileStat,
+    loadedKey,
+    markdownEditing,
+    markdownPath,
+    onSnapshotChange,
+    outline,
+    outlineAvailable,
+    outlineEmptyHint,
+    outlineMode,
+    saveState,
+    side,
+  ]);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      flushSave,
+      reload: () => loadFileContent(currentRef.current.rootDir, currentRef.current.filePath),
+      getScrollRatio: () => docScrollRef.current?.getScrollRatio() ?? 0,
+      setScrollRatio: (ratio: number) => docScrollRef.current?.setScrollRatio(ratio),
+      scrollToHeading: (heading: OutlineHeading) => docScrollRef.current?.scrollToHeading(heading),
+      scrollToLine: (line: number) => docScrollRef.current?.scrollToLine?.(line),
+      scrollToAnchor: (fragment: string) => docScrollRef.current?.scrollToAnchor?.(fragment),
+      startEdit: () => markdownMode.start?.(),
+      finishEdit: () => markdownMode.finish(),
+      syncExternalContent: (targetRoot: string, targetPath: string, nextContent: string) => {
+        if (
+          currentRef.current.rootDir === targetRoot &&
+          currentRef.current.filePath === targetPath &&
+          currentRef.current.loadedKey === `${targetRoot}::${targetPath}` &&
+          !saves.dirty
+        ) {
+          setContent(nextContent);
+        }
+      },
+      isDirty: () => saves.dirty,
+    }),
+    [flushSave, loadFileContent, markdownMode, saves]
+  );
+
+  const handlePaneWikiLink = useCallback(
+    (target: string) => onWikiLink(side, target),
+    [onWikiLink, side]
+  );
+
+  const handlePaneRelativeLink = useCallback(
+    (href: string) => onRelativeLink(side, filePath, href),
+    [filePath, onRelativeLink, side]
+  );
+
+  const folderPrefix = filePath.includes("/") ? filePath.slice(0, filePath.lastIndexOf("/")) : "";
+
+  return (
+    <section
+      className={`document-pane ${showHeader ? "is-split" : ""} ${isActive ? "is-active" : ""}`}
+      data-pane-side={side}
+      aria-label={showHeader ? (side === "left" ? "左栏文档" : "右栏文档") : "当前文档"}
+      onPointerDownCapture={() => {
+        if (!isActive) onActivate(side);
+      }}
+      onFocusCapture={() => {
+        if (!isActive) onActivate(side);
+      }}
+    >
+      {showHeader ? (
+        <div
+          className={`pane-header ${isActive ? "is-active" : ""}`}
+          onPointerDown={(e) => {
+            if ((e.target as HTMLElement).closest("button")) return;
+            onHeaderPointerDown?.(side, e);
+          }}
+        >
+          <div className="pane-header-title" title={filePath || (side === "left" ? "左栏（空）" : "右栏（空）")}>
+            {filePath ? renderPaneFileIcon(fileStat?.kind, filePath) : <Columns2 size={13} style={{ opacity: 0.55, flexShrink: 0 }} aria-hidden="true" />}
+            <span className="pane-header-name">
+              {filePath ? fileDisplayName(filePath) : "拖入或选择文件"}
+            </span>
+            {folderPrefix ? <span className="pane-header-folder">{folderPrefix}</span> : null}
+            {isModified ? <span className="modified-dot" title="已修改" /> : null}
+          </div>
+
+          <div className="pane-header-actions">
+            {saveState === "error" ? (
+              <button
+                type="button"
+                className="pane-header-pill is-error"
+                onClick={() => void flushSave()}
+                title="保存失败，点击重试"
+              >
+                重试保存
+              </button>
+            ) : saveState !== "saved" ? (
+              <span className="pane-save-label" role="status">
+                {saveState === "saving" ? "保存中…" : "未保存"}
+              </span>
+            ) : null}
+
+            {markdownMode.start ? (
+              <button
+                type="button"
+                className={`icon-btn pane-header-btn ${markdownMode.active ? "is-active" : ""}`}
+                onClick={() => (markdownMode.active ? void markdownMode.finish() : markdownMode.start?.())}
+                title={markdownMode.active ? "保存并返回阅读" : "编辑此文件"}
+                aria-label={markdownMode.active ? "完成编辑" : "编辑此文件"}
+              >
+                {markdownMode.active ? <BookOpen size={13} /> : <PencilLine size={13} />}
+              </button>
+            ) : null}
+
+            {onSwapPanes ? (
+              <button
+                type="button"
+                className="icon-btn pane-header-btn"
+                onClick={onSwapPanes}
+                title="交换左右两栏"
+                aria-label="交换左右两栏"
+              >
+                <ArrowLeftRight size={13} />
+              </button>
+            ) : null}
+
+            {onClosePane ? (
+              <button
+                type="button"
+                className="icon-btn pane-header-btn"
+                onClick={() => onClosePane(side)}
+                title="关闭此栏"
+                aria-label="关闭此栏"
+              >
+                <X size={13} />
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="document-pane-content">
+        {!filePath ? (
+          <div className="document-scroll scroller document-pane-empty">
+            {showHeader ? (
+              <div className="pane-empty-card">
+                <Columns2 size={24} strokeWidth={1.6} aria-hidden="true" />
+                <strong>{side === "left" ? "左栏等待打开文件" : "右栏等待打开文件"}</strong>
+                <p>从左侧文件树拖动文件到这里，或直接点击文件打开并排查看。</p>
+                <div className="pane-empty-actions">
+                  {siblingFile && onDuplicateSibling ? (
+                    <button type="button" className="btn btn-sm" onClick={onDuplicateSibling}>
+                      <Copy size={13} aria-hidden="true" />
+                      打开另一栏同文件
+                    </button>
+                  ) : null}
+                  <button type="button" className="btn btn-sm" onClick={onRequestSearch}>
+                    <Search size={13} aria-hidden="true" />
+                    搜索文件
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div style={{ textAlign: "center", color: "var(--text-muted)" }}>
+                <p>从左侧选择一个文件开始阅读</p>
+                <button type="button" className="btn" onClick={onRequestCreateFile}>
+                  <FilePlus2 size={14} aria-hidden="true" />
+                  新建文件
+                </button>
+              </div>
+            )}
+          </div>
+        ) : !fileStat || loadedKey !== `${rootDir}::${filePath}` ? (
+          <div className="document-scroll" role="status">
+            正在读取文件…
+          </div>
+        ) : !fileStat.isBinary && fileStat.size > MAX_TEXT_BYTES && fileStat.kind !== "html" ? (
+          <div className="document-scroll">文件超过 3 MB，请使用外部编辑器打开。</div>
+        ) : fileStat.kind === "markdown" ? (
+          markdownMode.active ? (
+            <MarkdownEditor
+              start={markdownMode.active}
+              onFinish={() => void markdownMode.finish()}
+              {...annotationProps}
+              ref={docScrollRef}
+              value={content}
+              fileKey={loadedKey}
+              onChange={handleEditorChange}
+              onSaveNow={() => void flushSave()}
+              onWikiLink={handlePaneWikiLink}
+              onOpenExternalURL={onOpenExternalURL}
+              onRelativeLink={handlePaneRelativeLink}
+            />
+          ) : (
+            <MarkdownReader
+              key={loadedKey}
+              annotationProps={{ ...annotationProps, onEdit: markdownMode.start }}
+              ref={docScrollRef}
+              content={content}
+              onWikiLink={handlePaneWikiLink}
+              onOpenExternalURL={onOpenExternalURL}
+              onRelativeLink={handlePaneRelativeLink}
+            />
+          )
+        ) : fileStat.kind === "code" ? (
+          <CodeViewer
+            ref={docScrollRef}
+            value={content}
+            filePath={filePath}
+            fileKey={`${rootDir}::${filePath}`}
+            readOnly={!isEditableCurrent || fileStat.size > MAX_TEXT_BYTES}
+            onChange={handleEditorChange}
+            onSaveNow={() => void flushSave()}
+            onCopy={(text) => {
+              void AppService.copyText(text);
+              onNotify("已复制源码到剪贴板");
+            }}
+            onOutlineChange={setCodeOutline}
+            onActiveLineChange={setActiveCodeLine}
+          />
+        ) : (
+          <RichFileViewer
+            ref={docScrollRef}
+            stat={fileStat}
+            content={content}
+            fileUrl={fileUrl}
+            fileKey={`${rootDir}::${filePath}`}
+            readOnly={!isEditableCurrent || fileStat.size > MAX_TEXT_BYTES}
+            onChange={handleEditorChange}
+            onSaveNow={() => void flushSave()}
+            onCopy={(text) => {
+              void AppService.copyText(text);
+              onNotify("已复制到剪贴板");
+            }}
+            onOutlineChange={setCodeOutline}
+            onActiveLineChange={setActiveCodeLine}
+            onOpenExternal={() => {
+              void AppService.openFileExternal(rootDir, filePath).catch((err) =>
+                onNotify(`打开失败：${err instanceof Error ? err.message : String(err)}`, "error")
+              );
+            }}
+            onRevealInFinder={() => {
+              void AppService.revealInFinder(`${rootDir}/${filePath}`);
+            }}
+          />
+        )}
+      </div>
+    </section>
+  );
+});

@@ -11,11 +11,14 @@ import {
   FolderPlus,
   Globe,
   Image as ImageIcon,
+  PanelLeft,
+  PanelRight,
   RefreshCw,
   Table as TableIcon,
 } from "lucide-react";
 import type { FileNode } from "../mygo";
 import { getCodeLanguageIcon } from "../lib/codeIcons";
+import type { PaneSide } from "../lib/splitView";
 
 export interface InlineCreateState {
   kind: "file" | "folder";
@@ -25,9 +28,12 @@ export interface InlineCreateState {
 interface FileTreeProps {
   nodes: FileNode[];
   activePath: string;
+  splitFiles?: { left: string; right: string; active: PaneSide } | null;
   changedPaths: Set<string>;
   inlineCreate: InlineCreateState | null;
   onSelect: (path: string) => void;
+  onOpenInSide?: (path: string, side: PaneSide) => void;
+  onFilePointerDown?: (path: string, name: string, e: React.PointerEvent<HTMLButtonElement>) => void;
   onRequestCreate: (kind: "file" | "folder", parentDir: string) => void;
   onSubmitInlineCreate: (kind: "file" | "folder", parentDir: string, name: string) => Promise<void>;
   onCancelInlineCreate: () => void;
@@ -39,6 +45,7 @@ interface ContextMenuState {
   y: number;
   targetDir: string;
   targetPath: string;
+  isFile: boolean;
 }
 
 function countTreeNodes(items: FileNode[], cap = 100): number {
@@ -234,9 +241,12 @@ function InlineCreateRow({ kind, parentDir, depth, onSubmit, onCancel }: InlineC
 export const FileTree = React.memo(function FileTree({
   nodes,
   activePath,
+  splitFiles,
   changedPaths,
   inlineCreate,
   onSelect,
+  onOpenInSide,
+  onFilePointerDown,
   onRequestCreate,
   onSubmitInlineCreate,
   onCancelInlineCreate,
@@ -249,15 +259,20 @@ export const FileTree = React.memo(function FileTree({
   const [menuPos, setMenuPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
   const menuRef = useRef<HTMLDivElement | null>(null);
 
-  // Auto-expand ancestor folders when activePath changes
+  // Auto-expand ancestor folders when activePath or split open files change
   useEffect(() => {
-    const dir = parentDirOf(activePath);
-    if (!dir) return;
-    const ancestors = ancestorDirsOf(dir);
+    const openPaths = [activePath, splitFiles?.left ?? "", splitFiles?.right ?? ""].filter(Boolean);
+    if (openPaths.length === 0) return;
+    const allAncestors: string[] = [];
+    for (const p of openPaths) {
+      const dir = parentDirOf(p);
+      if (dir) allAncestors.push(...ancestorDirsOf(dir));
+    }
+    if (allAncestors.length === 0) return;
     setToggled((prev) => {
       let changed = false;
       const next = { ...prev };
-      for (const a of ancestors) {
+      for (const a of allAncestors) {
         if (next[a] !== true) {
           next[a] = true;
           changed = true;
@@ -265,7 +280,7 @@ export const FileTree = React.memo(function FileTree({
       }
       return changed ? next : prev;
     });
-  }, [activePath]);
+  }, [activePath, splitFiles?.left, splitFiles?.right]);
 
   // Auto-expand target directory (and its ancestors) when inline creation starts
   useEffect(() => {
@@ -337,10 +352,10 @@ export const FileTree = React.memo(function FileTree({
     setToggled((prev) => ({ ...prev, [path]: !currentlyOpen }));
   };
 
-  const openMenuAt = (e: React.MouseEvent, targetDir: string, targetPath: string) => {
+  const openMenuAt = (e: React.MouseEvent, targetDir: string, targetPath: string, isFile: boolean) => {
     e.preventDefault();
     e.stopPropagation();
-    setMenu({ x: e.clientX, y: e.clientY, targetDir, targetPath });
+    setMenu({ x: e.clientX, y: e.clientY, targetDir, targetPath, isFile });
   };
 
   const triggerCreateFromMenu = (kind: "file" | "folder") => {
@@ -371,7 +386,7 @@ export const FileTree = React.memo(function FileTree({
               aria-expanded={isOpen}
               style={{ paddingLeft: `${8 + depth * 14}px` }}
               onClick={() => toggle(node.path, isOpen)}
-              onContextMenu={(e) => openMenuAt(e, node.path, node.path)}
+              onContextMenu={(e) => openMenuAt(e, node.path, node.path, false)}
             >
               <ChevronRight size={13} className={`tree-chevron ${isOpen ? "open" : ""}`} />
               {isOpen ? (
@@ -401,6 +416,9 @@ export const FileTree = React.memo(function FileTree({
       }
 
       const isActive = node.path === activePath;
+      const inLeft = Boolean(splitFiles && splitFiles.left === node.path);
+      const inRight = Boolean(splitFiles && splitFiles.right === node.path);
+      const isSecondarySplit = !isActive && (inLeft || inRight);
       const isModified = changedPaths.has(node.path);
       const isMenuTarget = Boolean(menu && menu.targetPath === node.path);
 
@@ -408,11 +426,12 @@ export const FileTree = React.memo(function FileTree({
         <button
           key={node.path}
           type="button"
-          className={`tree-row ${isActive ? "active" : ""} ${isMenuTarget ? "context-target" : ""}`}
+          className={`tree-row tree-file-row ${isActive ? "active" : ""} ${isSecondarySplit ? "is-split-secondary" : ""} ${isMenuTarget ? "context-target" : ""}`}
           style={{ paddingLeft: `${24 + depth * 14}px` }}
           onClick={() => onSelect(node.path)}
-          onContextMenu={(e) => openMenuAt(e, parentDirOf(node.path), node.path)}
-          title={node.path}
+          onPointerDown={(e) => onFilePointerDown?.(node.path, node.name, e)}
+          onContextMenu={(e) => openMenuAt(e, parentDirOf(node.path), node.path, true)}
+          title={`${node.path}（可拖到右侧阅读区左/右栏并排查看）`}
         >
           {renderFileIconByKind(node.kind, node.path)}
           <span className="nav-item-label">{node.name}</span>
@@ -426,7 +445,7 @@ export const FileTree = React.memo(function FileTree({
   return (
     <div
       className="file-tree-root"
-      onContextMenu={(e) => openMenuAt(e, "", "")}
+      onContextMenu={(e) => openMenuAt(e, "", "", false)}
     >
       {hasRootInline && inlineCreate ? (
         <InlineCreateRow
@@ -456,6 +475,37 @@ export const FileTree = React.memo(function FileTree({
               aria-label="目录操作菜单"
               style={{ left: `${menuPos.left}px`, top: `${menuPos.top}px` }}
             >
+              {menu.isFile && onOpenInSide ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tree-context-item"
+                    onClick={() => {
+                      const target = menu.targetPath;
+                      setMenu(null);
+                      onOpenInSide(target, "left");
+                    }}
+                  >
+                    <PanelLeft size={13.5} aria-hidden="true" />
+                    <span>在左栏打开</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tree-context-item"
+                    onClick={() => {
+                      const target = menu.targetPath;
+                      setMenu(null);
+                      onOpenInSide(target, "right");
+                    }}
+                  >
+                    <PanelRight size={13.5} aria-hidden="true" />
+                    <span>在右栏打开</span>
+                  </button>
+                  <div className="tree-context-sep" role="separator" />
+                </>
+              ) : null}
               <button
                 type="button"
                 role="menuitem"

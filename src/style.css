@@ -1752,6 +1752,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   transition: grid-template-columns 220ms var(--ease-out);
 }
 
+.document-body.is-split-mode {
+  --right-panel-effective-width: clamp(252px, var(--right-panel-width), min(720px, calc(100% - 460px)));
+}
+
 .document-body.is-resizing-right-panel {
   transition: none;
 }
@@ -6402,4 +6406,383 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* ==========================================================================
+   Two-Column Split View & Internal File Dragging
+   ========================================================================== */
+
+html.is-file-dragging,
+html.is-file-dragging * {
+  cursor: grabbing !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
+.document-panes-stage {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  overflow: hidden;
+}
+
+.split-panes {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: grid;
+  overflow: hidden;
+}
+
+.split-panes.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.split-panes.is-split {
+  --split-left-pct: 50%;
+  grid-template-columns: minmax(200px, var(--split-left-pct)) minmax(200px, 1fr);
+}
+
+.split-panes.is-resizing {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.document-pane {
+  container: doc-pane / inline-size;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+.split-panes.is-split .document-pane[data-pane-side="right"] {
+  border-left: 1px solid var(--border-subtle);
+}
+
+.document-pane-content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.document-pane-content > .document-scroll,
+.document-pane-content > .cm-editor-host,
+.document-pane-content > .rich-viewer-shell {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.document-pane .document-scroll,
+.document-pane .cm-editor-host {
+  overscroll-behavior: contain;
+}
+
+@container doc-pane (inline-size < 580px) {
+  .document-pane.is-split .document-scroll,
+  .document-pane.is-split .cm-editor-host {
+    padding: 24px 20px 64px;
+  }
+}
+
+.document-pane-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pane-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 300px;
+  padding: 24px 20px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.pane-empty-card strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.pane-empty-card p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+
+.pane-empty-actions {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* Split Pane Header Bar (shown only in two-column mode) */
+.pane-header {
+  height: 34px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 6px 0 10px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.pane-header.is-active {
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  border-bottom-color: color-mix(in srgb, var(--accent) 45%, var(--border-subtle));
+}
+
+.pane-header-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.pane-header-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+
+.pane-header-folder {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.pane-header-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pane-header-btn {
+  width: 24px;
+  height: 24px;
+  cursor: pointer;
+}
+
+.pane-save-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.pane-header-pill {
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 11px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.pane-header-pill.is-error {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* Split Pane Divider Resizer */
+.split-pane-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--split-left-pct, 50%) - 4px);
+  width: 8px;
+  z-index: 20;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.split-pane-resizer::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 140ms ease;
+}
+
+.split-pane-resizer:hover::after {
+  background: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+}
+
+.split-pane-resizer:focus-visible::after,
+.split-pane-resizer.is-dragging::after {
+  background: var(--accent);
+}
+
+/* FileTree Split Open Indicators */
+.tree-row.is-split-secondary {
+  background: color-mix(in srgb, var(--bg-hover) 72%, transparent);
+  color: var(--text-primary);
+}
+
+/* Split Drop Overlay (shown inside document stage while dragging a file or pane header) */
+.split-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  background: color-mix(in srgb, var(--bg-canvas) 82%, transparent);
+  backdrop-filter: blur(5px);
+  pointer-events: none;
+  animation: fr-fade-in 110ms var(--ease-out);
+}
+
+.split-drop-zone {
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-lg);
+  border: 1.5px dashed var(--border-strong);
+  background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+  transition: border-color 120ms ease, background-color 120ms ease, opacity 120ms ease;
+}
+
+.split-drop-zone.is-origin {
+  opacity: 0.55;
+}
+
+.split-drop-zone.is-hover {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.split-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  max-width: 260px;
+  padding: 18px 16px;
+  text-align: center;
+}
+
+.split-drop-card svg {
+  color: var(--text-muted);
+  transition: color 120ms ease;
+}
+
+.split-drop-zone.is-hover .split-drop-card svg {
+  color: var(--accent);
+}
+
+.split-drop-card strong {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.split-drop-card span {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.split-drop-card small {
+  margin-top: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--bg-hover);
+}
+
+.split-drop-zone.is-hover .split-drop-card small {
+  color: var(--accent-text);
+  background: var(--accent);
+}
+
+/* Floating Cursor Ghost Pill */
+.drag-file-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 95;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 550;
+  box-shadow: 0 10px 26px rgba(18, 12, 34, 0.22);
+}
+
+.drag-file-ghost svg {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.drag-file-ghost-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drag-file-ghost-side {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .split-drop-overlay {
+    animation: none;
+  }
 }
