@@ -57,9 +57,17 @@
   background: var(--accent-soft);
 }
 .note-blocks {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  display: flex;
+  flex-direction: column;
+  min-width: 144px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
   gap: 2px;
+}
+.note-blocks button {
+  flex-shrink: 0;
+  justify-content: flex-start;
+  padding-inline: 12px;
 }
 .selection-box form {
   width: min(280px, 85vw);
