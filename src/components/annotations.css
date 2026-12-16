@@ -170,11 +170,12 @@
 }
 /* Position the comment indicator in the existing document gutter without adding
    text nodes to the Markdown or changing the editor's line measurements. */
-.cm-editor-host .cm-line:has(.has-comment),
-.markdown-prose .md-html-chunk:has(.has-comment) {
+.cm-editor-host .cm-line:has(.note-pin),
+.markdown-prose .md-html-chunk:has(.note-pin) {
   position: relative;
 }
-.iris-note.has-comment::after {
+.markdown-prose .note-pin::before,
+.cm-editor-host .note-pin {
   content: "";
   position: absolute;
   right: -18px;
@@ -183,4 +184,12 @@
   height: 9px;
   background: var(--accent);
   clip-path: polygon(0 0, 100% 0, 100% 78%, 48% 78%, 17% 100%, 17% 78%, 0 78%);
+}
+
+.cm-editor-host .note-pin {
+  top: 0;
+  cursor: pointer;
+}
+.cm-editor-host .cm-table-row .note-pin {
+  top: 8px;
 }

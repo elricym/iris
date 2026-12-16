@@ -94,7 +94,7 @@ export function SelectionToolbar({
     }
     const timer = setTimeout(() => {
       const mark = Array.from(host.current?.querySelectorAll<HTMLElement>(".iris-note") ?? []).find(
-        (el) => el.dataset.noteId === note.id,
+        (el) => el.dataset.noteId === note.id && !el.closest(".cm-table-syntax"),
       );
       if (!mark) {
         latest.current.error("当前视图无法显示该批注");
@@ -146,7 +146,7 @@ export function SelectionToolbar({
     }
     function click(e: MouseEvent) {
       if (!window.getSelection()?.isCollapsed) return;
-      const target = (e.target as HTMLElement).closest<HTMLElement>(".iris-note");
+      const target = (e.target as HTMLElement).closest<HTMLElement>(".iris-note, .note-pin");
       const note = latest.current.notes.find((n) => n.id === target?.dataset.noteId);
       if (!note || !target || e.metaKey || e.ctrlKey) return;
       clearTimeout(timer);

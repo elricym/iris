@@ -6403,3 +6403,41 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* GFM table rows stay native CodeMirror lines for selection and annotations. */
+.cm-editor-host .cm-line.cm-table-row {
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  padding: 0;
+  border: solid var(--border-subtle);
+  border-width: 0 1px 1px 0;
+  font-size: 14px;
+}
+.cm-editor-host .cm-line.cm-table-header {
+  background: var(--bg-sidebar);
+  border-top-width: 1px;
+  font-weight: 600;
+}
+/* Widget buffers and mark fragments outside cells must not create grid tracks. */
+.cm-table-row > :not(.cm-table-cell) {
+  position: absolute;
+}
+.cm-table-row > .iris-note {
+  display: contents;
+}
+.cm-table-cell {
+  grid-row: 1;
+  padding: 8px 12px;
+  border-left: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.cm-table-syntax,
+.cm-table-row > br {
+  display: none;
+}
+.cm-editor-host .cm-line.cm-table-divider {
+  height: 0;
+  min-height: 0;
+  line-height: 0;
+  overflow: hidden;
+}

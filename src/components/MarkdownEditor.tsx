@@ -1,5 +1,6 @@
 import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
-import { noteClass } from "../lib/readerNotes";
+import { annotationMarks } from "../lib/annotationMarks";
+import { tablePreview } from "../lib/markdownTables";
 import React, { useEffect, useImperativeHandle, useRef } from "react";
 import { StateEffect, StateField, EditorState, Transaction, Range } from "@codemirror/state";
 import {
@@ -163,7 +164,7 @@ class CheckboxWidget extends WidgetType {
 
 /**
  * Obsidian-style Live Preview plugin for CodeMirror 6:
- * - On lines WITHOUT the cursor/selection: hides Markdown syntax markers (#..####, **, *, `, ~~, [ ])
+ * - On lines without a focused editing caret: hides Markdown syntax markers (#..####, **, *, `, ~~, [ ])
  *   while applying rich visual typography and interactive checkboxes.
  * - On the active cursor line: reveals the raw Markdown tokens cleanly for exact editing.
  */
@@ -189,12 +190,12 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
   const doc = view.state.doc;
   const tabSize = view.state.tabSize;
 
+  // CodeMirror retains its last selection after blur, including a default
+  // cursor at offset zero on initial load. Only an editing caret reveals syntax.
   const activeLines = new Set<number>();
-  for (const sel of view.state.selection.ranges) {
-    const startLine = doc.lineAt(sel.from).number;
-    const endLine = doc.lineAt(sel.to).number;
-    for (let ln = startLine; ln <= endLine; ln++) {
-      activeLines.add(ln);
+  if (view.hasFocus) {
+    for (const sel of view.state.selection.ranges) {
+      if (sel.empty) activeLines.add(doc.lineAt(sel.head).number);
     }
   }
 
@@ -235,6 +236,8 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
               widget: new CodeFenceBadgeWidget(label, badge),
             }).range(line.from, line.to)
           );
+        } else if (!isActive) {
+          ranges.push(Decoration.replace({}).range(line.from, line.to));
         } else {
           ranges.push(Decoration.mark({ class: "cm-lp-marker" }).range(line.from, line.to));
         }
@@ -578,7 +581,7 @@ const livePreviewPlugin = ViewPlugin.fromClass(
       this.decorations = buildLivePreviewDecorations(view, this.contentFont);
     }
     update(update: ViewUpdate) {
-      if (update.docChanged || update.selectionSet || update.viewportChanged) {
+      if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged) {
         this.decorations = buildLivePreviewDecorations(update.view, this.contentFont);
       }
     }
@@ -742,6 +745,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
           EditorView.lineWrapping,
           livePreviewPlugin,
           noteMarks,
+          tablePreview,
           linkClickHandler,
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((tr) => tr.annotation(Transaction.remote))) {
@@ -778,12 +782,8 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
     useEffect(() => {
       const view = viewRef.current;
       if (!view) return;
-      const ranges = notes.notes.filter(n => n.from >= 0 && n.to > n.from && n.to <= view.state.doc.length)
-        .map(n => Decoration.mark({
-          class: noteClass(n),
-          attributes: { "data-note-id": n.id, title: n.comment },
-        }).range(n.from,n.to));
-      view.dispatch({ effects: replaceMarks.of(Decoration.set(ranges, true)) });
+      if (!notes.notes.length && !view.state.field(noteMarks).size) return;
+      view.dispatch({ effects: replaceMarks.of(annotationMarks(view.state, notes.notes)) });
     }, [fileKey, notes.notes]);
 
     return <>

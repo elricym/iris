@@ -14,6 +14,7 @@ export function indexReader(root: HTMLElement, source: string, notes: Annotation
   const doc = visibleSource(source);
   const positions = new WeakMap<Node, number>();
   const marks: HTMLElement[] = [];
+  const pinned = new Set<string>();
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let cursor = 0;
   const nodes: Text[] = [];
@@ -46,6 +47,10 @@ export function indexReader(root: HTMLElement, source: string, notes: Annotation
       }
       const mark = document.createElement("mark");
       mark.className = noteClass(note);
+      if (note.comment && !pinned.has(note.id)) {
+        mark.classList.add("note-pin");
+        pinned.add(note.id);
+      }
       mark.dataset.noteId = note.id;
       mark.title = note.comment;
       part.replaceWith(mark);
