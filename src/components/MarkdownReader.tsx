@@ -1,3 +1,4 @@
+import { readerLineTarget } from "../lib/readerNotes";
 import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
 import React, { useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { marked, Renderer, type Token, type Tokens, type TokensList } from "marked";
@@ -197,6 +198,12 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
       el.classList.add("heading-flash");
     };
 
+    const scrollToLine = (line: number) => {
+      if (!scrollRef.current) return;
+      const target = readerLineTarget(scrollRef.current, content, line);
+      if (target) scrollToElement(target);
+    };
+
     const scrollToAnchorFragment = (rawFragment: string) => {
       const root = scrollRef.current;
       if (!root) return;
@@ -209,6 +216,10 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
       const trimmedFrag = frag.trim();
       if (!trimmedFrag) return;
       let headingEl = root.querySelector<HTMLElement>(`#${CSS.escape(trimmedFrag)}`);
+      if (!headingEl && /^L[1-9]\d*$/i.test(trimmedFrag)) {
+        scrollToLine(Number(trimmedFrag.slice(1)));
+        return;
+      }
       if (!headingEl) {
         const targetSlug = slugifyHeading(trimmedFrag);
         const lowerFrag = trimmedFrag.toLowerCase();
@@ -227,6 +238,7 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
     };
 
     useImperativeHandle(ref, () => ({
+      scrollToLine,
       scrollToHeading(heading: OutlineHeading) {
         const root = scrollRef.current;
         if (!root) return;

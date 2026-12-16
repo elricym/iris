@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { EditorState } from "@codemirror/state";
+import type { StartEditing } from "../hooks/useMarkdownMode";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { EditorView } from "@codemirror/view";
 import {
@@ -29,6 +31,7 @@ import {
 import "./annotations.css";
 
 export interface NoteProps {
+  onEdit?: StartEditing;
   notes: Notes;
   onAI: (text: string) => void;
 }
@@ -53,6 +56,7 @@ const inline = [
 export function SelectionToolbar({
   notes,
   onAI,
+  onEdit,
   host,
   editor,
 }: NoteProps & {
@@ -75,6 +79,8 @@ export function SelectionToolbar({
     });
   }, [notes.doc, editor]);
   const close = () => setPopup(undefined);
+  const editRef = useRef(onEdit);
+  editRef.current = onEdit;
   const latest = useRef(notes);
   latest.current = notes;
 
@@ -86,8 +92,11 @@ export function SelectionToolbar({
     return () => index.clear();
   }, [editor, host, notes.doc, notes.notes]);
 
+  // A view change should not replay the last sidebar jump.
+  const previousJump = useRef(notes.jump);
   useEffect(() => {
-    if (!notes.jump) return;
+    if (!notes.jump || previousJump.current === notes.jump) return;
+    previousJump.current = notes.jump;
     const note = latest.current.notes.find((n) => n.id === notes.jump?.id);
     if (!note || note.from < 0) return;
     const v = editor?.current;
@@ -138,6 +147,31 @@ export function SelectionToolbar({
         text: "",
       });
     }
+    function doubleClick(event: MouseEvent) {
+      const start = editRef.current;
+      const target = event.target as HTMLElement;
+      if (
+        !start ||
+        editor ||
+        event.button !== 0 ||
+        event.defaultPrevented ||
+        target.closest("a, button, input, textarea, .iris-note, .cb-root")
+      )
+        return;
+      clearTimeout(timer);
+      close();
+      reader.current ??= indexReader(root, latest.current.doc, []);
+      const doc = root.ownerDocument;
+      const caret = doc.caretPositionFromPoint?.(event.clientX, event.clientY);
+      const range = !caret ? doc.caretRangeFromPoint?.(event.clientX, event.clientY) : null;
+      const selection = doc.getSelection();
+      const fallback = selection?.rangeCount ? selection.getRangeAt(0) : null;
+      const pos =
+        (caret && reader.current.sourceOffset(caret.offsetNode, caret.offset)) ??
+        (range && reader.current.sourceOffset(range.startContainer, range.startOffset)) ??
+        (fallback ? reader.current.span(fallback)?.from : undefined);
+      start(pos === undefined ? undefined : { from: pos, to: pos });
+    }
     function queue() {
       clearTimeout(timer);
       timer = window.setTimeout(() => show(), 120);
@@ -174,6 +208,7 @@ export function SelectionToolbar({
         clearTimeout(timer);
         if (box.current) {
           e.preventDefault();
+          e.stopPropagation();
           if (editor?.current) editor.current.focus();
           close();
         }
@@ -209,6 +244,7 @@ export function SelectionToolbar({
     function dismiss() {
       setPopup((p) => (p?.menu === "comment" || p?.menu === "link" ? p : undefined));
     }
+    root.addEventListener("dblclick", doubleClick);
     root.addEventListener("pointerup", queue);
     root.addEventListener("keyup", keyup);
     root.addEventListener("click", click, true);
@@ -218,6 +254,7 @@ export function SelectionToolbar({
     window.addEventListener("resize", dismiss);
     return () => {
       clearTimeout(timer);
+      root.removeEventListener("dblclick", doubleClick);
       root.removeEventListener("pointerup", queue);
       root.removeEventListener("keyup", keyup);
       root.removeEventListener("click", click, true);
@@ -239,6 +276,21 @@ export function SelectionToolbar({
       "px";
   }, [popup]);
 
+  const canFormatSelection = Boolean(onEdit && !popup?.note && !editor);
+  const readerState = useMemo(() => {
+    const from = popup?.from,
+      to = popup?.to;
+    if (
+      !canFormatSelection ||
+      from === undefined ||
+      to === undefined ||
+      from < 0 ||
+      to > notes.doc.length
+    )
+      return;
+    return EditorState.create({ doc: notes.doc, selection: { anchor: from, head: to } });
+  }, [canFormatSelection, popup?.from, popup?.to, notes.doc]);
+
   if (!popup) return null;
   const { menu, text, from, to } = popup;
   const note = popup.note ?? exactNote(notes.notes, popup);
@@ -246,6 +298,7 @@ export function SelectionToolbar({
     setPopup((p) => p && { ...p, menu, text: menu === "comment" ? (note?.comment ?? "") : p.text });
   }
   const quote = notes.doc.slice(from, to);
+  const formatState = view?.state ?? readerState;
   function save(shade: string, comment: string) {
     notes.update({ from, to }, shade, comment, note);
     close();
@@ -253,13 +306,18 @@ export function SelectionToolbar({
     else view.dispatch({ selection: { anchor: to } });
   }
   function format(kind: Inline) {
-    if (!view) return;
+    if (!formatState) return;
     if (kind === "link" && /^(?!https?:|mailto:|file:)[a-z][a-z0-9+.-]*:/i.test(text.trim())) {
       notes.error("请选择网页、邮件或本地文件链接");
       return;
     }
-    const spec = formatInline(view.state, kind, text.trim());
+    const spec = formatInline(formatState, kind, text.trim());
     if (!spec) return;
+    if (!view) {
+      onEdit?.({ from, to }, spec);
+      close();
+      return;
+    }
     view.dispatch(spec);
     view.focus();
     const sel = view.state.selection.main;
@@ -301,12 +359,12 @@ export function SelectionToolbar({
       )}
       {menu === "tools" && (
         <>
-          {view && !popup.note && (
+          {formatState && !popup.note && (
             <>
               <button onClick={() => open("blocks")} title="段落类型">
-                {blockIndex(view.state) >= 1 && blockIndex(view.state) <= 4
-                  ? "H" + blockIndex(view.state)
-                  : (blocks[blockIndex(view.state)] ?? "标题")}
+                {blockIndex(formatState) >= 1 && blockIndex(formatState) <= 4
+                  ? "H" + blockIndex(formatState)
+                  : (blocks[blockIndex(formatState)] ?? "标题")}
                 <ChevronDown />
               </button>
               <i />
@@ -316,7 +374,7 @@ export function SelectionToolbar({
                   title={label}
                   aria-label={label}
                   disabled={multi}
-                  aria-pressed={activeFormat(view.state, kind)}
+                  aria-pressed={activeFormat(formatState, kind)}
                   onClick={() => format(kind)}
                 >
                   <Icon />
@@ -405,15 +463,18 @@ export function SelectionToolbar({
           </button>
         </>
       )}
-      {menu === "blocks" && view && (
+      {menu === "blocks" && formatState && (
         <div className="note-blocks">
           {blocks.map((label, index) => (
             <button
               key={label}
-              aria-pressed={index === blockIndex(view.state)}
+              aria-pressed={index === blockIndex(formatState)}
               onClick={() => {
-                view.dispatch(formatBlock(view.state, index));
-                view.focus();
+                const spec = formatBlock(formatState, index);
+                if (view) {
+                  view.dispatch(spec);
+                  view.focus();
+                } else onEdit?.({ from, to }, spec);
                 close();
               }}
             >

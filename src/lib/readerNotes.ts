@@ -85,6 +85,7 @@ export function indexReader(root: HTMLElement, source: string, notes: Annotation
     }
   }
   return {
+    sourceOffset,
     span(range: Range) {
       const from = sourceOffset(range.startContainer, range.startOffset);
       const to = sourceOffset(range.endContainer, range.endOffset);
@@ -96,4 +97,45 @@ export function indexReader(root: HTMLElement, source: string, notes: Annotation
       for (const p of parents) p?.normalize();
     },
   };
+}
+
+// Search and #L links refer to source lines. Locate the corresponding rendered
+// block on demand without injecting IDs or changing the Markdown renderer.
+export function readerLineTarget(root: HTMLElement, content: string, line: number) {
+  const doc = content.replace(/\r\n?/g, "\n");
+  const lines = doc.split("\n");
+  const target = Math.min(lines.length, Math.max(1, line));
+  let pos = 0,
+    fence = "",
+    codeIndex = -1,
+    codeStart = 0;
+  for (let i = 1; i <= target; i++) {
+    const text = lines[i - 1]!;
+    const marker = /^\s*(`{3,}|~{3,})/.exec(text)?.[1];
+    if (!fence && marker) {
+      fence = marker;
+      codeStart = i;
+      codeIndex++;
+    }
+    if (i === target) break;
+    if (i !== codeStart && fence && marker?.startsWith(fence)) fence = "";
+    pos += text.length + 1;
+  }
+  if (fence) {
+    const code = root.querySelectorAll<HTMLElement>(".cb-root")[codeIndex];
+    if (code) return code.querySelectorAll<HTMLElement>(".cb-line")[target - codeStart - 1] ?? code;
+  }
+  const index = indexReader(root, doc, []);
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let previous: HTMLElement | null = null;
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    const end = index.sourceOffset(node, node.length);
+    if (end === undefined) continue;
+    previous =
+      node.parentElement?.closest<HTMLElement>("tr,li,p,h1,h2,h3,h4,h5,h6,blockquote") ??
+      node.parentElement;
+    if (end > pos) break;
+  }
+  return previous;
 }
