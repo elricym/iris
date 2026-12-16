@@ -1,6 +1,3 @@
-import { useMarkdownMode } from "./hooks/useMarkdownMode";
-import { useAnnotations } from "./hooks/useAnnotations";
-import { SaveQueue } from "./lib/saveQueue";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currentWindow, isMyGo, onFileDrop } from "mygo-runtime";
 import {
@@ -10,6 +7,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Columns2,
   Compass,
   FileDiff,
   FilePlus2,
@@ -42,7 +40,6 @@ import {
   type AgentSession,
   type EnvStatus,
   type FileNode,
-  type FileStat,
   type IngestResult,
   type MainBranchStatus,
   type RecentRepo,
@@ -67,16 +64,33 @@ import {
 import { WorktreeStatusPage } from "./components/WorktreeStatusPage";
 import { FileTree, type InlineCreateState } from "./components/FileTree";
 import { IrisLogo } from "./components/IrisLogo";
-import { MarkdownEditor } from "./components/MarkdownEditor";
-import { CodeViewer } from "./components/CodeViewer";
-import { RichFileViewer } from "./components/RichFileViewer";
 import {
-  MarkdownReader,
-  extractOutline,
-  type DocumentScrollHandle,
-  type OutlineHeading,
-} from "./components/MarkdownReader";
-import { findActiveOutlineId } from "./lib/codeOutline";
+  DocumentPane,
+  type DocumentPaneHandle,
+  type PaneSnapshot,
+} from "./components/DocumentPane";
+import { SplitDropOverlay, type InternalDragPayload } from "./components/SplitDropOverlay";
+import type { OutlineHeading } from "./components/MarkdownReader";
+import {
+  SPLIT_RATIO_DEFAULT,
+  activeFileOf,
+  clampSplitRatio,
+  closePane,
+  dropFileOnSide,
+  fileOfPane,
+  initialSplitState,
+  loadSavedSplitRatio,
+  navigateInPane,
+  otherSide,
+  reconcileSplitWithTree,
+  resolveDropSide,
+  saveSplitRatio,
+  selectFileInActivePane,
+  swapPanes,
+  toggleSplitMode,
+  type PaneSide,
+  type SplitState,
+} from "./lib/splitView";
 import { RightPanel, type RightPanelTab } from "./components/RightPanel";
 import { InboxCapture, type InboxCaptureHandle, type InboxJob } from "./components/InboxCapture";
 import { FilePreviewDialog } from "./components/FilePreviewDialog";
@@ -102,7 +116,25 @@ type ActiveContext =
 interface SavedRepoSession {
   activeFile?: string;
   taskId?: string | null;
+  split?: boolean;
+  rightFile?: string;
+  activePane?: PaneSide;
 }
+
+const EMPTY_PANE_SNAPSHOT: PaneSnapshot = {
+  filePath: "",
+  fileStat: null,
+  loadedKey: "",
+  markdownPath: "",
+  saveState: "saved",
+  outline: [],
+  outlineMode: "markdown",
+  outlineEmptyHint: "当前文档暂无标题大纲",
+  outlineAvailable: true,
+  activeOutlineId: null,
+  markdownEditing: false,
+  canEditMarkdown: false,
+};
 
 const REPO_SESSIONS_STORAGE_KEY = "iris:repo-sessions:v1";
 const SIDEBAR_WIDTH_STORAGE_KEY = "iris:sidebar-width:v1";
@@ -113,7 +145,6 @@ const SIDEBAR_NARROW_DEFAULT_WIDTH = 232;
 // Keep room for files. The overview lists all drafts.
 const SIDEBAR_DRAFT_LIMIT = 4;
 /** Below this width a wide right panel (AI / merge) collapses the left sidebar. */
-const MAX_TEXT_BYTES = 3 * 1024 * 1024;
 const NARROW_SHELL_WIDTH = 1080;
 /** The outline panel only opens on its own when the window is at least this wide. */
 const OUTLINE_AUTO_OPEN_WIDTH = 1000;
@@ -133,6 +164,7 @@ const RIGHT_PANEL_COMPACT_NARROW_DEFAULT_WIDTH = 252;
 const RIGHT_PANEL_WIDE_DEFAULT_WIDTH = 390;
 const RIGHT_PANEL_WIDE_NARROW_DEFAULT_WIDTH = 330;
 const DOCUMENT_MIN_MAIN_WIDTH = 260;
+const DOCUMENT_SPLIT_MIN_MAIN_WIDTH = 460;
 
 function getSidebarMaxWidth(viewportWidth = window.innerWidth): number {
   return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.floor(viewportWidth * 0.45)));
@@ -171,11 +203,12 @@ function saveSidebarWidth(width: number | null): void {
   }
 }
 
-function getRightPanelMaxWidth(bodyWidth?: number): number {
+function getRightPanelMaxWidth(bodyWidth?: number, split = false): number {
   const containerWidth = bodyWidth && bodyWidth > 0 ? bodyWidth : window.innerWidth;
+  const minMain = split ? DOCUMENT_SPLIT_MIN_MAIN_WIDTH : DOCUMENT_MIN_MAIN_WIDTH;
   return Math.max(
     RIGHT_PANEL_MIN_WIDTH,
-    Math.min(RIGHT_PANEL_MAX_WIDTH, Math.floor(containerWidth - DOCUMENT_MIN_MAIN_WIDTH))
+    Math.min(RIGHT_PANEL_MAX_WIDTH, Math.floor(containerWidth - minMain))
   );
 }
 
@@ -186,8 +219,8 @@ function getDefaultRightPanelWidth(mode: RightPanelSizeMode, viewportWidth = win
   return viewportWidth <= 1080 ? RIGHT_PANEL_WIDE_NARROW_DEFAULT_WIDTH : RIGHT_PANEL_WIDE_DEFAULT_WIDTH;
 }
 
-function clampRightPanelWidth(width: number, bodyWidth?: number): number {
-  const max = getRightPanelMaxWidth(bodyWidth);
+function clampRightPanelWidth(width: number, bodyWidth?: number, split = false): number {
+  const max = getRightPanelMaxWidth(bodyWidth, split);
   return Math.round(Math.min(max, Math.max(RIGHT_PANEL_MIN_WIDTH, width)));
 }
 
@@ -339,13 +372,31 @@ export function App() {
   }, []);
 
   const [files, setFiles] = useState<FileNode[]>([]);
-  const [activeFile, setActiveFile] = useState<string>("");
-  const [fileStat, setFileStat] = useState<FileStat | null>(null);
-  const [fileUrl, setFileUrl] = useState<string>("");
-  const [content, setContent] = useState<string>("");
-  const [codeOutline, setCodeOutline] = useState<OutlineHeading[]>([]);
-  const [activeCodeLine, setActiveCodeLine] = useState<number>(0);
-  const [saveState, setSaveState] = useState<"saved" | "saving" | "dirty" | "error">("saved");
+  const [splitState, setSplitState] = useState<SplitState>(() => initialSplitState());
+  const splitStateRef = useRef(splitState);
+  splitStateRef.current = splitState;
+  const activeFile = activeFileOf(splitState);
+  const [splitRatio, setSplitRatio] = useState<number>(() => loadSavedSplitRatio());
+  const splitRatioRef = useRef(splitRatio);
+  splitRatioRef.current = splitRatio;
+  const [resizingSplit, setResizingSplit] = useState(false);
+  const [paneSnapshots, setPaneSnapshots] = useState<Record<PaneSide, PaneSnapshot>>({
+    left: EMPTY_PANE_SNAPSHOT,
+    right: EMPTY_PANE_SNAPSHOT,
+  });
+  const [pendingLinks, setPendingLinks] = useState<
+    Record<PaneSide, { line?: number; fragment?: string; nonce: number } | null>
+  >({ left: null, right: null });
+  const [pendingScrolls, setPendingScrolls] = useState<
+    Record<PaneSide, { ratio: number; nonce: number } | null>
+  >({ left: null, right: null });
+  const navNonceRef = useRef(0);
+  const [internalDrag, setInternalDrag] = useState<{
+    payload: InternalDragPayload;
+    x: number;
+    y: number;
+    hoverSide: PaneSide | null;
+  } | null>(null);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState<number | null>(() => loadSavedSidebarWidth());
@@ -403,13 +454,18 @@ export function App() {
 
   const [notices, setNotices] = useState<Notice[]>([]);
   const noticeIdRef = useRef(0);
-  const saveTimerRef = useRef<number | null>(null);
-  const [saves] = useState(() => new SaveQueue());
-  const loadSeq = useRef(0);
-  const [loadedKey, setLoadedKey] = useState("");
-  const docScrollRef = useRef<DocumentScrollHandle | null>(null);
-  const pendingScrollRatioRef = useRef<number | null>(null);
-  const pendingLinkTargetRef = useRef<{ line?: number; fragment?: string } | null>(null);
+  const leftPaneRef = useRef<DocumentPaneHandle | null>(null);
+  const rightPaneRef = useRef<DocumentPaneHandle | null>(null);
+  const splitStageRef = useRef<HTMLDivElement | null>(null);
+  const splitPanesRef = useRef<HTMLDivElement | null>(null);
+  const splitResizerRef = useRef<HTMLDivElement | null>(null);
+  const splitDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startRatio: number;
+    latestRatio: number;
+    moved: boolean;
+  } | null>(null);
   const openSeqRef = useRef(0);
   const appShellRef = useRef<HTMLDivElement | null>(null);
   const sidebarRef = useRef<HTMLElement | null>(null);
@@ -558,45 +614,41 @@ export function App() {
 
   const userTasks = useMemo(() => tasks.filter((t) => t.owner === "user"), [tasks]);
 
-  const isMarkdownFile = !fileStat || fileStat.kind === "markdown";
-
-  useEffect(() => {
-    setCodeOutline([]);
-    setActiveCodeLine(0);
-  }, [activeRootDir, activeFile]);
-
-  const outline = useMemo(
-    () => (isMarkdownFile ? extractOutline(content) : codeOutline),
-    [codeOutline, content, isMarkdownFile]
-  );
-
-  const outlineMode: "markdown" | "code" = isMarkdownFile ? "markdown" : "code";
-
-  const outlineEmptyHint = useMemo(() => {
-    if (!fileStat || fileStat.kind === "markdown") return "当前文档暂无标题大纲";
-    if (fileStat.kind === "code") return "当前代码暂无可提取符号";
-    if (fileStat.kind === "html" || (fileStat.kind === "image" && fileStat.ext === ".svg")) {
-      return "切换到「源码」视图可查看结构大纲";
-    }
-    return "当前文件格式暂不支持大纲";
-  }, [fileStat]);
-
-  // CSV, PDF, images and the like have no outline: the outline tab steps aside instead of
-  // holding an empty 330px column. The user's choice comes back with the next document.
-  const outlineAvailable =
-    !fileStat || fileStat.kind === "markdown" || fileStat.kind === "code" || fileStat.kind === "html" ||
-    (fileStat.kind === "image" && fileStat.ext === ".svg");
-  const markdownPath = fileStat?.kind === "markdown" && fileStat.size <= MAX_TEXT_BYTES &&
-    loadedKey === `${activeRootDir}::${activeFile}` ? activeFile : "";
-  const annotations = useAnnotations(activeRootDir, markdownPath, content, msg => notify(msg, "error"));
+  const activePaneSide: PaneSide = splitState.split ? splitState.activePane : "left";
+  const activeSnapshot = paneSnapshots[activePaneSide];
+  const outline = activeSnapshot.outline;
+  const outlineMode = activeSnapshot.outlineMode;
+  const outlineEmptyHint = activeSnapshot.outlineEmptyHint;
+  const outlineAvailable = activeSnapshot.outlineAvailable;
+  const markdownPath = activeSnapshot.markdownPath;
+  const activeOutlineId = activeSnapshot.activeOutlineId;
+  const saveState = activeSnapshot.saveState;
+  const annotationProps = activeSnapshot.annotationProps;
   const [aiSelection, setAISelection] = useState<{ text: string }>();
-  useEffect(() => { setAISelection(undefined); }, [activeRootDir, activeFile]);
+  useEffect(() => { setAISelection(undefined); }, [activeRootDir, activeFile, activePaneSide]);
   const rightPanelOpen = (rightPanelTab !== "notes" || !!markdownPath) && rightPanelWanted && (rightPanelTab !== "outline" || outlineAvailable);
 
-  const activeOutlineId = useMemo(
-    () => (isMarkdownFile ? null : findActiveOutlineId(codeOutline, activeCodeLine)),
-    [activeCodeLine, codeOutline, isMarkdownFile]
+  const getPaneRef = useCallback(
+    (side: PaneSide): DocumentPaneHandle | null => (side === "right" ? rightPaneRef.current : leftPaneRef.current),
+    []
   );
+
+  const getActivePaneRef = useCallback((): DocumentPaneHandle | null => {
+    const s = splitStateRef.current;
+    return s.split && s.activePane === "right" ? rightPaneRef.current : leftPaneRef.current;
+  }, []);
+
+  const handlePaneSnapshotChange = useCallback((side: PaneSide, snapshot: PaneSnapshot) => {
+    setPaneSnapshots((prev) => ({ ...prev, [side]: snapshot }));
+  }, []);
+
+  const handleActivatePane = useCallback((side: PaneSide) => {
+    setSplitState((prev) => (prev.split && prev.activePane !== side ? { ...prev, activePane: side } : prev));
+  }, []);
+
+  const handleDismissSaveErrors = useCallback(() => {
+    setNotices((prev) => prev.filter((notice) => !notice.message.startsWith("保存失败：")));
+  }, []);
 
   const statusSeq = useRef(0);
   const refreshMainBranchStatus = useCallback(async (repoPath: string) => {
@@ -680,11 +732,10 @@ export function App() {
         const tree = await AppService.listFiles(rootDir);
         const list = tree ?? [];
         setFiles(list);
-        setActiveFile((prev) => {
-          const cand = preferredFile ?? prev;
-          if (cand && treeContainsPath(list, cand)) return cand;
-          return findFirstMarkdown(list);
-        });
+        const fallback = findFirstMarkdown(list);
+        setSplitState((prev) =>
+          reconcileSplitWithTree(prev, (p) => treeContainsPath(list, p), fallback, preferredFile)
+        );
       } catch (err) {
         notify(`读取目录失败：${err instanceof Error ? err.message : String(err)}`, "error");
       }
@@ -692,97 +743,61 @@ export function App() {
     [notify]
   );
 
-  // Load active file metadata, local asset URL (for PDF/HTML/Image/Media), and text content
-  const loadFileContent = useCallback(async (rootDir: string, relPath: string) => {
-    if (!rootDir || !relPath || saves.dirty) return;
-    const seq = ++loadSeq.current;
-    try {
-      const stat = await AppService.statFile(rootDir, relPath);
-      const needsUrl =
-        stat.kind === "pdf" ||
-        stat.kind === "image" ||
-        stat.kind === "media" ||
-        stat.kind === "html";
-
-      const url = needsUrl ? await AppService.getFileURL(rootDir, relPath).catch(() => "") : "";
-      const readableText = !stat.isBinary || stat.ext === ".svg";
-      const text = readableText && stat.size <= MAX_TEXT_BYTES
-        ? await AppService.readFile(rootDir, relPath) : "";
-      if (seq !== loadSeq.current || saves.dirty) return;
-      setFileStat(stat);
-      setFileUrl(url);
-      setContent(text);
-      setLoadedKey(`${rootDir}::${relPath}`);
-      setSaveState("saved");
-
-      if (pendingLinkTargetRef.current) {
-        const target = pendingLinkTargetRef.current;
-        pendingLinkTargetRef.current = null;
-        pendingScrollRatioRef.current = null;
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            if (target.line && target.line > 0) {
-              docScrollRef.current?.scrollToLine?.(target.line);
-            } else if (target.fragment) {
-              docScrollRef.current?.scrollToAnchor?.(target.fragment);
-            }
-          });
-        });
-      } else if (pendingScrollRatioRef.current !== null) {
-        const ratio = pendingScrollRatioRef.current;
-        pendingScrollRatioRef.current = null;
-        requestAnimationFrame(() => {
-          docScrollRef.current?.setScrollRatio(ratio);
-        });
-      }
-    } catch {
-      const tree = await AppService.listFiles(rootDir);
-      if (seq !== loadSeq.current || saves.dirty) return;
-      setFiles(tree ?? []);
-      const fallback = findFirstMarkdown(tree ?? []);
-      if (fallback && fallback !== relPath) {
-        setActiveFile(fallback);
-      } else {
-        setFileStat(null);
-        setFileUrl("");
-        setContent("");
-        setLoadedKey("");
-        setActiveFile("");
-      }
-    }
-  }, [saves]);
+  const reloadOpenPanes = useCallback(async () => {
+    await Promise.all([
+      leftPaneRef.current?.reload(),
+      splitStateRef.current.split ? rightPaneRef.current?.reload() : Promise.resolve(),
+    ]);
+  }, []);
 
   useEffect(() => {
     if (!activeRootDir) return;
     refreshTree(activeRootDir);
   }, [activeRootDir, refreshTree]);
 
-  useEffect(() => {
-    if (!activeRootDir || !activeFile) return;
-    void loadFileContent(activeRootDir, activeFile);
-    return () => { loadSeq.current++; };
-  }, [activeRootDir, activeFile, loadFileContent]);
-
   const flushSave = useCallback(async () => {
-    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = null;
-    if (!saves.dirty) return true;
-    setSaveState("saving");
-    try {
-      await saves.flush();
-      setNotices((prev) => prev.filter((notice) => !notice.message.startsWith("保存失败：")));
-      setSaveState("saved");
-      if (repo) {
-        if (isEditableMain) void refreshMainBranchStatus(repo.path);
-        else void refreshTasks(repo.path);
+    const leftOk = await (leftPaneRef.current?.flushSave() ?? Promise.resolve(true));
+    const rightOk = splitStateRef.current.split
+      ? await (rightPaneRef.current?.flushSave() ?? Promise.resolve(true))
+      : true;
+    return leftOk && rightOk;
+  }, []);
+
+  const handlePaneSaved = useCallback(() => {
+    if (!repo) return;
+    if (isEditableMain) void refreshMainBranchStatus(repo.path);
+    else void refreshTasks(repo.path);
+  }, [isEditableMain, refreshMainBranchStatus, refreshTasks, repo]);
+
+  const handlePaneContentEdited = useCallback(
+    (side: PaneSide, targetRoot: string, targetPath: string, nextContent: string) => {
+      if (!splitStateRef.current.split) return;
+      getPaneRef(otherSide(side))?.syncExternalContent(targetRoot, targetPath, nextContent);
+    },
+    [getPaneRef]
+  );
+
+  const handlePaneFileMissing = useCallback(
+    (_side: PaneSide, targetRoot: string) => {
+      if (targetRoot === currentFile.current.activeRootDir) {
+        void refreshTree(targetRoot);
       }
-      return true;
-    } catch (err) {
-      setSaveState("error");
-      notify(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error");
-      return false;
-    }
-  }, [saves, notify, isEditableMain, refreshMainBranchStatus, refreshTasks, repo]);
+    },
+    [refreshTree]
+  );
+
+  const schedulePaneScroll = useCallback((side: PaneSide, ratio: number) => {
+    const nonce = ++navNonceRef.current;
+    setPendingScrolls((prev) => ({ ...prev, [side]: { ratio, nonce } }));
+  }, []);
+
+  const schedulePaneLink = useCallback((side: PaneSide, linkTarget?: { line?: number; fragment?: string }) => {
+    const nonce = ++navNonceRef.current;
+    setPendingLinks((prev) => ({
+      ...prev,
+      [side]: linkTarget && (linkTarget.line || linkTarget.fragment) ? { ...linkTarget, nonce } : null,
+    }));
+  }, []);
 
   // Safe context & file switchers: always flush pending debounced edits before switching
   const switchContext = useCallback(
@@ -793,45 +808,111 @@ export function App() {
         return true;
       }
       if (preserveScroll) {
-        pendingScrollRatioRef.current = docScrollRef.current?.getScrollRatio() ?? 0;
+        schedulePaneScroll("left", leftPaneRef.current?.getScrollRatio() ?? 0);
+        if (splitStateRef.current.split) {
+          schedulePaneScroll("right", rightPaneRef.current?.getScrollRatio() ?? 0);
+        }
       } else {
-        pendingScrollRatioRef.current = null;
+        setPendingScrolls({ left: null, right: null });
       }
       setActiveCtx(next);
       return true;
     },
-    [flushSave]
+    [flushSave, schedulePaneScroll]
   );
 
   const switchFile = useCallback(
     async (relPath: string, linkTarget?: { line?: number; fragment?: string }) => {
       setOverviewOpen(false);
-      if (relPath === activeFile) {
+      const s = splitStateRef.current;
+      const targetSide: PaneSide = s.split ? s.activePane : "left";
+      if (relPath === fileOfPane(s, targetSide)) {
+        const pane = getPaneRef(targetSide);
         if (linkTarget?.line && linkTarget.line > 0) {
-          docScrollRef.current?.scrollToLine?.(linkTarget.line);
+          pane?.scrollToLine(linkTarget.line);
         } else if (linkTarget?.fragment) {
-          docScrollRef.current?.scrollToAnchor?.(linkTarget.fragment);
+          pane?.scrollToAnchor(linkTarget.fragment);
         }
         return;
       }
-      if (!(await flushSave())) return;
-      pendingScrollRatioRef.current = null;
-      pendingLinkTargetRef.current = linkTarget && (linkTarget.line || linkTarget.fragment) ? linkTarget : null;
-      setActiveFile(relPath);
+      if (!(await (getPaneRef(targetSide)?.flushSave() ?? Promise.resolve(true)))) return;
+      schedulePaneLink(targetSide, linkTarget);
+      setSplitState((prev) => selectFileInActivePane(prev, relPath));
     },
-    [activeFile, flushSave]
+    [getPaneRef, schedulePaneLink]
   );
+
+  const navigatePaneFile = useCallback(
+    async (side: PaneSide, relPath: string, linkTarget?: { line?: number; fragment?: string }) => {
+      setOverviewOpen(false);
+      const s = splitStateRef.current;
+      const targetSide: PaneSide = s.split ? side : "left";
+      if (relPath === fileOfPane(s, targetSide)) {
+        setSplitState((prev) => (prev.split && prev.activePane !== targetSide ? { ...prev, activePane: targetSide } : prev));
+        const pane = getPaneRef(targetSide);
+        if (linkTarget?.line && linkTarget.line > 0) {
+          pane?.scrollToLine(linkTarget.line);
+        } else if (linkTarget?.fragment) {
+          pane?.scrollToAnchor(linkTarget.fragment);
+        }
+        return;
+      }
+      if (!(await (getPaneRef(targetSide)?.flushSave() ?? Promise.resolve(true)))) return;
+      schedulePaneLink(targetSide, linkTarget);
+      setSplitState((prev) => navigateInPane(prev, targetSide, relPath));
+    },
+    [getPaneRef, schedulePaneLink]
+  );
+
+  const handleOpenInSide = useCallback(
+    async (relPath: string, side: PaneSide) => {
+      if (!relPath) return;
+      setOverviewOpen(false);
+      const wasSplit = splitStateRef.current.split;
+      if (!(await flushSave())) return;
+      if (!wasSplit && window.innerWidth < 1200 && rightPanelOpen && rightPanelTab === "outline") {
+        setRightPanelOpen(false);
+      }
+      setSplitState((prev) => dropFileOnSide(prev, relPath, side));
+    },
+    [flushSave, rightPanelOpen, rightPanelTab]
+  );
+
+  const handleToggleSplit = useCallback(async () => {
+    setOverviewOpen(false);
+    const wasSplit = splitStateRef.current.split;
+    if (wasSplit) {
+      if (!(await flushSave())) return;
+    } else if (window.innerWidth < 1200 && rightPanelOpen && rightPanelTab === "outline") {
+      setRightPanelOpen(false);
+    }
+    setSplitState((prev) => toggleSplitMode(prev));
+  }, [flushSave, rightPanelOpen, rightPanelTab]);
+
+  const handleClosePane = useCallback(
+    async (side: PaneSide) => {
+      if (!(await (getPaneRef(side)?.flushSave() ?? Promise.resolve(true)))) return;
+      setSplitState((prev) => closePane(prev, side));
+    },
+    [getPaneRef]
+  );
+
+  const handleSwapPanes = useCallback(async () => {
+    if (!splitStateRef.current.split) return;
+    if (!(await flushSave())) return;
+    setSplitState((prev) => swapPanes(prev));
+  }, [flushSave]);
 
   // Flush unsaved debounced edits before window unload
   useEffect(() => {
     const onBeforeUnload = () => {
-      if (saves.dirty) {
+      if (leftPaneRef.current?.isDirty() || rightPaneRef.current?.isDirty()) {
         void flushSave();
       }
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [flushSave, saves]);
+  }, [flushSave]);
 
   const startInlineCreate = useCallback(
     (kind: "file" | "folder", parentDir = "") => {
@@ -862,19 +943,16 @@ export function App() {
     if (window.innerWidth < ((tab === "outline" || tab === "notes") ? 940 : NARROW_SHELL_WIDTH)) setSidebarOpen(false);
   }, []);
 
-  const markdownMode = useMarkdownMode(
-    markdownPath ? loadedKey : "", isEditableCurrent, docScrollRef, flushSave
-  );
-
-  const annotationProps = {
-    notes: annotations,
-    onAI: (text: string) => {
-      setAISelection({ text: `文件：${activeFile}\n${text}` });
+  const handlePaneAISelection = useCallback(
+    (side: PaneSide, filePath: string, text: string) => {
+      setSplitState((prev) => (prev.split && prev.activePane !== side ? { ...prev, activePane: side } : prev));
+      setAISelection({ text: `文件：${filePath}\n${text}` });
       revealRightTab("ai");
     },
-  };
+    [revealRightTab]
+  );
 
-  // Global keyboard shortcuts (Cmd+K search, Cmd+N new file, Cmd+\ sidebar, Cmd+I AI Edit panel, Cmd+Shift+G worktree tracker, Cmd+W hide window on macOS)
+  // Global keyboard shortcuts (Cmd+K search, Cmd+N new file, Cmd+\ sidebar, Cmd+Shift+\ split view, Cmd+I AI Edit panel, Cmd+Shift+G worktree tracker, Cmd+W hide window on macOS)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -894,7 +972,15 @@ export function App() {
           const curDir = activeFile.includes("/") ? activeFile.slice(0, activeFile.lastIndexOf("/")) : "";
           startInlineCreate("file", curDir);
         }
-      } else if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
+      } else if (
+        (e.metaKey || e.ctrlKey) &&
+        e.shiftKey &&
+        !e.altKey &&
+        (e.key === "\\" || e.key === "|" || e.code === "Backslash")
+      ) {
+        e.preventDefault();
+        if (repo) void handleToggleSplit();
+      } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "\\") {
         e.preventDefault();
         setSidebarOpen((v) => !v);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "i") {
@@ -913,7 +999,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeCtx, overviewOpen, activeFile, flushSave, repo, revealRightTab, startInlineCreate, switchContext]);
+  }, [activeCtx, overviewOpen, activeFile, flushSave, handleToggleSplit, repo, revealRightTab, startInlineCreate, switchContext]);
 
   const openRightTab = (tab: RightPanelTab) => {
     if (rightPanelOpen && rightPanelTab === tab) {
@@ -935,9 +1021,12 @@ export function App() {
     return () => window.removeEventListener("resize", onResize);
   }, [overviewOpen, rightPanelOpen, rightPanelTab]);
 
-  const handleJumpHeading = useCallback((heading: OutlineHeading) => {
-    docScrollRef.current?.scrollToHeading(heading);
-  }, []);
+  const handleJumpHeading = useCallback(
+    (heading: OutlineHeading) => {
+      getActivePaneRef()?.scrollToHeading(heading);
+    },
+    [getActivePaneRef]
+  );
 
   // Background remote sync (non-blocking after instant local open)
   const runBackgroundSync = useCallback(
@@ -951,9 +1040,8 @@ export function App() {
         void refreshMainBranchStatus(repoPath);
         if (synced.lastSync.updated && currentFile.current.activeRootDir === synced.path) {
           await refreshTree(synced.path);
-          const current = currentFile.current;
-          if (current.activeRootDir === synced.path && current.activeFile) {
-            await loadFileContent(synced.path, current.activeFile);
+          if (currentFile.current.activeRootDir === synced.path) {
+            await reloadOpenPanes();
           }
           notify(`已同步：${synced.lastSync.message}`);
         } else if (!silent) {
@@ -967,7 +1055,7 @@ export function App() {
         setSyncing(false);
       }
     },
-    [notify, refreshTree, refreshMainBranchStatus, loadFileContent]
+    [notify, refreshTree, refreshMainBranchStatus, reloadOpenPanes]
   );
 
   // Open any local folder immediately (Git repository or plain directory; remote sync runs in background)
@@ -1001,7 +1089,16 @@ export function App() {
         setRepo(info);
         setWorktreeReport(null);
         setActiveCtx(restoredTaskId ? { kind: "task", taskId: restoredTaskId } : { kind: "main" });
-        setActiveFile(saved?.activeFile ?? "");
+        setSplitState(
+          saved?.split
+            ? {
+                split: true,
+                leftFile: saved.activeFile ?? "",
+                rightFile: saved.rightFile ?? "",
+                activePane: saved.activePane === "right" ? "right" : "left",
+              }
+            : initialSplitState(saved?.activeFile ?? "")
+        );
         setSessionByContext({});
         setAgentSessions([]);
         setOpeningTarget(null);
@@ -1079,14 +1176,17 @@ export function App() {
     };
   }, [handleOpenRepoPath]);
 
-  // Persist active file & draft context per repository for seamless session restore
+  // Persist active file, split layout & draft context per repository for seamless session restore
   useEffect(() => {
     if (!repo) return;
     saveRepoSession(repo.path, {
-      activeFile: activeFile || undefined,
+      activeFile: splitState.leftFile || undefined,
       taskId: activeCtx.kind === "task" ? activeCtx.taskId : null,
+      split: splitState.split || undefined,
+      rightFile: splitState.split && splitState.rightFile ? splitState.rightFile : undefined,
+      activePane: splitState.split ? splitState.activePane : undefined,
     });
-  }, [activeCtx, activeFile, repo]);
+  }, [activeCtx, repo, splitState]);
 
   const handleInitGitConfirm = async () => {
     if (!repo || initializingGit) return;
@@ -1164,7 +1264,7 @@ export function App() {
       setRepo(info);
       setWorktreeReport(null);
       setActiveCtx({ kind: "main" });
-      setActiveFile("");
+      setSplitState(initialSplitState(""));
       setSessionByContext({});
       setAgentSessions([]);
       setOpeningTarget(null);
@@ -1185,9 +1285,7 @@ export function App() {
     if (!repo.isGitRepo) {
       if (activeRootDir) {
         await refreshTree(activeRootDir);
-        if (activeFile) {
-          await loadFileContent(activeRootDir, activeFile);
-        }
+        await reloadOpenPanes();
       }
       notify("已刷新文件和对话");
       return;
@@ -1195,8 +1293,8 @@ export function App() {
     await runBackgroundSync(repo.path, false);
     if (activeRootDir && currentFile.current.activeRootDir === activeRootDir) {
       await refreshTree(activeRootDir);
-      if (activeFile && currentFile.current.activeFile === activeFile && !isEditableTask) {
-        await loadFileContent(activeRootDir, activeFile);
+      if (!isEditableTask) {
+        await reloadOpenPanes();
       }
     }
   };
@@ -1210,12 +1308,14 @@ export function App() {
     }
     setCreatingTask(true);
     try {
-      const ratio = docScrollRef.current?.getScrollRatio() ?? 0;
+      const leftRatio = leftPaneRef.current?.getScrollRatio() ?? 0;
+      const rightRatio = rightPaneRef.current?.getScrollRatio() ?? 0;
       const suggested = activeFile ? `编辑 ${fileBaseName(activeFile)}` : "新建草稿";
       const created = await AppService.createTask(repo.path, suggested);
       await refreshTasks(repo.path);
       if (!(await flushSave())) return;
-      pendingScrollRatioRef.current = ratio;
+      schedulePaneScroll("left", leftRatio);
+      if (splitStateRef.current.split) schedulePaneScroll("right", rightRatio);
       setActiveCtx({ kind: "task", taskId: created.id });
       notify(`已新建独立草稿「${created.title}」`);
     } catch (err) {
@@ -1234,12 +1334,14 @@ export function App() {
     }
     if (activeTask && activeTask.owner === "user") return activeTask;
     try {
-      const ratio = docScrollRef.current?.getScrollRatio() ?? 0;
+      const leftRatio = leftPaneRef.current?.getScrollRatio() ?? 0;
+      const rightRatio = rightPaneRef.current?.getScrollRatio() ?? 0;
       const suggested = activeFile ? `AI 修改 ${fileBaseName(activeFile)}` : "AI 协作草稿";
       const created = await AppService.createTask(repo.path, suggested);
       await refreshTasks(repo.path);
       if (!(await flushSave())) return null;
-      pendingScrollRatioRef.current = ratio;
+      schedulePaneScroll("left", leftRatio);
+      if (splitStateRef.current.split) schedulePaneScroll("right", rightRatio);
       setActiveCtx({ kind: "task", taskId: created.id });
       notify(`已自动新建独立草稿「${created.title}」，正在调起 AI 修改`);
       return created;
@@ -1247,7 +1349,7 @@ export function App() {
       notify(`创建草稿失败：${err instanceof Error ? err.message : String(err)}`, "error");
       return null;
     }
-  }, [activeFile, activeTask, flushSave, notify, refreshTasks, repo]);
+  }, [activeFile, activeTask, flushSave, notify, refreshTasks, repo, schedulePaneScroll]);
 
   const handleCreateNamedTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1267,21 +1369,6 @@ export function App() {
     }
   };
 
-  const handleEditorChange = useCallback(
-    (next: string) => {
-      if (!editRoot || !activeFile) return;
-      setContent(next);
-      loadSeq.current++;
-      saves.enqueue(() => AppService.writeFile(editRoot, activeFile, next));
-      setSaveState("dirty");
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = window.setTimeout(() => {
-        void flushSave();
-      }, 450);
-    },
-    [editRoot, activeFile, saves, flushSave]
-  );
-
   const handleMainStatusChanged = useCallback(async () => {
     if (!repo) return;
     await refreshMainBranchStatus(repo.path);
@@ -1292,12 +1379,14 @@ export function App() {
     setMovingMainToDraft(true);
     try {
       if (!(await flushSave())) return;
-      const ratio = docScrollRef.current?.getScrollRatio() ?? 0;
+      const leftRatio = leftPaneRef.current?.getScrollRatio() ?? 0;
+      const rightRatio = rightPaneRef.current?.getScrollRatio() ?? 0;
       const suggested = activeFile ? `主分支转出：${fileBaseName(activeFile)}` : "从主分支转出的草稿";
       const created = await AppService.moveMainChangesToDraft(repo.path, suggested);
       await refreshTasks(repo.path);
       void refreshWorktreeStatuses(repo.path, false);
-      pendingScrollRatioRef.current = ratio;
+      schedulePaneScroll("left", leftRatio);
+      if (splitStateRef.current.split) schedulePaneScroll("right", rightRatio);
       setActiveCtx({ kind: "task", taskId: created.id });
       notify(`已将主分支改动迁移到独立草稿「${created.title}」，主分支已恢复干净`, "success");
     } catch (err) {
@@ -1305,7 +1394,7 @@ export function App() {
     } finally {
       setMovingMainToDraft(false);
     }
-  }, [activeFile, flushSave, movingMainToDraft, notify, refreshTasks, refreshWorktreeStatuses, repo]);
+  }, [activeFile, flushSave, movingMainToDraft, notify, refreshTasks, refreshWorktreeStatuses, repo, schedulePaneScroll]);
 
   const handleDiscardMainConfirm = useCallback(async () => {
     if (!repo || discardingMain) return;
@@ -1314,11 +1403,10 @@ export function App() {
       if (!(await flushSave())) return;
       await AppService.discardMainChanges(repo.path);
       setDiscardMainOpen(false);
-      setSaveState("saved");
       await refreshTasks(repo.path);
       await refreshTree(repo.path);
-      if (activeCtx.kind === "main" && activeFile) {
-        await loadFileContent(repo.path, activeFile);
+      if (activeCtx.kind === "main") {
+        await reloadOpenPanes();
       }
       notify(`已撤销主分支（${mainBranchName}）上的全部未提交改动`, "success");
     } catch (err) {
@@ -1326,7 +1414,7 @@ export function App() {
     } finally {
       setDiscardingMain(false);
     }
-  }, [activeCtx.kind, activeFile, discardingMain, flushSave, loadFileContent, mainBranchName, notify, refreshTasks, refreshTree, repo]);
+  }, [activeCtx.kind, discardingMain, flushSave, mainBranchName, notify, refreshTasks, refreshTree, reloadOpenPanes, repo]);
 
   // Reload document, tree, and changed files automatically when AI finishes editing
   const handleAgentEditFinished = useCallback(
@@ -1337,9 +1425,7 @@ export function App() {
       if (taskId === MAIN_EDIT_TASK_ID) {
         if (activeCtx.kind === "main") {
           await refreshTree(repo.path);
-          if (activeFile) {
-            await loadFileContent(repo.path, activeFile);
-          }
+          await reloadOpenPanes();
         }
         notify(`AI 已完成主分支（${mainBranchName}）修改，请检查改动后再提交`);
         return;
@@ -1347,16 +1433,14 @@ export function App() {
       const t = latestTasks.find((item) => item.id === taskId);
       if (t && activeCtx.kind === "task" && activeCtx.taskId === taskId) {
         await refreshTree(t.worktreePath);
-        if (activeFile) {
-          await loadFileContent(t.worktreePath, activeFile);
-        }
+        await reloadOpenPanes();
       }
       // Inbox runs report their own outcome (see the inbox agent log listener).
       if (!ingestTaskIdsRef.current.has(taskId)) {
         notify("AI 修改已完成，已自动刷新文档内容");
       }
     },
-    [activeCtx, activeFile, loadFileContent, mainBranchName, notify, refreshSessions, refreshTasks, refreshTree, repo]
+    [activeCtx, mainBranchName, notify, refreshSessions, refreshTasks, refreshTree, reloadOpenPanes, repo]
   );
 
   // Open a conversation: remember it for its own draft (or the main version), jump there if needed,
@@ -1392,21 +1476,17 @@ export function App() {
       const targetDir = sess?.worktreePath || sess?.cwd || activeRootDir;
       if (targetDir && targetDir === activeRootDir) {
         await refreshTree(targetDir);
-        if (activeFile) {
-          await loadFileContent(targetDir, activeFile);
-        }
+        await reloadOpenPanes();
       } else if (sess?.taskId && activeCtx.kind === "task" && activeCtx.taskId === sess.taskId) {
         const t = latestTasks.find((item) => item.id === sess.taskId);
         if (t) {
           await refreshTree(t.worktreePath);
-          if (activeFile) {
-            await loadFileContent(t.worktreePath, activeFile);
-          }
+          await reloadOpenPanes();
         }
       }
       notify("AI 已回复");
     },
-    [activeCtx, activeFile, activeRootDir, loadFileContent, notify, refreshSessions, refreshTasks, refreshTree, repo]
+    [activeCtx, activeRootDir, notify, refreshSessions, refreshTasks, refreshTree, reloadOpenPanes, repo]
   );
 
   const handleSubmitInlineCreate = useCallback(
@@ -1470,14 +1550,14 @@ export function App() {
         setInlineCreate(null);
         await refreshTasks(repo.path);
         if (autoCreatedTask && targetTask) {
-          pendingScrollRatioRef.current = null;
-          pendingLinkTargetRef.current = null;
-          setActiveFile(createdPath);
+          setPendingScrolls({ left: null, right: null });
+          setPendingLinks({ left: null, right: null });
+          setSplitState((prev) => selectFileInActivePane(prev, createdPath));
           setActiveCtx({ kind: "task", taskId: targetTask.id });
           notify(`已自动新建独立草稿「${targetTask.title}」并创建「${createdPath}」`);
         } else {
           await refreshTree(targetDir, createdPath);
-          setActiveFile(createdPath);
+          setSplitState((prev) => selectFileInActivePane(prev, createdPath));
           notify(isEditableMain ? `已在主分支中新建「${createdPath}」` : `已在当前草稿中新建「${createdPath}」`);
         }
       } catch (err) {
@@ -1505,16 +1585,24 @@ export function App() {
   );
 
   const handleWikiLink = useCallback(
-    async (target: string) => {
+    async (target: string, side?: PaneSide) => {
       if (!activeRootDir) return;
       try {
         const resolved = await AppService.resolveWikiLink(activeRootDir, target);
-        await switchFile(resolved);
+        if (side) await navigatePaneFile(side, resolved);
+        else await switchFile(resolved);
       } catch {
         notify(`未找到双链文档 [[${target}]]`);
       }
     },
-    [activeRootDir, notify, switchFile]
+    [activeRootDir, navigatePaneFile, notify, switchFile]
+  );
+
+  const handlePaneWikiLink = useCallback(
+    (side: PaneSide, target: string) => {
+      void handleWikiLink(target, side);
+    },
+    [handleWikiLink]
   );
 
   const handleOpenExternalURL = useCallback(
@@ -1527,13 +1615,13 @@ export function App() {
   );
 
   const handleRelativeLink = useCallback(
-    async (rawHref: string) => {
+    async (rawHref: string, fromFile?: string, side?: PaneSide) => {
       if (!activeRootDir) return;
       try {
         const resolved = await AppService.resolveLocalLink(
           activeRootDir,
           repo?.path ?? "",
-          activeFile,
+          fromFile ?? activeFile,
           rawHref
         );
         if (resolved.isDir) {
@@ -1543,15 +1631,21 @@ export function App() {
           notify(`已在 Finder 中显示目录「${resolved.path}」`);
           return;
         }
-        await switchFile(resolved.path, {
-          line: resolved.line,
-          fragment: resolved.fragment,
-        });
+        const linkTarget = { line: resolved.line, fragment: resolved.fragment };
+        if (side) await navigatePaneFile(side, resolved.path, linkTarget);
+        else await switchFile(resolved.path, linkTarget);
       } catch (err) {
         notify(err instanceof Error ? err.message : `未找到项目内文件：${rawHref}`, "warning");
       }
     },
-    [activeFile, activeRootDir, notify, repo?.path, switchFile]
+    [activeFile, activeRootDir, navigatePaneFile, notify, repo?.path, switchFile]
+  );
+
+  const handlePaneRelativeLink = useCallback(
+    (side: PaneSide, fromFile: string, rawHref: string) => {
+      void handleRelativeLink(rawHref, fromFile, side);
+    },
+    [handleRelativeLink]
   );
 
   // Stable callbacks for memoized sidebar & right panel children
@@ -1603,7 +1697,7 @@ export function App() {
       const matched = list.find((t) => t.id === item.id || t.worktreePath === item.worktreePath);
       if (matched) {
         if (!(await switchContext({ kind: "task", taskId: matched.id }, false))) return false;
-        if (filePath) setActiveFile(filePath);
+        if (filePath) setSplitState((prev) => selectFileInActivePane(prev, filePath));
         return true;
       } else {
         notify("没有找到这份草稿，已刷新状态", "warning");
@@ -1839,7 +1933,9 @@ export function App() {
         return;
       }
       // In the main version (from a draft or the drafts overview): switch there and open it.
-      if (await switchContext({ kind: "main" }, false)) setActiveFile(target.rel);
+      if (await switchContext({ kind: "main" }, false)) {
+        setSplitState((prev) => selectFileInActivePane(prev, target.rel));
+      }
       if (target.kind === "main" && activeCtx.kind === "task") {
         notify(`「${splitPath(first).name}」在正式版里，已切换到正式版查看`);
       }
@@ -2033,9 +2129,7 @@ export function App() {
       await refreshTasks(repo.path);
       void refreshWorktreeStatuses(repo.path, false);
       await refreshTree(info.path);
-      if (activeFile) {
-        await loadFileContent(info.path, activeFile);
-      }
+      await reloadOpenPanes();
       notify("草稿已清理，正式版已同步到最新");
     } catch (err) {
       notify(`归档清理失败：${err instanceof Error ? err.message : String(err)}`, "error");
@@ -2198,7 +2292,7 @@ export function App() {
       });
       return;
     }
-    const clamped = clampRightPanelWidth(next, bodyWidth);
+    const clamped = clampRightPanelWidth(next, bodyWidth, splitStateRef.current.split);
     bodyEl?.style.setProperty("--right-panel-width", `${clamped}px`);
     setRightPanelWidths((prev) => {
       const updated: SavedRightPanelWidths = { ...prev, [mode]: clamped };
@@ -2216,7 +2310,7 @@ export function App() {
         rightPanelRef.current?.getBoundingClientRect().width ??
         activeRightPanelWidth ??
         getDefaultRightPanelWidth(rightPanelSizeMode);
-      const startWidth = clampRightPanelWidth(measured, bodyWidth);
+      const startWidth = clampRightPanelWidth(measured, bodyWidth, splitStateRef.current.split);
       rightPanelDragRef.current = {
         pointerId: e.pointerId,
         mode: rightPanelSizeMode,
@@ -2242,7 +2336,7 @@ export function App() {
     if (!drag.moved && Math.abs(dx) < 2) return;
     drag.moved = true;
     const bodyWidth = documentBodyRef.current?.getBoundingClientRect().width;
-    const nextWidth = clampRightPanelWidth(drag.startWidth + dx, bodyWidth);
+    const nextWidth = clampRightPanelWidth(drag.startWidth + dx, bodyWidth, splitStateRef.current.split);
     if (nextWidth !== drag.latestWidth) {
       drag.latestWidth = nextWidth;
       documentBodyRef.current?.style.setProperty("--right-panel-width", `${nextWidth}px`);
@@ -2291,7 +2385,7 @@ export function App() {
         rightPanelRef.current?.getBoundingClientRect().width ??
         activeRightPanelWidth ??
         getDefaultRightPanelWidth(rightPanelSizeMode);
-      const current = clampRightPanelWidth(measured, bodyWidth);
+      const current = clampRightPanelWidth(measured, bodyWidth, splitStateRef.current.split);
 
       if (e.key === "ArrowLeft") {
         e.preventDefault();
@@ -2304,7 +2398,7 @@ export function App() {
         commitRightPanelWidth(rightPanelSizeMode, RIGHT_PANEL_MIN_WIDTH);
       } else if (e.key === "End") {
         e.preventDefault();
-        commitRightPanelWidth(rightPanelSizeMode, getRightPanelMaxWidth(bodyWidth));
+        commitRightPanelWidth(rightPanelSizeMode, getRightPanelMaxWidth(bodyWidth, splitStateRef.current.split));
       } else if (e.key === "Enter" || e.key === "0") {
         e.preventDefault();
         commitRightPanelWidth(rightPanelSizeMode, null);
@@ -2319,10 +2413,11 @@ export function App() {
       const el = rightPanelResizerRef.current;
       if (!el || rightPanelDragRef.current) return;
       const bodyWidth = documentBodyRef.current?.getBoundingClientRect().width;
-      const max = getRightPanelMaxWidth(bodyWidth);
+      const max = getRightPanelMaxWidth(bodyWidth, splitState.split);
       const current = clampRightPanelWidth(
         activeRightPanelWidth ?? getDefaultRightPanelWidth(rightPanelSizeMode, window.innerWidth),
-        bodyWidth
+        bodyWidth,
+        splitState.split
       );
       el.setAttribute("aria-valuemax", String(max));
       el.setAttribute("aria-valuenow", String(current));
@@ -2330,7 +2425,249 @@ export function App() {
     syncRightResizerAria();
     window.addEventListener("resize", syncRightResizerAria);
     return () => window.removeEventListener("resize", syncRightResizerAria);
-  }, [activeRightPanelWidth, rightPanelOpen, rightPanelSizeMode]);
+  }, [activeRightPanelWidth, rightPanelOpen, rightPanelSizeMode, splitState.split]);
+
+  // --- Split Pane Divider Resizer ---
+  const commitSplitRatio = useCallback((next: number | null) => {
+    const stageWidth = splitStageRef.current?.getBoundingClientRect().width;
+    if (next === null) {
+      splitPanesRef.current?.style.setProperty("--split-left-pct", `${SPLIT_RATIO_DEFAULT * 100}%`);
+      setSplitRatio(SPLIT_RATIO_DEFAULT);
+      saveSplitRatio(null);
+      return;
+    }
+    const clamped = clampSplitRatio(next, stageWidth);
+    splitPanesRef.current?.style.setProperty("--split-left-pct", `${(clamped * 100).toFixed(3)}%`);
+    setSplitRatio(clamped);
+    saveSplitRatio(clamped);
+  }, []);
+
+  const handleSplitResizeStart = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 || !splitStateRef.current.split) return;
+      e.preventDefault();
+      const stageWidth = splitStageRef.current?.getBoundingClientRect().width;
+      const startRatio = clampSplitRatio(splitRatioRef.current, stageWidth);
+      splitDragRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startRatio,
+        latestRatio: startRatio,
+        moved: false,
+      };
+      setResizingSplit(true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic events without an active pointer ID
+      }
+    },
+    []
+  );
+
+  const handleSplitResizeMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = splitDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    if (!drag.moved && Math.abs(dx) < 2) return;
+    drag.moved = true;
+    const stageWidth = splitStageRef.current?.getBoundingClientRect().width ?? 0;
+    if (stageWidth <= 0) return;
+    const nextRatio = clampSplitRatio(drag.startRatio + dx / stageWidth, stageWidth);
+    if (nextRatio !== drag.latestRatio) {
+      drag.latestRatio = nextRatio;
+      splitPanesRef.current?.style.setProperty("--split-left-pct", `${(nextRatio * 100).toFixed(3)}%`);
+      e.currentTarget.setAttribute("aria-valuenow", String(Math.round(nextRatio * 100)));
+    }
+  }, []);
+
+  const finishSplitResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+      const drag = splitDragRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      splitDragRef.current = null;
+      setResizingSplit(false);
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // Already released
+        }
+      }
+      if (cancelled) {
+        splitPanesRef.current?.style.setProperty("--split-left-pct", `${(splitRatioRef.current * 100).toFixed(3)}%`);
+        return;
+      }
+      if (drag.moved) {
+        commitSplitRatio(drag.latestRatio);
+      }
+    },
+    [commitSplitRatio]
+  );
+
+  const handleSplitResizeDoubleClick = useCallback(() => {
+    commitSplitRatio(null);
+  }, [commitSplitRatio]);
+
+  const handleSplitResizeKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const step = e.shiftKey ? 0.08 : 0.03;
+      const stageWidth = splitStageRef.current?.getBoundingClientRect().width;
+      const current = clampSplitRatio(splitRatioRef.current, stageWidth);
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        commitSplitRatio(current - step);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        commitSplitRatio(current + step);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        commitSplitRatio(0.25);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        commitSplitRatio(0.75);
+      } else if (e.key === "Enter" || e.key === "0") {
+        e.preventDefault();
+        commitSplitRatio(null);
+      }
+    },
+    [commitSplitRatio]
+  );
+
+  // --- Internal Pointer Drag Controller (FileTree file -> Left/Right, Pane Header -> Swap) ---
+  const internalDragCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    return () => {
+      internalDragCleanupRef.current?.();
+      document.documentElement.classList.remove("is-file-dragging");
+    };
+  }, []);
+
+  const startInternalDrag = useCallback(
+    (payload: InternalDragPayload, e: React.PointerEvent) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      internalDragCleanupRef.current?.();
+
+      const pointerId = e.pointerId;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let active = false;
+      let latestHover: PaneSide | null = null;
+
+      const suppressClick = (ev: MouseEvent) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+      };
+
+      const cleanup = (cancelled: boolean) => {
+        window.removeEventListener("pointermove", onMove, true);
+        window.removeEventListener("pointerup", onUp, true);
+        window.removeEventListener("pointercancel", onCancel, true);
+        window.removeEventListener("keydown", onKeyDown, true);
+        window.removeEventListener("blur", onBlur);
+        internalDragCleanupRef.current = null;
+        document.documentElement.classList.remove("is-file-dragging");
+
+        if (active) {
+          setInternalDrag(null);
+          window.addEventListener("click", suppressClick, { capture: true, once: true });
+          window.setTimeout(() => {
+            window.removeEventListener("click", suppressClick, true);
+          }, 200);
+          if (!cancelled && latestHover) {
+            if (payload.kind === "tree-file") {
+              void handleOpenInSide(payload.path, latestHover);
+            } else if (payload.kind === "pane-header" && latestHover !== payload.fromSide) {
+              void handleSwapPanes();
+            }
+          }
+        }
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        if (!active) {
+          if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+          active = true;
+          setOverviewOpen(false);
+          document.documentElement.classList.add("is-file-dragging");
+        }
+        ev.preventDefault();
+        const rect = splitStageRef.current?.getBoundingClientRect() ?? null;
+        latestHover = resolveDropSide(
+          ev.clientX,
+          ev.clientY,
+          rect,
+          splitStateRef.current.split,
+          splitRatioRef.current
+        );
+        setInternalDrag({
+          payload,
+          x: ev.clientX,
+          y: ev.clientY,
+          hoverSide: latestHover,
+        });
+      };
+
+      const onUp = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        cleanup(false);
+      };
+
+      const onCancel = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
+        cleanup(true);
+      };
+
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          cleanup(true);
+        }
+      };
+
+      const onBlur = () => cleanup(true);
+
+      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointerup", onUp, true);
+      window.addEventListener("pointercancel", onCancel, true);
+      window.addEventListener("keydown", onKeyDown, true);
+      window.addEventListener("blur", onBlur);
+      internalDragCleanupRef.current = () => cleanup(true);
+    },
+    [handleOpenInSide, handleSwapPanes]
+  );
+
+  const handleTreeFilePointerDown = useCallback(
+    (path: string, name: string, e: React.PointerEvent<HTMLButtonElement>) => {
+      startInternalDrag({ kind: "tree-file", path, name }, e);
+    },
+    [startInternalDrag]
+  );
+
+  const handlePaneHeaderPointerDown = useCallback(
+    (side: PaneSide, e: React.PointerEvent<HTMLDivElement>) => {
+      const path = fileOfPane(splitStateRef.current, side);
+      const name = path ? path.split("/").pop() ?? path : side === "left" ? "左栏" : "右栏";
+      startInternalDrag({ kind: "pane-header", fromSide: side, path, name }, e);
+    },
+    [startInternalDrag]
+  );
+
+  const handleOpenInSideClick = useCallback(
+    (path: string, side: PaneSide) => {
+      void handleOpenInSide(path, side);
+    },
+    [handleOpenInSide]
+  );
+
+  const splitTreeFiles = useMemo(
+    () =>
+      splitState.split
+        ? { left: splitState.leftFile, right: splitState.rightFile, active: splitState.activePane }
+        : null,
+    [splitState.activePane, splitState.leftFile, splitState.rightFile, splitState.split]
+  );
 
   const documentBodyStyle = useMemo(
     () =>
@@ -2785,9 +3122,12 @@ export function App() {
               <FileTree
                 nodes={files}
                 activePath={activeFile}
+                splitFiles={splitTreeFiles}
                 changedPaths={changedFileSet}
                 inlineCreate={inlineCreate}
                 onSelect={handleSelectFileClick}
+                onOpenInSide={handleOpenInSideClick}
+                onFilePointerDown={handleTreeFilePointerDown}
                 onRequestCreate={startInlineCreate}
                 onSubmitInlineCreate={handleSubmitInlineCreate}
                 onCancelInlineCreate={handleCancelInlineCreate}
@@ -2918,15 +3258,19 @@ export function App() {
               </>
             ) : (
               <>
-                {markdownMode.start && (
+                {activeSnapshot.canEditMarkdown && (
                   <button
                     type="button"
-                    className={`btn btn-sm ${markdownMode.active ? "btn-soft-active" : ""}`}
-                    title={markdownMode.active ? "保存并返回阅读" : "编辑 Markdown，也可双击正文"}
-                    onClick={() => markdownMode.active ? void markdownMode.finish() : markdownMode.start?.()}
+                    className={`btn btn-sm ${activeSnapshot.markdownEditing ? "btn-soft-active" : ""}`}
+                    title={activeSnapshot.markdownEditing ? "保存并返回阅读" : "编辑 Markdown，也可双击正文"}
+                    onClick={() => {
+                      const pane = getActivePaneRef();
+                      if (activeSnapshot.markdownEditing) void pane?.finishEdit();
+                      else pane?.startEdit();
+                    }}
                   >
-                    {markdownMode.active ? <BookOpen size={14} /> : <PencilLine size={14} />}
-                    {markdownMode.active ? "完成" : "编辑"}
+                    {activeSnapshot.markdownEditing ? <BookOpen size={14} /> : <PencilLine size={14} />}
+                    {activeSnapshot.markdownEditing ? "完成" : "编辑"}
                   </button>
                 )}
                 {saveState === "error" ? (
@@ -3013,6 +3357,21 @@ export function App() {
                     {activeTask.status === "submitted" || activeTask.pr ? "合并进度" : "合并到正式版…"}
                   </button>
                 ) : null}
+
+                <button
+                  type="button"
+                  className={`icon-btn ${splitState.split ? "is-active" : ""}`}
+                  onClick={() => void handleToggleSplit()}
+                  title={
+                    splitState.split
+                      ? "退出两栏并排视图 (⌘⇧\\)"
+                      : "开启两栏并排视图，也可拖动文件到左/右栏 (⌘⇧\\)"
+                  }
+                  aria-label={splitState.split ? "退出两栏视图" : "开启两栏视图"}
+                  aria-pressed={splitState.split}
+                >
+                  <Columns2 size={16} />
+                </button>
 
                 <button
                   type="button"
@@ -3131,91 +3490,137 @@ export function App() {
         ) : null}
         <div
           ref={documentBodyRef}
-          className={`${bodyGridClass} ${resizingRightPanel ? "is-resizing-right-panel" : ""}`}
+          className={`${bodyGridClass} ${splitState.split ? "is-split-mode" : ""} ${
+            resizingRightPanel ? "is-resizing-right-panel" : ""
+          }`}
           style={overviewOpen ? { ...documentBodyStyle, display: "none" } : documentBodyStyle}
         >
-          {!activeFile ? (
-            <div className="document-scroll scroller" style={{ display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <div style={{ textAlign: "center", color: "var(--text-muted)" }}>
-                <p>从左侧选择一个文件开始阅读</p>
-                <button type="button" className="btn" onClick={() => startInlineCreate("file", "")}>
-                  <FilePlus2 size={14} aria-hidden="true" />
-                  新建文件
-                </button>
-              </div>
+          <div
+            ref={splitStageRef}
+            className={`document-panes-stage ${splitState.split ? "is-split" : ""} ${
+              resizingSplit ? "is-resizing-split" : ""
+            }`}
+          >
+            <div
+              ref={splitPanesRef}
+              className={`split-panes ${splitState.split ? "is-split" : "is-single"} ${
+                resizingSplit ? "is-resizing" : ""
+              }`}
+              style={
+                splitState.split
+                  ? ({ "--split-left-pct": `${(splitRatio * 100).toFixed(3)}%` } as React.CSSProperties)
+                  : undefined
+              }
+            >
+              <DocumentPane
+                key="left"
+                ref={leftPaneRef}
+                side="left"
+                rootDir={activeRootDir}
+                filePath={splitState.leftFile}
+                editRoot={editRoot}
+                isActive={!splitState.split || activePaneSide === "left"}
+                showHeader={splitState.split}
+                isModified={Boolean(splitState.leftFile && changedFileSet.has(splitState.leftFile))}
+                siblingFile={splitState.split ? splitState.rightFile : undefined}
+                pendingLinkTarget={pendingLinks.left}
+                pendingScrollRatio={pendingScrolls.left}
+                onActivate={handleActivatePane}
+                onSnapshotChange={handlePaneSnapshotChange}
+                onSaved={handlePaneSaved}
+                onContentEdited={handlePaneContentEdited}
+                onFileMissing={handlePaneFileMissing}
+                onWikiLink={handlePaneWikiLink}
+                onOpenExternalURL={handleOpenExternalURL}
+                onRelativeLink={handlePaneRelativeLink}
+                onAISelection={handlePaneAISelection}
+                onNotify={notify}
+                onDismissSaveErrors={handleDismissSaveErrors}
+                onRequestCreateFile={() => startInlineCreate("file", "")}
+                onRequestSearch={() => setSearchOpen(true)}
+                onDuplicateSibling={
+                  splitState.split && splitState.rightFile
+                    ? () => void handleOpenInSide(splitState.rightFile, "left")
+                    : undefined
+                }
+                onSwapPanes={splitState.split ? () => void handleSwapPanes() : undefined}
+                onClosePane={splitState.split ? (s) => void handleClosePane(s) : undefined}
+                onHeaderPointerDown={splitState.split ? handlePaneHeaderPointerDown : undefined}
+              />
+
+              {splitState.split ? (
+                <>
+                  <div
+                    ref={splitResizerRef}
+                    role="separator"
+                    tabIndex={0}
+                    aria-orientation="vertical"
+                    aria-label="调整左右两栏宽度比例"
+                    aria-valuemin={25}
+                    aria-valuemax={75}
+                    aria-valuenow={Math.round(splitRatio * 100)}
+                    className={`split-pane-resizer no-drag ${resizingSplit ? "is-dragging" : ""}`}
+                    title="拖动调整左右两栏比例（双击恢复对半）"
+                    onPointerDown={handleSplitResizeStart}
+                    onPointerMove={handleSplitResizeMove}
+                    onPointerUp={(e) => finishSplitResize(e, false)}
+                    onPointerCancel={(e) => finishSplitResize(e, true)}
+                    onLostPointerCapture={(e) => finishSplitResize(e, false)}
+                    onDoubleClick={handleSplitResizeDoubleClick}
+                    onKeyDown={handleSplitResizeKeyDown}
+                  />
+
+                  <DocumentPane
+                    key="right"
+                    ref={rightPaneRef}
+                    side="right"
+                    rootDir={activeRootDir}
+                    filePath={splitState.rightFile}
+                    editRoot={editRoot}
+                    isActive={activePaneSide === "right"}
+                    showHeader
+                    isModified={Boolean(splitState.rightFile && changedFileSet.has(splitState.rightFile))}
+                    siblingFile={splitState.leftFile}
+                    pendingLinkTarget={pendingLinks.right}
+                    pendingScrollRatio={pendingScrolls.right}
+                    onActivate={handleActivatePane}
+                    onSnapshotChange={handlePaneSnapshotChange}
+                    onSaved={handlePaneSaved}
+                    onContentEdited={handlePaneContentEdited}
+                    onFileMissing={handlePaneFileMissing}
+                    onWikiLink={handlePaneWikiLink}
+                    onOpenExternalURL={handleOpenExternalURL}
+                    onRelativeLink={handlePaneRelativeLink}
+                    onAISelection={handlePaneAISelection}
+                    onNotify={notify}
+                    onDismissSaveErrors={handleDismissSaveErrors}
+                    onRequestCreateFile={() => startInlineCreate("file", "")}
+                    onRequestSearch={() => setSearchOpen(true)}
+                    onDuplicateSibling={
+                      splitState.leftFile
+                        ? () => void handleOpenInSide(splitState.leftFile, "right")
+                        : undefined
+                    }
+                    onSwapPanes={() => void handleSwapPanes()}
+                    onClosePane={(s) => void handleClosePane(s)}
+                    onHeaderPointerDown={handlePaneHeaderPointerDown}
+                  />
+                </>
+              ) : null}
             </div>
-          ) : !fileStat || loadedKey !== `${activeRootDir}::${activeFile}` ? (
-            <div className="document-scroll" role="status">正在读取文件…</div>
-          ) : !fileStat.isBinary && fileStat.size > MAX_TEXT_BYTES && fileStat.kind !== "html" ? (
-            <div className="document-scroll">文件超过 3 MB，请使用外部编辑器打开。</div>
-          ) : fileStat.kind === "markdown" ? (
-            markdownMode.active ? (
-              <MarkdownEditor
-                start={markdownMode.active}
-                onFinish={() => void markdownMode.finish()}
-                {...annotationProps}
-                ref={docScrollRef}
-                value={content}
-                fileKey={loadedKey}
-                onChange={handleEditorChange}
-                onSaveNow={() => void flushSave()}
-                onWikiLink={handleWikiLink}
-                onOpenExternalURL={handleOpenExternalURL}
-                onRelativeLink={handleRelativeLink}
+
+            {internalDrag ? (
+              <SplitDropOverlay
+                drag={internalDrag.payload}
+                hoverSide={internalDrag.hoverSide}
+                pointer={{ x: internalDrag.x, y: internalDrag.y }}
+                split={splitState.split}
+                splitRatio={splitRatio}
+                leftFile={splitState.leftFile}
+                rightFile={splitState.rightFile}
               />
-            ) : (
-              <MarkdownReader
-                key={loadedKey}
-                annotationProps={{ ...annotationProps, onEdit: markdownMode.start }}
-                ref={docScrollRef}
-                content={content}
-                onWikiLink={handleWikiLink}
-                onOpenExternalURL={handleOpenExternalURL}
-                onRelativeLink={handleRelativeLink}
-              />
-            )
-          ) : fileStat.kind === "code" ? (
-            <CodeViewer
-              ref={docScrollRef}
-              value={content}
-              filePath={activeFile}
-              fileKey={`${activeRootDir}::${activeFile}`}
-              readOnly={!isEditableCurrent || fileStat.size > MAX_TEXT_BYTES}
-              onChange={handleEditorChange}
-              onSaveNow={() => void flushSave()}
-              onCopy={(text) => {
-                void AppService.copyText(text);
-                notify("已复制源码到剪贴板");
-              }}
-              onOutlineChange={setCodeOutline}
-              onActiveLineChange={setActiveCodeLine}
-            />
-          ) : (
-            <RichFileViewer
-              ref={docScrollRef}
-              stat={fileStat}
-              content={content}
-              fileUrl={fileUrl}
-              fileKey={`${activeRootDir}::${activeFile}`}
-              readOnly={!isEditableCurrent || fileStat.size > MAX_TEXT_BYTES}
-              onChange={handleEditorChange}
-              onSaveNow={() => void flushSave()}
-              onCopy={(text) => {
-                void AppService.copyText(text);
-                notify("已复制到剪贴板");
-              }}
-              onOutlineChange={setCodeOutline}
-              onActiveLineChange={setActiveCodeLine}
-              onOpenExternal={() => {
-                void AppService.openFileExternal(activeRootDir, activeFile).catch((err) =>
-                  notify(`打开失败：${err instanceof Error ? err.message : String(err)}`, "error")
-                );
-              }}
-              onRevealInFinder={() => {
-                void AppService.revealInFinder(`${activeRootDir}/${activeFile}`);
-              }}
-            />
-          )}
+            ) : null}
+          </div>
 
           {rightPanelOpen ? (
             <div
@@ -3225,9 +3630,11 @@ export function App() {
               aria-orientation="vertical"
               aria-label="调整右侧边栏宽度"
               aria-valuemin={RIGHT_PANEL_MIN_WIDTH}
-              aria-valuemax={getRightPanelMaxWidth()}
+              aria-valuemax={getRightPanelMaxWidth(undefined, splitState.split)}
               aria-valuenow={clampRightPanelWidth(
-                activeRightPanelWidth ?? getDefaultRightPanelWidth(rightPanelSizeMode)
+                activeRightPanelWidth ?? getDefaultRightPanelWidth(rightPanelSizeMode),
+                undefined,
+                splitState.split
               )}
               className={`right-panel-resizer no-drag ${resizingRightPanel ? "is-dragging" : ""}`}
               title="拖动调整右侧边栏宽度（双击恢复默认）"
@@ -3242,7 +3649,7 @@ export function App() {
           ) : null}
 
           <RightPanel
-            annotationProps={markdownPath ? annotationProps : undefined}
+            annotationProps={annotationProps}
             aiSelection={aiSelection}
             open={rightPanelOpen}
             tab={rightPanelTab}
