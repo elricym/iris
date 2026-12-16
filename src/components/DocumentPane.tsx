@@ -478,9 +478,6 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
           }}
         >
           <div className="pane-header-title" title={filePath || (side === "left" ? "左栏（空）" : "右栏（空）")}>
-            <span className="pane-side-tag" aria-hidden="true">
-              {side === "left" ? "左" : "右"}
-            </span>
             {filePath ? renderPaneFileIcon(fileStat?.kind, filePath) : <Columns2 size={13} style={{ opacity: 0.55, flexShrink: 0 }} aria-hidden="true" />}
             <span className="pane-header-name">
               {filePath ? fileDisplayName(filePath) : "拖入或选择文件"}

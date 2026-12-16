@@ -419,7 +419,6 @@ export const FileTree = React.memo(function FileTree({
       const inLeft = Boolean(splitFiles && splitFiles.left === node.path);
       const inRight = Boolean(splitFiles && splitFiles.right === node.path);
       const isSecondarySplit = !isActive && (inLeft || inRight);
-      const splitBadge = inLeft && inRight ? "左·右" : inLeft ? "左" : inRight ? "右" : null;
       const isModified = changedPaths.has(node.path);
       const isMenuTarget = Boolean(menu && menu.targetPath === node.path);
 
@@ -436,11 +435,6 @@ export const FileTree = React.memo(function FileTree({
         >
           {renderFileIconByKind(node.kind, node.path)}
           <span className="nav-item-label">{node.name}</span>
-          {splitBadge ? (
-            <span className={`tree-pane-badge ${isActive ? "is-active" : ""}`} aria-label={`已在${splitBadge}栏打开`}>
-              {splitBadge}
-            </span>
-          ) : null}
           {isModified ? <span className="modified-dot" title="本草稿已修改" /> : null}
         </button>
       );

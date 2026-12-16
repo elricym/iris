@@ -6567,22 +6567,6 @@ html.is-file-dragging * {
   font-size: 12.5px;
 }
 
-.pane-side-tag {
-  flex-shrink: 0;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1;
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: var(--bg-hover);
-  color: var(--text-muted);
-}
-
-.pane-header.is-active .pane-side-tag {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
 .pane-header-name {
   min-width: 0;
   overflow: hidden;
@@ -6673,22 +6657,6 @@ html.is-file-dragging * {
 .tree-row.is-split-secondary {
   background: color-mix(in srgb, var(--bg-hover) 72%, transparent);
   color: var(--text-primary);
-}
-
-.tree-pane-badge {
-  flex-shrink: 0;
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1;
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: var(--bg-hover);
-  color: var(--text-muted);
-}
-
-.tree-pane-badge.is-active {
-  background: var(--accent-soft);
-  color: var(--accent);
 }
 
 /* Split Drop Overlay (shown inside document stage while dragging a file or pane header) */
