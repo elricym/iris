@@ -2281,39 +2281,25 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   margin: 0 0 1.05rem;
 }
 
-.markdown-prose :is(ul, ol) {
+.markdown-prose ul, .markdown-prose ol {
   margin: 0 0 1.05rem;
-  padding-inline-start: 1.6em;
+  padding-left: 1.5rem;
 }
-.markdown-prose li :is(ul, ol) {
-  margin-block: 0.15em;
-}
-.markdown-prose ul { list-style-type: disc; }
-.markdown-prose li ul { list-style-type: circle; }
-.markdown-prose li li ul { list-style-type: square; }
+
 .markdown-prose li {
-  margin-block: 0.15em;
-  padding-inline-start: 0.15em;
+  margin: 0.3rem 0;
 }
-.markdown-prose li::marker {
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-  font-weight: 500;
-}
-.markdown-prose li:has(> input[type="checkbox"], > p:first-child > input[type="checkbox"]) {
+
+.markdown-prose li:has(> input[type="checkbox"]) {
   list-style: none;
-  position: relative;
+  margin-left: -1.35rem;
 }
-.markdown-prose li > input[type="checkbox"],
-.markdown-prose li > p:first-child > input[type="checkbox"] {
-  position: absolute;
-  left: -1.32em;
-  top: calc(0.89em - 7.5px);
-  margin: 0;
-  font-size: inherit;
+
+.markdown-prose li > input[type="checkbox"] {
   width: 15px;
   height: 15px;
-  accent-color: var(--accent);
+  vertical-align: -2px;
+  margin-right: 7px;
 }
 
 .markdown-prose blockquote {
@@ -3740,22 +3726,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   padding-top: 0.7rem;
 }
 
-/* Reserve the marker column for the entire line, including wrapped text. */
+/* Hanging indent: --lp-indent is the measured marker width, set per line by the editor */
 .cm-editor-host .cm-line.cm-lp-li {
-  position: relative;
-  padding-left: calc(6px + var(--list-inset) + var(--marker-width));
-}
-.cm-editor-host .cm-lp-li::before {
-  content: attr(data-list-marker);
-  position: absolute;
-  left: calc(6px + var(--list-inset));
-  width: calc(var(--marker-width) - 0.45em);
-  text-align: right;
-  color: var(--text-secondary);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
-  user-select: none;
+  padding-left: calc(6px + var(--lp-indent, 1.2em));
+  text-indent: calc(-1 * var(--lp-indent, 1.2em));
 }
 
 .cm-lp-strong {
@@ -3868,15 +3842,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .cm-lp-checkbox {
-  position: absolute;
-  left: calc(6px + var(--list-inset) + var(--marker-width) - 0.45em - 15px);
-  top: calc(0.89em - 7.5px);
-  font-size: inherit;
   width: 15px;
   height: 15px;
-  margin: 0;
+  vertical-align: -2px;
+  margin-right: 6px;
   cursor: pointer;
-  accent-color: var(--accent);
 }
 
 /* Welcome Screen */
@@ -6432,74 +6402,4 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar-track {
   background: transparent;
-}
-
-/* GFM table rows stay native CodeMirror lines for selection and annotations. */
-.cm-editor-host .cm-line.cm-table-row {
-  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
-  padding: 0;
-  border: solid var(--border-subtle);
-  border-width: 0 1px 1px 0;
-  font-size: 14px;
-}
-.cm-editor-host .cm-line.cm-table-header {
-  background: var(--bg-sidebar);
-  border-top-width: 1px;
-  font-weight: 600;
-}
-/* Widget buffers and mark fragments outside cells must not create grid tracks. */
-.cm-table-row > :not(.cm-table-cell) {
-  position: absolute;
-}
-.cm-table-row > .iris-note {
-  display: contents;
-}
-.cm-table-cell {
-  grid-row: 1;
-  padding: 8px 12px;
-  border-left: 1px solid var(--border-subtle);
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
-.cm-table-syntax,
-.cm-table-row > br {
-  display: none;
-}
-.cm-editor-host .cm-line.cm-table-divider {
-  height: 0;
-  min-height: 0;
-  line-height: 0;
-  overflow: hidden;
-}
-
-.md-properties-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: fit-content;
-  margin: 0 0 8px;
-  padding: 3px 7px;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  color: var(--text-muted);
-  font: 500 12px/1.5 var(--font-sans);
-  cursor: pointer;
-}
-.md-properties-toggle::-webkit-details-marker { display: none; }
-.md-properties-toggle::before { content: "▸"; }
-.md-properties[open] .md-properties-toggle::before,
-.md-properties-toggle[aria-expanded="true"]::before { content: "▾"; }
-.md-properties-toggle:hover,
-.md-properties-toggle:focus-visible {
-  background: var(--bg-hover);
-  border-color: var(--border-subtle);
-}
-.md-properties pre,
-.cm-editor-host .md-property-line,
-.cm-editor-host .md-property-line span {
-  font: 400 13px/1.65 var(--font-mono);
-  color: var(--text-secondary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }

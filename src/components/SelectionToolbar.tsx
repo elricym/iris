@@ -79,7 +79,8 @@ export function SelectionToolbar({
   latest.current = notes;
 
   useLayoutEffect(() => {
-    if (editor || !host.current) return;
+    reader.current = null;
+    if (editor || !host.current || !notes.notes.length) return;
     const index = indexReader(host.current, notes.doc, notes.notes);
     reader.current = index;
     return () => index.clear();
@@ -95,7 +96,7 @@ export function SelectionToolbar({
     }
     const timer = setTimeout(() => {
       const mark = Array.from(host.current?.querySelectorAll<HTMLElement>(".iris-note") ?? []).find(
-        (el) => el.dataset.noteId?.split(" ").includes(note.id) && !el.closest(".cm-table-syntax"),
+        (el) => el.dataset.noteId?.split(" ").includes(note.id),
       );
       if (!mark) {
         latest.current.error("当前视图无法显示该批注");
@@ -123,6 +124,7 @@ export function SelectionToolbar({
       )
         return;
       const range = selection.getRangeAt(0);
+      if (!v && !reader.current) reader.current = indexReader(root, latest.current.doc, []);
       const span = v?.state.selection.main ?? reader.current?.span(range);
       if (!span || span.to <= span.from || !latest.current.doc.slice(span.from, span.to).trim()) return;
       const rect = range.getBoundingClientRect();

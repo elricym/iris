@@ -1,6 +1,6 @@
 import type { EditorState, Range } from "@codemirror/state";
-import { syntaxTree } from "@codemirror/language";
-import { Decoration, WidgetType } from "@codemirror/view";
+import { StateEffect, StateField } from "@codemirror/state";
+import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import type { Annotation } from "../mygo";
 import { annotationSegments, noteClass } from "./annotations";
 
@@ -38,10 +38,7 @@ export function annotationMarks(state: EditorState, notes: Annotation[]) {
   for (const n of valid) {
     if (!n.comment) continue;
     // Co-located pins share a single chooser in the gutter.
-    let line = state.doc.lineAt(n.from);
-    const node = syntaxTree(state).resolveInner(n.from, 1);
-    if (node.name === "TableDelimiter" && node.parent?.name === "Table" && line.to < n.to)
-      line = state.doc.line(line.number + 1);
+    const line = state.doc.lineAt(n.from);
     const group = pins.get(line.from) ?? [];
     group.push(n);
     pins.set(line.from, group);
@@ -55,4 +52,24 @@ export function annotationMarks(state: EditorState, notes: Annotation[]) {
     );
   }
   return Decoration.set(ranges, true);
+}
+
+const replaceMarks = StateEffect.define<DecorationSet>();
+
+// An independent CodeMirror layer. It never replaces text or touches the
+// Markdown parser, cursor, history, or live preview decorations.
+export const annotationLayer = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(current, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(replaceMarks)) return effect.value;
+    }
+    return current.map(transaction.changes);
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+export function syncAnnotations(view: EditorView, notes: Annotation[]) {
+  if (!notes.length && !view.state.field(annotationLayer).size) return;
+  view.dispatch({ effects: replaceMarks.of(annotationMarks(view.state, notes)) });
 }

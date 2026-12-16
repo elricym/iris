@@ -1,10 +1,7 @@
-import { listRows } from "../lib/markdownLists";
-import { frontMatterPreview } from "../lib/frontMatterPreview";
 import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
-import { annotationMarks } from "../lib/annotationMarks";
-import { tablePreview } from "../lib/markdownTables";
+import { annotationLayer, syncAnnotations } from "../lib/annotationMarks";
 import React, { useEffect, useImperativeHandle, useRef } from "react";
-import { StateEffect, StateField, EditorState, Transaction, Range } from "@codemirror/state";
+import { EditorState, Transaction, Range } from "@codemirror/state";
 import {
   Decoration,
   DecorationSet,
@@ -17,7 +14,7 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
-import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { searchKeymap } from "@codemirror/search";
 import {
@@ -166,25 +163,41 @@ class CheckboxWidget extends WidgetType {
 
 /**
  * Obsidian-style Live Preview plugin for CodeMirror 6:
- * - On lines without a focused editing caret: hides Markdown syntax markers (#..####, **, *, `, ~~, [ ])
+ * - On lines WITHOUT the cursor/selection: hides Markdown syntax markers (#..####, **, *, `, ~~, [ ])
  *   while applying rich visual typography and interactive checkboxes.
  * - On the active cursor line: reveals the raw Markdown tokens cleanly for exact editing.
  */
-function buildLivePreviewDecorations(view: EditorView): DecorationSet {
+// List markers are measured in the editor's own font (in em, so text size changes keep it right).
+let markerCanvas: CanvasRenderingContext2D | null | undefined;
+const markerWidthCache = new Map<string, number>();
+function markerWidthEm(font: string, marker: string, tabSize: number): number {
+  const expanded = marker.includes("\t") ? marker.replace(/\t/g, " ".repeat(tabSize)) : marker;
+  const key = `${font}|${expanded}`;
+  let w = markerWidthCache.get(key);
+  if (w === undefined) {
+    if (markerCanvas === undefined) markerCanvas = document.createElement("canvas").getContext("2d");
+    if (!markerCanvas) return expanded.length * 0.5;
+    markerCanvas.font = `100px ${font}`;
+    w = markerCanvas.measureText(expanded).width / 100;
+    markerWidthCache.set(key, w);
+  }
+  return w;
+}
+
+function buildLivePreviewDecorations(view: EditorView, contentFont: string): DecorationSet {
   const ranges: Range<Decoration>[] = [];
   const doc = view.state.doc;
-  const lists = listRows(view.state,view.viewport.from,view.viewport.to);
+  const tabSize = view.state.tabSize;
 
-  // CodeMirror retains its last selection after blur, including a default
-  // cursor at offset zero on initial load. Only an editing caret reveals syntax.
   const activeLines = new Set<number>();
-  if (view.hasFocus) {
-    for (const sel of view.state.selection.ranges) {
-      if (sel.empty) activeLines.add(doc.lineAt(sel.head).number);
+  for (const sel of view.state.selection.ranges) {
+    const startLine = doc.lineAt(sel.from).number;
+    const endLine = doc.lineAt(sel.to).number;
+    for (let ln = startLine; ln <= endLine; ln++) {
+      activeLines.add(ln);
     }
   }
 
-  const metadataLines = view.state.field(frontMatterPreview).info?.lines ?? 0;
   let inFence = false;
 
   for (const { from, to } of view.visibleRanges) {
@@ -192,17 +205,13 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
     const lastLine = doc.lineAt(to).number;
 
     inFence = false;
-    for (let ln = metadataLines + 1; ln < firstLine; ln++) {
+    for (let ln = 1; ln < firstLine; ln++) {
       const t = doc.line(ln).text.trimStart();
       if (t.startsWith("```") || t.startsWith("~~~")) inFence = !inFence;
     }
 
     for (let ln = firstLine; ln <= lastLine; ln++) {
       const line = doc.line(ln);
-      if (ln <= metadataLines) {
-        ranges.push(Decoration.line({class:"md-property-line"}).range(line.from));
-        continue;
-      }
       const text = line.text;
       const trimmed = text.trimStart();
 
@@ -226,8 +235,6 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
               widget: new CodeFenceBadgeWidget(label, badge),
             }).range(line.from, line.to)
           );
-        } else if (!isActive) {
-          ranges.push(Decoration.replace({}).range(line.from, line.to));
         } else {
           ranges.push(Decoration.mark({ class: "cm-lp-marker" }).range(line.from, line.to));
         }
@@ -269,27 +276,20 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
         ranges.push(Decoration.line({ class: `cm-lp-line-h${level}` }).range(line.from));
       }
 
-      const row = lists.get(line.from);
-      // Keep markers visible while typing in the body. Moving the caret into
-      // the prefix exposes the original indentation, delimiter and task state.
-      const editingPrefix = row && isActive && view.state.selection.ranges.some(
-        sel => sel.empty && sel.head >= line.from && sel.head < row.content
-      );
-      if (row && !editingPrefix) {
-        const task = row.checkbox !== undefined;
-        ranges.push(Decoration.line({
-          class: "cm-lp-li",
-          attributes: {
-            "data-list-marker": task ? "" : row.label,
-            style: `--list-inset:${row.inset}em;--marker-width:${row.width}em`,
-          },
-        }).range(line.from));
-        if (row.content > line.from) {
-          const widget = row.checkbox === undefined ? undefined : new CheckboxWidget(
-            doc.sliceString(row.checkbox, row.checkbox + 3).toLowerCase() === "[x]", row.checkbox
-          );
-          ranges.push(Decoration.replace({widget}).range(line.from, row.content));
-        }
+      // List items: wrapped lines hang under the text, not under the bullet / number.
+      const liMatch = /^(\s*)([-*+]|\d{1,9}[.)])\s+(\[[ xX]\](\s+))?/.exec(text);
+      if (liMatch && !hMatch) {
+        // Inactive task items replace everything up to "[x]" with a 15px + 6px checkbox widget.
+        const isCheckboxWidget = !isActive && Boolean(liMatch[3]) && /^[-*+]$/.test(liMatch[2] ?? "");
+        const indent = isCheckboxWidget
+          ? `calc(21px + ${markerWidthEm(contentFont, liMatch[4] ?? " ", tabSize).toFixed(3)}em)`
+          : `${markerWidthEm(contentFont, liMatch[0], tabSize).toFixed(3)}em`;
+        ranges.push(
+          Decoration.line({
+            class: "cm-lp-li",
+            attributes: { style: `--lp-indent: ${indent}` },
+          }).range(line.from)
+        );
       }
 
       // 2. Blockquotes
@@ -299,6 +299,18 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
         if (!isActive) {
           ranges.push(Decoration.replace({}).range(line.from, line.from + qMatch[0].length));
         }
+      }
+
+      // 3. Task checkboxes (- [ ] / - [x])
+      const cbMatch = /^(\s*[-*+]\s+)(\[[ xX]\])/.exec(text);
+      if (cbMatch && cbMatch[1] && cbMatch[2] && !isActive) {
+        const boxStart = line.from + cbMatch[1].length;
+        const checked = cbMatch[2].toLowerCase() === "[x]";
+        ranges.push(
+          Decoration.replace({
+            widget: new CheckboxWidget(checked, boxStart),
+          }).range(line.from, boxStart + 3)
+        );
       }
 
       // 4. Inline patterns: `code`, [label](url), bare URLs, **bold**, *italic*, ~~strike~~, [[WikiLink]]
@@ -452,7 +464,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
         );
       }
 
-      const boldRe = /([*]{2,3})([^*]+)\1/g;
+      const boldRe = /\*\*([^*]+)\*\*/g;
       while ((m = boldRe.exec(text)) !== null) {
         const localStart = m.index;
         const localEnd = localStart + m[0].length;
@@ -465,19 +477,16 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
         }
         const start = line.from + localStart;
         const end = line.from + localEnd;
-        const width = m[1]!.length;
-        const cls = width === 3 ? "cm-lp-strong cm-lp-em" : "cm-lp-strong";
         if (!isActive) {
-          ranges.push(Decoration.replace({}).range(start, start + width));
-          ranges.push(Decoration.mark({ class: cls }).range(start + width, end - width));
-          ranges.push(Decoration.replace({}).range(end - width, end));
+          ranges.push(Decoration.replace({}).range(start, start + 2));
+          ranges.push(Decoration.mark({ class: "cm-lp-strong" }).range(start + 2, end - 2));
+          ranges.push(Decoration.replace({}).range(end - 2, end));
         } else {
-          ranges.push(Decoration.mark({ class: cls }).range(start, end));
+          ranges.push(Decoration.mark({ class: "cm-lp-strong" }).range(start, end));
         }
       }
 
       const italicRe = /(?<!\*)\*(?!\*)([^*\n]+)(?<!\*)\*(?!\*)/g;
-      if (row) italicRe.lastIndex = row.content - line.from;
       while ((m = italicRe.exec(text)) !== null) {
         const localStart = m.index;
         const localEnd = localStart + m[0].length;
@@ -561,13 +570,14 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 const livePreviewPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
+    contentFont: string;
     constructor(view: EditorView) {
-      this.decorations = buildLivePreviewDecorations(view);
+      this.contentFont = getComputedStyle(view.contentDOM).fontFamily;
+      this.decorations = buildLivePreviewDecorations(view, this.contentFont);
     }
     update(update: ViewUpdate) {
-      if (update.docChanged || update.selectionSet || update.focusChanged || update.viewportChanged ||
-          syntaxTree(update.startState) !== syntaxTree(update.state)) {
-        this.decorations = buildLivePreviewDecorations(update.view);
+      if (update.docChanged || update.selectionSet || update.viewportChanged) {
+        this.decorations = buildLivePreviewDecorations(update.view, this.contentFont);
       }
     }
   },
@@ -575,18 +585,6 @@ const livePreviewPlugin = ViewPlugin.fromClass(
     decorations: (v) => v.decorations,
   }
 );
-
-const replaceMarks = StateEffect.define<DecorationSet>();
-const noteMarks = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
-  update(current, transaction) {
-    for (const effect of transaction.effects) {
-      if (effect.is(replaceMarks)) return effect.value;
-    }
-    return current.map(transaction.changes);
-  },
-  provide: field => EditorView.decorations.from(field),
-});
 
 export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEditorProps>(
   function MarkdownEditor(
@@ -728,16 +726,14 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
           markdown({ base: markdownLanguage, codeLanguages: languages }),
           syntaxHighlighting(editorialHighlight),
           EditorView.lineWrapping,
-          frontMatterPreview,
           livePreviewPlugin,
-          noteMarks,
-          tablePreview,
+          annotationLayer,
           linkClickHandler,
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((tr) => tr.annotation(Transaction.remote))) {
               const next = update.state.doc.toString();
-              notesRef.current.mapChanges(next, update.changes);
               onChangeRef.current(next);
+              notesRef.current.mapChanges(next, update.changes);
             }
           }),
         ],
@@ -766,15 +762,14 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
     }, [value]);
 
     useEffect(() => {
-      const view = viewRef.current;
-      if (!view) return;
-      if (!notes.notes.length && !view.state.field(noteMarks).size) return;
-      view.dispatch({ effects: replaceMarks.of(annotationMarks(view.state, notes.notes)) });
+      if (viewRef.current) syncAnnotations(viewRef.current, notes.notes);
     }, [fileKey, notes.notes]);
 
-    return <>
-      <div ref={hostRef} className="cm-editor-host scroller doc-enter" />
-      <SelectionToolbar key={fileKey} host={hostRef} editor={viewRef} notes={notes} onAI={onAI} />
-    </>;
+    return (
+      <>
+        <div ref={hostRef} className="cm-editor-host scroller doc-enter" />
+        <SelectionToolbar key={fileKey} host={hostRef} editor={viewRef} notes={notes} onAI={onAI} />
+      </>
+    );
   }
 );

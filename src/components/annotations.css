@@ -198,9 +198,6 @@
   top: 0;
   cursor: pointer;
 }
-.cm-editor-host .cm-table-row .note-pin {
-  top: 8px;
-}
 .note-choices {
   display: grid;
   max-height: min(260px, 50vh);

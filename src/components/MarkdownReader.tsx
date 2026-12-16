@@ -1,4 +1,3 @@
-import { frontMatter } from "../lib/frontMatter";
 import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
 import React, { useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { marked, Renderer, type Token, type Tokens, type TokensList } from "marked";
@@ -36,7 +35,7 @@ export function extractOutline(md: string): OutlineHeading[] {
   const headings: OutlineHeading[] = [];
   let inFence = false;
   const lines = md.split("\n");
-  for (let i = frontMatter(md)?.lines ?? 0; i < lines.length; i++) {
+  for (let i = 0; i < lines.length; i++) {
     const trimmed = (lines[i] ?? "").trim();
     if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
       inFence = !inFence;
@@ -250,10 +249,9 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
       },
     }));
 
-    const metadata = useMemo(() => frontMatter(content), [content]);
     const segments = useMemo(() => {
       // Protect fenced code blocks and inline backtick code spans before converting [[WikiLink]]
-      const parts = content.slice(metadata?.body ?? 0).split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g);
+      const parts = content.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g);
       const transformed = parts
         .map((part, idx) => {
           if (idx % 2 === 1) return part;
@@ -292,7 +290,7 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
 
       const tokens = marked.lexer(transformed, { gfm: true, breaks: false });
       return parseTokensToSegments(tokens, tokens.links, renderer);
-    }, [content, metadata]);
+    }, [content]);
 
     useEffect(() => {
       const root = scrollRef.current;
@@ -345,20 +343,14 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
 
     return (
       <>
-      <div ref={scrollRef} className="document-scroll scroller doc-enter">
-        <div className="document-measure">
-          {metadata && (
-            <details className="md-properties">
-              <summary className="md-properties-toggle">文档属性</summary>
-              <pre>{metadata.raw}</pre>
-            </details>
-          )}
-          <article className="markdown-prose" onClick={handleClick}>
-            {renderSegments(segments)}
-          </article>
+        <div ref={scrollRef} className="document-scroll scroller doc-enter">
+          <div className="document-measure">
+            <article className="markdown-prose" onClick={handleClick}>
+              {renderSegments(segments)}
+            </article>
+          </div>
         </div>
-      </div>
-      {annotationProps && <SelectionToolbar host={scrollRef} {...annotationProps} />}
+        {annotationProps && <SelectionToolbar host={scrollRef} {...annotationProps} />}
       </>
     );
   }

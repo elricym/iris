@@ -1,4 +1,3 @@
-import { frontMatter } from "./frontMatter";
 import { annotationSegments, noteClass } from "./annotations";
 import type { Annotation } from "../mygo";
 
@@ -15,80 +14,85 @@ export function visibleSource(doc: string) {
 export function indexReader(root: HTMLElement, source: string, notes: Annotation[]) {
   const doc = visibleSource(source);
   const segments = annotationSegments(notes);
-  const positions = new WeakMap<Node, number>();
+  const positions = new WeakMap<Node, { offset: number; start: number }[]>();
   const marks: HTMLElement[] = [];
   const pinned = new Set<string>();
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  let cursor = frontMatter(source)?.body ?? 0;
+  let cursor = 0;
   const nodes: Text[] = [];
   while (walker.nextNode()) nodes.push(walker.currentNode as Text);
-  const splitParents = new Set<HTMLElement>();
-  for (let node of nodes) {
+  for (const node of nodes) {
     if (!node.data.trim() || !node.parentElement?.closest(".md-html-chunk")) continue;
-    // Marked removes the list indentation after a soft break. Map each
-    // rendered line independently so source offsets still include it.
-    if (node.parentElement.closest("li") && node.data.includes("\n")) {
-      splitParents.add(node.parentElement);
-      for (const part of node.data.split("\n").slice(0, -1)) {
-        const rest = node.splitText(part.length + 1);
-        indexText(node);
-        node = rest;
-      }
-    }
-    indexText(node);
-  }
-  function indexText(node: Text) {
-    if (!node.data.trim()) return;
-    const text = node.data;
-    let start = doc.indexOf(text, cursor);
-    if (start === -1) {
-      const trimmed = doc.indexOf(text.trim(), cursor);
-      if (trimmed < 0) return;
-      start = trimmed - text.indexOf(text.trim());
-    }
-    cursor = start + text.length;
-    positions.set(node, start);
+    // Marked strips continuation indentation. Record offsets without splitting
+    // the reader's text nodes until an actual highlight intersects the text.
+    const lines = node.parentElement.closest("li") ? node.data.split(/(?<=\n)/) : [node.data];
     let tail = node;
-    let offset = start;
-    for (const note of segments) {
-      if (note.from < 0 || note.to <= offset || note.from >= cursor) continue;
-      if (note.from > offset) {
-        tail = tail.splitText(note.from - offset);
-        offset = note.from;
-        positions.set(tail, offset);
+    let offset = 0;
+    for (const text of lines) {
+      let start = doc.indexOf(text, cursor);
+      if (start < 0 && text.trim()) {
+        const trimmed = doc.indexOf(text.trim(), cursor);
+        if (trimmed >= 0) start = trimmed - text.indexOf(text.trim());
       }
-      const part = tail;
-      if (note.to < cursor) {
-        tail = part.splitText(note.to - offset);
-        offset = note.to;
-        positions.set(tail, offset);
+      if (start < 0 || !text.trim()) {
+        offset += text.length;
+        continue;
       }
-      const mark = document.createElement("mark");
-      mark.className = noteClass(note);
-      for (const comment of note.comments) {
-        if (pinned.has(comment.id)) continue;
-        mark.classList.add("note-pin");
-        pinned.add(comment.id);
+      cursor = start + text.length;
+      const points = positions.get(tail) ?? [];
+      points.push({ offset, start });
+      positions.set(tail, points);
+      for (const note of segments) {
+        if (note.from >= cursor) break;
+        if (note.to <= start) continue;
+        const left = Math.max(start, note.from);
+        const right = Math.min(cursor, note.to);
+        const cut = offset + left - start;
+        if (cut > 0) {
+          tail = tail.splitText(cut);
+          positions.set(tail, [{ offset: 0, start: left }]);
+        }
+        const part = tail;
+        if (right - left < part.length) {
+          tail = part.splitText(right - left);
+          positions.set(tail, [{ offset: 0, start: right }]);
+        }
+        const mark = document.createElement("mark");
+        mark.className = noteClass(note);
+        for (const comment of note.comments) {
+          if (pinned.has(comment.id)) continue;
+          mark.classList.add("note-pin");
+          pinned.add(comment.id);
+        }
+        mark.dataset.noteId = note.ids;
+        mark.title = note.comments.map((n) => n.comment).join("\n");
+        part.replaceWith(mark);
+        mark.append(part);
+        marks.push(mark);
+        offset = 0;
+        start = right;
+        if (right === cursor) break;
       }
-      mark.dataset.noteId = note.ids;
-      mark.title = note.comments.map((n) => n.comment).join("\n");
-      part.replaceWith(mark);
-      mark.append(part);
-      marks.push(mark);
-      if (note.to >= cursor) break;
+      offset += cursor - start;
+    }
+  }
+  function sourceOffset(node: Node, offset: number) {
+    const points = positions.get(node);
+    if (!points) return;
+    for (let i = points.length - 1; i >= 0; i--) {
+      const point = points[i]!;
+      if (point.offset <= offset) return point.start + offset - point.offset;
     }
   }
   return {
     span(range: Range) {
-      const a = positions.get(range.startContainer),
-        b = positions.get(range.endContainer);
-      if (a === undefined || b === undefined) return null;
-      return { from: a + range.startOffset, to: b + range.endOffset };
+      const from = sourceOffset(range.startContainer, range.startOffset);
+      const to = sourceOffset(range.endContainer, range.endOffset);
+      return from === undefined || to === undefined ? null : { from, to };
     },
     clear() {
       const parents = new Set(marks.map((m) => m.parentElement));
       for (const mark of marks) mark.replaceWith(...mark.childNodes);
-      for (const p of splitParents) parents.add(p);
       for (const p of parents) p?.normalize();
     },
   };
