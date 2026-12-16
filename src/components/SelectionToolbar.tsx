@@ -66,6 +66,7 @@ export function SelectionToolbar({
   const [popup, setPopup] = useState<Popup>();
   const [color, setColor] = useState(() => localStorage.getItem("iris.highlight") || "yellow");
   const box = useRef<HTMLDivElement>(null);
+  const blockMenu = useRef<HTMLDivElement>(null);
   const reader = useRef<ReturnType<typeof indexReader> | null>(null);
   const view = editor?.current;
   const lastDoc = useRef(notes.doc);
@@ -209,6 +210,13 @@ export function SelectionToolbar({
         if (box.current) {
           e.preventDefault();
           e.stopPropagation();
+          if (blockMenu.current?.querySelector(".note-blocks")) {
+            if (blockMenu.current.contains(document.activeElement)) {
+              blockMenu.current.querySelector("button")?.focus();
+            }
+            setPopup((p) => p && { ...p, menu: "tools" });
+            return;
+          }
           if (editor?.current) editor.current.focus();
           close();
         }
@@ -274,6 +282,16 @@ export function SelectionToolbar({
     el.style.top =
       Math.max(8, Math.min(innerHeight - el.offsetHeight - 8, above >= 8 ? above : popup.bottom + 8)) +
       "px";
+    const trigger = blockMenu.current;
+    const list = trigger?.querySelector<HTMLElement>(".note-blocks");
+    if (trigger && list) {
+      const rect = trigger.getBoundingClientRect();
+      const below = innerHeight - rect.bottom - 16;
+      const above = rect.top - 16;
+      const up = below < list.scrollHeight + 2 && above > below;
+      trigger.classList.toggle("opens-up", up);
+      list.style.maxHeight = Math.max(0, up ? above : below) + "px";
+    }
   }, [popup]);
 
   const canFormatSelection = Boolean(onEdit && !popup?.note && !editor);
@@ -357,16 +375,55 @@ export function SelectionToolbar({
           ))}
         </div>
       )}
-      {menu === "tools" && (
+      {(menu === "tools" || menu === "blocks") && (
         <>
           {formatState && !popup.note && (
             <>
-              <button onClick={() => open("blocks")} title="段落类型">
-                {blockIndex(formatState) >= 1 && blockIndex(formatState) <= 4
-                  ? "H" + blockIndex(formatState)
-                  : (blocks[blockIndex(formatState)] ?? "标题")}
-                <ChevronDown />
-              </button>
+              <div
+                className="note-block-menu"
+                ref={blockMenu}
+                onMouseEnter={() => open("blocks")}
+                onMouseLeave={(event) => {
+                  if (!event.currentTarget.contains(document.activeElement)) open("tools");
+                }}
+                onBlur={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) open("tools");
+                }}
+              >
+                <button
+                  title="段落类型"
+                  aria-expanded={menu === "blocks"}
+                  onClick={() => open("blocks")}
+                >
+                  {blockIndex(formatState) >= 1 && blockIndex(formatState) <= 4
+                    ? "H" + blockIndex(formatState)
+                    : (blocks[blockIndex(formatState)] ?? "标题")}
+                  <ChevronDown />
+                </button>
+                {menu === "blocks" && (
+                  <div className="note-block-popover">
+                    <div className="note-blocks">
+                      {blocks.map((label, index) => (
+                        <button
+                          key={label}
+                          aria-pressed={index === blockIndex(formatState)}
+                          onClick={() => {
+                            const spec = formatBlock(formatState, index);
+                            if (view) {
+                              view.dispatch(spec);
+                              view.focus();
+                            } else onEdit?.({ from, to }, spec);
+                            close();
+                          }}
+                        >
+                          {index >= 1 && index <= 4 ? "H" + index + " " : ""}
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
               <i />
               {inline.map(([kind, label, Icon]) => (
                 <button
@@ -462,27 +519,6 @@ export function SelectionToolbar({
             {view ? "AI 修改" : "询问 AI"}
           </button>
         </>
-      )}
-      {menu === "blocks" && formatState && (
-        <div className="note-blocks">
-          {blocks.map((label, index) => (
-            <button
-              key={label}
-              aria-pressed={index === blockIndex(formatState)}
-              onClick={() => {
-                const spec = formatBlock(formatState, index);
-                if (view) {
-                  view.dispatch(spec);
-                  view.focus();
-                } else onEdit?.({ from, to }, spec);
-                close();
-              }}
-            >
-              {index >= 1 && index <= 4 ? "H" + index + " " : ""}
-              {label}
-            </button>
-          ))}
-        </div>
       )}
       {menu === "colors" &&
         Object.entries(colors).map(([shade, label]) => (
