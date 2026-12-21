@@ -903,18 +903,40 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   letter-spacing: 0.02em;
 }
 
-.draft-nav-row {
+/* Keep the button and row corner arcs concentric. */
+.sidebar-scroll { --action-inset: calc(var(--radius-md) - var(--radius-sm)); }
+.file-tree-header { padding: var(--action-inset) var(--action-inset) var(--action-inset) 8px; }
+.file-tree-actions { display: flex; gap: var(--action-inset); }
+.file-tree-actions .icon-btn,
+.nav-action-row .icon-btn { width: 24px; height: 24px; border-radius: var(--radius-sm); }
+
+/* Keep the label and its separate actions inside one rounded highlight. */
+.nav-action-row {
   display: flex;
   align-items: center;
+  padding-inline: var(--action-inset);
+  min-height: calc(24px + 2 * var(--action-inset));
+  border-radius: var(--radius-md);
+  transition: background-color 120ms ease;
 }
 
-.draft-nav-row .nav-item { flex: 1; padding-inline: 5px; }
-.draft-nav-row .icon-btn { width: 23px; height: 24px; }
-#recent-drafts { margin-left: 23px; }
-.draft-nav-row button:focus-visible, #recent-drafts button:focus-visible {
-  background: var(--bg-active);
-  border-color: var(--accent);
+.nav-action-row:hover {
+  background: var(--bg-hover);
 }
+
+.nav-action-row .nav-item {
+  flex: 1;
+  padding-inline: 3px;
+  background: transparent;
+}
+.sidebar .icon-btn:hover { color: var(--accent); background: var(--accent-soft); }
+.sidebar button:focus-visible { background-color: var(--accent-soft); border-color: var(--accent); }
+#recent-drafts { margin-left: 23px; }
+.bookmark-row .nav-item svg { color: var(--accent); }
+.bookmark-row small { display: block; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; }
+
+.bookmark-toggle.is-active:is(:hover, :focus-visible) > svg:first-child,
+.bookmark-toggle.is-active:not(:hover, :focus-visible) > svg:last-child { display: none; }
 
 .nav-item {
   display: flex;
@@ -943,6 +965,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--text-primary);
   font-weight: 500;
 }
+
+.nav-action-row:has(.nav-item.active) { background: var(--bg-active); }
+.nav-action-row .nav-item:is(:hover, .active) { background: transparent; }
 
 .nav-item-label {
   flex: 1;
