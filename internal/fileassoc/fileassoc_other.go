@@ -12,12 +12,12 @@ func getMarkdownDefaultStatus() DefaultAppStatus {
 	}
 }
 
-func setDefaultFileGroups(_ []string) (DefaultAppStatus, error) {
+func setDefaultMarkdownApp() (DefaultAppStatus, error) {
 	st := getMarkdownDefaultStatus()
 	return st, errors.New(st.Reason)
 }
 
-func restoreDefaultFileGroups() (DefaultAppStatus, error) {
+func restoreDefaultMarkdownApp() (DefaultAppStatus, error) {
 	st := getMarkdownDefaultStatus()
 	return st, errors.New(st.Reason)
 }

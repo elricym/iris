@@ -29,11 +29,6 @@ interface FilePreviewDialogProps {
 
 function isIrisDefaultForFile(stat: FileStat | undefined, status: DefaultAppStatus | null | undefined): boolean {
   if (!stat || stat.isDir || !status?.supported) return false;
-  const ext = stat.ext.replace(/^\./, "").toLowerCase();
-  if (!ext) return false;
-  for (const g of status.groups ?? []) {
-    if (g.isDefault && g.extensions.includes(ext)) return true;
-  }
   return stat.kind === "markdown" && Boolean(status.isDefault);
 }
 

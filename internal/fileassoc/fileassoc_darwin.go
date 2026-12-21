@@ -20,9 +20,7 @@ const (
 	kLSRolesEditor uint32 = 0x00000004
 
 	utTagClassFilenameExtension = "public.filename-extension"
-	// utData matches UTType(filenameExtension:) and Finder's UTI resolution for both
-	// static UTIs (public.json, net.daringfireball.markdown) and dynamic UTIs (dyn.ah62d4rv4ge...).
-	utData = "public.data"
+	utData                      = "public.data"
 
 	defaultBundleID         = "com.iris.app"
 	fallbackRestoreBundleID = "com.apple.TextEdit"
@@ -187,81 +185,28 @@ func copyDefaultHandlerID(uti string) string {
 	return ""
 }
 
-func resolveAppNameForBundleID(bundleID string, cache map[string]string) string {
+func resolveAppNameForBundleID(bundleID string) string {
 	if bundleID == "" {
 		return ""
 	}
-	key := strings.ToLower(bundleID)
-	if cached, ok := cache[key]; ok {
-		return cached
-	}
 	cfID := makeCFString(bundleID)
 	if cfID == 0 {
-		cache[key] = bundleID
 		return bundleID
 	}
 	defer cfRelease(cfID)
 
 	arr := lsCopyApplicationURLsForBundleID(cfID, 0)
 	if arr == 0 {
-		cache[key] = bundleID
 		return bundleID
 	}
 	defer cfRelease(arr)
 
-	name := bundleID
 	if cfArrayGetCount(arr) > 0 {
 		firstURL := cfArrayGetValueAtIndex(arr, 0)
 		appPath := cfURLToPath(firstURL)
-		name = appDisplayNameFromPath(appPath, bundleID)
+		return appDisplayNameFromPath(appPath, bundleID)
 	}
-	cache[key] = name
-	return name
-}
-
-func inspectGroup(spec FileGroupSpec, targetBundleID string, utiHandlers map[string]string, nameCache map[string]string) FileGroupStatus {
-	defaultCount := 0
-	var otherNames []string
-	for _, ext := range spec.Extensions {
-		uti := preferredUTIForExt(ext)
-		if uti == "" {
-			continue
-		}
-		handlerID, cached := utiHandlers[uti]
-		if !cached {
-			handlerID = copyDefaultHandlerID(uti)
-			utiHandlers[uti] = handlerID
-		}
-		if targetBundleID != "" && handlerID != "" && strings.EqualFold(handlerID, targetBundleID) {
-			defaultCount++
-			continue
-		}
-		if handlerID != "" {
-			otherNames = append(otherNames, resolveAppNameForBundleID(handlerID, nameCache))
-		}
-	}
-
-	total := len(spec.Extensions)
-	isDefault := total > 0 && defaultCount == total
-	handlerSummary := ""
-	if isDefault {
-		handlerSummary = "Iris"
-	} else {
-		handlerSummary = summarizeHandlerNames(otherNames)
-	}
-
-	exts := make([]string, len(spec.Extensions))
-	copy(exts, spec.Extensions)
-	return FileGroupStatus{
-		ID:                 string(spec.ID),
-		Label:              spec.Label,
-		Description:        spec.Description,
-		Extensions:         exts,
-		IsDefault:          isDefault,
-		DefaultCount:       defaultCount,
-		TotalCount:         total,
-		CurrentHandlerName: handlerSummary,
-	}
+	return bundleID
 }
 
 func getMarkdownDefaultStatus() DefaultAppStatus {
@@ -289,46 +234,27 @@ func getMarkdownDefaultStatus() DefaultAppStatus {
 		targetBundleID = defaultBundleID
 	}
 
-	utiHandlers := make(map[string]string, 64)
-	nameCache := make(map[string]string, 16)
-	nameCache[strings.ToLower(targetBundleID)] = "Iris"
-
-	primaryUTI := primaryMarkdownUTI()
-	currentID := copyDefaultHandlerID(primaryUTI)
-	utiHandlers[primaryUTI] = currentID
-
-	isPrimaryMdDefault := currentID != "" && strings.EqualFold(currentID, targetBundleID)
+	currentID := copyDefaultHandlerID(primaryMarkdownUTI())
+	isDefault := currentID != "" && strings.EqualFold(currentID, targetBundleID)
 	currentName := ""
-	if isPrimaryMdDefault {
+	if isDefault {
 		currentName = "Iris"
 	} else if currentID != "" {
-		currentName = resolveAppNameForBundleID(currentID, nameCache)
-	}
-
-	groups := make([]FileGroupStatus, 0, len(RecommendedGroups))
-	allDefault := len(RecommendedGroups) > 0
-	for _, spec := range RecommendedGroups {
-		gs := inspectGroup(spec, targetBundleID, utiHandlers, nameCache)
-		if !gs.IsDefault {
-			allDefault = false
-		}
-		groups = append(groups, gs)
+		currentName = resolveAppNameForBundleID(currentID)
 	}
 
 	return DefaultAppStatus{
 		Supported:          true,
 		CanSet:             canSet,
-		IsDefault:          isPrimaryMdDefault,
-		AllDefault:         allDefault,
+		IsDefault:          isDefault,
 		BundleID:           bundleID,
 		CurrentHandlerID:   currentID,
 		CurrentHandlerName: currentName,
 		Reason:             reason,
-		Groups:             groups,
 	}
 }
 
-func setDefaultFileGroups(groupIDs []string) (DefaultAppStatus, error) {
+func setDefaultMarkdownApp() (DefaultAppStatus, error) {
 	if err := loadFrameworks(); err != nil {
 		return getMarkdownDefaultStatus(), fmt.Errorf("无法加载 macOS Launch Services: %w", err)
 	}
@@ -342,78 +268,50 @@ func setDefaultFileGroups(groupIDs []string) (DefaultAppStatus, error) {
 		return st, errors.New(st.Reason)
 	}
 
-	selected := selectGroupSpecs(groupIDs)
-	if len(selected) == 0 {
-		return getMarkdownDefaultStatus(), errors.New("未选择有效的文件类型分组")
-	}
-
-	// Ensure Launch Services knows about this .app bundle even if it was just moved or built.
+	// Register this .app bundle so Launch Services silently indexes all Info.plist Owner-rank types (zero popups).
 	if bundleURL != 0 {
 		_ = lsRegisterURL(bundleURL, 1)
 	}
 
-	cfBundleID := makeCFString(bundleID)
-	if cfBundleID == 0 {
-		return getMarkdownDefaultStatus(), errors.New("无法创建应用标识 CFString")
+	uti := primaryMarkdownUTI()
+	cur := copyDefaultHandlerID(uti)
+	if cur != "" && strings.EqualFold(cur, bundleID) {
+		return getMarkdownDefaultStatus(), nil
 	}
-	defer cfRelease(cfBundleID)
 
-	var candidates []string
-	for _, spec := range selected {
-		candidates = append(candidates, spec.ExtraUTIs...)
-		for _, ext := range spec.Extensions {
-			if u := preferredUTIForExt(ext); u != "" {
-				candidates = append(candidates, u)
-			}
-		}
-	}
-	utis := dedupeUTIs(candidates)
-
-	// Record each UTI's previous non-Iris handler before overwriting so turning the switch off restores it cleanly.
-	backupPath := defaultBackupPath()
-	backup := loadHandlerBackup(backupPath)
-	backupChanged := false
-	for _, uti := range utis {
-		cur := copyDefaultHandlerID(uti)
-		if cur != "" && !strings.EqualFold(cur, bundleID) {
-			if backup[uti] != cur {
-				backup[uti] = cur
-				backupChanged = true
-			}
-		}
-	}
-	if backupChanged {
+	// Save the previous non-Iris handler so turning the switch off restores it cleanly.
+	if cur != "" {
+		backupPath := defaultBackupPath()
+		backup := loadHandlerBackup(backupPath)
+		backup[uti] = cur
 		_ = saveHandlerBackup(backupPath, backup)
 	}
 
-	succeeded := 0
-	var lastErr error
-	for _, uti := range utis {
-		cfUTI := makeCFString(uti)
-		if cfUTI == 0 {
-			continue
+	// Only call LSSetDefaultRoleHandlerForContentType ONCE for the single primary Markdown UTI
+	// and kLSRolesAll, so modern macOS shows at most one confirmation dialog instead of a popup flood.
+	cfUTI := makeCFString(uti)
+	cfBundleID := makeCFString(bundleID)
+	if cfUTI == 0 || cfBundleID == 0 {
+		if cfUTI != 0 {
+			cfRelease(cfUTI)
 		}
-		// Set kLSRolesAll (used by Finder double-click and NSWorkspace), and also align
-		// editor/viewer roles so no stale per-role override remains for another app.
-		status := lsSetDefaultRoleHandlerForContentType(cfUTI, kLSRolesAll, cfBundleID)
-		_ = lsSetDefaultRoleHandlerForContentType(cfUTI, kLSRolesEditor, cfBundleID)
-		_ = lsSetDefaultRoleHandlerForContentType(cfUTI, kLSRolesViewer, cfBundleID)
-		cfRelease(cfUTI)
-		if status == 0 {
-			succeeded++
-		} else {
-			lastErr = fmt.Errorf("macOS Launch Services 返回错误码 %d（UTI: %s）", status, uti)
+		if cfBundleID != 0 {
+			cfRelease(cfBundleID)
 		}
+		return getMarkdownDefaultStatus(), errors.New("无法创建 CFString 参数")
 	}
+	status := lsSetDefaultRoleHandlerForContentType(cfUTI, kLSRolesAll, cfBundleID)
+	cfRelease(cfBundleID)
+	cfRelease(cfUTI)
 
 	updated := getMarkdownDefaultStatus()
-	if succeeded == 0 && lastErr != nil {
-		return updated, lastErr
+	if status != 0 {
+		return updated, fmt.Errorf("macOS Launch Services 返回错误码 %d", status)
 	}
 	return updated, nil
 }
 
-func restoreDefaultFileGroups() (DefaultAppStatus, error) {
+func restoreDefaultMarkdownApp() (DefaultAppStatus, error) {
 	if err := loadFrameworks(); err != nil {
 		return getMarkdownDefaultStatus(), fmt.Errorf("无法加载 macOS Launch Services: %w", err)
 	}
@@ -427,41 +325,36 @@ func restoreDefaultFileGroups() (DefaultAppStatus, error) {
 		return st, errors.New(st.Reason)
 	}
 
-	var candidates []string
-	for _, spec := range RecommendedGroups {
-		candidates = append(candidates, spec.ExtraUTIs...)
-		for _, ext := range spec.Extensions {
-			if u := preferredUTIForExt(ext); u != "" {
-				candidates = append(candidates, u)
-			}
-		}
+	uti := primaryMarkdownUTI()
+	cur := copyDefaultHandlerID(uti)
+	if cur == "" || !strings.EqualFold(cur, bundleID) {
+		return getMarkdownDefaultStatus(), nil
 	}
-	utis := dedupeUTIs(candidates)
-	backup := loadHandlerBackup(defaultBackupPath())
 
-	for _, uti := range utis {
-		cur := copyDefaultHandlerID(uti)
-		if cur == "" || !strings.EqualFold(cur, bundleID) {
-			continue
-		}
-		prevID := strings.TrimSpace(backup[uti])
-		if prevID == "" || strings.EqualFold(prevID, bundleID) {
-			prevID = fallbackRestoreBundleID
-		}
-		cfUTI := makeCFString(uti)
-		cfPrev := makeCFString(prevID)
-		if cfUTI != 0 && cfPrev != 0 {
-			_ = lsSetDefaultRoleHandlerForContentType(cfUTI, kLSRolesAll, cfPrev)
-			_ = lsSetDefaultRoleHandlerForContentType(cfUTI, kLSRolesEditor, cfPrev)
-			_ = lsSetDefaultRoleHandlerForContentType(cfUTI, kLSRolesViewer, cfPrev)
+	backup := loadHandlerBackup(defaultBackupPath())
+	prevID := strings.TrimSpace(backup[uti])
+	if prevID == "" || strings.EqualFold(prevID, bundleID) {
+		prevID = fallbackRestoreBundleID
+	}
+
+	cfUTI := makeCFString(uti)
+	cfPrev := makeCFString(prevID)
+	if cfUTI == 0 || cfPrev == 0 {
+		if cfUTI != 0 {
+			cfRelease(cfUTI)
 		}
 		if cfPrev != 0 {
 			cfRelease(cfPrev)
 		}
-		if cfUTI != 0 {
-			cfRelease(cfUTI)
-		}
+		return getMarkdownDefaultStatus(), errors.New("无法创建 CFString 参数")
 	}
+	status := lsSetDefaultRoleHandlerForContentType(cfUTI, kLSRolesAll, cfPrev)
+	cfRelease(cfPrev)
+	cfRelease(cfUTI)
 
-	return getMarkdownDefaultStatus(), nil
+	updated := getMarkdownDefaultStatus()
+	if status != 0 {
+		return updated, fmt.Errorf("macOS Launch Services 返回错误码 %d", status)
+	}
+	return updated, nil
 }

@@ -2050,62 +2050,28 @@ git status --short
       emit("update:state", { ...mockUpdateState });
     },
 
-    "AppService.GetDefaultMarkdownAppStatus": () => ({
-      ...mockDefaultAppStatus,
-      groups: mockDefaultAppStatus.groups.map((g) => ({ ...g })),
-    }),
+    "AppService.GetDefaultMarkdownAppStatus": () => ({ ...mockDefaultAppStatus }),
 
-    "AppService.SetDefaultMarkdownApp": () => handlers["AppService.SetDefaultFileGroups"]!(["markdown"]),
-
-    "AppService.SetDefaultFileGroups": (groupIDs: string[]) => {
-      const targetAll = !groupIDs || groupIDs.length === 0;
-      const set = new Set(groupIDs ?? []);
+    "AppService.SetDefaultMarkdownApp": () => {
       mockDefaultAppStatus = {
         ...mockDefaultAppStatus,
-        groups: mockDefaultAppStatus.groups.map((g) => {
-          if (!targetAll && !set.has(g.id)) return g;
-          return {
-            ...g,
-            isDefault: true,
-            defaultCount: g.totalCount,
-            currentHandlerName: "Iris",
-          };
-        }),
+        isDefault: true,
+        currentHandlerId: mockDefaultAppStatus.bundleId,
+        currentHandlerName: "Iris",
       };
-      const mdGroup = mockDefaultAppStatus.groups.find((g) => g.id === "markdown");
-      mockDefaultAppStatus.isDefault = Boolean(mdGroup?.isDefault);
-      mockDefaultAppStatus.allDefault = mockDefaultAppStatus.groups.every((g) => g.isDefault);
-      if (mockDefaultAppStatus.isDefault) {
-        mockDefaultAppStatus.currentHandlerId = mockDefaultAppStatus.bundleId;
-        mockDefaultAppStatus.currentHandlerName = "Iris";
-      }
-      const snapshot = {
-        ...mockDefaultAppStatus,
-        groups: mockDefaultAppStatus.groups.map((g) => ({ ...g })),
-      };
-      emit("default-app:changed", { status: snapshot });
-      return snapshot;
+      emit("default-app:changed", { status: { ...mockDefaultAppStatus } });
+      return { ...mockDefaultAppStatus };
     },
 
-    "AppService.RestoreDefaultFileGroups": () => {
+    "AppService.RestoreDefaultMarkdownApp": () => {
       mockDefaultAppStatus = {
         ...mockDefaultAppStatus,
         isDefault: false,
-        allDefault: false,
         currentHandlerId: "com.apple.dt.Xcode",
         currentHandlerName: "Xcode",
-        groups: mockDefaultAppStatus.groups.map((g) => ({
-          ...g,
-          isDefault: false,
-          defaultCount: 0,
-        })),
       };
-      const snapshot = {
-        ...mockDefaultAppStatus,
-        groups: mockDefaultAppStatus.groups.map((g) => ({ ...g })),
-      };
-      emit("default-app:changed", { status: snapshot });
-      return snapshot;
+      emit("default-app:changed", { status: { ...mockDefaultAppStatus } });
+      return { ...mockDefaultAppStatus };
     },
 
     "AppService.TakePendingOpenFiles": () => {
@@ -2146,62 +2112,9 @@ git status --short
     supported: true,
     canSet: true,
     isDefault: false,
-    allDefault: false,
     bundleId: "com.iris.app",
     currentHandlerId: "com.apple.dt.Xcode",
     currentHandlerName: "Xcode",
-    groups: [
-      {
-        id: "markdown",
-        label: "Markdown 文档",
-        description: ".md / .markdown / .mdx / .mdown 等",
-        extensions: ["md", "markdown", "mdx", "mdown", "mkd", "mkdn", "mdwn", "mdtext", "mdtxt", "mdoc"],
-        isDefault: false,
-        defaultCount: 0,
-        totalCount: 10,
-        currentHandlerName: "Xcode、Notion 等",
-      },
-      {
-        id: "config",
-        label: "数据与配置",
-        description: ".json / .yaml / .toml / .xml / .plist / .ini 等",
-        extensions: ["json", "yaml", "yml", "toml", "xml", "plist", "ini", "cfg"],
-        isDefault: false,
-        defaultCount: 0,
-        totalCount: 15,
-        currentHandlerName: "Cursor、Xcode 等",
-      },
-      {
-        id: "text",
-        label: "纯文本与日志",
-        description: ".txt / .log / .diff / .patch / .rst",
-        extensions: ["txt", "log", "diff", "patch", "rst"],
-        isDefault: false,
-        defaultCount: 0,
-        totalCount: 5,
-        currentHandlerName: "TextEdit、Console 等",
-      },
-      {
-        id: "table",
-        label: "CSV / TSV 表格",
-        description: ".csv / .tsv",
-        extensions: ["csv", "tsv"],
-        isDefault: false,
-        defaultCount: 0,
-        totalCount: 2,
-        currentHandlerName: "Numbers",
-      },
-      {
-        id: "code",
-        label: "常见源码文件",
-        description: ".go / .ts / .tsx / .js / .py / .rs / .swift / .sh / .sql / .css 等",
-        extensions: ["go", "ts", "tsx", "js", "py", "rs", "swift", "sh", "sql", "css"],
-        isDefault: false,
-        defaultCount: 0,
-        totalCount: 52,
-        currentHandlerName: "Warp、Cursor 等",
-      },
-    ],
   };
 
   let mockDownloadTimer: number | null = null;

@@ -714,20 +714,15 @@ func (s *AppService) RelaunchToUpdate() error {
 	return s.upd.Relaunch()
 }
 
-// GetDefaultMarkdownAppStatus reports whether Iris is the current macOS default app for Markdown and recommended file types.
+// GetDefaultMarkdownAppStatus reports whether Iris is the current macOS default app for Markdown files.
 func (s *AppService) GetDefaultMarkdownAppStatus() fileassoc.DefaultAppStatus {
 	return fileassoc.GetMarkdownDefaultStatus()
 }
 
-// SetDefaultMarkdownApp registers Iris as the macOS default application for Markdown files.
+// SetDefaultMarkdownApp sets Iris as the macOS default application for Markdown files
+// (at most one confirmation dialog; other declared types rely on Info.plist Owner rank).
 func (s *AppService) SetDefaultMarkdownApp() (fileassoc.DefaultAppStatus, error) {
-	return s.SetDefaultFileGroups([]string{string(fileassoc.GroupMarkdown)})
-}
-
-// SetDefaultFileGroups registers Iris as the macOS default application for the given file-type group IDs
-// (or all recommended groups when groupIDs is empty).
-func (s *AppService) SetDefaultFileGroups(groupIDs []string) (fileassoc.DefaultAppStatus, error) {
-	st, err := fileassoc.SetDefaultFileGroups(groupIDs)
+	st, err := fileassoc.SetDefaultMarkdownApp()
 	if err == nil {
 		if win := s.getWindow(); win != nil {
 			_ = DefaultAppChanged.Emit(win, fileassoc.DefaultAppChangeEvent{Status: st})
@@ -736,9 +731,9 @@ func (s *AppService) SetDefaultFileGroups(groupIDs []string) (fileassoc.DefaultA
 	return st, err
 }
 
-// RestoreDefaultFileGroups restores previous macOS default applications for the recommended file groups.
-func (s *AppService) RestoreDefaultFileGroups() (fileassoc.DefaultAppStatus, error) {
-	st, err := fileassoc.RestoreDefaultFileGroups()
+// RestoreDefaultMarkdownApp restores the previous macOS default application for Markdown files.
+func (s *AppService) RestoreDefaultMarkdownApp() (fileassoc.DefaultAppStatus, error) {
+	st, err := fileassoc.RestoreDefaultMarkdownApp()
 	if err == nil {
 		if win := s.getWindow(); win != nil {
 			_ = DefaultAppChanged.Emit(win, fileassoc.DefaultAppChangeEvent{Status: st})
@@ -861,7 +856,7 @@ func main() {
 						},
 					},
 					{
-						Label: "设为默认文档打开应用",
+						Label: "设为默认 Markdown 应用",
 						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 							if win := svc.getWindow(); win != nil {
 								win.Show()
@@ -874,12 +869,12 @@ func main() {
 									err error
 									msg string
 								)
-								if cur.AllDefault {
-									st, err = fileassoc.RestoreDefaultFileGroups()
-									msg = "已恢复此前的默认打开方式"
+								if cur.IsDefault {
+									st, err = fileassoc.RestoreDefaultMarkdownApp()
+									msg = "已恢复此前的 Markdown 默认打开方式"
 								} else {
-									st, err = fileassoc.SetDefaultFileGroups(nil)
-									msg = "已将 Iris 设为默认文档与代码打开应用"
+									st, err = fileassoc.SetDefaultMarkdownApp()
+									msg = "已将 Iris 设为默认 Markdown 应用"
 								}
 								ev := fileassoc.DefaultAppChangeEvent{Status: st}
 								if err != nil {

@@ -1899,13 +1899,17 @@ export function App() {
       setTogglingDefaultApp(true);
       try {
         if (enable) {
-          const st = await AppService.setDefaultFileGroups([]);
+          const st = await AppService.setDefaultMarkdownApp();
           setDefaultAppStatus(st);
-          notify("已将 Iris 设为默认文档与代码打开应用");
+          if (st.isDefault) {
+            notify("已将 Iris 设为默认 Markdown 应用");
+          }
         } else {
-          const st = await AppService.restoreDefaultFileGroups();
+          const st = await AppService.restoreDefaultMarkdownApp();
           setDefaultAppStatus(st);
-          notify("已恢复此前的默认打开方式");
+          if (!st.isDefault) {
+            notify("已恢复此前的 Markdown 默认打开方式");
+          }
         }
       } catch (err) {
         refreshDefaultAppStatus();

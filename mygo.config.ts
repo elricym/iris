@@ -157,7 +157,7 @@ export default defineConfig({
         {
           CFBundleTypeName: "Markdown Document",
           CFBundleTypeRole: "Editor",
-          LSHandlerRank: "Default",
+          LSHandlerRank: "Owner",
           LSItemContentTypes: ["net.daringfireball.markdown", "public.markdown"],
           CFBundleTypeExtensions: markdownExtensions,
           CFBundleTypeMIMETypes: ["text/markdown"],
@@ -165,7 +165,7 @@ export default defineConfig({
         {
           CFBundleTypeName: "Data & Configuration Document",
           CFBundleTypeRole: "Editor",
-          LSHandlerRank: "Alternate",
+          LSHandlerRank: "Owner",
           LSItemContentTypes: [
             "public.json",
             "public.yaml",
@@ -178,14 +178,14 @@ export default defineConfig({
         {
           CFBundleTypeName: "Plain Text Document",
           CFBundleTypeRole: "Editor",
-          LSHandlerRank: "Alternate",
+          LSHandlerRank: "Owner",
           LSItemContentTypes: ["public.plain-text", "com.apple.log", "public.patch-file"],
           CFBundleTypeExtensions: plainTextExtensions,
         },
         {
           CFBundleTypeName: "Tabular Data Document",
           CFBundleTypeRole: "Editor",
-          LSHandlerRank: "Alternate",
+          LSHandlerRank: "Owner",
           LSItemContentTypes: [
             "public.comma-separated-values-text",
             "public.tab-separated-values-text",
@@ -195,7 +195,7 @@ export default defineConfig({
         {
           CFBundleTypeName: "Source Code Document",
           CFBundleTypeRole: "Editor",
-          LSHandlerRank: "Alternate",
+          LSHandlerRank: "Owner",
           LSItemContentTypes: ["public.source-code", "public.shell-script", "public.css"],
           CFBundleTypeExtensions: codeExtensions,
         },
