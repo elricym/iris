@@ -188,7 +188,7 @@ function InlineCreateRow({ kind, parentDir, depth, onSubmit, onCancel }: InlineC
     void commit();
   };
 
-  const indentPx = kind === "folder" ? 16 + depth * 14 : 32 + depth * 14;
+  const indentPx = kind === "folder" ? 8 + depth * 14 : 24 + depth * 14;
   const previewPath = value.trim() || "untitled.md";
   const inferredKind = inferKindFromName(previewPath);
 
@@ -384,7 +384,7 @@ export const FileTree = React.memo(function FileTree({
               type="button"
               className={`tree-row ${isMenuTarget ? "context-target" : ""}`}
               aria-expanded={isOpen}
-              style={{ paddingLeft: `${16 + depth * 14}px` }}
+              style={{ paddingLeft: `${8 + depth * 14}px` }}
               onClick={() => toggle(node.path, isOpen)}
               onContextMenu={(e) => openMenuAt(e, node.path, node.path, false)}
             >
@@ -427,7 +427,7 @@ export const FileTree = React.memo(function FileTree({
           key={node.path}
           type="button"
           className={`tree-row tree-file-row ${isActive ? "active" : ""} ${isSecondarySplit ? "is-split-secondary" : ""} ${isMenuTarget ? "context-target" : ""}`}
-          style={{ paddingLeft: `${32 + depth * 14}px` }}
+          style={{ paddingLeft: `${24 + depth * 14}px` }}
           onClick={() => onSelect(node.path)}
           onPointerDown={(e) => onFilePointerDown?.(node.path, node.name, e)}
           onContextMenu={(e) => openMenuAt(e, parentDirOf(node.path), node.path, true)}

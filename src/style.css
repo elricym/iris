@@ -698,7 +698,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .sidebar-top {
-  padding: 2px 0 10px;
+  padding: 2px 12px 10px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
@@ -715,8 +715,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 9px;
   width: 100%;
-  padding: 5px 20px 5px 17px;
-  border-radius: 0;
+  padding: 5px 8px 5px 5px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-primary);
@@ -852,9 +852,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  padding: 6px 22px;
-  border-radius: 0;
-  border: 1px solid transparent;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
   color: var(--text-muted);
   font-size: 12.5px;
@@ -863,7 +863,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .search-trigger:hover {
-  background: var(--bg-hover);
   border-color: var(--border-strong);
   color: var(--text-secondary);
 }
@@ -881,7 +880,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .sidebar-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 10px 0 16px;
+  padding: 10px 8px 16px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -904,18 +903,18 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   letter-spacing: 0.02em;
 }
 
-/* The full row owns the background. Indent its contents, including actions. */
-.sidebar-scroll .nav-section-header { padding-inline: 16px 8px; }
+/* Keep the label and its separate actions inside one rounded highlight. */
+.nav-action-row,
+.sidebar-scroll .nav-section-header { border-radius: var(--radius-sm); }
 .nav-action-row {
   display: flex;
   align-items: center;
-  padding-inline: 8px;
+  padding-inline: 2px;
   transition: background-color 120ms ease;
 }
 
 .nav-action-row:hover,
-.sidebar-scroll .nav-section-header:has(button):hover,
-.sidebar-footer:has(button:not(:disabled):hover) {
+.sidebar-scroll .nav-section-header:has(button):hover {
   background: var(--bg-hover);
 }
 
@@ -927,9 +926,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .nav-action-row .icon-btn { width: 24px; height: 24px; }
 .sidebar .icon-btn:hover { color: var(--accent); background: var(--accent-soft); }
 .sidebar button:focus-visible { background-color: var(--accent-soft); border-color: var(--accent); }
-#recent-drafts .nav-item { padding-left: 38px; }
-#recent-drafts > div { margin-left: 31px; }
-.bookmark-row .nav-item { padding-left: 7px; }
+#recent-drafts { margin-left: 23px; }
 .bookmark-row .nav-item svg { color: var(--accent); }
 .bookmark-row small { display: block; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; }
 
@@ -941,8 +938,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 5px 15px;
-  border-radius: 0;
+  padding: 5px 7px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
@@ -953,20 +950,19 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-.nav-section > .nav-item:hover,
-#recent-drafts .nav-item:hover {
+.nav-item:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.nav-action-row:has(.nav-item.active),
-.nav-section > .nav-item.active,
-#recent-drafts .nav-item.active { background: var(--bg-active); }
-
 .nav-item.active {
+  background: var(--bg-active);
   color: var(--text-primary);
   font-weight: 500;
 }
+
+.nav-action-row:has(.nav-item.active) { background: var(--bg-active); }
+.nav-action-row .nav-item:is(:hover, .active) { background: transparent; }
 
 .nav-item-label {
   flex: 1;
@@ -1037,8 +1033,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 6px;
   width: 100%;
   min-width: 0;
-  padding: 4px 15px;
-  border-radius: 0;
+  padding: 4px 7px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
@@ -1249,6 +1245,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .sync-status:hover:not(:disabled) {
+  background: var(--bg-hover);
   color: var(--text-secondary);
 }
 
@@ -1740,7 +1737,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .sidebar-init-card {
-  margin: 2px 12px;
+  margin: 2px 4px;
   padding: 9px 10px;
   border-radius: var(--radius-sm);
   border: 1px dashed var(--border-strong);
