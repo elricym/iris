@@ -8,11 +8,11 @@ func getMarkdownDefaultStatus() DefaultAppStatus {
 	return DefaultAppStatus{
 		Supported: false,
 		CanSet:    false,
-		Reason:    "仅 macOS 支持设置系统默认 Markdown 应用",
+		Reason:    "仅 macOS 支持设置系统默认打开方式",
 	}
 }
 
-func setDefaultMarkdownApp() (DefaultAppStatus, error) {
+func setDefaultFileGroups(_ []string) (DefaultAppStatus, error) {
 	st := getMarkdownDefaultStatus()
 	return st, errors.New(st.Reason)
 }

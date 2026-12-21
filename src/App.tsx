@@ -446,7 +446,7 @@ export function App() {
   const [relaunchConfirmCount, setRelaunchConfirmCount] = useState<number | null>(null);
   const prevUpdateStatusRef = useRef<string | null>(null);
   const [defaultAppStatus, setDefaultAppStatus] = useState<DefaultAppStatus | null>(null);
-  const [settingDefaultApp, setSettingDefaultApp] = useState(false);
+  const [settingDefaultGroup, setSettingDefaultGroup] = useState<string | null>(null);
 
   const [ingestJobs, setIngestJobs] = useState<InboxJob[]>([]);
   const inboxRef = useRef<InboxCaptureHandle>(null);
@@ -1894,19 +1894,28 @@ export function App() {
       .catch(() => {});
   }, []);
 
-  const handleSetDefaultMarkdownApp = useCallback(async () => {
-    setSettingDefaultApp(true);
-    try {
-      const st = await AppService.setDefaultMarkdownApp();
-      setDefaultAppStatus(st);
-      notify("已将 Iris 设为系统默认 Markdown 应用");
-    } catch (err) {
-      refreshDefaultAppStatus();
-      notify(`设置默认应用失败：${err instanceof Error ? err.message : String(err)}`, "error");
-    } finally {
-      setSettingDefaultApp(false);
-    }
-  }, [notify, refreshDefaultAppStatus]);
+  const handleSetDefaultFileGroups = useCallback(
+    async (groupIDs: string[]) => {
+      const key = groupIDs.length === 1 ? groupIDs[0]! : "__all__";
+      setSettingDefaultGroup(key);
+      try {
+        const st = await AppService.setDefaultFileGroups(groupIDs);
+        setDefaultAppStatus(st);
+        if (groupIDs.length === 1) {
+          const groupLabel = st.groups?.find((g) => g.id === groupIDs[0])?.label || "所选类型";
+          notify(`已将「${groupLabel}」设为默认用 Iris 打开`);
+        } else {
+          notify("已将全部推荐文件类型设为默认用 Iris 打开");
+        }
+      } catch (err) {
+        refreshDefaultAppStatus();
+        notify(`设置默认应用失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      } finally {
+        setSettingDefaultGroup(null);
+      }
+    },
+    [notify, refreshDefaultAppStatus]
+  );
 
   useEffect(() => {
     refreshDefaultAppStatus();
@@ -2914,9 +2923,9 @@ export function App() {
             settings={settings}
             onChange={handleSettingsChange}
             defaultAppStatus={defaultAppStatus}
-            settingDefaultApp={settingDefaultApp}
+            settingDefaultGroup={settingDefaultGroup}
             onRefreshDefaultApp={refreshDefaultAppStatus}
-            onSetDefaultApp={() => void handleSetDefaultMarkdownApp()}
+            onSetDefaultGroups={(ids) => void handleSetDefaultFileGroups(ids)}
           />
         </div>
         {openingTarget ? <div className="top-loading-bar" role="progressbar" aria-label="正在打开知识库" /> : null}
@@ -3032,7 +3041,7 @@ export function App() {
         <FilePreviewDialog
           path={previewPath}
           hasRepo={false}
-          isIrisDefaultMarkdown={Boolean(defaultAppStatus?.isDefault)}
+          defaultAppStatus={defaultAppStatus}
           onClose={() => setPreviewPath(null)}
           onSendToInbox={() => setPreviewPath(null)}
           onOpenAsRepo={(dir, initialFile) => {
@@ -3095,9 +3104,9 @@ export function App() {
                 settings={settings}
                 onChange={handleSettingsChange}
                 defaultAppStatus={defaultAppStatus}
-                settingDefaultApp={settingDefaultApp}
+                settingDefaultGroup={settingDefaultGroup}
                 onRefreshDefaultApp={refreshDefaultAppStatus}
-                onSetDefaultApp={() => void handleSetDefaultMarkdownApp()}
+                onSetDefaultGroups={(ids) => void handleSetDefaultFileGroups(ids)}
               />
             </div>
           </div>
@@ -3929,7 +3938,7 @@ export function App() {
       <FilePreviewDialog
         path={previewPath}
         hasRepo
-        isIrisDefaultMarkdown={Boolean(defaultAppStatus?.isDefault)}
+        defaultAppStatus={defaultAppStatus}
         onClose={() => setPreviewPath(null)}
         onSendToInbox={(p) => {
           setPreviewPath(null);

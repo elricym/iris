@@ -75,10 +75,12 @@ export interface DefaultAppStatus {
   supported: boolean;
   canSet: boolean;
   isDefault: boolean;
+  allDefault: boolean;
   bundleId: string;
   currentHandlerId: string;
   currentHandlerName: string;
   reason?: string;
+  groups: FileGroupStatus[];
 }
 
 export interface EnvStatus {
@@ -100,6 +102,17 @@ export interface ExternalOpenTarget {
   dir: string;
   name: string;
   isDir: boolean;
+}
+
+export interface FileGroupStatus {
+  id: string;
+  label: string;
+  description: string;
+  extensions: string[];
+  isDefault: boolean;
+  defaultCount: number;
+  totalCount: number;
+  currentHandlerName: string;
 }
 
 export interface FileNode {
@@ -365,7 +378,7 @@ export const AppService = {
   generateMergePrompt: bind<[string, string], string>("AppService.GenerateMergePrompt", (repoPath: string, taskID: string) => [repoPath, taskID]),
   /** GetActiveAgentCount reports how many local Agent CLI processes are currently running. */
   getActiveAgentCount: bind<[], number>("AppService.GetActiveAgentCount", () => []),
-  /** GetDefaultMarkdownAppStatus reports whether Iris is the current macOS default app for Markdown files. */
+  /** GetDefaultMarkdownAppStatus reports whether Iris is the current macOS default app for Markdown and recommended file types. */
   getDefaultMarkdownAppStatus: bind<[], DefaultAppStatus>("AppService.GetDefaultMarkdownAppStatus", () => []),
   /** GetFileURL returns a local loopback URL for natively rendering PDF, HTML (with relative assets), images, and media. */
   getFileURL: bind<[string, string], string>("AppService.GetFileURL", (rootDir: string, relPath: string) => [rootDir, relPath]),
@@ -439,6 +452,11 @@ export const AppService = {
   saveAnnotations: bind<[string, string, Annotation[]], void>("AppService.SaveAnnotations", (root: string, path: string, notes: Annotation[]) => [root, path, notes]),
   /** SearchFiles searches filenames and Markdown contents inside rootDir. */
   searchFiles: bind<[string, string], SearchHit[]>("AppService.SearchFiles", (rootDir: string, query: string) => [rootDir, query]),
+  /**
+   * SetDefaultFileGroups registers Iris as the macOS default application for the given file-type group IDs
+   * (or all recommended groups when groupIDs is empty).
+   */
+  setDefaultFileGroups: bind<[string[]], DefaultAppStatus>("AppService.SetDefaultFileGroups", (groupIDs: string[]) => [groupIDs]),
   /** SetDefaultMarkdownApp registers Iris as the macOS default application for Markdown files. */
   setDefaultMarkdownApp: bind<[], DefaultAppStatus>("AppService.SetDefaultMarkdownApp", () => []),
   /** StartUpdateDownload downloads and verifies the discovered update in the background. */

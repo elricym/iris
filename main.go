@@ -714,14 +714,20 @@ func (s *AppService) RelaunchToUpdate() error {
 	return s.upd.Relaunch()
 }
 
-// GetDefaultMarkdownAppStatus reports whether Iris is the current macOS default app for Markdown files.
+// GetDefaultMarkdownAppStatus reports whether Iris is the current macOS default app for Markdown and recommended file types.
 func (s *AppService) GetDefaultMarkdownAppStatus() fileassoc.DefaultAppStatus {
 	return fileassoc.GetMarkdownDefaultStatus()
 }
 
 // SetDefaultMarkdownApp registers Iris as the macOS default application for Markdown files.
 func (s *AppService) SetDefaultMarkdownApp() (fileassoc.DefaultAppStatus, error) {
-	st, err := fileassoc.SetDefaultMarkdownApp()
+	return s.SetDefaultFileGroups([]string{string(fileassoc.GroupMarkdown)})
+}
+
+// SetDefaultFileGroups registers Iris as the macOS default application for the given file-type group IDs
+// (or all recommended groups when groupIDs is empty).
+func (s *AppService) SetDefaultFileGroups(groupIDs []string) (fileassoc.DefaultAppStatus, error) {
+	st, err := fileassoc.SetDefaultFileGroups(groupIDs)
 	if err == nil {
 		if win := s.getWindow(); win != nil {
 			_ = DefaultAppChanged.Emit(win, fileassoc.DefaultAppChangeEvent{Status: st})
@@ -857,6 +863,27 @@ func main() {
 									ev.Error = err.Error()
 								} else {
 									ev.Message = "已将 Iris 设为系统默认 Markdown 应用"
+								}
+								if win := svc.getWindow(); win != nil {
+									_ = DefaultAppChanged.Emit(win, ev)
+								}
+							}()
+						},
+					},
+					{
+						Label: "一键接管全部推荐文件类型",
+						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+							if win := svc.getWindow(); win != nil {
+								win.Show()
+							}
+							mygo.App.Focus()
+							go func() {
+								st, err := fileassoc.SetDefaultFileGroups(nil)
+								ev := fileassoc.DefaultAppChangeEvent{Status: st}
+								if err != nil {
+									ev.Error = err.Error()
+								} else {
+									ev.Message = "已将 Iris 设为 Markdown、文本、配置、表格与常见源码的默认应用"
 								}
 								if win := svc.getWindow(); win != nil {
 									_ = DefaultAppChanged.Emit(win, ev)

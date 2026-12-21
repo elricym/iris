@@ -7,9 +7,9 @@ interface SettingsMenuProps {
   settings: Settings;
   onChange: (next: Settings) => void;
   defaultAppStatus?: DefaultAppStatus | null;
-  settingDefaultApp?: boolean;
+  settingDefaultGroup?: string | null;
   onRefreshDefaultApp?: () => void;
-  onSetDefaultApp?: () => void;
+  onSetDefaultGroups?: (groupIDs: string[]) => void;
 }
 
 function Segmented<T extends string>({
@@ -79,14 +79,14 @@ function Segmented<T extends string>({
   );
 }
 
-/** Small settings popover (L2): theme, body text size/width, and macOS default .md app takeover. */
+/** Small settings popover (L2): theme, body text size/width, and macOS default file-type takeover. */
 export function SettingsMenu({
   settings,
   onChange,
   defaultAppStatus,
-  settingDefaultApp = false,
+  settingDefaultGroup = null,
   onRefreshDefaultApp,
-  onSetDefaultApp,
+  onSetDefaultGroups,
 }: SettingsMenuProps) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -140,7 +140,7 @@ export function SettingsMenu({
         aria-label="应用设置"
         aria-haspopup="dialog"
         aria-expanded={open}
-        title="应用设置（主题、正文字号、默认 Markdown 应用）"
+        title="应用设置（主题、正文字号、默认打开方式）"
         onClick={() => {
           setPos(null);
           setOpen((v) => !v);
@@ -190,32 +190,68 @@ export function SettingsMenu({
             <>
               <div className="settings-divider" role="separator" />
               <div className="settings-row">
-                <span className="settings-label">默认 Markdown 应用</span>
                 <div className="settings-default-app-row">
-                  {defaultAppStatus.isDefault ? (
+                  <span className="settings-label">默认打开方式</span>
+                  {defaultAppStatus.allDefault ? (
                     <span className="settings-default-status is-default">
                       <Check size={13} aria-hidden="true" />
-                      已将 Iris 设为默认
+                      已全部接管
                     </span>
                   ) : (
-                    <>
-                      <span className="settings-default-status" title={defaultAppStatus.currentHandlerId || undefined}>
-                        {defaultAppStatus.currentHandlerName
-                          ? `当前：${defaultAppStatus.currentHandlerName}`
-                          : "当前未设置"}
-                      </span>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={!defaultAppStatus.canSet || settingDefaultApp}
-                        title={defaultAppStatus.reason || "将 macOS 默认 .md 文件打开方式切换为 Iris"}
-                        onClick={() => onSetDefaultApp?.()}
-                      >
-                        {settingDefaultApp ? "设置中…" : "设为默认"}
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={!defaultAppStatus.canSet || Boolean(settingDefaultGroup)}
+                      title={defaultAppStatus.reason || "一键接管 Markdown、数据配置、纯文本、表格与常见源码文件"}
+                      onClick={() => onSetDefaultGroups?.([])}
+                    >
+                      {settingDefaultGroup === "__all__" ? "设置中…" : "全部设为默认"}
+                    </button>
                   )}
                 </div>
+                {defaultAppStatus.groups?.length ? (
+                  <div className="settings-group-list">
+                    {defaultAppStatus.groups.map((g) => {
+                      const busy = Boolean(settingDefaultGroup);
+                      const isThisBusy = settingDefaultGroup === g.id || settingDefaultGroup === "__all__";
+                      const meta = g.isDefault
+                        ? g.description
+                        : g.defaultCount > 0
+                        ? `已接管 ${g.defaultCount}/${g.totalCount}${g.currentHandlerName ? ` · 其余：${g.currentHandlerName}` : ""}`
+                        : g.currentHandlerName
+                        ? `当前：${g.currentHandlerName}`
+                        : g.description;
+                      return (
+                        <div key={g.id} className="settings-group-item">
+                          <div className="settings-group-info">
+                            <span className="settings-group-title" title={g.description}>
+                              {g.label}
+                            </span>
+                            <span className="settings-group-meta" title={`${g.description}${g.currentHandlerName ? `（${g.currentHandlerName}）` : ""}`}>
+                              {meta}
+                            </span>
+                          </div>
+                          {g.isDefault ? (
+                            <span className="settings-group-done" title="已全部由 Iris 默认打开">
+                              <Check size={13} aria-hidden="true" />
+                              Iris
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-sm settings-group-btn"
+                              disabled={!defaultAppStatus.canSet || busy}
+                              title={defaultAppStatus.reason || `将 ${g.description} 设为默认用 Iris 打开`}
+                              onClick={() => onSetDefaultGroups?.([g.id])}
+                            >
+                              {isThisBusy ? "…" : "接管"}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
                 {!defaultAppStatus.canSet && defaultAppStatus.reason ? (
                   <span className="settings-hint">{defaultAppStatus.reason}</span>
                 ) : null}

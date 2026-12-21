@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { ExternalLink, Eye, FolderOpen, Inbox, RefreshCw } from "lucide-react";
-import { AppService, type FileStat } from "../mygo";
+import { AppService, type DefaultAppStatus, type FileStat } from "../mygo";
 import { NativeDialog } from "./NativeDialog";
 import { MarkdownReader } from "./MarkdownReader";
 import { CodeViewer } from "./CodeViewer";
@@ -20,11 +20,21 @@ interface FilePreviewDialogProps {
   /** Absolute path of a file or folder opened or dropped from outside the open project; null when closed. */
   path: string | null;
   hasRepo?: boolean;
-  isIrisDefaultMarkdown?: boolean;
+  defaultAppStatus?: DefaultAppStatus | null;
   onClose: () => void;
   onSendToInbox: (path: string) => void;
   onOpenAsRepo: (dir: string, initialFile?: string) => void;
   onNotify: Notify;
+}
+
+function isIrisDefaultForFile(stat: FileStat | undefined, status: DefaultAppStatus | null | undefined): boolean {
+  if (!stat || stat.isDir || !status?.supported) return false;
+  const ext = stat.ext.replace(/^\./, "").toLowerCase();
+  if (!ext) return false;
+  for (const g of status.groups ?? []) {
+    if (g.isDefault && g.extensions.includes(ext)) return true;
+  }
+  return stat.kind === "markdown" && Boolean(status.isDefault);
 }
 
 const noop = () => {};
@@ -36,7 +46,7 @@ const noop = () => {};
 export function FilePreviewDialog({
   path,
   hasRepo = true,
-  isIrisDefaultMarkdown = false,
+  defaultAppStatus,
   onClose,
   onSendToInbox,
   onOpenAsRepo,
@@ -172,7 +182,7 @@ export function FilePreviewDialog({
             <FolderOpen size={14} aria-hidden="true" />
             在 Finder 中显示
           </button>
-          {stat && !stat.isDir && !(stat.kind === "markdown" && isIrisDefaultMarkdown) ? (
+          {stat && !stat.isDir && !isIrisDefaultForFile(stat, defaultAppStatus) ? (
             <button type="button" className="btn" onClick={openExternal}>
               <ExternalLink size={14} aria-hidden="true" />
               用默认应用打开
