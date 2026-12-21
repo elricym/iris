@@ -19,6 +19,7 @@ import {
 import { AppService, type Annotation } from "../mygo";
 import type { Notes } from "../hooks/useAnnotations";
 import { colors, exactNote, type Span } from "../lib/annotations";
+import { captureAnnotationScroll, collapseAnnotatedSelection } from "../lib/annotationMarks";
 import { indexReader } from "../lib/readerNotes";
 import {
   blocks,
@@ -92,6 +93,14 @@ export function SelectionToolbar({
     reader.current = index;
     return () => index.clear();
   }, [editor, host, notes.doc, notes.notes]);
+
+  const restoreScroll = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    // Run after the reader has replaced its marks, before the next paint.
+    const restore = restoreScroll.current;
+    restoreScroll.current = null;
+    restore?.();
+  });
 
   // A view change should not replay the last sidebar jump.
   const previousJump = useRef(notes.jump);
@@ -317,11 +326,17 @@ export function SelectionToolbar({
   }
   const quote = notes.doc.slice(from, to);
   const formatState = view?.state ?? readerState;
-  function save(shade: string, comment: string) {
-    notes.update({ from, to }, shade, comment, note);
+  function finishAnnotation() {
+    if (host.current) restoreScroll.current = captureAnnotationScroll(host.current);
+    if (view) collapseAnnotatedSelection(view, from, to);
+    else if (host.current?.contains(window.getSelection()?.anchorNode ?? null)) {
+      window.getSelection()?.removeAllRanges();
+    }
     close();
-    if (!view) window.getSelection()?.removeAllRanges();
-    else view.dispatch({ selection: { anchor: to } });
+  }
+  function save(shade: string, comment: string) {
+    finishAnnotation();
+    notes.update({ from, to }, shade, comment, note);
   }
   function format(kind: Inline) {
     if (!formatState) return;
@@ -483,8 +498,8 @@ export function SelectionToolbar({
                   title="移除高亮"
                   aria-label="移除高亮"
                   onClick={() => {
+                    finishAnnotation();
                     notes.remove(note.id);
-                    close();
                   }}
                 >
                   <Trash2 />
@@ -494,8 +509,8 @@ export function SelectionToolbar({
                 <button
                   onClick={() => {
                     const n = notes.pending!;
+                    finishAnnotation();
                     notes.update({ from, to }, n.color, n.comment, n);
-                    close();
                   }}
                 >
                   关联原文
@@ -578,8 +593,8 @@ export function SelectionToolbar({
                 <button
                   type="button"
                   onClick={() => {
+                    finishAnnotation();
                     notes.remove(note.id);
-                    close();
                   }}
                 >
                   删除
