@@ -903,18 +903,20 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   letter-spacing: 0.02em;
 }
 
+.file-tree-header { padding: 3px 3px 3px 8px; }
+.file-tree-actions { display: flex; gap: 3px; }
+.file-tree-actions .icon-btn { width: 24px; height: 24px; }
+
 /* Keep the label and its separate actions inside one rounded highlight. */
-.nav-action-row,
-.sidebar-scroll .nav-section-header { border-radius: var(--radius-sm); }
 .nav-action-row {
   display: flex;
   align-items: center;
   padding-inline: 2px;
+  border-radius: var(--radius-sm);
   transition: background-color 120ms ease;
 }
 
-.nav-action-row:hover,
-.sidebar-scroll .nav-section-header:has(button):hover {
+.nav-action-row:hover {
   background: var(--bg-hover);
 }
 

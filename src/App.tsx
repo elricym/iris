@@ -3112,15 +3112,14 @@ export function App() {
 
             {/* File Tree */}
             <div className="nav-section" style={{ flex: 1 }}>
-              <div className="nav-section-header">
+              <div className="nav-section-header file-tree-header">
                 <span className="nav-item-label" title={activeTask?.title}>
                   {activeTask ? `文件 · ${activeTask.title}` : isGitRepo ? "文件 · 主分支" : "文件"}
                 </span>
-                <div style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+                <div className="file-tree-actions">
                   <button
                     type="button"
                     className="icon-btn"
-                    style={{ width: 22, height: 22 }}
                     onClick={() => startInlineCreate("file", "")}
                     title={
                       !isGitRepo
@@ -3136,7 +3135,6 @@ export function App() {
                   <button
                     type="button"
                     className="icon-btn"
-                    style={{ width: 22, height: 22 }}
                     onClick={() => startInlineCreate("folder", "")}
                     title={
                       !isGitRepo
