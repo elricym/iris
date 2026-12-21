@@ -73,3 +73,22 @@ export function syncAnnotations(view: EditorView, notes: Annotation[]) {
   if (!notes.length && !view.state.field(annotationLayer).size) return;
   view.dispatch({ effects: replaceMarks.of(annotationMarks(view.state, notes)) });
 }
+
+// The pane (not CodeMirror's inner scroller) owns the viewport. Capture it
+// before clearing the selection and restore only in the same layout commit.
+export function captureAnnotationScroll(host: HTMLElement) {
+  const { scrollTop, scrollLeft } = host;
+  return () => {
+    if (host.scrollTop !== scrollTop) host.scrollTop = scrollTop;
+    if (host.scrollLeft !== scrollLeft) host.scrollLeft = scrollLeft;
+  };
+}
+
+export function collapseAnnotatedSelection(view: EditorView, from: number, to: number) {
+  const range = view.state.selection.main;
+  // An existing mark can be edited while the caret is elsewhere. For a new
+  // backwards selection, its visible endpoint is the start of the span.
+  if (!range.empty && range.from === from && range.to === to) {
+    view.dispatch({ selection: { anchor: range.head }, scrollIntoView: false });
+  }
+}

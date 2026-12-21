@@ -4,7 +4,7 @@ import { syntaxTree } from "@codemirror/language";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { history, undoDepth } from "@codemirror/commands";
-import { annotationLayer, syncAnnotations } from "../src/lib/annotationMarks";
+import { annotationLayer, captureAnnotationScroll, collapseAnnotatedSelection, syncAnnotations } from "../src/lib/annotationMarks";
 import { anchor } from "../src/lib/annotations";
 
 const doc = [
@@ -54,5 +54,45 @@ test("annotations leave Markdown source, selection, syntax and undo history inta
     expect(current.selection.eq(state.selection)).toBe(true);
     expect(syntaxTree(current)).toBe(tree);
     expect(undoDepth(current)).toBe(0);
+  }
+});
+
+test("mark replacement restores the affected pane without scrolling a stable pane", () => {
+  let writes = 0;
+  let top = 1542.5;
+  const pane = {
+    get scrollTop() { return top; },
+    set scrollTop(value: number) { writes++; top = value; },
+    scrollLeft: 6,
+  };
+  captureAnnotationScroll(pane as HTMLElement)();
+  expect(writes).toBe(0);
+  const restore = captureAnnotationScroll(pane as HTMLElement);
+  top = 0;
+  pane.scrollLeft = 0;
+  restore();
+  expect(pane.scrollTop).toBe(1542.5);
+  expect(pane.scrollLeft).toBe(6);
+  expect(writes).toBe(1);
+});
+
+test("saving a mark keeps the selection head and never moves an unrelated cursor", () => {
+  for (const [anchor, head] of [[1, 15], [15, 1], [7, 7], [3, 10]] as const) {
+    const state = EditorState.create({ doc, selection: { anchor, head } });
+    const view = {
+      state,
+      dispatch(spec: TransactionSpec) {
+        const tr = this.state.update(spec);
+        expect(tr.scrollIntoView).toBe(false);
+        this.state = tr.state;
+      },
+    };
+    collapseAnnotatedSelection(view as EditorView, 1, 15);
+    if (anchor === 1 || anchor === 15) {
+      expect(view.state.selection.main.empty).toBe(true);
+      expect(view.state.selection.main.head).toBe(head);
+    } else {
+      expect(view.state).toBe(state);
+    }
   }
 });
