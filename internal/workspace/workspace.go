@@ -1147,7 +1147,7 @@ func ClassifyFile(name string) (kind string, ext string) {
 	ext = strings.ToLower(filepath.Ext(lowerName))
 
 	switch ext {
-	case ".md", ".markdown", ".mdx":
+	case ".md", ".markdown", ".mdx", ".mdown", ".mkd", ".mkdn", ".mdwn", ".mdtext", ".mdtxt", ".mdoc":
 		return "markdown", ext
 	case ".html", ".htm":
 		return "html", ext
@@ -1160,7 +1160,7 @@ func ClassifyFile(name string) (kind string, ext string) {
 	case ".csv", ".tsv":
 		return "table", ext
 	case ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs",
-		".py", ".rs", ".java", ".kt", ".kts", ".swift", ".m", ".mm",
+		".py", ".pyi", ".rs", ".java", ".kt", ".kts", ".swift", ".m", ".mm",
 		".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".cs",
 		".rb", ".php", ".lua", ".pl", ".r", ".dart", ".zig", ".ex", ".exs", ".erl", ".hs", ".scala",
 		".sh", ".bash", ".zsh", ".fish", ".ps1",
@@ -1168,7 +1168,7 @@ func ClassifyFile(name string) (kind string, ext string) {
 		".json", ".jsonc", ".yaml", ".yml", ".toml", ".xml", ".plist",
 		".css", ".scss", ".sass", ".less", ".vue", ".svelte", ".astro",
 		".tf", ".hcl", ".ini", ".cfg", ".conf", ".env", ".properties",
-		".txt", ".log", ".diff", ".patch", ".dockerfile", ".makefile", ".cmake", ".nix":
+		".txt", ".log", ".diff", ".patch", ".rst", ".dockerfile", ".makefile", ".cmake", ".nix":
 		return "code", ext
 	}
 

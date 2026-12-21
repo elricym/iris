@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { ExternalLink, Eye, FolderOpen, Inbox, RefreshCw } from "lucide-react";
-import { AppService, type FileStat } from "../mygo";
+import { AppService, type DefaultAppStatus, type FileStat } from "../mygo";
 import { NativeDialog } from "./NativeDialog";
 import { MarkdownReader } from "./MarkdownReader";
 import { CodeViewer } from "./CodeViewer";
@@ -17,21 +17,36 @@ interface Loaded {
 }
 
 interface FilePreviewDialogProps {
-  /** Absolute path of a file or folder dropped from outside the open project; null when closed. */
+  /** Absolute path of a file or folder opened or dropped from outside the open project; null when closed. */
   path: string | null;
+  hasRepo?: boolean;
+  defaultAppStatus?: DefaultAppStatus | null;
   onClose: () => void;
   onSendToInbox: (path: string) => void;
-  onOpenAsRepo: (path: string) => void;
+  onOpenAsRepo: (dir: string, initialFile?: string) => void;
   onNotify: Notify;
+}
+
+function isIrisDefaultForFile(stat: FileStat | undefined, status: DefaultAppStatus | null | undefined): boolean {
+  if (!stat || stat.isDir || !status?.supported) return false;
+  return stat.kind === "markdown" && Boolean(status.isDefault);
 }
 
 const noop = () => {};
 
 /**
- * Read-only preview of a file dropped from anywhere on disk, using the same viewers as the main
+ * Read-only preview of a file opened or dropped from anywhere on disk, using the same viewers as the main
  * document area. The file's own folder serves as the root, so relative assets (HTML, images) load.
  */
-export function FilePreviewDialog({ path, onClose, onSendToInbox, onOpenAsRepo, onNotify }: FilePreviewDialogProps) {
+export function FilePreviewDialog({
+  path,
+  hasRepo = true,
+  defaultAppStatus,
+  onClose,
+  onSendToInbox,
+  onOpenAsRepo,
+  onNotify,
+}: FilePreviewDialogProps) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -162,22 +177,35 @@ export function FilePreviewDialog({ path, onClose, onSendToInbox, onOpenAsRepo, 
             <FolderOpen size={14} aria-hidden="true" />
             在 Finder 中显示
           </button>
-          {stat && !stat.isDir ? (
+          {stat && !stat.isDir && !isIrisDefaultForFile(stat, defaultAppStatus) ? (
             <button type="button" className="btn" onClick={openExternal}>
               <ExternalLink size={14} aria-hidden="true" />
               用默认应用打开
             </button>
           ) : null}
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => path && onSendToInbox(path)}
-            disabled={!path || Boolean(error)}
-            title="交给收件 Agent，整理进当前项目的一份新草稿"
-          >
-            <Inbox size={14} aria-hidden="true" />
-            交给收件整理
-          </button>
+          {stat && !stat.isDir && dir ? (
+            <button
+              type="button"
+              className={`btn ${!hasRepo ? "btn-primary" : ""}`}
+              onClick={() => onOpenAsRepo(dir, name)}
+              title="将文件所在文件夹作为知识库打开并定位到此文件"
+            >
+              <FolderOpen size={14} aria-hidden="true" />
+              打开所在文件夹
+            </button>
+          ) : null}
+          {hasRepo ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => path && onSendToInbox(path)}
+              disabled={!path || Boolean(error)}
+              title="交给收件 Agent，整理进当前项目的一份新草稿"
+            >
+              <Inbox size={14} aria-hidden="true" />
+              交给收件整理
+            </button>
+          ) : null}
         </>
       }
     >

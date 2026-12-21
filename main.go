@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo"
 	"iris/internal/agent"
 	"iris/internal/assetserver"
+	"iris/internal/fileassoc"
 	"iris/internal/gitcli"
 	"iris/internal/updater"
 	"iris/internal/workspace"
@@ -27,6 +28,12 @@ var AgentLog = mygo.NewEvent[agent.LogEvent]("agent:log")
 
 // UpdateState streams auto-updater lifecycle transitions and download progress to the frontend.
 var UpdateState = mygo.NewEvent[updater.State]("update:state")
+
+// FileOpened delivers a local file path opened via macOS Finder, Dock drop, or CLI launch.
+var FileOpened = mygo.NewEvent[string]("file:opened")
+
+// DefaultAppChanged notifies the frontend when macOS default Markdown app status changes from the native menu.
+var DefaultAppChanged = mygo.NewEvent[fileassoc.DefaultAppChangeEvent]("default-app:changed")
 
 // AppService exposes repository, worktree task, file, and Agent merge operations to the frontend.
 type AppService struct {
@@ -42,6 +49,10 @@ type AppService struct {
 
 	winMu sync.RWMutex
 	win   *mygo.Window
+
+	openFileMu       sync.Mutex
+	frontendReady    bool
+	pendingOpenFiles []string
 }
 
 func newAppService() (*AppService, error) {
@@ -703,12 +714,115 @@ func (s *AppService) RelaunchToUpdate() error {
 	return s.upd.Relaunch()
 }
 
+// GetDefaultMarkdownAppStatus reports whether Iris is the current macOS default app for Markdown files.
+func (s *AppService) GetDefaultMarkdownAppStatus() fileassoc.DefaultAppStatus {
+	return fileassoc.GetMarkdownDefaultStatus()
+}
+
+// SetDefaultMarkdownApp sets Iris as the macOS default application for Markdown files
+// (at most one confirmation dialog; other declared types rely on Info.plist Owner rank).
+func (s *AppService) SetDefaultMarkdownApp() (fileassoc.DefaultAppStatus, error) {
+	st, err := fileassoc.SetDefaultMarkdownApp()
+	if err == nil {
+		if win := s.getWindow(); win != nil {
+			_ = DefaultAppChanged.Emit(win, fileassoc.DefaultAppChangeEvent{Status: st})
+		}
+	}
+	return st, err
+}
+
+// RestoreDefaultMarkdownApp restores the previous macOS default application for Markdown files.
+func (s *AppService) RestoreDefaultMarkdownApp() (fileassoc.DefaultAppStatus, error) {
+	st, err := fileassoc.RestoreDefaultMarkdownApp()
+	if err == nil {
+		if win := s.getWindow(); win != nil {
+			_ = DefaultAppChanged.Emit(win, fileassoc.DefaultAppChangeEvent{Status: st})
+		}
+	}
+	return st, err
+}
+
+// TakePendingOpenFiles marks the frontend ready for file:opened events and drains any files queued at cold launch.
+func (s *AppService) TakePendingOpenFiles() []string {
+	s.openFileMu.Lock()
+	defer s.openFileMu.Unlock()
+	s.frontendReady = true
+	if len(s.pendingOpenFiles) == 0 {
+		return nil
+	}
+	out := make([]string, len(s.pendingOpenFiles))
+	copy(out, s.pendingOpenFiles)
+	s.pendingOpenFiles = nil
+	return out
+}
+
+// ResolveExternalOpenTarget resolves where an externally opened file (from Finder / Dock / CLI) should open.
+func (s *AppService) ResolveExternalOpenTarget(filePath, currentRepoPath, activeRootDir string) (workspace.ExternalOpenTarget, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return s.wm.ResolveExternalOpenTarget(ctx, filePath, currentRepoPath, activeRootDir)
+}
+
+func (s *AppService) queueOpenFile(rawPath string) (string, bool) {
+	cleaned := strings.TrimSpace(rawPath)
+	if cleaned == "" {
+		return "", false
+	}
+	cleaned = filepath.Clean(cleaned)
+
+	s.openFileMu.Lock()
+	defer s.openFileMu.Unlock()
+	if s.frontendReady {
+		return cleaned, true
+	}
+	for _, existing := range s.pendingOpenFiles {
+		if existing == cleaned {
+			return cleaned, false
+		}
+	}
+	s.pendingOpenFiles = append(s.pendingOpenFiles, cleaned)
+	return cleaned, false
+}
+
+func (s *AppService) handleOpenFile(rawPath string) {
+	cleaned, emitNow := s.queueOpenFile(rawPath)
+	if cleaned == "" {
+		return
+	}
+	if mygo.App.IsReady() {
+		_ = mygo.App.AddRecentDocument(cleaned)
+	}
+	win := s.getWindow()
+	if win != nil {
+		win.Show()
+		mygo.App.Focus()
+	}
+	if !emitNow {
+		return
+	}
+	if win != nil {
+		if err := FileOpened.Emit(win, cleaned); err == nil {
+			return
+		}
+	}
+	// If the window wasn't ready yet, re-queue so TakePendingOpenFiles can pick it up.
+	s.openFileMu.Lock()
+	s.frontendReady = false
+	s.pendingOpenFiles = append(s.pendingOpenFiles, cleaned)
+	s.openFileMu.Unlock()
+}
+
 func main() {
 	svc, err := newAppService()
 	if err != nil {
 		log.Fatal(err)
 	}
 	mygo.Bind(svc)
+
+	// Register before App.Run so files opened on cold start (Finder double-click / Dock drop / CLI) are captured.
+	mygo.App.OnOpenFile(func(path string) {
+		svc.handleOpenFile(path)
+	})
 
 	var quitting atomic.Bool
 
@@ -738,6 +852,39 @@ func main() {
 							mygo.App.Focus()
 							go func() {
 								_ = svc.CheckForUpdates(true)
+							}()
+						},
+					},
+					{
+						Label: "设为默认文件打开应用",
+						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+							if win := svc.getWindow(); win != nil {
+								win.Show()
+							}
+							mygo.App.Focus()
+							go func() {
+								cur := fileassoc.GetMarkdownDefaultStatus()
+								var (
+									st  fileassoc.DefaultAppStatus
+									err error
+									msg string
+								)
+								if cur.IsDefault {
+									st, err = fileassoc.RestoreDefaultMarkdownApp()
+									msg = "已恢复此前的默认打开方式"
+								} else {
+									st, err = fileassoc.SetDefaultMarkdownApp()
+									msg = "已将 Iris 设为默认文件打开应用"
+								}
+								ev := fileassoc.DefaultAppChangeEvent{Status: st}
+								if err != nil {
+									ev.Error = err.Error()
+								} else {
+									ev.Message = msg
+								}
+								if win := svc.getWindow(); win != nil {
+									_ = DefaultAppChanged.Emit(win, ev)
+								}
 							}()
 						},
 					},

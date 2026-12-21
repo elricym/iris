@@ -168,3 +168,32 @@ echo organized
 		t.Fatal("the main checkout must stay untouched")
 	}
 }
+
+func TestPendingOpenFileQueue(t *testing.T) {
+	svc := &AppService{}
+
+	// Cold-start files arrive before the frontend calls TakePendingOpenFiles.
+	if p, emitNow := svc.queueOpenFile(" /tmp/a.md "); p != "/tmp/a.md" || emitNow {
+		t.Fatalf("queueOpenFile before ready = (%q, %v), want (/tmp/a.md, false)", p, emitNow)
+	}
+	// Duplicate cold-start paths are deduplicated.
+	if p, emitNow := svc.queueOpenFile("/tmp/a.md"); p != "/tmp/a.md" || emitNow {
+		t.Fatalf("duplicate queueOpenFile = (%q, %v), want (/tmp/a.md, false)", p, emitNow)
+	}
+	if p, emitNow := svc.queueOpenFile("/tmp/b.md"); p != "/tmp/b.md" || emitNow {
+		t.Fatalf("second queueOpenFile = (%q, %v), want (/tmp/b.md, false)", p, emitNow)
+	}
+
+	pending := svc.TakePendingOpenFiles()
+	if len(pending) != 2 || pending[0] != "/tmp/a.md" || pending[1] != "/tmp/b.md" {
+		t.Fatalf("TakePendingOpenFiles = %v, want [/tmp/a.md /tmp/b.md]", pending)
+	}
+	if again := svc.TakePendingOpenFiles(); len(again) != 0 {
+		t.Fatalf("second TakePendingOpenFiles = %v, want empty", again)
+	}
+
+	// Once the frontend is ready, subsequent files emit immediately instead of queueing.
+	if p, emitNow := svc.queueOpenFile("/tmp/c.md"); p != "/tmp/c.md" || !emitNow {
+		t.Fatalf("queueOpenFile after ready = (%q, %v), want (/tmp/c.md, true)", p, emitNow)
+	}
+}

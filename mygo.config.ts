@@ -8,6 +8,96 @@ const notaryKeychain = process.env.NOTARY_KEYCHAIN;
 // to embed the Ed25519 trust anchor for GitHub Releases auto-updates.
 const updatePublicKey = (process.env.IRIS_UPDATE_PUBLIC_KEY || "").trim();
 
+const markdownExtensions = [
+  "md",
+  "markdown",
+  "mdx",
+  "mdown",
+  "mkd",
+  "mkdn",
+  "mdwn",
+  "mdtext",
+  "mdtxt",
+  "mdoc",
+];
+
+const configExtensions = [
+  "json",
+  "jsonc",
+  "yaml",
+  "yml",
+  "toml",
+  "xml",
+  "plist",
+  "ini",
+  "cfg",
+  "conf",
+  "env",
+  "properties",
+  "gitignore",
+  "gitattributes",
+  "editorconfig",
+];
+
+const plainTextExtensions = ["txt", "log", "diff", "patch", "rst"];
+
+const tableExtensions = ["csv", "tsv"];
+
+const codeExtensions = [
+  "go",
+  "ts",
+  "tsx",
+  "js",
+  "jsx",
+  "mjs",
+  "cjs",
+  "py",
+  "pyi",
+  "rs",
+  "java",
+  "kt",
+  "kts",
+  "swift",
+  "c",
+  "h",
+  "cpp",
+  "hpp",
+  "cc",
+  "cxx",
+  "m",
+  "mm",
+  "cs",
+  "rb",
+  "php",
+  "lua",
+  "pl",
+  "r",
+  "dart",
+  "zig",
+  "sh",
+  "bash",
+  "zsh",
+  "fish",
+  "ps1",
+  "sql",
+  "graphql",
+  "gql",
+  "proto",
+  "css",
+  "scss",
+  "sass",
+  "less",
+  "vue",
+  "svelte",
+  "astro",
+  "dockerfile",
+  "makefile",
+  "cmake",
+  "nix",
+  "tf",
+  "hcl",
+];
+
 export default defineConfig({
   name: "Iris",
   identifier: "com.iris.app",
@@ -20,6 +110,38 @@ export default defineConfig({
   frontendDist: "dist",
   bindings: "src/mygo.ts",
   out: "build",
+  fileAssociations: [
+    {
+      ext: markdownExtensions,
+      name: "Markdown Document",
+      mimeType: "text/markdown",
+      role: "Editor",
+    },
+    {
+      ext: configExtensions,
+      name: "Data & Configuration Document",
+      mimeType: "application/json",
+      role: "Editor",
+    },
+    {
+      ext: plainTextExtensions,
+      name: "Plain Text Document",
+      mimeType: "text/plain",
+      role: "Editor",
+    },
+    {
+      ext: tableExtensions,
+      name: "Tabular Data Document",
+      mimeType: "text/csv",
+      role: "Editor",
+    },
+    {
+      ext: codeExtensions,
+      name: "Source Code Document",
+      mimeType: "text/plain",
+      role: "Editor",
+    },
+  ],
   ...(updatePublicKey
     ? {
         updates: {
@@ -29,9 +151,69 @@ export default defineConfig({
         },
       }
     : {}),
-  ...(signingIdentity
-    ? {
-        macos: {
+  macos: {
+    infoPlist: {
+      CFBundleDocumentTypes: [
+        {
+          CFBundleTypeName: "Markdown Document",
+          CFBundleTypeRole: "Editor",
+          LSHandlerRank: "Owner",
+          LSItemContentTypes: ["net.daringfireball.markdown", "public.markdown"],
+          CFBundleTypeExtensions: markdownExtensions,
+          CFBundleTypeMIMETypes: ["text/markdown"],
+        },
+        {
+          CFBundleTypeName: "Data & Configuration Document",
+          CFBundleTypeRole: "Editor",
+          LSHandlerRank: "Owner",
+          LSItemContentTypes: [
+            "public.json",
+            "public.yaml",
+            "public.toml",
+            "public.xml",
+            "com.apple.property-list",
+          ],
+          CFBundleTypeExtensions: configExtensions,
+        },
+        {
+          CFBundleTypeName: "Plain Text Document",
+          CFBundleTypeRole: "Editor",
+          LSHandlerRank: "Owner",
+          LSItemContentTypes: ["public.plain-text", "com.apple.log", "public.patch-file"],
+          CFBundleTypeExtensions: plainTextExtensions,
+        },
+        {
+          CFBundleTypeName: "Tabular Data Document",
+          CFBundleTypeRole: "Editor",
+          LSHandlerRank: "Owner",
+          LSItemContentTypes: [
+            "public.comma-separated-values-text",
+            "public.tab-separated-values-text",
+          ],
+          CFBundleTypeExtensions: tableExtensions,
+        },
+        {
+          CFBundleTypeName: "Source Code Document",
+          CFBundleTypeRole: "Editor",
+          LSHandlerRank: "Owner",
+          LSItemContentTypes: ["public.source-code", "public.shell-script", "public.css"],
+          CFBundleTypeExtensions: codeExtensions,
+        },
+      ],
+      UTImportedTypeDeclarations: [
+        {
+          UTTypeIdentifier: "net.daringfireball.markdown",
+          UTTypeDescription: "Markdown Document",
+          UTTypeConformsTo: ["public.plain-text"],
+          UTTypeTagSpecification: {
+            "public.filename-extension": markdownExtensions,
+            "public.mime-type": ["text/markdown"],
+          },
+        },
+      ],
+    },
+    ...(signingIdentity
+      ? {
           signingIdentity,
           ...(notaryKeychain
             ? {
@@ -41,9 +223,9 @@ export default defineConfig({
                 },
               }
             : {}),
-        },
-      }
-    : {}),
+        }
+      : {}),
+  },
   // Phones: `mygo dev -platform ios` and `-platform android` run the app on a
   // simulator, an emulator or a device (`mygo devices` lists them, and
   // `mygo doctor` tells what is missing). What devices and stores need:

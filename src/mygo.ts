@@ -65,6 +65,22 @@ export interface CommitMainResult {
   status: MainBranchStatus;
 }
 
+export interface DefaultAppChangeEvent {
+  status: DefaultAppStatus;
+  message?: string;
+  error?: string;
+}
+
+export interface DefaultAppStatus {
+  supported: boolean;
+  canSet: boolean;
+  isDefault: boolean;
+  bundleId: string;
+  currentHandlerId: string;
+  currentHandlerName: string;
+  reason?: string;
+}
+
 export interface EnvStatus {
   git: ToolStatus;
   gh: ToolStatus;
@@ -74,6 +90,16 @@ export interface EnvStatus {
   claude: ToolStatus;
   codex: ToolStatus;
   gemini: ToolStatus;
+}
+
+export interface ExternalOpenTarget {
+  kind: string;
+  path: string;
+  repoPath?: string;
+  relPath?: string;
+  dir: string;
+  name: string;
+  isDir: boolean;
 }
 
 export interface FileNode {
@@ -339,6 +365,8 @@ export const AppService = {
   generateMergePrompt: bind<[string, string], string>("AppService.GenerateMergePrompt", (repoPath: string, taskID: string) => [repoPath, taskID]),
   /** GetActiveAgentCount reports how many local Agent CLI processes are currently running. */
   getActiveAgentCount: bind<[], number>("AppService.GetActiveAgentCount", () => []),
+  /** GetDefaultMarkdownAppStatus reports whether Iris is the current macOS default app for Markdown files. */
+  getDefaultMarkdownAppStatus: bind<[], DefaultAppStatus>("AppService.GetDefaultMarkdownAppStatus", () => []),
   /** GetFileURL returns a local loopback URL for natively rendering PDF, HTML (with relative assets), images, and media. */
   getFileURL: bind<[string, string], string>("AppService.GetFileURL", (rootDir: string, relPath: string) => [rootDir, relPath]),
   /** GetMainBranchStatus inspects uncommitted changes and unpushed commits on the main branch. */
@@ -394,10 +422,14 @@ export const AppService = {
   reconcileTasks: bind<[string], TaskInfo[]>("AppService.ReconcileTasks", (repoPath: string) => [repoPath]),
   /** RelaunchToUpdate restarts Iris so the staged update replaces the app bundle cleanly. */
   relaunchToUpdate: bind<[], void>("AppService.RelaunchToUpdate", () => []),
+  /** ResolveExternalOpenTarget resolves where an externally opened file (from Finder / Dock / CLI) should open. */
+  resolveExternalOpenTarget: bind<[string, string, string], ExternalOpenTarget>("AppService.ResolveExternalOpenTarget", (filePath: string, currentRepoPath: string, activeRootDir: string) => [filePath, currentRepoPath, activeRootDir]),
   /** ResolveLocalLink resolves relative, repo-root, or in-repo file:// links inside rootDir. */
   resolveLocalLink: bind<[string, string, string, string], ResolvedLink>("AppService.ResolveLocalLink", (rootDir: string, repoRoot: string, currentFile: string, href: string) => [rootDir, repoRoot, currentFile, href]),
   /** ResolveWikiLink resolves [[Target]] links to a file path inside rootDir. */
   resolveWikiLink: bind<[string, string], string>("AppService.ResolveWikiLink", (rootDir: string, target: string) => [rootDir, target]),
+  /** RestoreDefaultMarkdownApp restores the previous macOS default application for Markdown files. */
+  restoreDefaultMarkdownApp: bind<[], DefaultAppStatus>("AppService.RestoreDefaultMarkdownApp", () => []),
   /** ResumeAgentSession continues an existing local Agent CLI session (agy, claude, codex, gemini) with a follow-up message. */
   resumeAgentSession: bind<[string, string, string, string, string], void>("AppService.ResumeAgentSession", (sessionKey: string, agentName: string, sessionID: string, workDir: string, message: string) => [sessionKey, agentName, sessionID, workDir, message]),
   /** RevealInFinder reveals a file or worktree directory in Finder / file explorer. */
@@ -409,6 +441,11 @@ export const AppService = {
   saveAnnotations: bind<[string, string, Annotation[]], void>("AppService.SaveAnnotations", (root: string, path: string, notes: Annotation[]) => [root, path, notes]),
   /** SearchFiles searches filenames and Markdown contents inside rootDir. */
   searchFiles: bind<[string, string], SearchHit[]>("AppService.SearchFiles", (rootDir: string, query: string) => [rootDir, query]),
+  /**
+   * SetDefaultMarkdownApp sets Iris as the macOS default application for Markdown files
+   * (at most one confirmation dialog; other declared types rely on Info.plist Owner rank).
+   */
+  setDefaultMarkdownApp: bind<[], DefaultAppStatus>("AppService.SetDefaultMarkdownApp", () => []),
   /** StartUpdateDownload downloads and verifies the discovered update in the background. */
   startUpdateDownload: bind<[], void>("AppService.StartUpdateDownload", () => []),
   /** StatFile inspects file extension, size, binary flag, and renderer kind inside rootDir. */
@@ -421,6 +458,8 @@ export const AppService = {
   submitTask: bind<[string, string, string, string], SubmitResult>("AppService.SubmitTask", (repoPath: string, taskID: string, title: string, note: string) => [repoPath, taskID, title, note]),
   /** SyncRepo refreshes remote changes for the main read-only view. */
   syncRepo: bind<[string], RepoInfo>("AppService.SyncRepo", (repoPath: string) => [repoPath]),
+  /** TakePendingOpenFiles marks the frontend ready for file:opened events and drains any files queued at cold launch. */
+  takePendingOpenFiles: bind<[], string[]>("AppService.TakePendingOpenFiles", () => []),
   /** WriteFile saves changes to relPath inside an active task worktree. */
   writeFile: bind<[string, string, string], void>("AppService.WriteFile", (worktreePath: string, relPath: string, content: string) => [worktreePath, relPath, content]),
 } as const;
@@ -433,4 +472,8 @@ export const events = {
   agentLog: event<LogEvent>("agent:log"),
   /** UpdateState streams auto-updater lifecycle transitions and download progress to the frontend. */
   updateState: event<State>("update:state"),
+  /** FileOpened delivers a local file path opened via macOS Finder, Dock drop, or CLI launch. */
+  fileOpened: event<string>("file:opened"),
+  /** DefaultAppChanged notifies the frontend when macOS default Markdown app status changes from the native menu. */
+  defaultAppChanged: event<DefaultAppChangeEvent>("default-app:changed"),
 } as const;
