@@ -1902,13 +1902,13 @@ export function App() {
           const st = await AppService.setDefaultMarkdownApp();
           setDefaultAppStatus(st);
           if (st.isDefault) {
-            notify("已将 Iris 设为默认 Markdown 应用");
+            notify("已将 Iris 设为默认文件打开应用");
           }
         } else {
           const st = await AppService.restoreDefaultMarkdownApp();
           setDefaultAppStatus(st);
           if (!st.isDefault) {
-            notify("已恢复此前的 Markdown 默认打开方式");
+            notify("已恢复此前的默认打开方式");
           }
         }
       } catch (err) {

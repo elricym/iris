@@ -856,7 +856,7 @@ func main() {
 						},
 					},
 					{
-						Label: "设为默认 Markdown 应用",
+						Label: "设为默认文件打开应用",
 						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 							if win := svc.getWindow(); win != nil {
 								win.Show()
@@ -871,10 +871,10 @@ func main() {
 								)
 								if cur.IsDefault {
 									st, err = fileassoc.RestoreDefaultMarkdownApp()
-									msg = "已恢复此前的 Markdown 默认打开方式"
+									msg = "已恢复此前的默认打开方式"
 								} else {
 									st, err = fileassoc.SetDefaultMarkdownApp()
-									msg = "已将 Iris 设为默认 Markdown 应用"
+									msg = "已将 Iris 设为默认文件打开应用"
 								}
 								ev := fileassoc.DefaultAppChangeEvent{Status: st}
 								if err != nil {

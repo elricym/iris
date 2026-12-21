@@ -194,14 +194,14 @@ export function SettingsMenu({
                 <div className="settings-switch-row">
                   <div className="settings-switch-text">
                     <span className="settings-label" id={defaultAppLabelId}>
-                      设为默认 Markdown 应用
+                      设为默认文件打开应用
                     </span>
                     <span className="settings-hint">
                       {defaultAppStatus.isDefault
-                        ? "已接管 .md / .markdown 默认打开"
+                        ? "Markdown、配置、文本、表格与常见代码"
                         : defaultAppStatus.currentHandlerName
                         ? `当前默认：${defaultAppStatus.currentHandlerName}`
-                        : "使用 Iris 默认打开 .md 文件"}
+                        : "Markdown、配置、文本、表格与常见代码"}
                     </span>
                   </div>
                   <button
@@ -214,8 +214,8 @@ export function SettingsMenu({
                     title={
                       defaultAppStatus.reason ||
                       (defaultAppStatus.isDefault
-                        ? "关闭并恢复此前的 Markdown 默认打开方式"
-                        : "将 .md / .markdown 设为默认用 Iris 打开")
+                        ? "关闭并恢复此前的默认打开方式"
+                        : "将 Markdown、配置、纯文本、表格与常见代码设为默认用 Iris 打开")
                     }
                     onClick={() => onToggleDefaultApp?.(!defaultAppStatus.isDefault)}
                   >
