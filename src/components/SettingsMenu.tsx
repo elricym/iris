@@ -1,10 +1,15 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { Settings2 } from "lucide-react";
+import { Check, Settings2 } from "lucide-react";
+import type { DefaultAppStatus } from "../mygo";
 import type { ProseSize, ProseWidth, Settings, ThemePref } from "../lib/settings";
 
 interface SettingsMenuProps {
   settings: Settings;
   onChange: (next: Settings) => void;
+  defaultAppStatus?: DefaultAppStatus | null;
+  settingDefaultApp?: boolean;
+  onRefreshDefaultApp?: () => void;
+  onSetDefaultApp?: () => void;
 }
 
 function Segmented<T extends string>({
@@ -74,12 +79,23 @@ function Segmented<T extends string>({
   );
 }
 
-/** Small settings popover (L2): theme, body text size and width. */
-export function SettingsMenu({ settings, onChange }: SettingsMenuProps) {
+/** Small settings popover (L2): theme, body text size/width, and macOS default .md app takeover. */
+export function SettingsMenu({
+  settings,
+  onChange,
+  defaultAppStatus,
+  settingDefaultApp = false,
+  onRefreshDefaultApp,
+  onSetDefaultApp,
+}: SettingsMenuProps) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (open) onRefreshDefaultApp?.();
+  }, [open, onRefreshDefaultApp]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -121,10 +137,10 @@ export function SettingsMenu({ settings, onChange }: SettingsMenuProps) {
         ref={triggerRef}
         type="button"
         className={`icon-btn ${open ? "is-active" : ""}`}
-        aria-label="显示设置"
+        aria-label="应用设置"
         aria-haspopup="dialog"
         aria-expanded={open}
-        title="显示设置（主题、正文字号与宽度）"
+        title="应用设置（主题、正文字号、默认 Markdown 应用）"
         onClick={() => {
           setPos(null);
           setOpen((v) => !v);
@@ -137,7 +153,7 @@ export function SettingsMenu({ settings, onChange }: SettingsMenuProps) {
           ref={panelRef}
           className="settings-popover"
           role="dialog"
-          aria-label="显示设置"
+          aria-label="应用设置"
           style={pos ? { top: pos.top, left: pos.left } : { top: -9999, left: -9999 }}
         >
           <Segmented<ThemePref>
@@ -170,6 +186,42 @@ export function SettingsMenu({ settings, onChange }: SettingsMenuProps) {
               { value: "wide", label: "宽" },
             ]}
           />
+          {defaultAppStatus?.supported ? (
+            <>
+              <div className="settings-divider" role="separator" />
+              <div className="settings-row">
+                <span className="settings-label">默认 Markdown 应用</span>
+                <div className="settings-default-app-row">
+                  {defaultAppStatus.isDefault ? (
+                    <span className="settings-default-status is-default">
+                      <Check size={13} aria-hidden="true" />
+                      已将 Iris 设为默认
+                    </span>
+                  ) : (
+                    <>
+                      <span className="settings-default-status" title={defaultAppStatus.currentHandlerId || undefined}>
+                        {defaultAppStatus.currentHandlerName
+                          ? `当前：${defaultAppStatus.currentHandlerName}`
+                          : "当前未设置"}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={!defaultAppStatus.canSet || settingDefaultApp}
+                        title={defaultAppStatus.reason || "将 macOS 默认 .md 文件打开方式切换为 Iris"}
+                        onClick={() => onSetDefaultApp?.()}
+                      >
+                        {settingDefaultApp ? "设置中…" : "设为默认"}
+                      </button>
+                    </>
+                  )}
+                </div>
+                {!defaultAppStatus.canSet && defaultAppStatus.reason ? (
+                  <span className="settings-hint">{defaultAppStatus.reason}</span>
+                ) : null}
+              </div>
+            </>
+          ) : null}
         </div>
       ) : null}
     </>

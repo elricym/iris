@@ -6412,6 +6412,43 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--text-muted);
 }
 
+.settings-divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 2px 0;
+}
+
+.settings-default-app-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.settings-default-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-default-status.is-default {
+  color: var(--success);
+  font-weight: 500;
+}
+
+.settings-hint {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  max-width: 248px;
+}
+
 .settings-seg {
   align-self: flex-start;
 }

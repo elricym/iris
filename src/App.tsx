@@ -40,7 +40,10 @@ import {
   AppService,
   events,
   type AgentSession,
+  type DefaultAppChangeEvent,
+  type DefaultAppStatus,
   type EnvStatus,
+  type ExternalOpenTarget,
   type FileNode,
   type IngestResult,
   type MainBranchStatus,
@@ -442,6 +445,8 @@ export function App() {
   const [relaunchingUpdate, setRelaunchingUpdate] = useState(false);
   const [relaunchConfirmCount, setRelaunchConfirmCount] = useState<number | null>(null);
   const prevUpdateStatusRef = useRef<string | null>(null);
+  const [defaultAppStatus, setDefaultAppStatus] = useState<DefaultAppStatus | null>(null);
+  const [settingDefaultApp, setSettingDefaultApp] = useState(false);
 
   const [ingestJobs, setIngestJobs] = useState<InboxJob[]>([]);
   const inboxRef = useRef<InboxCaptureHandle>(null);
@@ -532,6 +537,13 @@ export function App() {
     if (activeTask) return activeTask.worktreePath;
     return repo?.path ?? "";
   }, [activeTask, repo]);
+
+  const repoPathRef = useRef(repo?.path ?? "");
+  repoPathRef.current = repo?.path ?? "";
+  const activeRootDirRef = useRef(activeRootDir);
+  activeRootDirRef.current = activeRootDir;
+  const activeCtxKindRef = useRef(activeCtx.kind);
+  activeCtxKindRef.current = activeCtx.kind;
 
   const [bookmarkVersion, setBookmarkVersion] = useState(0);
   const [bookmarksOpen, setBookmarksOpen] = useState(true);
@@ -1075,7 +1087,7 @@ export function App() {
   const handleOpenRepoPath = useCallback(
     async (
       dir: string,
-      options?: { sourceKey?: string; silent?: boolean }
+      options?: { sourceKey?: string; silent?: boolean; initialFile?: string }
     ): Promise<boolean> => {
       if (!dir) return false;
       const seq = ++openSeqRef.current;
@@ -1093,25 +1105,32 @@ export function App() {
           : [];
         if (openSeqRef.current !== seq) return false;
 
+        const initialFile = options?.initialFile?.trim() || "";
         const restoredTaskId =
-          saved?.taskId && taskList.some((t) => t.id === saved.taskId)
+          !initialFile && saved?.taskId && taskList.some((t) => t.id === saved.taskId)
             ? saved.taskId
             : null;
 
         setTasks(taskList);
         setRepo(info);
         setWorktreeReport(null);
-        setActiveCtx(restoredTaskId ? { kind: "task", taskId: restoredTaskId } : { kind: "main" });
-        setSplitState(
-          saved?.split
-            ? {
-                split: true,
-                leftFile: saved.activeFile ?? "",
-                rightFile: saved.rightFile ?? "",
-                activePane: saved.activePane === "right" ? "right" : "left",
-              }
-            : initialSplitState(saved?.activeFile ?? "")
-        );
+        if (initialFile) {
+          setOverviewOpen(false);
+          setActiveCtx({ kind: "main" });
+          setSplitState(initialSplitState(initialFile));
+        } else {
+          setActiveCtx(restoredTaskId ? { kind: "task", taskId: restoredTaskId } : { kind: "main" });
+          setSplitState(
+            saved?.split
+              ? {
+                  split: true,
+                  leftFile: saved.activeFile ?? "",
+                  rightFile: saved.rightFile ?? "",
+                  activePane: saved.activePane === "right" ? "right" : "left",
+                }
+              : initialSplitState(saved?.activeFile ?? "")
+          );
+        }
         setSessionByContext({});
         setAgentSessions([]);
         setOpeningTarget(null);
@@ -1159,7 +1178,7 @@ export function App() {
     };
   }, [overviewOpen, refreshWorktreeStatuses, repo?.hasRemote, repo?.isGitRepo, repo?.path]);
 
-  // Initial environment check + auto-restore last opened session repository
+  // Initial environment check + cold-start opened files + auto-restore last opened session repository
   useEffect(() => {
     let cancelled = false;
     AppService.checkEnv()
@@ -1170,9 +1189,44 @@ export function App() {
 
     (async () => {
       try {
-        const recents = (await AppService.getRecentRepos()) ?? [];
+        const [recentsRes, pendingRes] = await Promise.all([
+          AppService.getRecentRepos().catch(() => []),
+          AppService.takePendingOpenFiles().catch(() => []),
+        ]);
         if (cancelled) return;
+        const recents = recentsRes ?? [];
+        const pendingFiles = pendingRes ?? [];
         setRecentRepos(recents);
+
+        if (pendingFiles.length > 0) {
+          const firstPath = pendingFiles[0]!;
+          if (pendingFiles.length > 1) {
+            notify(`一次打开一个文件，已定位到「${splitPath(firstPath).name}」`);
+          }
+          try {
+            const target = await AppService.resolveExternalOpenTarget(firstPath, "", "");
+            if (cancelled) return;
+            if (target.kind === "repo" && target.repoPath) {
+              await handleOpenRepoPath(target.repoPath, {
+                silent: true,
+                initialFile: target.isDir ? undefined : target.relPath,
+              });
+              return;
+            }
+            if (recents[0]?.path) {
+              await handleOpenRepoPath(recents[0].path, { silent: true });
+            }
+            if (!cancelled) {
+              setPreviewPath(target.path);
+            }
+            return;
+          } catch (err) {
+            if (!cancelled) {
+              notify(`无法打开文件：${err instanceof Error ? err.message : String(err)}`, "error");
+            }
+          }
+        }
+
         const lastRepo = recents[0];
         if (lastRepo?.path) {
           await handleOpenRepoPath(lastRepo.path, { silent: true });
@@ -1187,7 +1241,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [handleOpenRepoPath]);
+  }, [handleOpenRepoPath, notify]);
 
   // Persist active file, split layout & draft context per repository for seamless session restore
   useEffect(() => {
@@ -1831,6 +1885,94 @@ export function App() {
       off();
     };
   }, [notify]);
+
+  const refreshDefaultAppStatus = useCallback(() => {
+    void AppService.getDefaultMarkdownAppStatus()
+      .then((st) => {
+        if (st) setDefaultAppStatus(st);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSetDefaultMarkdownApp = useCallback(async () => {
+    setSettingDefaultApp(true);
+    try {
+      const st = await AppService.setDefaultMarkdownApp();
+      setDefaultAppStatus(st);
+      notify("已将 Iris 设为系统默认 Markdown 应用");
+    } catch (err) {
+      refreshDefaultAppStatus();
+      notify(`设置默认应用失败：${err instanceof Error ? err.message : String(err)}`, "error");
+    } finally {
+      setSettingDefaultApp(false);
+    }
+  }, [notify, refreshDefaultAppStatus]);
+
+  useEffect(() => {
+    refreshDefaultAppStatus();
+    const off = events.defaultAppChanged.on((ev: DefaultAppChangeEvent) => {
+      if (ev?.status) setDefaultAppStatus(ev.status);
+      if (ev?.error) {
+        notify(`设置默认应用失败：${ev.error}`, "error");
+      } else if (ev?.message) {
+        notify(ev.message);
+      }
+    });
+    return () => off();
+  }, [notify, refreshDefaultAppStatus]);
+
+  const openExternalFilePath = useCallback(
+    async (filePath: string) => {
+      if (!filePath) return;
+      let target: ExternalOpenTarget;
+      try {
+        target = await AppService.resolveExternalOpenTarget(
+          filePath,
+          repoPathRef.current,
+          activeRootDirRef.current
+        );
+      } catch (err) {
+        notify(`无法打开文件：${err instanceof Error ? err.message : String(err)}`, "error");
+        return;
+      }
+      if (target.kind === "preview") {
+        setPreviewPath(target.path);
+        return;
+      }
+      setPreviewPath(null);
+      if (target.kind === "active" && target.relPath) {
+        await switchFile(target.relPath);
+        return;
+      }
+      if (target.kind === "main" && target.relPath) {
+        if (await switchContext({ kind: "main" }, false)) {
+          setOverviewOpen(false);
+          setSplitState((prev) => selectFileInActivePane(prev, target.relPath!));
+        }
+        if (activeCtxKindRef.current === "task") {
+          notify(`「${target.name}」在正式版里，已切换到正式版查看`);
+        }
+        return;
+      }
+      if (target.kind === "repo" && target.repoPath) {
+        if (repoPathRef.current && !(await flushSave())) return;
+        await handleOpenRepoPath(target.repoPath, {
+          initialFile: target.isDir ? undefined : target.relPath,
+        });
+      }
+    },
+    [flushSave, handleOpenRepoPath, notify, switchContext, switchFile]
+  );
+
+  const openExternalFileRef = useRef<(filePath: string) => Promise<void>>(openExternalFilePath);
+  openExternalFileRef.current = openExternalFilePath;
+
+  useEffect(() => {
+    const off = events.fileOpened.on((filePath) => {
+      void openExternalFileRef.current(filePath);
+    });
+    return () => off();
+  }, []);
 
   const handleStartUpdateDownload = useCallback(async () => {
     try {
@@ -2768,6 +2910,14 @@ export function App() {
             onDownload={() => void handleStartUpdateDownload()}
             onRelaunch={() => void handleRequestRelaunchUpdate()}
           />
+          <SettingsMenu
+            settings={settings}
+            onChange={handleSettingsChange}
+            defaultAppStatus={defaultAppStatus}
+            settingDefaultApp={settingDefaultApp}
+            onRefreshDefaultApp={refreshDefaultAppStatus}
+            onSetDefaultApp={() => void handleSetDefaultMarkdownApp()}
+          />
         </div>
         {openingTarget ? <div className="top-loading-bar" role="progressbar" aria-label="正在打开知识库" /> : null}
         <div className="welcome-panel">
@@ -2879,6 +3029,18 @@ export function App() {
           ) : null}
         </div>
         {relaunchConfirmDialog}
+        <FilePreviewDialog
+          path={previewPath}
+          hasRepo={false}
+          isIrisDefaultMarkdown={Boolean(defaultAppStatus?.isDefault)}
+          onClose={() => setPreviewPath(null)}
+          onSendToInbox={() => setPreviewPath(null)}
+          onOpenAsRepo={(dir, initialFile) => {
+            setPreviewPath(null);
+            void handleOpenRepoPath(dir, { initialFile });
+          }}
+          onNotify={notify}
+        />
         <Toaster notices={notices} onDismiss={dismissNotice} />
       </div>
     );
@@ -2929,7 +3091,14 @@ export function App() {
               <PanelLeft size={15} />
             </button>
             <div className="sidebar-actions">
-              <SettingsMenu settings={settings} onChange={handleSettingsChange} />
+              <SettingsMenu
+                settings={settings}
+                onChange={handleSettingsChange}
+                defaultAppStatus={defaultAppStatus}
+                settingDefaultApp={settingDefaultApp}
+                onRefreshDefaultApp={refreshDefaultAppStatus}
+                onSetDefaultApp={() => void handleSetDefaultMarkdownApp()}
+              />
             </div>
           </div>
 
@@ -3759,14 +3928,16 @@ export function App() {
 
       <FilePreviewDialog
         path={previewPath}
+        hasRepo
+        isIrisDefaultMarkdown={Boolean(defaultAppStatus?.isDefault)}
         onClose={() => setPreviewPath(null)}
         onSendToInbox={(p) => {
           setPreviewPath(null);
           inboxRef.current?.add({ paths: [p] });
         }}
-        onOpenAsRepo={(p) => {
+        onOpenAsRepo={(dir, initialFile) => {
           setPreviewPath(null);
-          void handleOpenRepoPath(p);
+          void handleOpenRepoPath(dir, { initialFile });
         }}
         onNotify={notify}
       />

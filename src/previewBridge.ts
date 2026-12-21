@@ -2049,6 +2049,61 @@ git status --short
       };
       emit("update:state", { ...mockUpdateState });
     },
+
+    "AppService.GetDefaultMarkdownAppStatus": () => ({ ...mockDefaultAppStatus }),
+
+    "AppService.SetDefaultMarkdownApp": () => {
+      mockDefaultAppStatus = {
+        ...mockDefaultAppStatus,
+        isDefault: true,
+        currentHandlerId: mockDefaultAppStatus.bundleId,
+        currentHandlerName: "Iris",
+      };
+      emit("default-app:changed", { status: { ...mockDefaultAppStatus } });
+      return { ...mockDefaultAppStatus };
+    },
+
+    "AppService.TakePendingOpenFiles": () => {
+      const drained = mockPendingOpenFiles.splice(0, mockPendingOpenFiles.length);
+      return drained;
+    },
+
+    "AppService.ResolveExternalOpenTarget": (filePath: string, currentRepoPath: string, activeRootDir: string) => {
+      const clean = String(filePath ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+      const idx = clean.lastIndexOf("/");
+      const dir = idx <= 0 ? "/" : clean.slice(0, idx);
+      const name = idx < 0 ? clean : clean.slice(idx + 1);
+      const inside = (root: string) => {
+        const r = String(root ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
+        return r && clean.startsWith(r + "/") ? clean.slice(r.length + 1) : null;
+      };
+      const inActive = inside(activeRootDir);
+      if (inActive) return { kind: "active", path: clean, repoPath: currentRepoPath, relPath: inActive, dir, name, isDir: false };
+      const inMain = inside(currentRepoPath);
+      if (inMain) return { kind: "main", path: clean, repoPath: currentRepoPath, relPath: inMain, dir, name, isDir: false };
+      if (clean.startsWith(mainRoot + "/")) {
+        return {
+          kind: "repo",
+          path: clean,
+          repoPath: mainRoot,
+          relPath: clean.slice(mainRoot.length + 1),
+          dir,
+          name,
+          isDir: false,
+        };
+      }
+      return { kind: "preview", path: clean, dir, name, isDir: false };
+    },
+  };
+
+  const mockPendingOpenFiles: string[] = [];
+  let mockDefaultAppStatus = {
+    supported: true,
+    canSet: true,
+    isDefault: false,
+    bundleId: "com.iris.app",
+    currentHandlerId: "com.apple.dt.Xcode",
+    currentHandlerName: "Xcode",
   };
 
   let mockDownloadTimer: number | null = null;
@@ -2115,6 +2170,7 @@ git status --short
   // Dev-only stand-in for a Finder drop: fires the same event MyGo sends with real paths.
   (globalThis as any).__irisMockFileDrop = (paths: string[], x = innerWidth / 2, y = innerHeight / 2) =>
     emit("mygo:file-drop", { paths, x, y });
+  (globalThis as any).__irisMockOpenFile = (path: string) => emit("file:opened", path);
 
   (globalThis as any).mygo = {
     platform: "darwin",
