@@ -903,16 +903,20 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   letter-spacing: 0.02em;
 }
 
-.file-tree-header { padding: 3px 3px 3px 8px; }
-.file-tree-actions { display: flex; gap: 3px; }
-.file-tree-actions .icon-btn { width: 24px; height: 24px; }
+/* Keep the button and row corner arcs concentric. */
+.sidebar-scroll { --action-inset: calc(var(--radius-md) - var(--radius-sm)); }
+.file-tree-header { padding: var(--action-inset) var(--action-inset) var(--action-inset) 8px; }
+.file-tree-actions { display: flex; gap: var(--action-inset); }
+.file-tree-actions .icon-btn,
+.nav-action-row .icon-btn { width: 24px; height: 24px; border-radius: var(--radius-sm); }
 
 /* Keep the label and its separate actions inside one rounded highlight. */
 .nav-action-row {
   display: flex;
   align-items: center;
-  padding-inline: 2px;
-  border-radius: var(--radius-sm);
+  padding-inline: var(--action-inset);
+  min-height: calc(24px + 2 * var(--action-inset));
+  border-radius: var(--radius-md);
   transition: background-color 120ms ease;
 }
 
@@ -922,10 +926,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .nav-action-row .nav-item {
   flex: 1;
-  padding-inline: 5px;
+  padding-inline: 3px;
   background: transparent;
 }
-.nav-action-row .icon-btn { width: 24px; height: 24px; }
 .sidebar .icon-btn:hover { color: var(--accent); background: var(--accent-soft); }
 .sidebar button:focus-visible { background-color: var(--accent-soft); border-color: var(--accent); }
 #recent-drafts { margin-left: 23px; }
