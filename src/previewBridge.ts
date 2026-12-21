@@ -2087,6 +2087,27 @@ git status --short
       return snapshot;
     },
 
+    "AppService.RestoreDefaultFileGroups": () => {
+      mockDefaultAppStatus = {
+        ...mockDefaultAppStatus,
+        isDefault: false,
+        allDefault: false,
+        currentHandlerId: "com.apple.dt.Xcode",
+        currentHandlerName: "Xcode",
+        groups: mockDefaultAppStatus.groups.map((g) => ({
+          ...g,
+          isDefault: false,
+          defaultCount: 0,
+        })),
+      };
+      const snapshot = {
+        ...mockDefaultAppStatus,
+        groups: mockDefaultAppStatus.groups.map((g) => ({ ...g })),
+      };
+      emit("default-app:changed", { status: snapshot });
+      return snapshot;
+    },
+
     "AppService.TakePendingOpenFiles": () => {
       const drained = mockPendingOpenFiles.splice(0, mockPendingOpenFiles.length);
       return drained;

@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { Check, Settings2 } from "lucide-react";
+import { Settings2 } from "lucide-react";
 import type { DefaultAppStatus } from "../mygo";
 import type { ProseSize, ProseWidth, Settings, ThemePref } from "../lib/settings";
 
@@ -7,9 +7,9 @@ interface SettingsMenuProps {
   settings: Settings;
   onChange: (next: Settings) => void;
   defaultAppStatus?: DefaultAppStatus | null;
-  settingDefaultGroup?: string | null;
+  togglingDefaultApp?: boolean;
   onRefreshDefaultApp?: () => void;
-  onSetDefaultGroups?: (groupIDs: string[]) => void;
+  onToggleDefaultApp?: (enable: boolean) => void;
 }
 
 function Segmented<T extends string>({
@@ -84,14 +84,15 @@ export function SettingsMenu({
   settings,
   onChange,
   defaultAppStatus,
-  settingDefaultGroup = null,
+  togglingDefaultApp = false,
   onRefreshDefaultApp,
-  onSetDefaultGroups,
+  onToggleDefaultApp,
 }: SettingsMenuProps) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const defaultAppLabelId = useId();
 
   useEffect(() => {
     if (open) onRefreshDefaultApp?.();
@@ -190,68 +191,31 @@ export function SettingsMenu({
             <>
               <div className="settings-divider" role="separator" />
               <div className="settings-row">
-                <div className="settings-default-app-row">
-                  <span className="settings-label">默认打开方式</span>
-                  {defaultAppStatus.allDefault ? (
-                    <span className="settings-default-status is-default">
-                      <Check size={13} aria-hidden="true" />
-                      已全部接管
+                <div className="settings-switch-row">
+                  <div className="settings-switch-text">
+                    <span className="settings-label" id={defaultAppLabelId}>
+                      接管默认文件打开
                     </span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={!defaultAppStatus.canSet || Boolean(settingDefaultGroup)}
-                      title={defaultAppStatus.reason || "一键接管 Markdown、数据配置、纯文本、表格与常见源码文件"}
-                      onClick={() => onSetDefaultGroups?.([])}
-                    >
-                      {settingDefaultGroup === "__all__" ? "设置中…" : "全部设为默认"}
-                    </button>
-                  )}
-                </div>
-                {defaultAppStatus.groups?.length ? (
-                  <div className="settings-group-list">
-                    {defaultAppStatus.groups.map((g) => {
-                      const busy = Boolean(settingDefaultGroup);
-                      const isThisBusy = settingDefaultGroup === g.id || settingDefaultGroup === "__all__";
-                      const meta = g.isDefault
-                        ? g.description
-                        : g.defaultCount > 0
-                        ? `已接管 ${g.defaultCount}/${g.totalCount}${g.currentHandlerName ? ` · 其余：${g.currentHandlerName}` : ""}`
-                        : g.currentHandlerName
-                        ? `当前：${g.currentHandlerName}`
-                        : g.description;
-                      return (
-                        <div key={g.id} className="settings-group-item">
-                          <div className="settings-group-info">
-                            <span className="settings-group-title" title={g.description}>
-                              {g.label}
-                            </span>
-                            <span className="settings-group-meta" title={`${g.description}${g.currentHandlerName ? `（${g.currentHandlerName}）` : ""}`}>
-                              {meta}
-                            </span>
-                          </div>
-                          {g.isDefault ? (
-                            <span className="settings-group-done" title="已全部由 Iris 默认打开">
-                              <Check size={13} aria-hidden="true" />
-                              Iris
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn-sm settings-group-btn"
-                              disabled={!defaultAppStatus.canSet || busy}
-                              title={defaultAppStatus.reason || `将 ${g.description} 设为默认用 Iris 打开`}
-                              onClick={() => onSetDefaultGroups?.([g.id])}
-                            >
-                              {isThisBusy ? "…" : "接管"}
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
+                    <span className="settings-hint">Markdown、配置、文本、表格与常见代码</span>
                   </div>
-                ) : null}
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(defaultAppStatus.allDefault)}
+                    aria-labelledby={defaultAppLabelId}
+                    className={`settings-switch ${defaultAppStatus.allDefault ? "is-on" : ""}`}
+                    disabled={!defaultAppStatus.canSet || togglingDefaultApp}
+                    title={
+                      defaultAppStatus.reason ||
+                      (defaultAppStatus.allDefault
+                        ? "关闭并恢复此前的默认打开方式"
+                        : "将 Markdown、配置、纯文本、表格与常见源码设为默认用 Iris 打开")
+                    }
+                    onClick={() => onToggleDefaultApp?.(!defaultAppStatus.allDefault)}
+                  >
+                    <span className="settings-switch-thumb" />
+                  </button>
+                </div>
                 {!defaultAppStatus.canSet && defaultAppStatus.reason ? (
                   <span className="settings-hint">{defaultAppStatus.reason}</span>
                 ) : null}

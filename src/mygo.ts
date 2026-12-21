@@ -441,6 +441,8 @@ export const AppService = {
   resolveLocalLink: bind<[string, string, string, string], ResolvedLink>("AppService.ResolveLocalLink", (rootDir: string, repoRoot: string, currentFile: string, href: string) => [rootDir, repoRoot, currentFile, href]),
   /** ResolveWikiLink resolves [[Target]] links to a file path inside rootDir. */
   resolveWikiLink: bind<[string, string], string>("AppService.ResolveWikiLink", (rootDir: string, target: string) => [rootDir, target]),
+  /** RestoreDefaultFileGroups restores previous macOS default applications for the recommended file groups. */
+  restoreDefaultFileGroups: bind<[], DefaultAppStatus>("AppService.RestoreDefaultFileGroups", () => []),
   /** ResumeAgentSession continues an existing local Agent CLI session (agy, claude, codex, gemini) with a follow-up message. */
   resumeAgentSession: bind<[string, string, string, string, string], void>("AppService.ResumeAgentSession", (sessionKey: string, agentName: string, sessionID: string, workDir: string, message: string) => [sessionKey, agentName, sessionID, workDir, message]),
   /** RevealInFinder reveals a file or worktree directory in Finder / file explorer. */

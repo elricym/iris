@@ -199,12 +199,6 @@ export default defineConfig({
           LSItemContentTypes: ["public.source-code", "public.shell-script", "public.css"],
           CFBundleTypeExtensions: codeExtensions,
         },
-        {
-          CFBundleTypeName: "Folder",
-          CFBundleTypeRole: "Viewer",
-          LSHandlerRank: "Alternate",
-          LSItemContentTypes: ["public.folder"],
-        },
       ],
       UTImportedTypeDeclarations: [
         {

@@ -24,7 +24,8 @@ const (
 	// static UTIs (public.json, net.daringfireball.markdown) and dynamic UTIs (dyn.ah62d4rv4ge...).
 	utData = "public.data"
 
-	defaultBundleID = "com.iris.app"
+	defaultBundleID         = "com.iris.app"
+	fallbackRestoreBundleID = "com.apple.TextEdit"
 )
 
 var (
@@ -368,6 +369,23 @@ func setDefaultFileGroups(groupIDs []string) (DefaultAppStatus, error) {
 	}
 	utis := dedupeUTIs(candidates)
 
+	// Record each UTI's previous non-Iris handler before overwriting so turning the switch off restores it cleanly.
+	backupPath := defaultBackupPath()
+	backup := loadHandlerBackup(backupPath)
+	backupChanged := false
+	for _, uti := range utis {
+		cur := copyDefaultHandlerID(uti)
+		if cur != "" && !strings.EqualFold(cur, bundleID) {
+			if backup[uti] != cur {
+				backup[uti] = cur
+				backupChanged = true
+			}
+		}
+	}
+	if backupChanged {
+		_ = saveHandlerBackup(backupPath, backup)
+	}
+
 	succeeded := 0
 	var lastErr error
 	for _, uti := range utis {
@@ -393,4 +411,57 @@ func setDefaultFileGroups(groupIDs []string) (DefaultAppStatus, error) {
 		return updated, lastErr
 	}
 	return updated, nil
+}
+
+func restoreDefaultFileGroups() (DefaultAppStatus, error) {
+	if err := loadFrameworks(); err != nil {
+		return getMarkdownDefaultStatus(), fmt.Errorf("无法加载 macOS Launch Services: %w", err)
+	}
+
+	bundleID, bundlePath, bundleURL := mainBundleInfo()
+	if bundleURL != 0 {
+		defer cfRelease(bundleURL)
+	}
+	if !isPackagedAppBundle(bundleID, bundlePath) {
+		st := getMarkdownDefaultStatus()
+		return st, errors.New(st.Reason)
+	}
+
+	var candidates []string
+	for _, spec := range RecommendedGroups {
+		candidates = append(candidates, spec.ExtraUTIs...)
+		for _, ext := range spec.Extensions {
+			if u := preferredUTIForExt(ext); u != "" {
+				candidates = append(candidates, u)
+			}
+		}
+	}
+	utis := dedupeUTIs(candidates)
+	backup := loadHandlerBackup(defaultBackupPath())
+
+	for _, uti := range utis {
+		cur := copyDefaultHandlerID(uti)
+		if cur == "" || !strings.EqualFold(cur, bundleID) {
+			continue
+		}
+		prevID := strings.TrimSpace(backup[uti])
+		if prevID == "" || strings.EqualFold(prevID, bundleID) {
+			prevID = fallbackRestoreBundleID
+		}
+		cfUTI := makeCFString(uti)
+		cfPrev := makeCFString(prevID)
+		if cfUTI != 0 && cfPrev != 0 {
+			_ = lsSetDefaultRoleHandlerForContentType(cfUTI, kLSRolesAll, cfPrev)
+			_ = lsSetDefaultRoleHandlerForContentType(cfUTI, kLSRolesEditor, cfPrev)
+			_ = lsSetDefaultRoleHandlerForContentType(cfUTI, kLSRolesViewer, cfPrev)
+		}
+		if cfPrev != 0 {
+			cfRelease(cfPrev)
+		}
+		if cfUTI != 0 {
+			cfRelease(cfUTI)
+		}
+	}
+
+	return getMarkdownDefaultStatus(), nil
 }

@@ -1,6 +1,7 @@
 package fileassoc
 
 import (
+	"path/filepath"
 	"runtime"
 	"testing"
 )
@@ -78,6 +79,21 @@ func TestSelectGroupSpecs(t *testing.T) {
 	got := selectGroupSpecs([]string{"markdown", "table"})
 	if len(got) != 2 || got[0].ID != GroupMarkdown || got[1].ID != GroupTable {
 		t.Fatalf("selectGroupSpecs([markdown, table]) = %+v", got)
+	}
+}
+
+func TestHandlerBackupRoundTrip(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "nested", "backup.json")
+	in := map[string]string{
+		"net.daringfireball.markdown": "com.apple.dt.Xcode",
+		"public.json":                 "com.todesktop.230313mzl4w4u92",
+	}
+	if err := saveHandlerBackup(p, in); err != nil {
+		t.Fatalf("saveHandlerBackup: %v", err)
+	}
+	got := loadHandlerBackup(p)
+	if len(got) != 2 || got["public.json"] != in["public.json"] || got["net.daringfireball.markdown"] != in["net.daringfireball.markdown"] {
+		t.Fatalf("loadHandlerBackup = %+v, want %+v", got, in)
 	}
 }
 

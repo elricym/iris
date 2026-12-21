@@ -16,3 +16,8 @@ func setDefaultFileGroups(_ []string) (DefaultAppStatus, error) {
 	st := getMarkdownDefaultStatus()
 	return st, errors.New(st.Reason)
 }
+
+func restoreDefaultFileGroups() (DefaultAppStatus, error) {
+	st := getMarkdownDefaultStatus()
+	return st, errors.New(st.Reason)
+}

@@ -1,6 +1,8 @@
 package fileassoc
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -137,6 +139,57 @@ func SetDefaultMarkdownApp() (DefaultAppStatus, error) {
 // When groupIDs is empty, all recommended groups are claimed.
 func SetDefaultFileGroups(groupIDs []string) (DefaultAppStatus, error) {
 	return setDefaultFileGroups(groupIDs)
+}
+
+// RestoreDefaultFileGroups restores previous default applications for the recommended file groups.
+func RestoreDefaultFileGroups() (DefaultAppStatus, error) {
+	return restoreDefaultFileGroups()
+}
+
+type handlerBackup struct {
+	Handlers map[string]string `json:"handlers"`
+}
+
+func defaultBackupPath() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".iris", "default_app_backup.json")
+}
+
+func loadHandlerBackup(path string) map[string]string {
+	out := make(map[string]string)
+	if path == "" {
+		return out
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return out
+	}
+	var b handlerBackup
+	if err := json.Unmarshal(raw, &b); err == nil && b.Handlers != nil {
+		for k, v := range b.Handlers {
+			if strings.TrimSpace(k) != "" && strings.TrimSpace(v) != "" {
+				out[k] = v
+			}
+		}
+	}
+	return out
+}
+
+func saveHandlerBackup(path string, handlers map[string]string) error {
+	if path == "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(handlerBackup{Handlers: handlers}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o644)
 }
 
 func selectGroupSpecs(groupIDs []string) []FileGroupSpec {

@@ -736,6 +736,17 @@ func (s *AppService) SetDefaultFileGroups(groupIDs []string) (fileassoc.DefaultA
 	return st, err
 }
 
+// RestoreDefaultFileGroups restores previous macOS default applications for the recommended file groups.
+func (s *AppService) RestoreDefaultFileGroups() (fileassoc.DefaultAppStatus, error) {
+	st, err := fileassoc.RestoreDefaultFileGroups()
+	if err == nil {
+		if win := s.getWindow(); win != nil {
+			_ = DefaultAppChanged.Emit(win, fileassoc.DefaultAppChangeEvent{Status: st})
+		}
+	}
+	return st, err
+}
+
 // TakePendingOpenFiles marks the frontend ready for file:opened events and drains any files queued at cold launch.
 func (s *AppService) TakePendingOpenFiles() []string {
 	s.openFileMu.Lock()
@@ -850,40 +861,31 @@ func main() {
 						},
 					},
 					{
-						Label: "设为默认 Markdown 应用",
+						Label: "设为默认文档打开应用",
 						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 							if win := svc.getWindow(); win != nil {
 								win.Show()
 							}
 							mygo.App.Focus()
 							go func() {
-								st, err := fileassoc.SetDefaultMarkdownApp()
+								cur := fileassoc.GetMarkdownDefaultStatus()
+								var (
+									st  fileassoc.DefaultAppStatus
+									err error
+									msg string
+								)
+								if cur.AllDefault {
+									st, err = fileassoc.RestoreDefaultFileGroups()
+									msg = "已恢复此前的默认打开方式"
+								} else {
+									st, err = fileassoc.SetDefaultFileGroups(nil)
+									msg = "已将 Iris 设为默认文档与代码打开应用"
+								}
 								ev := fileassoc.DefaultAppChangeEvent{Status: st}
 								if err != nil {
 									ev.Error = err.Error()
 								} else {
-									ev.Message = "已将 Iris 设为系统默认 Markdown 应用"
-								}
-								if win := svc.getWindow(); win != nil {
-									_ = DefaultAppChanged.Emit(win, ev)
-								}
-							}()
-						},
-					},
-					{
-						Label: "一键接管全部推荐文件类型",
-						Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-							if win := svc.getWindow(); win != nil {
-								win.Show()
-							}
-							mygo.App.Focus()
-							go func() {
-								st, err := fileassoc.SetDefaultFileGroups(nil)
-								ev := fileassoc.DefaultAppChangeEvent{Status: st}
-								if err != nil {
-									ev.Error = err.Error()
-								} else {
-									ev.Message = "已将 Iris 设为 Markdown、文本、配置、表格与常见源码的默认应用"
+									ev.Message = msg
 								}
 								if win := svc.getWindow(); win != nil {
 									_ = DefaultAppChanged.Emit(win, ev)
