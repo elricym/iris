@@ -153,6 +153,8 @@ export default defineConfig({
     : {}),
   macos: {
     infoPlist: {
+      CFBundleDevelopmentRegion: "en",
+      CFBundleLocalizations: ["en", "zh-Hans"],
       CFBundleDocumentTypes: [
         {
           CFBundleTypeName: "Markdown Document",

@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import React from "react";
 import {
   Asterisk,
@@ -157,7 +158,7 @@ export function isTerminalLanguage(lang: string): boolean {
 
 export function formatLanguageLabel(lang: string): string {
   const key = lang.trim().toLowerCase();
-  if (!key) return "Plain Text";
+  if (!key || LANGUAGE_LABELS[key] === "Plain Text") return tr("纯文本");
   return LANGUAGE_LABELS[key] ?? key.toUpperCase();
 }
 

@@ -3,6 +3,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"iris/internal/gitcli"
+	"iris/internal/i18n"
 )
 
 // PromptInput carries the context needed to build a merge prompt.
@@ -35,42 +37,43 @@ type EditPromptInput struct {
 
 // LogEvent streams real-time progress from a local Agent CLI run to the frontend.
 type LogEvent struct {
-	TaskID    string `json:"taskId"`
-	Mode      string `json:"mode"`   // "merge", "edit", or "session"
-	Runner    string `json:"runner"` // "agy", "claude", "codex", "gemini"
-	Status    string `json:"status"` // running, done, error, stopped
-	Chunk     string `json:"chunk"`
-	Timestamp string `json:"timestamp"`
+	StartFailed bool   `json:"-"`
+	TaskID      string `json:"taskId"`
+	Mode        string `json:"mode"`   // "merge", "edit", or "session"
+	Runner      string `json:"runner"` // "agy", "claude", "codex", "gemini"
+	Status      string `json:"status"` // running, done, error, stopped
+	Chunk       string `json:"chunk"`
+	Timestamp   string `json:"timestamp"`
 }
 
-// BuildMergePrompt generates a short, action-first Chinese prompt: merge right away, resolve
+// BuildMergePrompt generates a short, action-first prompt: merge right away, resolve
 // mechanical conflicts, and only stop when both sides changed the same content differently.
 func BuildMergePrompt(in PromptInput) string {
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "把文档草稿「%s」squash 合并到 `%s`。直接执行，不需要额外审查文档内容。\n", in.TaskTitle, in.BaseBranch)
-	fmt.Fprintf(&b, "- 草稿分支：`%s`（目录 `%s`）\n", in.BranchName, in.WorktreePath)
-	fmt.Fprintf(&b, "- 正式版目录：`%s`\n", in.RepoPath)
+	fmt.Fprintf(&b, i18n.T("将文档草稿「%s」squash 合并到 `%s`。直接执行合并，无需额外审阅文档内容。\n"), in.TaskTitle, in.BaseBranch)
+	fmt.Fprintf(&b, i18n.T("- 草稿分支：`%s`（目录 `%s`）\n"), in.BranchName, in.WorktreePath)
+	fmt.Fprintf(&b, i18n.T("- 正式版目录：`%s`\n"), in.RepoPath)
 	if note := strings.TrimSpace(in.UserNote); note != "" {
-		fmt.Fprintf(&b, "- 作者说明：%s\n", note)
+		fmt.Fprintf(&b, i18n.T("- 作者说明：%s\n"), note)
 	}
 
-	b.WriteString("\n步骤：\n")
+	b.WriteString(i18n.T("\n步骤：\n"))
 	if in.HasRemotePR && in.PRNumber > 0 {
 		// No --delete-branch: the draft branch is checked out in its worktree, so gh's local
 		// cleanup (switching to the base branch) fails there. Iris removes the worktree later.
-		fmt.Fprintf(&b, "1. 执行 `gh pr merge %d --squash`。\n", in.PRNumber)
-		fmt.Fprintf(&b, "2. 若因冲突失败：`git -C %s fetch origin`，`git -C %s merge origin/%s`，解决冲突后提交并 `git -C %s push`，再重试第 1 步。\n",
+		fmt.Fprintf(&b, i18n.T("1. 执行 `gh pr merge %d --squash`。\n"), in.PRNumber)
+		fmt.Fprintf(&b, i18n.T("2. 若因冲突失败：`git -C %s fetch origin`，`git -C %s merge origin/%s`，解决冲突后提交并 `git -C %s push`，再重试第 1 步。\n"),
 			in.WorktreePath, in.WorktreePath, in.BaseBranch, in.WorktreePath)
 	} else {
-		fmt.Fprintf(&b, "1. 用 `git -C %s status` 确认正式版目录位于 `%s` 且没有未提交改动；否则停止并说明，不要切换分支或丢弃改动。\n", in.RepoPath, in.BaseBranch)
-		fmt.Fprintf(&b, "2. 执行 `git -C %s merge --squash %s`，再执行 `git -C %s commit -m \"docs: %s\"`。\n", in.RepoPath, in.BranchName, in.RepoPath, in.TaskTitle)
+		fmt.Fprintf(&b, i18n.T("1. 使用 `git -C %s status` 确认正式版目录位于分支 `%s` 且无未提交变更。否则停止操作并说明原因，禁止切换分支或丢弃变更。\n"), in.RepoPath, in.BaseBranch)
+		fmt.Fprintf(&b, i18n.T("2. 执行 `git -C %s merge --squash %s`，再执行 `git -C %s commit -m \"docs: %s\"`。\n"), in.RepoPath, in.BranchName, in.RepoPath, in.TaskTitle)
 	}
 
-	b.WriteString("\n规则：\n")
-	b.WriteString("- 冲突只涉及排版、空行或不同段落时，直接解决并继续；同一段内容被两边改成不同意思时停下，不要覆盖，用两三句中文对比两个版本并给出建议。\n")
-	b.WriteString("- 只用 `git` / `gh` 命令，用 `git -C <目录>` 指定目录，不要用 `cd ... &&`。\n")
-	b.WriteString("- 最后用一句中文说明结果。命令失败就如实说明，Iris 会自动核对是否真的合并。\n")
+	b.WriteString(i18n.T("\n规则：\n"))
+	b.WriteString(i18n.T("- 仅涉及排版、空行或不同段落的冲突可直接解决。若同一段落存在语义冲突，请暂停合并，不要覆盖任一版本。用两至三句中文说明差异并提出建议。\n"))
+	b.WriteString(i18n.T("- 仅使用 `git` 和 `gh` 命令。使用 `git -C <目录>` 指定目录，禁止使用 `cd ... &&`。\n"))
+	b.WriteString(i18n.T("- 用一句中文说明合并结果。若命令执行失败，请如实说明。Iris 会自动核对合并状态。\n"))
 
 	return b.String()
 }
@@ -80,26 +83,26 @@ func BuildEditPrompt(in EditPromptInput) string {
 	var b strings.Builder
 
 	if in.IsMainBranch {
-		b.WriteString("你正在 Iris 的**主分支工作目录**中协助用户直接修改知识库文档（用户已显式确认直接修改主分支）。\n\n")
-		b.WriteString("## 当前工作上下文\n")
-		fmt.Fprintf(&b, "- **主分支目录**：`%s`（请仅在此目录内修改目标文件，严禁执行 git push、git commit、切换分支或删除无关文件）\n", in.WorktreePath)
+		b.WriteString(i18n.T("请在 Iris 的**主分支工作目录**中直接编辑知识库文档。用户已明确确认在主分支上执行编辑。\n\n"))
+		b.WriteString(i18n.T("## 工作上下文\n"))
+		fmt.Fprintf(&b, i18n.T("- **主分支目录**：`%s`（请仅在此目录内修改目标文件，严禁执行 git push、git commit、切换分支或删除无关文件）\n"), in.WorktreePath)
 	} else {
-		b.WriteString("你正在 Iris 的隔离草稿沙盒（Git Worktree）中协助用户直接修改知识库文档。\n\n")
-		b.WriteString("## 当前工作上下文\n")
-		fmt.Fprintf(&b, "- **沙盒目录**：`%s`（请仅在此目录内修改文件，不要执行 git push 或合并主分支）\n", in.WorktreePath)
+		b.WriteString(i18n.T("请在 Iris 的独立草稿（Git Worktree）中编辑知识库文档。\n\n"))
+		b.WriteString(i18n.T("## 工作上下文\n"))
+		fmt.Fprintf(&b, i18n.T("- **草稿目录**：`%s`（仅限在此目录内编辑文件，不要执行 git push 或合并主分支）\n"), in.WorktreePath)
 	}
 	if strings.TrimSpace(in.TaskTitle) != "" {
-		fmt.Fprintf(&b, "- **当前任务**：%s\n", strings.TrimSpace(in.TaskTitle))
+		fmt.Fprintf(&b, i18n.T("- **当前任务**：%s\n"), strings.TrimSpace(in.TaskTitle))
 	}
 	if strings.TrimSpace(in.ActiveFile) != "" {
-		fmt.Fprintf(&b, "- **当前正在阅读/编辑的文档**：`%s`\n", strings.TrimSpace(in.ActiveFile))
+		fmt.Fprintf(&b, i18n.T("- **当前文档**：`%s`\n"), strings.TrimSpace(in.ActiveFile))
 	}
-	b.WriteString("\n## 用户修改需求\n")
+	b.WriteString(i18n.T("\n## 用户编辑要求\n"))
 	b.WriteString(strings.TrimSpace(in.Instruction))
-	b.WriteString("\n\n## 执行要求\n")
-	b.WriteString("1. 直接修改对应的 Markdown 文件并保存到磁盘。\n")
-	b.WriteString("2. 保留原有的 Markdown 结构、`[[双链]]` 引用与相对路径图片，不要破坏无关段落。\n")
-	b.WriteString("3. 修改完成后，用简明中文总结你改动了哪些文件与核心变更点。\n")
+	b.WriteString(i18n.T("\n\n## 执行要求\n"))
+	b.WriteString(i18n.T("1. 直接修改对应的 Markdown 文件并保存到磁盘。\n"))
+	b.WriteString(i18n.T("2. 保留 Markdown 结构、`[[双链]]` 引用和图片相对路径，保持无关段落不变。\n"))
+	b.WriteString(i18n.T("3. 完成后用简明中文列出已编辑的文件及主要变更。\n"))
 
 	return b.String()
 }
@@ -121,53 +124,53 @@ type IngestPromptInput struct {
 func BuildIngestPrompt(in IngestPromptInput) string {
 	var b strings.Builder
 
-	b.WriteString("你是 Iris 的「收件整理」Agent：用户刚把一批资料拖进或粘贴到知识库，请把它们整理进项目合适的位置。\n\n")
-	b.WriteString("## 工作目录\n")
-	fmt.Fprintf(&b, "- 草稿沙盒：`%s`（独立 Git Worktree，只在这里读写，不要 git commit / push）\n", in.WorktreePath)
-	fmt.Fprintf(&b, "- 暂存区：`%s/files/`（用户投递的原始文件，已复制到这里）\n", in.BatchDir)
+	b.WriteString(i18n.T("请作为 Iris 资料导入助手，根据项目结构整理用户拖入或粘贴的资料。\n\n"))
+	b.WriteString(i18n.T("## 工作目录\n"))
+	fmt.Fprintf(&b, i18n.T("- 草稿目录：`%s`（独立 Git Worktree，仅限在此目录内读写，禁止执行 git commit 或 git push）\n"), in.WorktreePath)
+	fmt.Fprintf(&b, i18n.T("- 暂存区：`%s/files/`（包含用户提供的原始文件副本）\n"), in.BatchDir)
 
 	if len(in.Items) > 0 {
-		b.WriteString("\n## 待整理文件（路径相对沙盒根目录）\n")
+		b.WriteString(i18n.T("\n## 待整理文件（路径相对于草稿根目录）\n"))
 		for _, it := range in.Items {
 			fmt.Fprintf(&b, "- `%s`\n", it)
 		}
 	}
 	if len(in.URLs) > 0 {
-		b.WriteString("\n## 待收录链接\n")
+		b.WriteString(i18n.T("\n## 待收录链接\n"))
 		for _, u := range in.URLs {
 			fmt.Fprintf(&b, "- %s\n", u)
 		}
 	}
 	if note := strings.TrimSpace(in.Note); note != "" {
-		b.WriteString("\n## 用户说明（优先遵循）\n")
+		b.WriteString(i18n.T("\n## 用户说明（优先遵循）\n"))
 		b.WriteString(note)
 		b.WriteString("\n")
 	}
 
-	b.WriteString("\n## 步骤\n")
+	b.WriteString(i18n.T("\n## 步骤\n"))
 	steps := []string{
-		"先浏览沙盒现有的目录结构、命名习惯和 README / 索引文档，理解项目是怎么组织的。",
-		"阅读每个待整理文件的内容（`pasted-*.md` 是用户粘贴的文本），判断它属于哪个已有目录；确实没有合适目录时才新建，目录名沿用项目现有的语言和风格。",
-		"给文件起一个能看出内容的文件名（保留原扩展名）；粘贴的文本按内容整理成规范的 Markdown 笔记。",
+		i18n.T("查看现有目录结构、文件命名规则、README 和索引文档，确认项目的组织方式。"),
+		i18n.T("阅读各文件内容，优先使用现有目录。`pasted-*.md` 为用户粘贴的文本。仅在没有适用目录时新建目录，并沿用项目的语言和命名规则。"),
+		i18n.T("根据文件内容命名并保留原扩展名。将粘贴的文本整理为结构清晰的 Markdown 笔记。"),
 	}
 	if len(in.URLs) > 0 {
-		steps = append(steps, "对每个链接：尝试读取网页，在合适目录新建一篇 Markdown 笔记，包含标题、原始链接、摘要和要点；读取失败也要建一篇只含标题和链接的书签笔记。")
+		steps = append(steps, i18n.T("逐一访问链接，在适当目录中创建包含标题、原始链接、摘要和要点的 Markdown 笔记。若无法读取网页，仍需创建仅包含标题和链接的书签笔记。"))
 	}
 	steps = append(steps,
-		"如果项目里有相关的索引、目录页或 README，顺手补上指向新文件的链接（用相对路径或 `[[双链]]`），不要改动无关内容。",
-		fmt.Sprintf("最后把移动方案写入 `%s`，格式如下（from 为上面列出的暂存路径，to 为目标路径，均相对沙盒根目录）：", in.PlanPath),
+		i18n.T("在相关索引、目录页或 README 中添加指向新文件的相对链接或 `[[双链]]`，保持无关内容不变。"),
+		fmt.Sprintf(i18n.T("将移动方案写入 `%s`。按以下格式填写，from 为暂存路径，to 为目标路径，两者均相对于草稿根目录："), in.PlanPath),
 	)
 	for i, st := range steps {
 		fmt.Fprintf(&b, "%d. %s\n", i+1, st)
 	}
-	fmt.Fprintf(&b, "```json\n{\n  \"moves\": [{\"from\": \"%s/files/原文件名.pdf\", \"to\": \"目标目录/新文件名.pdf\"}],\n  \"consumed\": [\"%s/files/pasted-1.md\"],\n  \"summary\": \"一两句话说明整理结果\"\n}\n```\n", in.BatchDir, in.BatchDir)
+	fmt.Fprintf(&b, i18n.T("```json\n{\n  \"moves\": [{\"from\": \"%s/files/原文件名.pdf\", \"to\": \"目标目录/新文件名.pdf\"}],\n  \"consumed\": [\"%s/files/pasted-1.md\"],\n  \"summary\": \"一两句话说明整理结果\"\n}\n```\n"), in.BatchDir, in.BatchDir)
 
-	b.WriteString("\n## 规则\n")
-	b.WriteString("- 不要自己移动、删除或改写暂存区里的原始文件，Iris 会按 plan.json 移动（二进制文件也一样）；你可以直接新建或编辑项目里的 Markdown 文件。\n")
-	b.WriteString("- 内容已经完整写进新笔记的暂存文件（例如整理过的 `pasted-*.md`），列进 `consumed`，Iris 会删掉暂存副本；不要同时出现在 `moves` 里。\n")
-	fmt.Fprintf(&b, "- 拿不准放哪里的文件可以不写进 plan.json，Iris 会把它们放进 `%s/` 目录。\n", in.FallbackDir)
-	b.WriteString("- 目标路径不能覆盖已有文件，也不能放进 `.git` 或暂存区。\n")
-	b.WriteString("- 完成后用简明中文列出每个文件放到了哪里、为什么。\n")
+	b.WriteString(i18n.T("\n## 规则\n"))
+	b.WriteString(i18n.T("- 禁止移动、删除或改写暂存区内的原始文件。Iris 将按 plan.json 移动所有指定文件，包括二进制文件。可直接创建或编辑项目中的 Markdown 文件。\n"))
+	b.WriteString(i18n.T("- 对于内容已完整写入新笔记的暂存文件（如 `pasted-*.md`），请将其列入 `consumed`。Iris 将删除对应的暂存副本。此类文件不得同时列入 `moves`。\n"))
+	fmt.Fprintf(&b, i18n.T("- 若无法确定目标目录，可在 plan.json 中省略该文件。Iris 将其保存至 `%s/` 目录。\n"), in.FallbackDir)
+	b.WriteString(i18n.T("- 目标路径不得覆盖现有文件，也不得位于 `.git` 或暂存区内。\n"))
+	b.WriteString(i18n.T("- 完成后用简明中文列出各文件的存放位置及分类依据。\n"))
 
 	return b.String()
 }
@@ -310,7 +313,7 @@ func buildRunArgs(runnerName, mode, prompt string, extraDirs []string) ([]string
 		}
 		return args, nil
 	default:
-		return nil, fmt.Errorf("暂不支持的 Agent CLI: %s", runnerName)
+		return nil, fmt.Errorf(i18n.T("不支持此 Agent 命令行工具：%s"), runnerName)
 	}
 }
 
@@ -334,11 +337,11 @@ func (r *Runner) StartWithOptions(taskID, mode, runnerName, workDir, prompt stri
 		args = withWebFetch(runnerName, args)
 	}
 
-	startMsg := fmt.Sprintf("已启动本机 %s Agent，正在执行合并流程...\n", runnerName)
-	doneMsg := "\nAgent 合并流程执行完成。\n"
+	startMsg := fmt.Sprintf(i18n.T("%s 已启动，正在执行合并…\n"), runnerName)
+	doneMsg := i18n.T("\nAgent 合并任务已结束。\n")
 	if mode == "edit" {
-		startMsg = fmt.Sprintf("已启动本机 %s Agent，正在修改文档...\n", runnerName)
-		doneMsg = "\nAgent 文档修改已完成，已自动刷新内容。\n"
+		startMsg = fmt.Sprintf(i18n.T("%s 已启动，正在编辑文档…\n"), runnerName)
+		doneMsg = i18n.T("\nAgent 编辑已完成，文档已刷新。\n")
 	}
 	if opts.StartMessage != "" {
 		startMsg = opts.StartMessage
@@ -346,7 +349,7 @@ func (r *Runner) StartWithOptions(taskID, mode, runnerName, workDir, prompt stri
 	if opts.DoneMessage != "" {
 		doneMsg = opts.DoneMessage
 	}
-	verifyMsg := "\n正在核对合并结果…\n"
+	verifyMsg := i18n.T("\n正在验证合并结果…\n")
 	if opts.VerifyMessage != "" {
 		verifyMsg = opts.VerifyMessage
 	}
@@ -377,11 +380,11 @@ func withWebFetch(runnerName string, args []string) []string {
 // with a follow-up message in workDir and streams its reply to emit.
 func (r *Runner) ResumeSession(sessionKey, runnerName, sessionID, workDir, message string, emit func(LogEvent)) error {
 	if !isSafeSessionID(sessionID) {
-		return fmt.Errorf("无效的会话 ID: %s", sessionID)
+		return fmt.Errorf(i18n.T("会话 ID 无效：%s"), sessionID)
 	}
 	msg := strings.TrimSpace(message)
 	if msg == "" {
-		return fmt.Errorf("请输入要发送的对话内容")
+		return errors.New(i18n.T("请输入消息内容"))
 	}
 
 	var args []string
@@ -395,7 +398,7 @@ func (r *Runner) ResumeSession(sessionKey, runnerName, sessionID, workDir, messa
 	case "gemini":
 		args = []string{"-p", msg, "--resume", sessionID}
 	default:
-		return fmt.Errorf("暂不支持继续此 Agent 的会话: %s", runnerName)
+		return fmt.Errorf(i18n.T("不支持恢复此 Agent 的会话：%s"), runnerName)
 	}
 
 	return r.startCommand(sessionKey, "session", runnerName, workDir, args, "", "", "", nil, emit)
@@ -406,7 +409,7 @@ func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []s
 
 	bin := gitcli.LookBinary(runnerName)
 	if bin == "" {
-		return fmt.Errorf("未在本机检测到 `%s` CLI，请确认已安装，或先复制 Prompt 交给外部 Agent 执行", runnerName)
+		return fmt.Errorf(i18n.T("未检测到 `%s` 命令行工具。请检查安装状态，或复制指令并在外部 Agent 中执行。"), runnerName)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -463,7 +466,7 @@ func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []s
 		cmd.Stderr = stderrW
 
 		if err := cmd.Start(); err != nil {
-			emit(LogEvent{TaskID: taskID, Mode: mode, Runner: runnerName, Status: "error", Chunk: fmt.Sprintf("启动失败: %v", err), Timestamp: time.Now().Format(time.RFC3339)})
+			emit(LogEvent{TaskID: taskID, Mode: mode, Runner: runnerName, Status: "error", StartFailed: true, Chunk: fmt.Sprintf(i18n.T("Agent 启动失败：%v"), err), Timestamp: time.Now().Format(time.RFC3339)})
 			return
 		}
 
@@ -476,7 +479,7 @@ func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []s
 				Mode:      mode,
 				Runner:    runnerName,
 				Status:    "stopped",
-				Chunk:     "\n已手动停止 Agent 执行。\n",
+				Chunk:     i18n.T("\nAgent 任务已手动停止。\n"),
 				Timestamp: time.Now().Format(time.RFC3339),
 			})
 			return
@@ -490,7 +493,7 @@ func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []s
 			if !res.OK {
 				status = "error"
 				if waitErr != nil {
-					chunk = fmt.Sprintf("\nAgent 退出并返回错误: %v", waitErr) + chunk
+					chunk = fmt.Sprintf(i18n.T("\nAgent 异常退出：%v"), waitErr) + chunk
 				}
 			}
 			emit(LogEvent{TaskID: taskID, Mode: mode, Runner: runnerName, Status: status, Chunk: chunk, Timestamp: time.Now().Format(time.RFC3339)})
@@ -502,7 +505,7 @@ func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []s
 				Mode:      mode,
 				Runner:    runnerName,
 				Status:    "error",
-				Chunk:     fmt.Sprintf("\nAgent 退出并返回错误: %v\n", waitErr),
+				Chunk:     fmt.Sprintf(i18n.T("\nAgent 异常退出：%v\n"), waitErr),
 				Timestamp: time.Now().Format(time.RFC3339),
 			})
 			return

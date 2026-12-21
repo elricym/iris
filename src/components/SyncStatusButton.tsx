@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import React, { useEffect, useState } from "react";
 import { CloudAlert, CloudCheck, HardDrive, RefreshCw } from "lucide-react";
 import type { RepoInfo } from "../mygo";
@@ -12,12 +13,12 @@ function formatAgo(iso: string, now: number): string {
   const ts = Date.parse(iso);
   if (!iso || Number.isNaN(ts)) return "";
   const sec = Math.max(0, Math.floor((now - ts) / 1000));
-  if (sec < 60) return "刚刚";
+  if (sec < 60) return tr("刚刚");
   const min = Math.floor(sec / 60);
-  if (min < 60) return `${min} 分钟前`;
+  if (min < 60) return tr("{0} 分钟前", min);
   const hour = Math.floor(min / 60);
-  if (hour < 24) return `${hour} 小时前`;
-  return `${Math.floor(hour / 24)} 天前`;
+  if (hour < 24) return tr("{0} 小时前", hour);
+  return tr("{0} 天前", Math.floor(hour / 24));
 }
 
 type Tone = "neutral" | "ok" | "warn" | "danger";
@@ -43,30 +44,30 @@ export function SyncStatusButton({ repo, syncing, onSync }: SyncStatusButtonProp
   let hint: string;
 
   if (syncing) {
-    label = repo.hasRemote ? "正在同步…" : "正在刷新…";
-    hint = repo.hasRemote ? "正在从云端拉取最新正式版" : "正在重新读取本地文件";
+    label = repo.hasRemote ? tr("正在同步…") : tr("正在刷新…");
+    hint = repo.hasRemote ? tr("正在同步远程主分支") : tr("正在重新读取本地文件");
   } else if (!repo.isGitRepo) {
     Icon = HardDrive;
-    label = "本地文件夹";
-    hint = "未启用 Git，仅读取本地文件。点击刷新目录与对话";
+    label = tr("本地文件夹");
+    hint = tr("尚未初始化 Git。可刷新本地文件和对话。");
   } else if (!repo.hasRemote) {
     Icon = HardDrive;
-    label = "仅本地，未连接云端";
-    hint = "此仓库没有配置远端。点击刷新目录与对话";
-  } else if (!lastSync.fetched && lastSync.syncedAt && lastSync.message.startsWith("同步远端失败")) {
+    label = tr("仅本地");
+    hint = tr("未配置远程仓库。可刷新本地文件和对话。");
+  } else if (lastSync.failed) {
     tone = "danger";
     Icon = CloudAlert;
-    label = "同步失败，点击重试";
+    label = tr("同步失败，重试");
     hint = lastSync.message;
   } else if (lastSync.fetched) {
     tone = repo.mainDirty ? "warn" : "ok";
     Icon = repo.mainDirty ? CloudAlert : CloudCheck;
-    label = ago ? `已同步 · ${ago}` : "已同步";
-    hint = `${lastSync.message}${repo.mainDirty ? "\n主目录有未提交的改动，未被覆盖" : ""}\n点击立即同步`;
+    label = ago ? tr("已同步 · {0}", ago) : tr("已同步");
+    hint = tr("{0}{1}\n立即同步", lastSync.message, repo.mainDirty ? tr("\n已保留主分支上的未提交变更") : "");
   } else {
     Icon = RefreshCw;
-    label = "等待同步";
-    hint = "点击从云端拉取最新正式版";
+    label = tr("等待同步");
+    hint = tr("从远程仓库同步最新正式版");
   }
 
   return (
@@ -77,7 +78,7 @@ export function SyncStatusButton({ repo, syncing, onSync }: SyncStatusButtonProp
       disabled={syncing}
       aria-busy={syncing}
       title={hint}
-      aria-label={`${label}。${hint.replace(/\n/g, "，")}`}
+      aria-label={`${label} · ${hint.replace(/\n/g, " · ")}`}
     >
       <Icon size={13} className={syncing ? "icon-spin" : undefined} aria-hidden="true" />
       <span className="sync-status-label">{label}</span>

@@ -5,7 +5,7 @@
 <h1 align="center">Iris</h1>
 
 <p align="center">
-  <b>A desktop workspace for writing docs with people and multiple AI agents.</b><br />
+  <b>A desktop workspace for collaborative writing with multiple AI agents.</b><br />
   Double-click Markdown text to edit the local main branch directly, or work with AI in an isolated draft and review before merging.
 </p>
 
@@ -19,84 +19,75 @@
 
 ---
 
-## Why Iris
+## Overview
 
-More and more teams keep their knowledge base, product docs, proposals and weekly reports in a Git repository. The reason is simple: **AI agents (Claude Code, Codex, Gemini CLI…) work best inside a Git repo**. They can read the whole repo for context, edit files directly and open PRs.
+Iris manages local documents and Git-based knowledge bases. Edit the main branch directly for routine revisions, or create separate drafts for changes that require review or parallel work.
 
-In practice, though, a few things get in the way:
-
-| The situation | What you'd usually do | In Iris |
-| --- | --- | --- |
-| You just want to **read** a doc, but you get raw Markdown with no outline and links you can't click | Switch editors, install plugins, or read it on GitHub | The default view is a formatted **live preview** with an outline, `[[wiki links]]`, code highlighting, and previews for PDFs, images and tables |
-| You want to change one sentence but are afraid of messing up the main branch, and `branch` / `worktree` mean nothing to you | Learn Git first, or edit the main folder and hope for the best | Click **New draft**. Iris quietly creates an **isolated draft** (a Git worktree). The main version doesn't change at all |
-| Several agents are editing the same repo, overwriting each other, and you can't tell who is changing what | Create worktrees by hand, open a terminal per agent, keep track of paths | Every draft is isolated by design. Iris also **finds** worktrees and sessions that outside agents are already using and shows them in the sidebar |
-| You ask an AI to edit a doc, and a chat dialog takes over the whole screen | Switch to a terminal and wait | The right panel runs your local `claude` / `codex` / `agy` / `gemini` **in the background**. You keep reading and writing while its output streams in |
-| You're done, and now you need to commit, push, open a PR and resolve conflicts | A string of Git commands, and deciding yourself which version wins in a conflict | **Submit for review** commits, pushes and opens a PR in one step. Then one more click has an AI merge it using **structured merge instructions**: it resolves mechanical conflicts itself and **stops to ask you** about real disagreements |
-
-In short: **Iris uses Git as a safety net you never have to see.** Non-engineers can edit with confidence without learning Git. Heavy users can run many agents at once, each in its own space, then review and merge in order.
-
-### Who it's for
-
-- **Non-engineers who are afraid of breaking the repo** (product managers, operators, researchers, writers): three steps, *read → new draft → submit for review*, cover the whole workflow. Every risky action (deleting a draft, merging) asks for confirmation, and external worktrees are unchecked by default during batch cleanup.
-- **Heavy users running several agents at once**: one window shows every draft, whether you or an agent created it, together with its conversations, which files it changed and how it differs from the main version.
+| Workflow | Action |
+| --- | --- |
+| Edit a document | Double-click Markdown text. Changes are saved locally. Commit and push separately. |
+| Create a draft | Select **New draft** to create a separate branch and worktree. The main version remains unchanged. |
+| Coordinate agents | Open **All drafts** to review changes, conversations and merge status across drafts. |
+| Import material | Select **Import** to add files, links or text. An agent organizes the material in a new draft. |
+| Review changes | Select **View changes** to compare files, then use the **Merge** panel to commit or merge the draft. |
 
 ---
 
-## How it works
+## Collaboration workflow
 
 ```mermaid
 flowchart LR
-    A["📖 Main version<br/>your repo folder"] -- "New draft / ⌘I" --> B["✏️ Isolated draft<br/>~/.iris/worktrees/…"]
-    B -- "you edit" --> B
-    B -- "AI edit in the right panel<br/>claude / codex / agy / gemini" --> B
-    B -- "Submit for review<br/>commit + push + PR" --> C["🔍 In review"]
-    C -- "Let AI merge<br/>no conflict: merge<br/>real conflict: ask you first" --> A
-    X["🤖 Outside agents' worktrees / sessions"] -. "auto-discovered, read-only preview, resumable" .-> B
+    A[Main version] -- New draft --> B[Isolated draft]
+    B -- Manual or AI edits --> B
+    B -- Commit and open PR --> C[In review]
+    C -- Merge into main --> A
+    B -- Local merge --> A
+    X[External agent worktree] -. Automatic discovery .-> D[Read-only preview]
 ```
 
-**Three core ideas:**
+The **main version** is the repository’s primary working directory. Iris fetches remote updates in the background and only attempts a fast-forward merge when the working directory has no uncommitted changes.
 
-1. **Main version**: the contents of your repo folder. Markdown opens in reading view. Edits autosave locally. Commit and push are separate actions. If the repo has a remote, Iris syncs it safely in the background: only `fetch` plus a `--ff-only` fast-forward, and never when the main folder has uncommitted changes.
-2. **Draft**: when you choose New draft, Iris creates a Git worktree on its own branch (`task/<time>-<title>`) under `~/.iris/worktrees/<repo-hash>/`. It is fully isolated from the main version and from other drafts. Changes save automatically as you type, and you can view the diff at any time.
-3. **Review and merge**: when you submit, Iris pushes and opens a PR if the repo has a GitHub remote. For a local-only repo, it commits to the draft branch. You can then have a local agent merge it using the instructions Iris generates, or copy those instructions to any agent you like.
+Each **draft** has a separate branch (`task/<time>-<title>`) and Git worktree under `~/.iris/worktrees/<repo-hash>/`. Each draft has its own files and conversation history.
 
-> The app's interface is currently in Chinese. Button names in this README are translated; the on-screen labels are: New draft = 新建草稿, AI edit = AI 修改, Submit for review = 提交审核, Main version = 正式版, Draft = 草稿.
+**Review and merge** options depend on the repository configuration. With a GitHub remote, Iris can push the draft branch and open a pull request. Local repositories use commits on the draft branch.
+
+> Choose **Settings → Language** to switch between English, Simplified Chinese and the system default. Iris uses Simplified Chinese for Chinese system locales and English otherwise. The choice is saved locally and applies to new agent instructions. Your documents and previous conversations stay as written.
 
 ---
 
 ## Features
 
-### Reading: open and read
+### Reading and search
 
-- Open any local folder or Git repo. Folders without Git can still be browsed; when you want to edit, one click initializes Git.
+- Open a local folder or Git repository. Browsing files does not require Git initialization.
 - Formatted Markdown, `[[wiki link]]` navigation, relative links, and `#heading` / `#L42` anchors.
 - A clickable outline in the right panel: headings for docs, and functions / classes / types and other symbols for code (parsed with Lezer), with a filter.
 - Previews for many formats: Markdown, HTML (in a sandboxed iframe), PDF, images, audio and video, CSV / TSV tables, and Shiki syntax highlighting for dozens of languages.
 - `⌘K` searches the whole repo: VS Code-style fuzzy matching on file names and paths, followed by full-text hits. `filename:42` jumps straight to a line.
-- First time? The welcome screen can open a sample knowledge base (`~/.iris/demo-vault`) in one click.
+- Select **Open sample workspace** on the welcome screen to explore sample documents (`~/.iris/demo-vault`).
 
-### Editing: change things without worry
+### Editing and saving
 
-- On main or in your own draft, double-click Markdown text or click **Edit** (编辑). Applying formatting to selected text also starts an undoable edit. Click **Done** (完成) to save and return to reading.
+- On main or in your own draft, double-click Markdown text or click **Edit**. Applying formatting to selected text also starts an undoable edit. Click **Done** to save and return to reading.
 - CodeMirror 6 inline live preview: what you see is close to the rendered result, but the file stays plain Markdown.
 - Debounced autosave. Changes are written to disk before you switch files or close the window (`⌘W`).
 - A per-file diff of each draft against the main version.
 - New files and folders go directly into the current checkout.
 
-### AI collaboration: edits beside you, no interruptions
+### AI collaboration
 
 - **AI edit** in the right panel runs an agent CLI already installed on your machine, editing files **inside the current draft folder**. Iris creates a draft by default. When editing the main branch, you can explicitly allow AI to edit it directly.
 - Built-in prompt templates: polish the writing, summarize key points, check formatting and wiki links, translate to English. Templates only fill in the input box; they never run on their own.
 - Several drafts can each run their own agent at the same time. Status is tracked per draft, and you can stop any run.
 - Iris finds past `claude` / `codex` / `agy` sessions for this repo and its worktrees, so you can read their history and **continue the conversation**.
 
-### Review and merge: finish cleanly
+### Review and merge
 
-- **Submit for review** has two steps: ① give it a title and a note and commit (with a remote, Iris also pushes and opens a PR); ② let an AI merge it, or copy the merge instructions.
-- The merge instructions Iris generates tell the agent to check that Markdown structure, image paths and wiki links are intact, and to **resolve only mechanical conflicts** on its own. If the same passage was changed to mean different things, the agent must **stop, show both versions side by side in plain language, suggest a resolution, and wait for you**.
+- Enter a title and description in the **Merge** panel. Select **Merge into main** to commit and start an AI-assisted merge. If no local assistant is available, commit the changes and copy the merge instructions to an external assistant.
+- Merge instructions allow agents to resolve formatting, blank-line and separate-paragraph conflicts. If versions of the same passage differ in meaning, the agent is instructed to pause, explain the differences in the interface language and recommend a resolution.
 - PR status (in review / merged / closed) refreshes each time the repo syncs. After a merge you can delete the draft (with a confirmation).
 
-### Native feel
+### Desktop integration
 
 - Immersive macOS title bar, light and dark themes, and left and right sidebars you can resize (widths are remembered).
 - In a narrow window, opening the right panel collapses the left sidebar so the text keeps a comfortable width.
@@ -122,7 +113,7 @@ Download the latest `iris-<version>-arm64.dmg` from [GitHub Releases](https://gi
 
 ### First run
 
-1. Open Iris and pick a folder (or open the sample knowledge base).
+1. Open Iris and select **Open local folder** or **Open sample workspace**.
 2. Browse the file tree on the left. Double-click Markdown text to edit it in place.
 3. Type directly on the main branch, choose **New draft** for isolation, or press `⌘I` to open the AI panel.
 4. For direct edits, review the changes and commit locally. Push when ready. For drafts, review the merge panel before starting the merge.
@@ -150,11 +141,11 @@ Download the latest `iris-<version>-arm64.dmg` from [GitHub Releases](https://gi
 | `~/.iris/worktrees/<repo-hash>/` | One Git worktree per draft |
 | `~/.iris/demo-vault/` | The sample knowledge base (only created if you open it) |
 
-**What Iris never does:**
+**Sync and data handling**
 
-- Overwrite uncommitted changes during sync. Iris only fast-forwards a clean working tree.
-- Automatically remove external worktrees. Batch cleanup leaves them unchecked by default.
-- Upload your documents: every AI call goes through a CLI already installed and signed in on your machine. Iris has no server of its own.
+- Iris only fast-forwards a clean working tree, preserving uncommitted changes.
+- Batch cleanup excludes external worktrees by default.
+- Iris calls AI services through locally installed command-line tools. The selected agent’s configuration and data policies determine whether document content is sent to external services.
 
 **Security boundaries:**
 

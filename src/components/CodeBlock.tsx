@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -155,7 +156,7 @@ export interface CodeBlockCopyButtonProps
  */
 export function CodeBlockCopyButton({
   value,
-  label = "复制代码",
+  label = tr("复制代码"),
   className,
   onClick,
   onCopied,
@@ -178,7 +179,7 @@ export function CodeBlockCopyButton({
       window.clearTimeout(timerRef.current);
     }
     setStatus(ok ? "copied" : "failed");
-    let msg = ok ? "已复制" : "复制失败";
+    let msg = ok ? tr("已复制") : tr("复制失败");
     if (msg === lastCopyAnnouncement) {
       msg += "\u00A0";
     }
@@ -213,8 +214,8 @@ export function CodeBlockCopyButton({
         data-slot="code-block-copy-button"
         data-copied={status === "copied" ? "" : undefined}
         data-failed={status === "failed" ? "" : undefined}
-        aria-label={status === "copied" ? "已复制" : status === "failed" ? "复制失败" : label}
-        title={status === "copied" ? "已复制" : status === "failed" ? "复制失败" : label}
+        aria-label={status === "copied" ? tr("已复制") : status === "failed" ? tr("复制失败") : label}
+        title={status === "copied" ? tr("已复制") : status === "failed" ? tr("复制失败") : label}
         className={cx("cb-icon-btn cb-copy-btn", className)}
         onClick={handleClick}
         {...props}
@@ -391,23 +392,23 @@ export function MarkdownCodeBlock({ code, info }: MarkdownCodeBlockProps) {
     <CodeBlockActions>
       {lineCount > 1 && !isDiff ? (
         <CodeBlockActionButton
-          aria-label="切换行号"
+          aria-label={tr("切换行号")}
           aria-pressed={lineNumbers}
-          title={lineNumbers ? "隐藏行号" : "显示行号"}
+          title={lineNumbers ? tr("隐藏行号") : tr("显示行号")}
           onClick={() => setLineNumbers((v) => !v)}
         >
           <ListOrdered size={14} aria-hidden="true" />
         </CodeBlockActionButton>
       ) : null}
       <CodeBlockActionButton
-        aria-label="切换自动换行"
+        aria-label={tr("切换自动换行")}
         aria-pressed={wrap}
-        title={wrap ? "关闭自动换行" : "开启自动换行"}
+        title={wrap ? tr("关闭自动换行") : tr("开启自动换行")}
         onClick={() => setWrap((v) => !v)}
       >
         <WrapText size={14} aria-hidden="true" />
       </CodeBlockActionButton>
-      <CodeBlockCopyButton value={copyValue} label={`复制 ${headerLabel} 代码`} />
+      <CodeBlockCopyButton value={copyValue} label={tr("复制 {0} 代码", headerLabel)} />
     </CodeBlockActions>
   );
 
@@ -471,7 +472,7 @@ export function MarkdownCodeBlock({ code, info }: MarkdownCodeBlockProps) {
               aria-hidden="true"
               className={cx("cb-expand-chevron", expanded && "is-open")}
             />
-            {expanded ? "收起代码" : `展开全部 (${lineCount} 行)`}
+            {expanded ? tr("收起代码") : tr("展开全部 ({0} 行)", lineCount)}
           </button>
         </CodeBlockFooter>
       ) : null}

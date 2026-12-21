@@ -361,11 +361,11 @@ func TestRunnerVerifyDecidesMergeOutcome(t *testing.T) {
 		return LogEvent{}, ""
 	}
 
-	ev, logs := run("agy", VerifyResult{OK: false, Message: "草稿改动还没有合并到 main。"})
-	if ev.Status != "error" || !strings.Contains(ev.Chunk, "还没有合并到 main") {
+	ev, logs := run("agy", VerifyResult{OK: false, Message: "草稿变更尚未合并到 main。"})
+	if ev.Status != "error" || !strings.Contains(ev.Chunk, "尚未合并到 main") {
 		t.Fatalf("exit 0 without a merge must be reported as error, got %+v", ev)
 	}
-	if strings.Contains(logs, "合并流程执行完成") {
+	if strings.Contains(logs, "合并任务已结束") {
 		t.Fatalf("must not claim completion when verification fails: %q", logs)
 	}
 
@@ -413,7 +413,7 @@ func TestBuildIngestPrompt(t *testing.T) {
 		"`.iris-inbox/b1/plan.json`",
 		"\"from\": \".iris-inbox/b1/files/",
 		"`inbox/`",
-		"6. 最后把移动方案写入",
+		"6. 将移动方案写入",
 		"\"consumed\"",
 	} {
 		if !strings.Contains(p, want) {
@@ -421,7 +421,7 @@ func TestBuildIngestPrompt(t *testing.T) {
 		}
 	}
 	noLinks := BuildIngestPrompt(IngestPromptInput{BatchDir: "b", PlanPath: "b/plan.json", FallbackDir: "inbox", Items: []string{"b/files/x.md"}})
-	if strings.Contains(noLinks, "待收录链接") || !strings.Contains(noLinks, "5. 最后把移动方案写入") {
+	if strings.Contains(noLinks, "待收录链接") || !strings.Contains(noLinks, "5. 将移动方案写入") {
 		t.Fatalf("prompt without links should skip the link step:\n%s", noLinks)
 	}
 }

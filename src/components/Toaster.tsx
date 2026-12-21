@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import React, { useEffect, useRef } from "react";
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
 import { noticeRole, type Notice } from "../lib/notify";
@@ -43,7 +44,7 @@ function ToastItem({ notice, onDismiss }: { notice: Notice; onDismiss: (id: numb
     >
       <Icon size={15} className="toast-icon" aria-hidden="true" />
       <span className="toast-message">{notice.message}</span>
-      <button type="button" className="toast-close" aria-label="关闭提示" onClick={() => onDismiss(notice.id)}>
+      <button type="button" className="toast-close" aria-label={tr("关闭提示")} onClick={() => onDismiss(notice.id)}>
         <X size={13} />
       </button>
     </div>

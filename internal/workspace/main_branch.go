@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"iris/internal/gitcli"
+	"iris/internal/i18n"
 )
 
 // MainBranchStatus summarizes the current working-tree and unpushed state of the repository's main branch.
@@ -67,7 +68,7 @@ func (m *Manager) CommitMain(ctx context.Context, repoPath, message string, push
 	var res CommitMainResult
 	if isDirty {
 		if msg == "" {
-			return CommitMainResult{}, errors.New("请输入提交说明")
+			return CommitMainResult{}, errors.New(i18n.T("请输入提交说明"))
 		}
 		committed, commitErr := gitcli.CommitAll(ctx, root, msg)
 		if commitErr != nil {
@@ -75,13 +76,13 @@ func (m *Manager) CommitMain(ctx context.Context, repoPath, message string, push
 		}
 		res.Committed = committed
 	} else if !push {
-		return CommitMainResult{}, errors.New("主分支当前没有未提交改动")
+		return CommitMainResult{}, errors.New(i18n.T("主分支无未提交变更"))
 	}
 
 	hasRemote := gitcli.RemoteURL(ctx, root) != ""
 	if push && hasRemote {
 		if pushErr := gitcli.PushBranch(ctx, root, branch); pushErr != nil {
-			res.PushError = fmt.Sprintf("推送远端主分支失败（若远端开启了分支保护，可改用独立草稿提 PR）：%v", pushErr)
+			res.PushError = fmt.Sprintf(i18n.T("无法推送至远程主分支。若分支受保护，请通过独立草稿创建 PR。错误信息：%v"), pushErr)
 		} else {
 			res.Pushed = true
 		}
@@ -117,12 +118,12 @@ func (m *Manager) MoveMainChangesToDraft(ctx context.Context, repoPath, title st
 		return TaskInfo{}, err
 	}
 	if len(changed) == 0 {
-		return TaskInfo{}, errors.New("主分支当前没有未提交改动")
+		return TaskInfo{}, errors.New(i18n.T("主分支无未提交变更"))
 	}
 
 	draftTitle := strings.TrimSpace(title)
 	if draftTitle == "" {
-		draftTitle = "从主分支转出的草稿"
+		draftTitle = i18n.T("来自主分支的草稿")
 	}
 	task, err := m.CreateTask(ctx, root, draftTitle)
 	if err != nil {
@@ -142,7 +143,7 @@ func (m *Manager) MoveMainChangesToDraft(ctx context.Context, repoPath, title st
 
 		if f.Status == "deleted" {
 			if rmErr := os.Remove(dstPath); rmErr != nil && !os.IsNotExist(rmErr) {
-				return rollback(fmt.Errorf("同步删除文件 %s 失败: %w", f.Path, rmErr))
+				return rollback(fmt.Errorf(i18n.T("无法在草稿中删除文件 %s：%w"), f.Path, rmErr))
 			}
 			continue
 		}
@@ -153,13 +154,13 @@ func (m *Manager) MoveMainChangesToDraft(ctx context.Context, repoPath, title st
 				_ = os.Remove(dstPath)
 				continue
 			}
-			return rollback(fmt.Errorf("读取主分支文件 %s 失败: %w", f.Path, statErr))
+			return rollback(fmt.Errorf(i18n.T("无法读取主分支文件 %s：%w"), f.Path, statErr))
 		}
 		if info.IsDir() {
 			continue
 		}
 		if err := copyFileExact(srcPath, dstPath, info.Mode()); err != nil {
-			return rollback(fmt.Errorf("复制文件 %s 到草稿失败: %w", f.Path, err))
+			return rollback(fmt.Errorf(i18n.T("无法将文件 %s 复制至草稿：%w"), f.Path, err))
 		}
 	}
 
@@ -181,7 +182,7 @@ func (m *Manager) MoveMainChangesToDraft(ctx context.Context, repoPath, title st
 
 	// All changes are safely in the draft worktree; restore main to clean HEAD.
 	if err := gitcli.DiscardWorkingTreeChanges(ctx, root); err != nil {
-		return TaskInfo{}, fmt.Errorf("改动已复制到草稿「%s」，但清理主分支未提交改动失败: %w", task.Title, err)
+		return TaskInfo{}, fmt.Errorf(i18n.T("变更已复制至草稿「%s」，但未能还原主分支：%w"), task.Title, err)
 	}
 
 	updatedChanged, _ := gitcli.WorktreeChangedFiles(ctx, task.WorktreePath, task.BaseBranch)

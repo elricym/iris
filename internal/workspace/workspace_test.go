@@ -563,7 +563,7 @@ func TestVerifyTaskMergedLocalSquash(t *testing.T) {
 
 	// The agent exited without merging (e.g. its git commands were denied).
 	check, err = mgr.VerifyTaskMerged(ctx, root, task.ID)
-	if err != nil || check.Merged || !strings.Contains(check.Message, "还没有合并到 main") {
+	if err != nil || check.Merged || !strings.Contains(check.Message, "尚未合并到 main") {
 		t.Fatalf("unmerged draft: got %+v, err=%v", check, err)
 	}
 

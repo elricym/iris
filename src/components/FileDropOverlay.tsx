@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import React from "react";
 import { Eye, Inbox } from "lucide-react";
 import type { DropZone } from "../lib/inbox";
@@ -16,14 +17,14 @@ const ZONES: { id: DropZone; icon: typeof Eye; title: string; detail: string }[]
   {
     id: "view",
     icon: Eye,
-    title: "查看",
-    detail: "项目里的文件直接打开，其他文件只读预览，不会改动任何东西",
+    get title() { return tr("查看"); },
+    get detail() { return tr("项目内文件将直接打开，外部文件仅提供只读预览。"); },
   },
   {
     id: "import",
     icon: Inbox,
-    title: "交给 Agent 整理导入",
-    detail: "Agent 读懂内容，按项目结构放到合适的位置，结果在一份新草稿里等你审核",
+    get title() { return tr("使用 Agent 导入"); },
+    get detail() { return tr("Agent 将按项目结构整理资料，并将结果保存至新草稿以供审核。"); },
   },
 ];
 
@@ -34,8 +35,8 @@ const ZONES: { id: DropZone; icon: typeof Eye; title: string; detail: string }[]
  */
 export function FileDropOverlay({ hoverZone, itemCount, isGitRepo, onDragOverZone, onDropZone }: FileDropOverlayProps) {
   const releaseLabel: Record<DropZone, string> = {
-    view: itemCount > 1 ? "松手查看第一个文件" : "松手查看",
-    import: itemCount > 1 ? `松手，整理导入 ${itemCount} 个文件` : "松手，整理导入",
+    view: itemCount > 1 ? tr("释放以查看首个文件") : tr("释放以查看文件"),
+    import: itemCount > 1 ? tr("释放以导入 {0} 个文件", itemCount) : tr("释放以导入资料"),
   };
   return (
     <div className="file-drop-overlay" role="presentation">
@@ -52,12 +53,12 @@ export function FileDropOverlay({ hoverZone, itemCount, isGitRepo, onDragOverZon
             <Icon size={30} strokeWidth={1.6} aria-hidden="true" />
             <strong>{title}</strong>
             <span>{detail}</span>
-            {id === "import" && !isGitRepo ? <em>需要先初始化 Git 才能放进草稿</em> : null}
+            {id === "import" && !isGitRepo ? <em>{tr("导入至草稿前需初始化 Git")}</em> : null}
             {/* L8: say it before the drop, not only while hovering this half */}
             {id === "view" && itemCount > 1 ? (
-              <em className="is-note">一次只能查看 1 个文件：这 {itemCount} 个里只会打开第一个，想一起处理请放到右边</em>
+              <em className="is-note">{tr("仅打开 {0} 个文件中的首个文件。如需全部导入，请拖至右侧。", itemCount)}</em>
             ) : null}
-            <small>{hoverZone === id ? releaseLabel[id] : "拖到这里"}</small>
+            <small>{hoverZone === id ? releaseLabel[id] : tr("拖放至此")}</small>
           </div>
         </div>
       ))}

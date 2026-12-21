@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 export type DiffSegment = {
   text: string;
   emphasized: boolean;
@@ -388,7 +389,7 @@ export function parseUnifiedDiff(diffText: string, fallbackPath = ""): ParsedDif
         ? newPath
         : oldPath && oldPath !== "/dev/null"
           ? oldPath
-          : fallbackPath || "变更文件";
+          : fallbackPath || tr("变更文件");
 
     files.push({
       id: `${files.length}:${displayPath}`,

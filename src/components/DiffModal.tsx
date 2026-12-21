@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
@@ -31,10 +32,10 @@ type DiffViewMode = "split" | "unified";
 const SPLIT_MIN_WIDTH = 680;
 
 const STATUS_META: Record<string, { label: string; short: string; tone: string }> = {
-  added: { label: "新增", short: "A", tone: "added" },
-  deleted: { label: "删除", short: "D", tone: "deleted" },
-  renamed: { label: "重命名", short: "R", tone: "renamed" },
-  modified: { label: "修改", short: "M", tone: "modified" },
+  added: { get label() { return tr("新增"); }, short: "A", tone: "added" },
+  deleted: { get label() { return tr("已删除"); }, short: "D", tone: "deleted" },
+  renamed: { get label() { return tr("已重命名"); }, short: "R", tone: "renamed" },
+  modified: { get label() { return tr("修改"); }, short: "M", tone: "modified" },
 };
 
 function renderLineContent(text: string, segments?: DiffSegment[], sideType?: "removed" | "added") {
@@ -110,7 +111,7 @@ function HunkSection({
   wrap: boolean;
 }) {
   const startLine = hunk.newStart > 0 ? hunk.newStart : hunk.oldStart;
-  const locationLabel = startLine > 0 ? `第 ${startLine} 行起` : "文件变更";
+  const locationLabel = startLine > 0 ? tr("从第 {0} 行开始", startLine) : tr("文件变更");
 
   return (
     <section className="diff-hunk">
@@ -224,9 +225,9 @@ function FileDiffSection({
       ) : null}
 
       {file.isBinary ? (
-        <div className="diff-empty-note">二进制文件已变更，暂不支持逐行文本对比。</div>
+        <div className="diff-empty-note">{tr("二进制文件已变更，不支持逐行对比。")}</div>
       ) : file.hunks.length === 0 ? (
-        <div className="diff-empty-note">文件属性已变更，无文本内容差异。</div>
+        <div className="diff-empty-note">{tr("仅文件属性发生变更，文本内容未变。")}</div>
       ) : (
         file.hunks.map((hunk, idx) => (
           <HunkSection key={idx} hunk={hunk} mode={mode} wrap={wrap} />
@@ -326,7 +327,7 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
       .catch((err) => {
         if (cancelled) return;
         setDiffText("");
-        setErrorText(`读取差异失败：${err instanceof Error ? err.message : String(err)}`);
+        setErrorText(tr("读取差异失败：{0}", err instanceof Error ? err.message : String(err)));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -394,7 +395,7 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
   const effectiveMode: DiffViewMode = isCompact ? "unified" : preferredMode;
   const autoCollapsed = preferredMode === "split" && isCompact;
   const baseLabel = task.baseBranch || "main";
-  const draftLabel = task.branch || "当前草稿";
+  const draftLabel = task.branch || tr("当前草稿");
   const fileCount = task.changedFiles.length;
   const currentIndex = selectedFile ? orderedPaths.indexOf(selectedFile) : -1;
   const selectedMeta = task.changedFiles.find((f) => f.path === selectedFile);
@@ -436,34 +437,34 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
       title={
         <>
           <FileDiff size={17} aria-hidden="true" />
-          <span className="diff-dialog-title-text">变更对比 · {task.title}</span>
+          <span className="diff-dialog-title-text">{tr("变更对比 ·")} {task.title}</span>
         </>
       }
-      subtitle={`正式版 → 这份草稿「${task.title}」`}
+      subtitle={tr("正式版 → 草稿「{0}」", task.title)}
       footer={
         <div className="diff-dialog-footer">
           <div className="diff-footer-meta">
             {parsed.isStructured ? (
               <>
-                <span className="diff-stat diff-stat--add">+{parsed.totalAdditions} 新增</span>
-                <span className="diff-stat diff-stat--del">−{parsed.totalDeletions} 删除</span>
+                <span className="diff-stat diff-stat--add">+{parsed.totalAdditions} {tr("新增")}</span>
+                <span className="diff-stat diff-stat--del">−{parsed.totalDeletions} {tr("已删除")}</span>
               </>
             ) : null}
             {autoCollapsed ? (
-              <span className="diff-compact-hint">窗口较窄，已自动切换为单栏视图</span>
+              <span className="diff-compact-hint">{tr("窗口宽度不足，已切换至单栏视图")}</span>
             ) : null}
           </div>
           <button type="button" className="btn" onClick={onClose}>
-            关闭
+            {tr("关闭")}
           </button>
         </div>
       }
     >
       <div ref={layoutRef} className="diff-layout" data-sidebar={hideSidebar ? "hidden" : "shown"}>
         {!hideSidebar && fileCount > 0 ? (
-          <nav className="diff-nav" aria-label="变更文件">
+          <nav className="diff-nav" aria-label={tr("变更文件")}>
             <div className="diff-nav-head">
-              <span className="diff-nav-title">变更文件</span>
+              <span className="diff-nav-title">{tr("变更文件")}</span>
               <span className="diff-nav-count">{fileCount}</span>
             </div>
             <div ref={listRef} className="diff-nav-list scroller" onKeyDown={handleListKeyDown}>
@@ -474,7 +475,7 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
                 onClick={() => setSelectedFile("")}
               >
                 <Layers size={13} aria-hidden="true" className="diff-nav-all-icon" />
-                <span className="diff-nav-name">全部变更</span>
+                <span className="diff-nav-name">{tr("全部变更")}</span>
               </button>
               {groups.map((group) => (
                 <div key={group.dir || "/"} className="diff-nav-group">
@@ -534,11 +535,11 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
               {hideSidebar && fileCount > 0 ? (
                 <select
                   className="diff-file-select"
-                  aria-label="切换变更文件"
+                  aria-label={tr("切换变更文件")}
                   value={selectedFile}
                   onChange={(e) => setSelectedFile(e.target.value)}
                 >
-                  <option value="">全部变更（{fileCount} 个文件）</option>
+                  <option value="">{tr("全部变更（{0} 个文件）", fileCount)}</option>
                   {orderedPaths.map((path) => {
                     const meta =
                       STATUS_META[task.changedFiles.find((f) => f.path === path)?.status ?? ""] ??
@@ -563,8 +564,8 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
               ) : (
                 <div className="diff-toolbar-file">
                   <Layers size={14} aria-hidden="true" className="diff-toolbar-icon" />
-                  <span className="diff-toolbar-title">全部变更</span>
-                  <span className="diff-toolbar-dir">{fileCount} 个文件</span>
+                  <span className="diff-toolbar-title">{tr("全部变更")}</span>
+                  <span className="diff-toolbar-dir">{tr("{0} 个文件", fileCount)}</span>
                 </div>
               )}
               {parsed.isStructured && !loading ? (
@@ -580,10 +581,10 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
             </div>
 
             {fileCount > 1 ? (
-              <div className="diff-pager" role="group" aria-label="逐个文件浏览">
+              <div className="diff-pager" role="group" aria-label={tr("逐个文件浏览")}>
                 <CodeBlockActionButton
-                  aria-label="上一个文件"
-                  title="上一个文件"
+                  aria-label={tr("上一个文件")}
+                  title={tr("上一个文件")}
                   disabled={currentIndex === 0}
                   onClick={() => goTo(-1)}
                 >
@@ -593,8 +594,8 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
                   {currentIndex >= 0 ? `${currentIndex + 1} / ${fileCount}` : `— / ${fileCount}`}
                 </span>
                 <CodeBlockActionButton
-                  aria-label="下一个文件"
-                  title="下一个文件"
+                  aria-label={tr("下一个文件")}
+                  title={tr("下一个文件")}
                   disabled={currentIndex === fileCount - 1}
                   onClick={() => goTo(1)}
                 >
@@ -604,7 +605,7 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
             ) : null}
 
             <div className="diff-toolbar-actions">
-              <div className="diff-mode-switch" role="group" aria-label="对比视图布局">
+              <div className="diff-mode-switch" role="group" aria-label={tr("对比视图布局")}>
                 <button
                   type="button"
                   className={`diff-mode-btn ${preferredMode === "split" ? "is-active" : ""}`}
@@ -612,57 +613,57 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
                   onClick={() => setPreferredMode("split")}
                   title={
                     autoCollapsed
-                      ? "双栏对比（当前窗口较窄，拉宽后自动恢复双栏）"
-                      : "左右双栏对比"
+                      ? tr("双栏对比（窗口宽度足够时自动恢复）")
+                      : tr("双栏对比")
                   }
                 >
                   <Columns2 size={13} aria-hidden="true" />
-                  <span className="diff-mode-label">双栏</span>
+                  <span className="diff-mode-label">{tr("双栏")}</span>
                 </button>
                 <button
                   type="button"
                   className={`diff-mode-btn ${preferredMode === "unified" ? "is-active" : ""}`}
                   aria-pressed={preferredMode === "unified"}
                   onClick={() => setPreferredMode("unified")}
-                  title="单栏合并对比"
+                  title={tr("单栏对比")}
                 >
                   <Rows3 size={13} aria-hidden="true" />
-                  <span className="diff-mode-label">单栏</span>
+                  <span className="diff-mode-label">{tr("单栏")}</span>
                 </button>
               </div>
 
               <CodeBlockActionButton
-                aria-label="切换自动换行"
+                aria-label={tr("切换自动换行")}
                 aria-pressed={wrap}
-                title={wrap ? "关闭自动换行（横向滚动）" : "开启自动换行"}
+                title={wrap ? tr("关闭自动换行（横向滚动）") : tr("开启自动换行")}
                 onClick={() => setWrap((v) => !v)}
               >
                 <WrapText size={14} aria-hidden="true" />
               </CodeBlockActionButton>
 
-              <CodeBlockCopyButton value={diffText} label="复制差异内容" />
+              <CodeBlockCopyButton value={diffText} label={tr("复制差异内容")} />
             </div>
           </div>
 
           <div ref={viewportRef} className="diff-viewport scroller" tabIndex={0}>
             {loading ? (
-              <div className="diff-empty-note">正在计算差异…</div>
+              <div className="diff-empty-note">{tr("正在计算差异…")}</div>
             ) : errorText ? (
               <div className="diff-empty-note diff-empty-note--error">{errorText}</div>
             ) : !parsed.isStructured ? (
               <div className="diff-empty-note">
-                {diffText.trim() || "暂无可显示的文本差异。"}
+                {diffText.trim() || tr("暂无文本差异")}
               </div>
             ) : (
               <>
                 {effectiveMode === "split" ? (
                   <div className="diff-col-headers" aria-hidden="true">
                     <div className="diff-col-header diff-col-header--left">
-                      <span className="diff-col-label">正式版</span>
+                      <span className="diff-col-label">{tr("正式版")}</span>
                       <span className="diff-col-branch">{baseLabel}</span>
                     </div>
                     <div className="diff-col-header diff-col-header--right">
-                      <span className="diff-col-label">这份草稿</span>
+                      <span className="diff-col-label">{tr("当前草稿")}</span>
                       <span className="diff-col-branch">{draftLabel}</span>
                     </div>
                   </div>

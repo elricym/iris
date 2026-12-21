@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+
+	"iris/internal/i18n"
 )
 
 // Status represents the lifecycle state of an in-app update.
@@ -353,7 +355,7 @@ func (m *Manager) StartDownload(parentCtx context.Context) error {
 	}
 	if m.pending == nil {
 		m.mu.Unlock()
-		return errors.New("当前没有可下载的新版本")
+		return errors.New(i18n.T("暂无可下载的更新"))
 	}
 
 	rel := m.pending
@@ -466,7 +468,7 @@ func (m *Manager) Relaunch() error {
 	m.mu.Lock()
 	if m.state.Status != StatusReady {
 		m.mu.Unlock()
-		return errors.New("更新尚未下载完成")
+		return errors.New(i18n.T("更新包尚未下载完成"))
 	}
 	m.mu.Unlock()
 
@@ -482,13 +484,13 @@ func friendlyError(err error) string {
 	lower := strings.ToLower(msg)
 	switch {
 	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(lower, "timeout"):
-		return "连接更新服务器超时，请稍后重试"
+		return i18n.T("连接更新服务器超时，请稍后重试")
 	case strings.Contains(lower, "no such host") || strings.Contains(lower, "connection refused") || strings.Contains(lower, "network is unreachable"):
-		return "无法连接更新服务器，请检查网络或代理"
+		return i18n.T("无法连接更新服务器，请检查网络或代理")
 	case strings.Contains(lower, "not signed"):
-		return "更新包签名校验失败，已中止安装"
+		return i18n.T("更新包签名校验失败，已中止安装")
 	case strings.Contains(lower, "cannot write next to the app"):
-		return "当前应用目录不可写，请将 Iris 移至「应用程序」文件夹"
+		return i18n.T("当前应用目录不可写。请将 Iris 移至「应用程序」文件夹。")
 	default:
 		return msg
 	}

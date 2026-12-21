@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import React, { useCallback, useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
 
@@ -168,7 +169,7 @@ export function NativeDialog({
         <button
           type="button"
           className="icon-btn"
-          aria-label="关闭弹窗"
+          aria-label={tr("关闭对话框")}
           onClick={() => ref.current && void animateClose(ref.current)}
         >
           <X size={16} />

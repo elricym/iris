@@ -9,6 +9,8 @@ import (
 	"sync"
 
 	"github.com/ebitengine/purego"
+
+	"iris/internal/i18n"
 )
 
 const (
@@ -214,7 +216,7 @@ func getMarkdownDefaultStatus() DefaultAppStatus {
 		return DefaultAppStatus{
 			Supported: false,
 			CanSet:    false,
-			Reason:    fmt.Sprintf("无法加载 macOS Launch Services：%v", err),
+			Reason:    fmt.Sprintf(i18n.T("无法加载 macOS Launch Services：%v"), err),
 		}
 	}
 
@@ -226,7 +228,7 @@ func getMarkdownDefaultStatus() DefaultAppStatus {
 	canSet := isPackagedAppBundle(bundleID, bundlePath)
 	reason := ""
 	if !canSet {
-		reason = "当前为开发运行模式，请使用打包后的 Iris.app 来设为系统默认应用"
+		reason = i18n.T("开发模式下无法设置默认应用。请使用已打包的 Iris.app。")
 	}
 
 	targetBundleID := bundleID
@@ -256,7 +258,7 @@ func getMarkdownDefaultStatus() DefaultAppStatus {
 
 func setDefaultMarkdownApp() (DefaultAppStatus, error) {
 	if err := loadFrameworks(); err != nil {
-		return getMarkdownDefaultStatus(), fmt.Errorf("无法加载 macOS Launch Services: %w", err)
+		return getMarkdownDefaultStatus(), fmt.Errorf(i18n.T("无法加载 macOS Launch Services：%w"), err)
 	}
 
 	bundleID, bundlePath, bundleURL := mainBundleInfo()
@@ -298,7 +300,7 @@ func setDefaultMarkdownApp() (DefaultAppStatus, error) {
 		if cfBundleID != 0 {
 			cfRelease(cfBundleID)
 		}
-		return getMarkdownDefaultStatus(), errors.New("无法创建 CFString 参数")
+		return getMarkdownDefaultStatus(), errors.New(i18n.T("无法创建 CFString 参数"))
 	}
 	status := lsSetDefaultRoleHandlerForContentType(cfUTI, kLSRolesAll, cfBundleID)
 	cfRelease(cfBundleID)
@@ -306,14 +308,14 @@ func setDefaultMarkdownApp() (DefaultAppStatus, error) {
 
 	updated := getMarkdownDefaultStatus()
 	if status != 0 {
-		return updated, fmt.Errorf("macOS Launch Services 返回错误码 %d", status)
+		return updated, fmt.Errorf(i18n.T("macOS Launch Services 返回错误码 %d"), status)
 	}
 	return updated, nil
 }
 
 func restoreDefaultMarkdownApp() (DefaultAppStatus, error) {
 	if err := loadFrameworks(); err != nil {
-		return getMarkdownDefaultStatus(), fmt.Errorf("无法加载 macOS Launch Services: %w", err)
+		return getMarkdownDefaultStatus(), fmt.Errorf(i18n.T("无法加载 macOS Launch Services：%w"), err)
 	}
 
 	bundleID, bundlePath, bundleURL := mainBundleInfo()
@@ -346,7 +348,7 @@ func restoreDefaultMarkdownApp() (DefaultAppStatus, error) {
 		if cfPrev != 0 {
 			cfRelease(cfPrev)
 		}
-		return getMarkdownDefaultStatus(), errors.New("无法创建 CFString 参数")
+		return getMarkdownDefaultStatus(), errors.New(i18n.T("无法创建 CFString 参数"))
 	}
 	status := lsSetDefaultRoleHandlerForContentType(cfUTI, kLSRolesAll, cfPrev)
 	cfRelease(cfPrev)
@@ -354,7 +356,7 @@ func restoreDefaultMarkdownApp() (DefaultAppStatus, error) {
 
 	updated := getMarkdownDefaultStatus()
 	if status != 0 {
-		return updated, fmt.Errorf("macOS Launch Services 返回错误码 %d", status)
+		return updated, fmt.Errorf(i18n.T("macOS Launch Services 返回错误码 %d"), status)
 	}
 	return updated, nil
 }

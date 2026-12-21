@@ -6,10 +6,11 @@
 
 export type NoticeLevel = "info" | "success" | "warning" | "error";
 
-export type Notify = (message: string, level?: NoticeLevel) => void;
+export type Notify = (message: string, level?: NoticeLevel, source?: Notice["source"]) => void;
 
 export interface Notice {
   id: number;
+  source?: "save";
   level: NoticeLevel;
   message: string;
   /** Auto-dismiss delay in ms; `null` means it stays until closed. */

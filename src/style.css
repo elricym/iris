@@ -1872,6 +1872,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .right-panel-header {
+  container-type: inline-size;
   height: 44px;
   display: flex;
   align-items: center;
@@ -1904,6 +1905,13 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   white-space: nowrap;
   flex-shrink: 0;
   transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+
+/* Keep translated tab labels and the close button accessible in narrow panes. */
+@container (max-width: 355px) {
+  .rp-tab { padding-inline: 4px; }
+  .rp-tab svg { display: none; }
+  .right-panel-tabs { overflow-x: auto; scrollbar-width: none; }
 }
 
 .rp-tab:hover {
@@ -6385,6 +6393,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 /* 显示设置 popover (theme, body text size and width) */
 .settings-popover {
+  max-height: calc(100vh - 64px);
+  overflow-y: auto;
   position: fixed;
   z-index: 120;
   display: flex;

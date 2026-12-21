@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"iris/internal/i18n"
 )
 
 // ToolStatus describes availability of an external CLI binary.
@@ -82,6 +84,7 @@ type WorktreeGitStats struct {
 
 // SyncResult describes the result of synchronizing the main repository view.
 type SyncResult struct {
+	Failed    bool   `json:"failed"`
 	Fetched   bool   `json:"fetched"`
 	Updated   bool   `json:"updated"`
 	MainDirty bool   `json:"mainDirty"`
@@ -167,7 +170,7 @@ func LookBinary(name string) string {
 func runCmdRaw(ctx context.Context, dir string, name string, args ...string) (string, error) {
 	bin := LookBinary(name)
 	if bin == "" {
-		return "", fmt.Errorf("未找到命令 %s，请先安装并确保其在 PATH 中", name)
+		return "", fmt.Errorf(i18n.T("未找到命令 %s。请确认已安装对应工具并将其添加至 PATH。"), name)
 	}
 	cmd := exec.CommandContext(ctx, bin, args...)
 	if dir != "" {
@@ -182,9 +185,9 @@ func runCmdRaw(ctx context.Context, dir string, name string, args ...string) (st
 	errStr := strings.TrimSpace(stderr.String())
 	if err != nil {
 		if errStr != "" {
-			return outStr, fmt.Errorf("%s %s 失败: %s", name, strings.Join(args, " "), errStr)
+			return outStr, fmt.Errorf(i18n.T("%s %s 执行失败：%s"), name, strings.Join(args, " "), errStr)
 		}
-		return outStr, fmt.Errorf("%s %s 失败: %w", name, strings.Join(args, " "), err)
+		return outStr, fmt.Errorf(i18n.T("%s %s 执行失败：%w"), name, strings.Join(args, " "), err)
 	}
 	return outStr, nil
 }
@@ -248,7 +251,7 @@ func CheckEnv(ctx context.Context) EnvStatus {
 func RepoRoot(ctx context.Context, dir string) (string, error) {
 	out, err := RunGit(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return "", errors.New("所选目录不是有效的 Git 仓库")
+		return "", errors.New(i18n.T("所选文件夹不是有效的 Git 仓库"))
 	}
 	resolved, err := filepath.EvalSymlinks(out)
 	if err != nil {
@@ -262,7 +265,7 @@ func RepoRoot(ctx context.Context, dir string) (string, error) {
 func MainRepoRoot(ctx context.Context, dir string) (string, error) {
 	out, err := RunGit(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
-		return "", errors.New("所选目录不是有效的 Git 仓库")
+		return "", errors.New(i18n.T("所选文件夹不是有效的 Git 仓库"))
 	}
 	if filepath.Base(out) != ".git" {
 		// Bare or non-standard layout: fall back to the current worktree's top level.
@@ -280,7 +283,7 @@ func MainRepoRoot(ctx context.Context, dir string) (string, error) {
 // (every file the branch touched since its merge base is identical on target).
 func BranchMergedInto(ctx context.Context, repoRoot, branch, target string) (bool, error) {
 	if _, err := RunGit(ctx, repoRoot, "rev-parse", "--verify", "--quiet", target+"^{commit}"); err != nil {
-		return false, fmt.Errorf("找不到目标分支 %s", target)
+		return false, fmt.Errorf(i18n.T("未找到目标分支 %s"), target)
 	}
 	if _, err := RunGit(ctx, repoRoot, "merge-base", "--is-ancestor", branch, target); err == nil {
 		return true, nil
@@ -396,18 +399,19 @@ func SyncReadOnlyView(ctx context.Context, repoRoot string, defaultBranch string
 	res.MainDirty = IsDirty(ctx, repoRoot)
 
 	if remote == "" {
-		res.Message = "本地仓库模式（未配置 origin 远端）"
+		res.Message = i18n.T("本地仓库（未配置 origin 远程仓库）")
 		return res
 	}
 
 	if _, err := RunGit(ctx, repoRoot, "fetch", "--prune", "origin"); err != nil {
-		res.Message = fmt.Sprintf("同步远端失败: %v", err)
+		res.Failed = true
+		res.Message = fmt.Sprintf(i18n.T("远程仓库同步失败：%v"), err)
 		return res
 	}
 	res.Fetched = true
 
 	if res.MainDirty {
-		res.Message = "已拉取远端更新；主目录存在未提交改动，已保留原状未覆盖"
+		res.Message = i18n.T("已获取远程更新。主分支存在未提交变更，本地文件已保留。")
 		return res
 	}
 
@@ -416,14 +420,14 @@ func SyncReadOnlyView(ctx context.Context, repoRoot string, defaultBranch string
 		if out, err := RunGit(ctx, repoRoot, "merge", "--ff-only", "origin/"+defaultBranch); err == nil {
 			res.Updated = !strings.Contains(out, "Already up to date")
 			if res.Updated {
-				res.Message = "已更新至最新 " + defaultBranch
+				res.Message = fmt.Sprintf(i18n.T("已同步分支 %s"), defaultBranch)
 			} else {
-				res.Message = "已是最新版本"
+				res.Message = i18n.T("已是最新版本")
 			}
 			return res
 		}
 	}
-	res.Message = "已拉取远端最新记录（新任务将基于最新 origin/" + defaultBranch + " 创建）"
+	res.Message = fmt.Sprintf(i18n.T("已获取远程更新。新草稿将基于 origin/%s 创建。"), defaultBranch)
 	return res
 }
 
@@ -525,11 +529,11 @@ func RemoveWorktreeWithOptions(ctx context.Context, repoRoot, worktreePath, bran
 	cleanRoot, _ := filepath.Abs(repoRoot)
 	cleanWT, _ := filepath.Abs(worktreePath)
 	if cleanRoot != "" && cleanWT == cleanRoot {
-		return errors.New("安全保护：不能删除主仓库根目录")
+		return errors.New(i18n.T("禁止删除主仓库根目录"))
 	}
 	if realRoot, err1 := filepath.EvalSymlinks(cleanRoot); err1 == nil {
 		if realWT, err2 := filepath.EvalSymlinks(cleanWT); err2 == nil && realRoot == realWT {
-			return errors.New("安全保护：不能删除主仓库根目录")
+			return errors.New(i18n.T("禁止删除主仓库根目录"))
 		}
 	}
 
