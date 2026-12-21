@@ -5,6 +5,7 @@ import {
   Asterisk,
   BookOpen,
   Bookmark,
+  BookmarkMinus,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -2980,7 +2981,7 @@ export function App() {
                 )}
               </button>
               {isGitRepo && (
-                <div className="draft-nav-row">
+                <div className="nav-action-row">
                   <button
                     type="button"
                     className="icon-btn"
@@ -3088,7 +3089,7 @@ export function App() {
                   <span className="count-pill">{bookmarks.length}</span>
                 </button>
                 {bookmarksOpen && bookmarks.map(path => (
-                  <div className="bookmark-row" key={path}>
+                  <div className="nav-action-row bookmark-row" key={path}>
                     <button className={`nav-item ${!overviewOpen && path === activeFile ? "active" : ""}`}
                       title={path} onClick={() => {
                         if (treeContainsPath(files, path)) handleSelectFileClick(path);
@@ -3101,7 +3102,9 @@ export function App() {
                       </span>
                     </button>
                     <button className="icon-btn" aria-label={`移除书签 ${path}`} title="移除书签"
-                      onClick={() => toggleBookmark(path)}><X size={13} /></button>
+                      onClick={() => toggleBookmark(path)}>
+                      <BookmarkMinus size={15} aria-hidden="true" />
+                    </button>
                   </div>
                 ))}
               </section>
@@ -3241,11 +3244,12 @@ export function App() {
                   {isEditableTask ? "草稿" : isExternalAgent ? "Agent 草稿" : isGitRepo ? "主分支" : "本地文件夹"}
                 </span>
                 {activeFile && (
-                  <button className={`icon-btn no-drag ${bookmarked ? "is-active" : ""}`}
+                  <button className={`icon-btn no-drag bookmark-toggle ${bookmarked ? "is-active" : ""}`}
                     aria-label="重要书签" aria-pressed={bookmarked}
                     title={bookmarked ? "移除重要书签" : "添加重要书签"}
                     onClick={() => toggleBookmark(activeFile)}>
                     <Bookmark size={16} fill={bookmarked ? "currentColor" : "none"} />
+                    {bookmarked && <BookmarkMinus size={16} aria-hidden="true" />}
                   </button>
                 )}
                 <div className="breadcrumb" title={activeFile}>
