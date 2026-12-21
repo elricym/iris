@@ -36,7 +36,7 @@ test("switching in place updates helper labels, counts and accessibility text", 
   const overlay = () => renderToStaticMarkup(<FileDropOverlay hoverZone="import" itemCount={2} isGitRepo
     onDragOverZone={() => {}} onDropZone={() => {}} />);
   expect(settings()).toContain('aria-label="应用设置"');
-  expect(overlay()).toContain("松手，整理导入 2 个文件");
+  expect(overlay()).toContain("释放以导入 2 个文件");
   setLocale("en");
   expect(settings()).toContain('aria-label="Settings"');
   expect(overlay()).toContain("Drop to import 2 files");

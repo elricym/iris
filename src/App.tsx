@@ -136,7 +136,7 @@ const EMPTY_PANE_SNAPSHOT: PaneSnapshot = {
   saveState: "saved",
   outline: [],
   outlineMode: "markdown",
-  get outlineEmptyHint() { return tr("当前文档暂无标题大纲"); },
+  get outlineEmptyHint() { return tr("文档中暂无标题"); },
   outlineAvailable: true,
   activeOutlineId: null,
   markdownEditing: false,
@@ -322,13 +322,13 @@ function fileBaseName(relPath: string): string {
 function normalizeNewFilePath(raw: string): { path: string; error: string | null } {
   const trimmed = raw.trim().replace(/\\/g, "/");
   if (!trimmed) return { path: "", error: tr("文件名不能为空") };
-  if (trimmed.endsWith("/")) return { path: "", error: tr("请输入具体文件名，不能以目录结尾") };
-  if (trimmed.startsWith("/")) return { path: "", error: tr("请使用相对路径，不能以 / 开头") };
+  if (trimmed.endsWith("/")) return { path: "", error: tr("请在路径末尾输入文件名") };
+  if (trimmed.startsWith("/")) return { path: "", error: tr("请输入相对路径，不能以 / 开头") };
   const parts = trimmed.split("/");
   const stack: string[] = [];
   for (const seg of parts) {
     if (!seg || seg === ".") continue;
-    if (seg === "..") return { path: "", error: tr("路径不能包含 ..") };
+    if (seg === "..") return { path: "", error: tr("路径中不能包含 ..") };
     stack.push(seg);
   }
   if (stack.length === 0) return { path: "", error: tr("请输入有效的文件名") };
@@ -350,12 +350,12 @@ function treeContainsDir(nodes: FileNode[], target: string): boolean {
 function normalizeNewDirPath(raw: string): { path: string; error: string | null } {
   const trimmed = raw.trim().replace(/\\/g, "/").replace(/\/+$/, "");
   if (!trimmed) return { path: "", error: tr("文件夹名不能为空") };
-  if (trimmed.startsWith("/")) return { path: "", error: tr("请使用相对路径，不能以 / 开头") };
+  if (trimmed.startsWith("/")) return { path: "", error: tr("请输入相对路径，不能以 / 开头") };
   const parts = trimmed.split("/");
   const stack: string[] = [];
   for (const seg of parts) {
     if (!seg || seg === ".") continue;
-    if (seg === "..") return { path: "", error: tr("路径不能包含 ..") };
+    if (seg === "..") return { path: "", error: tr("路径中不能包含 ..") };
     stack.push(seg);
   }
   if (stack.length === 0) return { path: "", error: tr("请输入有效的文件夹名") };
@@ -768,7 +768,7 @@ export function App() {
           reconcileSplitWithTree(prev, (p) => treeContainsPath(list, p), fallback, preferredFile)
         );
       } catch (err) {
-        notify(tr("读取目录失败：{0}", err instanceof Error ? err.message : String(err)), "error");
+        notify(tr("无法读取文件夹：{0}", err instanceof Error ? err.message : String(err)), "error");
       }
     },
     [notify]
@@ -1154,7 +1154,7 @@ export function App() {
             notify(tr("已打开知识库「{0}」", info.name));
           }
         } else if (!silent) {
-          notify(tr("已打开文件夹「{0}」。初始化 Git 后即可创建草稿、使用 AI 修改", info.name));
+          notify(tr("已打开文件夹「{0}」。初始化 Git 后可创建草稿并使用 AI 编辑。", info.name));
         }
         return true;
       } catch (err) {
@@ -1207,7 +1207,7 @@ export function App() {
         if (pendingFiles.length > 0) {
           const firstPath = pendingFiles[0]!;
           if (pendingFiles.length > 1) {
-            notify(tr("一次打开一个文件，已定位到「{0}」", splitPath(firstPath).name));
+            notify(tr("每次仅支持打开一个文件。已打开「{0}」。", splitPath(firstPath).name));
           }
           try {
             const target = await AppService.resolveExternalOpenTarget(firstPath, "", "");
@@ -1276,10 +1276,10 @@ export function App() {
         setSidebarOpen(true);
         setInlineCreate(pendingCreate);
         notify(
-          tr("已初始化 Git 仓库「{0}」，请在左侧目录输入{1}", initialized.name, pendingCreate.kind === "folder" ? tr("文件夹名") : tr("文件名"))
+          tr("已在「{0}」初始化 Git。请在侧边栏输入{1}。", initialized.name, pendingCreate.kind === "folder" ? tr("文件夹名称") : tr("文件名"))
         );
       } else {
-        notify(tr("已初始化 Git 仓库「{0}」，可以编辑主分支或新建草稿", initialized.name));
+        notify(tr("已在「{0}」初始化 Git。可直接编辑主分支或新建草稿。", initialized.name));
       }
     } catch (err) {
       notify(tr("初始化 Git 失败：{0}", err instanceof Error ? err.message : String(err)), "error");
@@ -1301,7 +1301,7 @@ export function App() {
       }
     } catch (err) {
       setOpeningTarget(null);
-      notify(tr("选择目录失败：{0}", err instanceof Error ? err.message : String(err)), "error");
+      notify(tr("无法选择文件夹：{0}", err instanceof Error ? err.message : String(err)), "error");
     }
   };
 
@@ -1342,11 +1342,11 @@ export function App() {
       void refreshSessions(info.path);
       void refreshWorktreeStatuses(info.path, false);
       void AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
-      notify(tr("已打开示例知识库。双击 Markdown 正文即可编辑，修改会自动保存到本地主分支。"));
+      notify(tr("已打开示例知识库。双击 Markdown 正文开始编辑，变更将自动保存到本地主分支。"));
     } catch (err) {
       if (openSeqRef.current !== seq) return;
       setOpeningTarget(null);
-      notify(tr("创建示例库失败：{0}", err instanceof Error ? err.message : String(err)), "error");
+      notify(tr("无法创建示例知识库：{0}", err instanceof Error ? err.message : String(err)), "error");
     }
   };
 
@@ -1358,7 +1358,7 @@ export function App() {
         await refreshTree(activeRootDir);
         await reloadOpenPanes();
       }
-      notify(tr("已刷新文件和对话"));
+      notify(tr("文件和对话已刷新"));
       return;
     }
     await runBackgroundSync(repo.path, false);
@@ -1388,7 +1388,7 @@ export function App() {
       schedulePaneScroll("left", leftRatio);
       if (splitStateRef.current.split) schedulePaneScroll("right", rightRatio);
       setActiveCtx({ kind: "task", taskId: created.id });
-      notify(tr("已新建独立草稿「{0}」", created.title));
+      notify(tr("已创建草稿「{0}」", created.title));
     } catch (err) {
       notify(tr("创建草稿失败：{0}", err instanceof Error ? err.message : String(err)), "error");
     } finally {
@@ -1407,14 +1407,14 @@ export function App() {
     try {
       const leftRatio = leftPaneRef.current?.getScrollRatio() ?? 0;
       const rightRatio = rightPaneRef.current?.getScrollRatio() ?? 0;
-      const suggested = activeFile ? tr("AI 修改 {0}", fileBaseName(activeFile)) : tr("AI 协作草稿");
+      const suggested = activeFile ? tr("AI 编辑：{0}", fileBaseName(activeFile)) : tr("AI 协作草稿");
       const created = await AppService.createTask(repo.path, suggested);
       await refreshTasks(repo.path);
       if (!(await flushSave())) return null;
       schedulePaneScroll("left", leftRatio);
       if (splitStateRef.current.split) schedulePaneScroll("right", rightRatio);
       setActiveCtx({ kind: "task", taskId: created.id });
-      notify(tr("已自动新建独立草稿「{0}」，正在调起 AI 修改", created.title));
+      notify(tr("已创建独立草稿「{0}」，正在启动 AI 编辑…", created.title));
       return created;
     } catch (err) {
       notify(tr("创建草稿失败：{0}", err instanceof Error ? err.message : String(err)), "error");
@@ -1452,16 +1452,16 @@ export function App() {
       if (!(await flushSave())) return;
       const leftRatio = leftPaneRef.current?.getScrollRatio() ?? 0;
       const rightRatio = rightPaneRef.current?.getScrollRatio() ?? 0;
-      const suggested = activeFile ? tr("主分支转出：{0}", fileBaseName(activeFile)) : tr("从主分支转出的草稿");
+      const suggested = activeFile ? tr("主分支变更：{0}", fileBaseName(activeFile)) : tr("来自主分支的草稿");
       const created = await AppService.moveMainChangesToDraft(repo.path, suggested);
       await refreshTasks(repo.path);
       void refreshWorktreeStatuses(repo.path, false);
       schedulePaneScroll("left", leftRatio);
       if (splitStateRef.current.split) schedulePaneScroll("right", rightRatio);
       setActiveCtx({ kind: "task", taskId: created.id });
-      notify(tr("已将主分支改动迁移到独立草稿「{0}」，主分支已恢复干净", created.title), "success");
+      notify(tr("已将变更移至独立草稿「{0}」。主分支无未提交的变更。", created.title), "success");
     } catch (err) {
-      notify(tr("转为草稿失败：{0}", err instanceof Error ? err.message : String(err)), "error");
+      notify(tr("无法将变更移至草稿：{0}", err instanceof Error ? err.message : String(err)), "error");
     } finally {
       setMovingMainToDraft(false);
     }
@@ -1479,9 +1479,9 @@ export function App() {
       if (activeCtx.kind === "main") {
         await reloadOpenPanes();
       }
-      notify(tr("已撤销主分支（{0}）上的全部未提交改动", mainBranchName), "success");
+      notify(tr("已丢弃主分支（{0}）上的所有未提交变更", mainBranchName), "success");
     } catch (err) {
-      notify(tr("撤销改动失败：{0}", err instanceof Error ? err.message : String(err)), "error");
+      notify(tr("无法丢弃变更：{0}", err instanceof Error ? err.message : String(err)), "error");
     } finally {
       setDiscardingMain(false);
     }
@@ -1498,7 +1498,7 @@ export function App() {
           await refreshTree(repo.path);
           await reloadOpenPanes();
         }
-        notify(tr("AI 已完成主分支（{0}）修改，请检查改动后再提交", mainBranchName));
+        notify(tr("AI 已完成对主分支（{0}）的编辑。请在提交前检查变更。", mainBranchName));
         return;
       }
       const t = latestTasks.find((item) => item.id === taskId);
@@ -1508,7 +1508,7 @@ export function App() {
       }
       // Inbox runs report their own outcome (see the inbox agent log listener).
       if (!ingestTaskIdsRef.current.has(taskId)) {
-        notify(tr("AI 修改已完成，已自动刷新文档内容"));
+        notify(tr("AI 编辑已完成，文档已刷新"));
       }
     },
     [activeCtx, mainBranchName, notify, refreshSessions, refreshTasks, refreshTree, reloadOpenPanes, repo]
@@ -1596,7 +1596,7 @@ export function App() {
         if (!targetDir) {
           const draftTitle =
             kind === "folder"
-              ? tr("新建目录 {0}", targetPath.split("/").pop() ?? targetPath)
+              ? tr("新建文件夹 {0}", targetPath.split("/").pop() ?? targetPath)
               : tr("新建 {0}", fileBaseName(targetPath));
           targetTask = await AppService.createTask(repo.path, draftTitle);
           autoCreatedTask = targetTask;
@@ -1609,10 +1609,10 @@ export function App() {
           await refreshTasks(repo.path);
           if (autoCreatedTask && targetTask) {
             setActiveCtx({ kind: "task", taskId: targetTask.id });
-            notify(tr("已自动新建独立草稿「{0}」并创建文件夹「{1}」", targetTask.title, createdDir));
+            notify(tr("已在新草稿「{0}」中创建文件夹「{1}」", targetTask.title, createdDir));
           } else {
             await refreshTree(targetDir);
-            notify(isEditableMain ? tr("已在主分支中新建文件夹「{0}」", createdDir) : tr("已新建文件夹「{0}」", createdDir));
+            notify(isEditableMain ? tr("已在主分支创建文件夹「{0}」", createdDir) : tr("已创建文件夹「{0}」", createdDir));
           }
           return;
         }
@@ -1625,11 +1625,11 @@ export function App() {
           setPendingLinks({ left: null, right: null });
           setSplitState((prev) => selectFileInActivePane(prev, createdPath));
           setActiveCtx({ kind: "task", taskId: targetTask.id });
-          notify(tr("已自动新建独立草稿「{0}」并创建「{1}」", targetTask.title, createdPath));
+          notify(tr("已在新草稿「{0}」中创建文件「{1}」", targetTask.title, createdPath));
         } else {
           await refreshTree(targetDir, createdPath);
           setSplitState((prev) => selectFileInActivePane(prev, createdPath));
-          notify(isEditableMain ? tr("已在主分支中新建「{0}」", createdPath) : tr("已在当前草稿中新建「{0}」", createdPath));
+          notify(isEditableMain ? tr("已在主分支创建文件「{0}」", createdPath) : tr("已在当前草稿中创建文件「{0}」", createdPath));
         }
       } catch (err) {
         if (autoCreatedTask) {
@@ -1663,7 +1663,7 @@ export function App() {
         if (side) await navigatePaneFile(side, resolved);
         else await switchFile(resolved);
       } catch {
-        notify(tr("未找到双链文档 [[{0}]]", target));
+        notify(tr("未找到双链引用的文档 [[{0}]]", target));
       }
     },
     [activeRootDir, navigatePaneFile, notify, switchFile]
@@ -1699,7 +1699,7 @@ export function App() {
           const fullDir =
             resolved.path === "." ? activeRootDir : `${activeRootDir}/${resolved.path}`;
           void AppService.revealInFinder(fullDir);
-          notify(tr("已在 Finder 中显示目录「{0}」", resolved.path));
+          notify(tr("已在 Finder 中显示文件夹「{0}」", resolved.path));
           return;
         }
         const linkTarget = { line: resolved.line, fragment: resolved.fragment };
@@ -1771,7 +1771,7 @@ export function App() {
         if (filePath) setSplitState((prev) => selectFileInActivePane(prev, filePath));
         return true;
       } else {
-        notify(tr("没有找到这份草稿，已刷新状态"), "warning");
+        notify(tr("未找到指定草稿，草稿状态已刷新"), "warning");
         void refreshWorktreeStatuses(repo.path, false);
       }
     },
@@ -1848,26 +1848,26 @@ export function App() {
             ? next.latestVersion
             : `v${next.latestVersion}`
           : tr("新版本");
-        notify(tr("Iris {0} 已下载。点「重启更新」立即生效，或下次退出时自动更新", tag));
+        notify(tr("Iris {0} 已下载。选择「重启并更新」立即安装，或在下次退出 Iris 时自动安装。", tag));
         return;
       }
 
       if (next.status === "error" && prev === "downloading") {
-        notify(tr("更新下载失败：{0}", next.error || tr("请检查网络后重试")), "error");
+        notify(tr("更新下载失败：{0}", next.error || tr("请检查网络连接后重试")), "error");
         return;
       }
 
       if (next.manualCheck) {
         if (next.status === "idle") {
           const cur = next.currentVersion ? ` (v${next.currentVersion.replace(/^v/, "")})` : "";
-          notify(tr("当前已是最新版本{0}", cur));
+          notify(tr("已是最新版本{0}", cur));
         } else if (next.status === "disabled") {
           if (next.disabledReason === "readonly_location") {
-            notify(tr("请先将 Iris 拖入「应用程序」文件夹以启用自动更新"));
+            notify(tr("请将 Iris 移至「应用程序」文件夹以启用自动更新"));
           } else if (next.disabledReason === "dev_build") {
-            notify(tr("当前为开发模式，不支持应用内自动更新"));
+            notify(tr("开发模式下不支持自动更新"));
           } else {
-            notify(tr("当前构建未启用自动更新通道"));
+            notify(tr("当前版本未启用自动更新"));
           }
         } else if (next.status === "error") {
           notify(tr("检查更新失败：{0}", next.error || tr("请稍后重试")), "error");
@@ -1906,18 +1906,18 @@ export function App() {
           const st = await AppService.setDefaultMarkdownApp();
           setDefaultAppStatus(st);
           if (st.isDefault) {
-            notify(tr("已将 Iris 设为默认文件打开应用"));
+            notify(tr("已将 Iris 设为默认应用"));
           }
         } else {
           const st = await AppService.restoreDefaultMarkdownApp();
           setDefaultAppStatus(st);
           if (!st.isDefault) {
-            notify(tr("已恢复此前的默认打开方式"));
+            notify(tr("已恢复原有的默认应用设置"));
           }
         }
       } catch (err) {
         refreshDefaultAppStatus();
-        notify(tr("切换默认应用失败：{0}", err instanceof Error ? err.message : String(err)), "error");
+        notify(tr("无法更改默认应用：{0}", err instanceof Error ? err.message : String(err)), "error");
       } finally {
         setTogglingDefaultApp(false);
       }
@@ -1967,7 +1967,7 @@ export function App() {
           setSplitState((prev) => selectFileInActivePane(prev, target.relPath!));
         }
         if (activeCtxKindRef.current === "task") {
-          notify(tr("「{0}」在正式版里，已切换到正式版查看", target.name));
+          notify(tr("已切换至正式版并打开「{0}」", target.name));
         }
         return;
       }
@@ -2009,12 +2009,12 @@ export function App() {
       }
       await AppService.relaunchToUpdate();
       if (!isMyGo()) {
-        notify(tr("预览模式：已模拟重启并完成更新"));
+        notify(tr("预览模式下已模拟重启和更新"));
         setRelaunchingUpdate(false);
       }
     } catch (err) {
       setRelaunchingUpdate(false);
-      notify(tr("重启更新失败：{0}", err instanceof Error ? err.message : String(err)), "error");
+      notify(tr("无法重启并安装更新：{0}", err instanceof Error ? err.message : String(err)), "error");
     }
   }, [flushSave, notify]);
 
@@ -2050,8 +2050,8 @@ export function App() {
         ...prev.filter((j) => j.taskId !== res.task.id),
       ]);
       if (repo) void refreshTasks(repo.path);
-      const skipped = res.skipped.length > 0 ? tr("（{0} 项无法读取已跳过）", res.skipped.length) : "";
-      notify(tr("已交给 {0} 整理，结果会放进草稿「{1}」{2}", runner, res.task.title, skipped));
+      const skipped = res.skipped.length > 0 ? tr("（已跳过 {0} 个无法读取的项目）", res.skipped.length) : "";
+      notify(tr("{0} 正在整理资料。结果将保存至草稿「{1}」{2}", runner, res.task.title, skipped));
     },
     [notify, refreshTasks, repo]
   );
@@ -2064,7 +2064,7 @@ export function App() {
         list = await refreshTasks(repo.path);
       }
       if (!list.some((t) => t.id === taskId)) {
-        notify(tr("这份整理草稿已不存在（可能已合并或清理）"), "warning");
+        notify(tr("未找到导入草稿，可能已合并或清理"), "warning");
         return;
       }
       await switchContext({ kind: "task", taskId }, false);
@@ -2083,7 +2083,7 @@ export function App() {
       const hidden = (rel: string) =>
         rel.split("/").some((seg) => seg === ".git" || seg === ".iris-inbox" || seg === "node_modules");
       if (paths.length > 1) {
-        notify(tr("一次只能查看一个文件，已打开「{0}」；想一起整理可拖到右侧或侧栏「导入资料」按钮", splitPath(first).name));
+        notify(tr("已打开「{0}」。如需批量导入，请将文件拖至右侧导入区或侧边栏的「导入资料」。", splitPath(first).name));
       }
       if (target.kind === "external" || hidden(target.rel)) {
         setPreviewPath(first);
@@ -2093,7 +2093,7 @@ export function App() {
       try {
         const st = await AppService.statFile(root, target.rel);
         if (st.isDir) {
-          notify(tr("「{0}」是当前项目里的文件夹，可以在左侧文件树中展开", target.rel));
+          notify(tr("「{0}」是项目文件夹，可在侧边栏中展开。", target.rel));
           return;
         }
       } catch (err) {
@@ -2109,7 +2109,7 @@ export function App() {
         setSplitState((prev) => selectFileInActivePane(prev, target.rel));
       }
       if (target.kind === "main" && activeCtx.kind === "task") {
-        notify(tr("「{0}」在正式版里，已切换到正式版查看", splitPath(first).name));
+        notify(tr("已切换至正式版并打开「{0}」", splitPath(first).name));
       }
     },
     [activeCtx.kind, activeRootDir, notify, repo, switchContext, switchFile]
@@ -2150,7 +2150,7 @@ export function App() {
       lastDropZoneRef.current = null;
       if (files.length === 0) return;
       if (zone === "import") inboxRef.current?.add({ files });
-      else notify(tr("浏览器预览模式拿不到本地文件路径，无法查看；在 Iris 桌面版里可以"), "warning");
+      else notify(tr("浏览器预览模式无法访问本地文件路径。请使用 Iris 桌面版打开文件。"), "warning");
     },
     [notify]
   );
@@ -2258,11 +2258,11 @@ export function App() {
         if (t && ctx.activeCtx.kind === "task" && ctx.activeCtx.taskId === ev.taskId && status !== "done") {
           void ctx.refreshTree(t.worktreePath);
         }
-        const name = title || t?.title || tr("收件整理");
+        const name = title || t?.title || tr("资料导入");
         if (status === "done") {
-          ctx.notify(tr("「{0}」整理完成，可在左侧「草稿」或「导入资料」查看结果", name), "success");
+          ctx.notify(tr("「{0}」已整理完成。可在「草稿总览」或「导入资料」中查看结果。", name), "success");
         } else if (status === "error") {
-          ctx.notify(tr("「{0}」整理出错，原始文件已放进草稿的 inbox/ 目录", name), "error");
+          ctx.notify(tr("「{0}」整理失败。原始文件已保存至草稿的 inbox/ 文件夹。", name), "error");
         }
       });
     });
@@ -2302,9 +2302,9 @@ export function App() {
       void refreshWorktreeStatuses(repo.path, false);
       await refreshTree(info.path);
       await reloadOpenPanes();
-      notify(tr("草稿已清理，正式版已同步到最新"));
+      notify(tr("草稿已清理，正式版已同步"));
     } catch (err) {
-      notify(tr("归档清理失败：{0}", err instanceof Error ? err.message : String(err)), "error");
+      notify(tr("清理草稿失败：{0}", err instanceof Error ? err.message : String(err)), "error");
     }
   };
 
@@ -2883,7 +2883,7 @@ export function App() {
       title={
         <>
           <RotateCw size={16} style={{ color: "var(--accent)" }} />
-          {tr("有 {0} 个 AI 任务正在运行", relaunchConfirmCount ?? 0)}
+          {tr("正在运行 {0} 个 AI 任务", relaunchConfirmCount ?? 0)}
         </>
       }
       footer={
@@ -2894,7 +2894,7 @@ export function App() {
             disabled={relaunchingUpdate}
             onClick={() => void executeRelaunchToUpdate()}
           >
-            {relaunchingUpdate ? tr("正在重启…") : tr("仍然保存并重启")}
+            {relaunchingUpdate ? tr("正在重启…") : tr("保存并重启")}
           </button>
           <button
             type="button"
@@ -2904,13 +2904,13 @@ export function App() {
             data-autofocus=""
             autoFocus
           >
-            {tr("暂不重启")}
+            {tr("稍后重启")}
           </button>
         </>
       }
     >
       <p style={{ margin: 0, lineHeight: 1.65 }}>
-        {tr("现在重启会中断正在进行的 AI 修改或合并。可以先等任务结束再点")}<strong>{tr("「重启更新」")}</strong>{tr("；下次退出 Iris 时也会自动完成更新。")}
+        <strong>{tr("立即重启将中断正在执行的 AI 编辑或合并任务。")}</strong>{tr("可在任务完成后重启，或在下次退出 Iris 时自动安装更新。")}
       </p>
     </NativeDialog>
   );
@@ -2950,7 +2950,7 @@ export function App() {
               <h1 className="welcome-title">Iris</h1>
             </div>
             <p className="welcome-sub">
-              {tr("打开文件夹开始阅读。小改动可以直接编辑主分支，也可以新建独立草稿，和 AI 一起修改后再合并。")}
+              {tr("打开本地文件夹，直接编辑主分支，或在独立草稿中与 AI 协作，审核后再合并。")}
             </p>
           </div>
 
@@ -2982,12 +2982,12 @@ export function App() {
               {openingTarget === "__demo__" ? (
                 <>
                   <RefreshCw size={15} className="icon-spin" />
-                  {tr("正在准备示例库…")}
+                  {tr("正在打开示例知识库…")}
                 </>
               ) : (
                 <>
                   <Compass size={15} aria-hidden="true" />
-                  {tr("打开示例知识库体验")}
+                  {tr("打开示例知识库")}
                 </>
               )}
             </button>
@@ -3026,8 +3026,8 @@ export function App() {
               <summary>
                 <CheckCircle2 size={13} style={{ color: env.git.available ? "var(--success)" : "var(--danger)" }} />
                 <span>
-                  {tr("本机协作环境：")}{env.git.available ? tr("已就绪") : tr("缺少 Git")}
-                  {readyAgents.length > 0 ? tr(" · 可用 AI：{0}", readyAgents.join(" / ")) : ""}
+                  {tr("本地环境：")}{env.git.available ? tr("已就绪") : tr("缺少 Git")}
+                  {readyAgents.length > 0 ? tr(" · 可用 AI 助手：{0}", readyAgents.join(" / ")) : ""}
                 </span>
               </summary>
               <div className="env-row">
@@ -3039,13 +3039,13 @@ export function App() {
                   {env.ghAuth ? tr("已登录 {0}", env.ghUser || "") : env.gh.available ? tr("未登录") : tr("未安装")}
                 </span>
                 <span className={`env-pill ${env.agy.available ? "ok" : ""}`}>
-                  <Orbit size={12} strokeWidth={1.9} aria-hidden="true" /> agy {env.agy.available ? tr("就绪") : tr("未检测")}
+                  <Orbit size={12} strokeWidth={1.9} aria-hidden="true" /> agy {env.agy.available ? tr("就绪") : tr("未检测到")}
                 </span>
                 <span className={`env-pill ${env.claude.available ? "ok" : ""}`}>
-                  <Asterisk size={12} strokeWidth={2} aria-hidden="true" /> Claude {env.claude.available ? tr("可用") : tr("未检测")}
+                  <Asterisk size={12} strokeWidth={2} aria-hidden="true" /> Claude {env.claude.available ? tr("可用") : tr("未检测到")}
                 </span>
                 <span className={`env-pill ${env.codex.available ? "ok" : ""}`}>
-                  <SquareTerminal size={12} strokeWidth={1.9} aria-hidden="true" /> Codex {env.codex.available ? tr("可用") : tr("未检测")}
+                  <SquareTerminal size={12} strokeWidth={1.9} aria-hidden="true" /> Codex {env.codex.available ? tr("可用") : tr("未检测到")}
                 </span>
               </div>
             </details>
@@ -3091,7 +3091,7 @@ export function App() {
         <div
           className="top-loading-bar"
           role="progressbar"
-          aria-label={openingTarget ? tr("正在打开知识库") : tr("正在后台同步云端")}
+          aria-label={openingTarget ? tr("正在打开知识库") : tr("正在后台同步远程仓库")}
         />
       ) : null}
       {/* Left Sidebar */}
@@ -3189,7 +3189,7 @@ export function App() {
                     className={`nav-item ${overviewOpen ? "active" : ""}`}
                     aria-current={overviewOpen ? "page" : undefined}
                     onClick={() => void switchContext({ kind: "worktrees" })}
-                    title={tr("查看全部草稿的进度、合并与清理状态 (⌘⇧G)")}
+                    title={tr("查看所有草稿的进度、合并和清理状态 (⌘⇧G)")}
                   >
                     <span className="nav-item-label">{tr("草稿总览")}</span>
                     <span className="count-pill">{worktreeReport?.items.length ?? tasks.length}</span>
@@ -3207,7 +3207,7 @@ export function App() {
               )}
               {!isGitRepo ? (
                 <div className="sidebar-init-card">
-                  <p>{tr("初始化 Git 后，就能创建草稿、使用 AI 修改。")}</p>
+                  <p>{tr("初始化 Git 后可创建草稿并使用 AI 编辑。")}</p>
                   <button
                     type="button"
                     className="btn btn-sm"
@@ -3244,7 +3244,7 @@ export function App() {
                           type="button"
                           className={`nav-item ${isSelected ? "active" : ""}`}
                           onClick={() => void switchContext({ kind: "task", taskId: t.id }, true)}
-                          title={tr("{0}{1}{2}\n路径：{3}", t.title, byAgent ? tr("\n由 {0} 创建，在 Iris 中只读", creator) : "", t.branch ? tr("\n分支：{0}", t.branch) : "", t.worktreePath)}
+                          title={tr("{0}{1}{2}\n路径：{3}", t.title, byAgent ? tr("\n由 {0} 创建，仅支持在 Iris 中查看", creator) : "", t.branch ? tr("\n分支：{0}", t.branch) : "", t.worktreePath)}
                         >
                           <span className={`status-dot ${dotClass} ${isRunning ? "is-pulsing" : ""}`} />
                           <span className="nav-item-label">{t.title}</span>
@@ -3254,11 +3254,11 @@ export function App() {
                             </span>
                           ) : null}
                           {isRunning ? (
-                            <span className="count-pill accent">{tr("AI 中")}</span>
+                            <span className="count-pill accent">{tr("AI 运行中")}</span>
                           ) : t.pr ? (
                             <span className="count-pill accent">#{t.pr.number}</span>
                           ) : t.changedFiles.length > 0 ? (
-                            <span className="count-pill accent" title={tr("{0} 个改动", t.changedFiles.length)}>
+                            <span className="count-pill accent" title={tr("{0} 项变更", t.changedFiles.length)}>
                               {t.changedFiles.length}
                             </span>
                           ) : null}
@@ -3271,11 +3271,11 @@ export function App() {
             </div>
 
             {bookmarks.length > 0 && (
-              <section className="nav-section" aria-label={tr("重要书签")}>
+              <section className="nav-section" aria-label={tr("书签")}>
                 <button className="nav-item" aria-expanded={bookmarksOpen}
                   onClick={() => setBookmarksOpen(open => !open)}>
                   {bookmarksOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                  <span className="nav-item-label">{tr("重要书签")}</span>
+                  <span className="nav-item-label">{tr("书签")}</span>
                   <span className="count-pill">{bookmarks.length}</span>
                 </button>
                 {bookmarksOpen && bookmarks.map(path => (
@@ -3341,7 +3341,7 @@ export function App() {
                     type="button"
                     className={`icon-btn nav-section-btn ${inboxDropHover ? "is-drop-hover" : ""}`}
                     onClick={() => inboxRef.current?.open()}
-                    title={tr("导入资料：把文件、文件夹、链接或文字拖到这里（或在空白处 ⌘V），让 Agent 整理进项目")}
+                    title={tr("拖入文件、文件夹、链接或文本，或在空白区域按 ⌘V 粘贴。Agent 将在独立草稿中整理资料。")}
                     aria-label={tr("导入资料")}
                     {...{ [INBOX_DROP_ZONE_ATTR]: "" }}
                     {...inboxButtonDropHandlers}
@@ -3393,7 +3393,7 @@ export function App() {
             aria-valuemax={getSidebarMaxWidth()}
             aria-valuenow={clampSidebarWidth(sidebarWidth ?? getDefaultSidebarWidth())}
             className={`sidebar-resizer no-drag ${resizingSidebar ? "is-dragging" : ""}`}
-            title={tr("拖动调整侧边栏宽度（双击恢复默认）")}
+            title={tr("拖动以调整侧边栏宽度，双击恢复默认宽度")}
             onPointerDown={handleSidebarResizeStart}
             onPointerMove={handleSidebarResizeMove}
             onPointerUp={(e) => finishSidebarResize(e, false)}
@@ -3433,8 +3433,8 @@ export function App() {
                 </span>
                 {activeFile && (
                   <button className={`icon-btn no-drag bookmark-toggle ${bookmarked ? "is-active" : ""}`}
-                    aria-label={tr("重要书签")} aria-pressed={bookmarked}
-                    title={bookmarked ? tr("移除重要书签") : tr("添加重要书签")}
+                    aria-label={tr("书签")} aria-pressed={bookmarked}
+                    title={bookmarked ? tr("取消书签") : tr("添加书签")}
                     onClick={() => toggleBookmark(activeFile)}>
                     <Bookmark size={16} fill={bookmarked ? "currentColor" : "none"} />
                     {bookmarked && <BookmarkMinus size={16} aria-hidden="true" />}
@@ -3467,14 +3467,14 @@ export function App() {
                   className="btn"
                   disabled={loadingWorktrees || refreshingWorktreesRemote}
                   onClick={() => void handleRefreshWorktreesFromPage(true)}
-                  title={tr("重新扫描本地 Git 并批量同步 GitHub PR 状态")}
+                  title={tr("重新扫描本地 Git 仓库并同步 GitHub PR 状态")}
                 >
                   <RefreshCw
                     size={14}
                     className={loadingWorktrees || refreshingWorktreesRemote ? "icon-spin" : ""}
                     aria-hidden="true"
                   />
-                  {refreshingWorktreesRemote ? tr("同步 PR 中…") : tr("刷新状态")}
+                  {refreshingWorktreesRemote ? tr("正在同步 PR…") : tr("刷新状态")}
                 </button>
                 {isGitRepo ? (
                   <button
@@ -3502,7 +3502,7 @@ export function App() {
                   <button
                     type="button"
                     className={`btn btn-sm ${activeSnapshot.markdownEditing ? "btn-soft-active" : ""}`}
-                    title={activeSnapshot.markdownEditing ? tr("保存并返回阅读") : tr("编辑 Markdown，也可双击正文")}
+                    title={activeSnapshot.markdownEditing ? tr("保存并返回阅读") : tr("编辑 Markdown 文档（也可双击正文）")}
                     onClick={() => {
                       const pane = getActivePaneRef();
                       if (activeSnapshot.markdownEditing) void pane?.finishEdit();
@@ -3514,9 +3514,9 @@ export function App() {
                   </button>
                 )}
                 {saveState === "error" ? (
-                  <button className="btn btn-sm btn-danger" onClick={() => void flushSave()}>{tr("保存失败，重试")}</button>
+                  <button className="btn btn-sm btn-danger" onClick={() => void flushSave()}>{tr("重试保存")}</button>
                 ) : saveState !== "saved" ? (
-                  <span className="save-label" role="status">{saveState === "saving" ? tr("保存中…") : tr("未保存")}</span>
+                  <span className="save-label" role="status">{saveState === "saving" ? tr("正在保存…") : tr("未保存")}</span>
                 ) : null}
 
                 {!sidebarOpen ? (
@@ -3535,7 +3535,7 @@ export function App() {
                     type="button"
                     className="btn btn-soft-active"
                     onClick={() => inboxRef.current?.open()}
-                    title={runningIngestCount > 0 ? tr("Agent 正在整理导入的资料，点击查看") : tr("导入资料")}
+                    title={runningIngestCount > 0 ? tr("查看资料导入进度") : tr("导入资料")}
                   >
                     {runningIngestCount > 0 ? <span className="pulse-dot" aria-hidden="true" /> : <Inbox size={14} aria-hidden="true" />}
                     {runningIngestCount > 0 ? tr("整理中") : tr("导入资料")}
@@ -3547,10 +3547,10 @@ export function App() {
                   type="button"
                   className={`btn ${rightPanelOpen && rightPanelTab === "ai" ? "btn-soft-active" : ""}`}
                   onClick={() => openRightTab("ai")}
-                  title={hasAnyRunningAgent ? tr("AI 正在修改，点击查看进度 (⌘I)") : tr("让 agy / Claude / Codex 修改当前文档 (⌘I)")}
+                  title={hasAnyRunningAgent ? tr("查看 AI 编辑进度 (⌘I)") : tr("使用 AI 编辑当前文档 (⌘I)")}
                 >
                   {hasAnyRunningAgent ? <span className="pulse-dot" aria-hidden="true" /> : <MessageSquareCode size={14} aria-hidden="true" />}
-                  {tr("AI 修改")}
+                  {tr("AI 编辑")}
                 </button>
 
                 {activeCtx.kind === "main" && !isGitRepo ? (
@@ -3578,10 +3578,10 @@ export function App() {
                     className="btn"
                     onClick={handleNewDraft}
                     disabled={creatingTask || movingMainToDraft}
-                    title={tr("从已提交的版本新建独立草稿，不包含本地未提交的改动")}
+                    title={tr("基于已提交的版本创建独立草稿，不包含本地未提交的变更")}
                   >
                     <GitBranch size={14} />
-                    {creatingTask ? tr("创建中…") : tr("新建草稿")}
+                    {creatingTask ? tr("正在创建…") : tr("新建草稿")}
                   </button>
                 ) : isEditableTask && activeTask ? (
                   // While the merge tab is open its own button is the primary action, so this one goes soft.
@@ -3604,10 +3604,10 @@ export function App() {
                   onClick={() => void handleToggleSplit()}
                   title={
                     splitState.split
-                      ? tr("退出两栏并排视图 (⌘⇧\\)")
-                      : tr("开启两栏并排视图，也可拖动文件到左/右栏 (⌘⇧\\)")
+                      ? tr("退出分栏视图 (⌘⇧\\)")
+                      : tr("启用分栏视图 (⌘⇧\\)，或将文件拖至任一栏")
                   }
-                  aria-label={splitState.split ? tr("退出两栏视图") : tr("开启两栏视图")}
+                  aria-label={splitState.split ? tr("退出分栏视图") : tr("启用分栏视图")}
                   aria-pressed={splitState.split}
                 >
                   <Columns2 size={16} />
@@ -3618,7 +3618,7 @@ export function App() {
                   className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
                   onClick={() => openRightTab("outline")}
                   disabled={!outlineAvailable}
-                  title={outlineAvailable ? tr("大纲") : tr("这个文件没有大纲")}
+                  title={outlineAvailable ? tr("大纲") : tr("当前文件无可用大纲")}
                   aria-label={rightPanelOpen && rightPanelTab === "outline" ? tr("隐藏大纲") : tr("显示大纲")}
                   aria-pressed={rightPanelOpen && rightPanelTab === "outline"}
                 >
@@ -3652,8 +3652,8 @@ export function App() {
                   </button>
                   <span style={{ color: "var(--text-secondary)" }}>
                     {activeTask.changedFiles.length > 0
-                      ? tr("{0} 个文件有改动", activeTask.changedFiles.length)
-                      : tr("暂无改动")}
+                      ? tr("{0} 个文件已变更", activeTask.changedFiles.length)
+                      : tr("暂无变更")}
                   </span>
                   {activeTask.pr ? (
                     <button
@@ -3674,7 +3674,7 @@ export function App() {
                     onClick={async () => { if (await flushSave()) handleOpenDiffModal(); }}
                   >
                     <FileDiff size={13} aria-hidden="true" />
-                    {tr("查看改动")}
+                    {tr("查看变更")}
                   </button>
                 </div>
               </div>
@@ -3683,15 +3683,15 @@ export function App() {
                 <div className="context-banner-info" role="status">
                   <GitBranch size={14} aria-hidden="true" />
                   <strong className="branch-name" title={mainBranchName}>{mainBranchName}</strong>
-                  {mainAIRunning ? tr("AI 正在修改主分支") : tr("自动保存到本地")}
-                  {mainHasChanges && <span>{mainBranchStatus?.changedFiles.length} {tr("个文件未提交")}</span>}
-                  {mainHasUnpushed && <span>{mainBranchStatus?.unpushedCount} {tr("个提交待推送")}</span>}
+                  {mainAIRunning ? tr("AI 正在编辑主分支") : tr("自动保存至本地")}
+                  {mainHasChanges && <span>{tr("{0} 个文件未提交", mainBranchStatus?.changedFiles.length)}</span>}
+                  {mainHasUnpushed && <span>{tr("{0} 个提交待推送", mainBranchStatus?.unpushedCount)}</span>}
                 </div>
                 <div className="context-banner-actions">
                   {mainHasChanges && (
                     <button type="button" className="btn btn-sm" onClick={async () => {
                       if (await flushSave()) handleOpenDiffModal();
-                    }}><FileDiff size={13} />{tr("查看改动")}</button>
+                    }}><FileDiff size={13} />{tr("查看变更")}</button>
                   )}
                   {mainHasChanges || mainHasUnpushed ? (
                     <button type="button" className={`btn btn-sm ${rightPanelOpen && rightPanelTab === "submit" ? "btn-soft-active" : "btn-primary"}`}
@@ -3700,7 +3700,7 @@ export function App() {
                       }}>
                       <GitCommitHorizontal size={13} />{mainHasChanges ? tr("提交…") : tr("推送…")}
                     </button>
-                  ) : <span>{tr("不会自动提交或推送")}</span>}
+                  ) : <span>{tr("不会自动提交或推送变更")}</span>}
                 </div>
               </div>
             ) : null}
@@ -3795,12 +3795,12 @@ export function App() {
                     role="separator"
                     tabIndex={0}
                     aria-orientation="vertical"
-                    aria-label={tr("调整左右两栏宽度比例")}
+                    aria-label={tr("调整分栏宽度")}
                     aria-valuemin={25}
                     aria-valuemax={75}
                     aria-valuenow={Math.round(splitRatio * 100)}
                     className={`split-pane-resizer no-drag ${resizingSplit ? "is-dragging" : ""}`}
-                    title={tr("拖动调整左右两栏比例（双击恢复对半）")}
+                    title={tr("拖动以调整分栏宽度，双击恢复等宽布局")}
                     onPointerDown={handleSplitResizeStart}
                     onPointerMove={handleSplitResizeMove}
                     onPointerUp={(e) => finishSplitResize(e, false)}
@@ -3877,7 +3877,7 @@ export function App() {
                 splitState.split
               )}
               className={`right-panel-resizer no-drag ${resizingRightPanel ? "is-dragging" : ""}`}
-              title={tr("拖动调整右侧边栏宽度（双击恢复默认）")}
+              title={tr("拖动以调整右侧栏宽度，双击恢复默认宽度")}
               onPointerDown={handleRightPanelResizeStart}
               onPointerMove={handleRightPanelResizeMove}
               onPointerUp={(e) => finishRightPanelResize(e, false)}
@@ -4049,14 +4049,14 @@ export function App() {
       >
         {env && !env.git.available ? (
           <div className="notice-banner warn">
-            {tr("本机未检测到")} <code>git</code> {tr("命令，请先安装 Git（例如运行")} <code>xcode-select --install</code>{tr("）后再初始化。")}
+            {tr("未检测到 Git。请先安装 Git，再初始化仓库。在 macOS 上可运行以下命令。")} <code>xcode-select --install</code>
           </div>
         ) : null}
         <div className="notice-banner">
-          {tr("将在当前文件夹中创建本地 Git 仓库（默认分支")} <code>main</code>{tr("），并把现有文件记录为初始正式版快照。")}
+          {tr("Iris 将在当前文件夹创建本地 Git 仓库，默认分支为 main，并将现有文件记录为初始版本。")}
         </div>
         <p style={{ margin: 0, lineHeight: 1.65, color: "var(--text-secondary)", fontSize: "13px" }}>
-          <strong>{tr("不会修改或删除")}</strong>{tr("任何已有文件，也不会上传到网络。完成后就能新建文件、创建草稿、使用 AI 修改和查看改动。")}
+          <strong>{tr("现有文件不会被修改或删除")}</strong>{tr("，也不会上传至远程仓库。初始化后可创建文件和草稿、使用 AI 编辑并查看变更。")}
         </p>
       </NativeDialog>
 
@@ -4089,7 +4089,7 @@ export function App() {
       >
         <form id="new-task-form" onSubmit={handleCreateNamedTask}>
           <div className="notice-banner">
-            {tr("草稿基于最新正式版，与正式版和其他 AI 任务互不影响；写完后再合并到正式版。")}
+            {tr("草稿基于正式版的最新提交创建。草稿中的编辑不会影响正式版或其他草稿，审核后可合并至正式版。")}
           </div>
           <div className="field" style={{ marginBottom: 0 }}>
             <label htmlFor="new-task-title">{tr("草稿名称")}</label>
@@ -4098,7 +4098,7 @@ export function App() {
               className="input"
               value={newTaskTitle}
               onChange={(e) => setNewTaskTitle(e.target.value)}
-              placeholder={tr("例如：重写产品介绍 / 整理本周会议纪要")}
+              placeholder={tr("例如：修订产品介绍")}
               required
               data-autofocus=""
               autoFocus
@@ -4114,7 +4114,7 @@ export function App() {
         title={
           <>
             <Trash2 size={16} style={{ color: "var(--danger)" }} />
-            {tr("清理这份草稿？")}
+            {tr("清理当前草稿？")}
           </>
         }
         footer={
@@ -4129,19 +4129,18 @@ export function App() {
               data-autofocus=""
               autoFocus
             >
-              {tr("先保留")}
+              {tr("取消")}
             </button>
           </>
         }
       >
         {cleanupTarget?.pr && cleanupTarget.pr.state !== "MERGED" ? (
           <div className="notice-banner warn">
-            PR <strong>#{cleanupTarget.pr.number}</strong> {tr("目前")}{" "}
-            <strong>{prStateLabel(cleanupTarget.pr.state)}</strong>{tr("，还没有合并到正式版。现在清理会永久删除这份草稿，请先确认已在 GitHub 或通过 AI 完成合并。")}
+            <strong>{tr("PR #{0} 当前状态：{1}。", cleanupTarget.pr.number, prStateLabel(cleanupTarget.pr.state))}</strong>{tr("尚未确认合并结果。清理前请确认所需变更已合并或另行保存。")}
           </div>
         ) : null}
         <p style={{ margin: 0, lineHeight: 1.65 }}>
-          {tr("将删除草稿")} <strong>{cleanupTarget?.title}</strong>{tr("，并同步最新正式版。")}
+          {tr("将删除草稿「{0}」及其本地分支，并同步正式版。", cleanupTarget?.title)}<strong>{tr("此操作无法撤销。")}</strong>
         </p>
       </NativeDialog>
 
@@ -4155,7 +4154,7 @@ export function App() {
         title={
           <>
             <RotateCcw size={16} style={{ color: "var(--danger)" }} />
-            {tr("撤销主分支上的全部改动？")}
+            {tr("丢弃主分支上的所有未提交变更？")}
           </>
         }
         footer={
@@ -4166,7 +4165,7 @@ export function App() {
               disabled={discardingMain}
               onClick={() => void handleDiscardMainConfirm()}
             >
-              {discardingMain ? tr("正在撤销…") : tr("确认撤销改动")}
+              {discardingMain ? tr("正在丢弃变更…") : tr("丢弃所有变更")}
             </button>
             <button
               type="button"
@@ -4176,15 +4175,13 @@ export function App() {
               data-autofocus=""
               autoFocus
             >
-              {tr("先保留")}
+              {tr("取消")}
             </button>
           </>
         }
       >
         <p style={{ margin: 0, lineHeight: 1.65 }}>
-          {tr("将还原主分支")} <strong>({mainBranchName})</strong> {tr("上全部")}{" "}
-          <strong>{mainBranchStatus?.changedFiles.length ?? 0}</strong> {tr("个未提交改动（包括删除未跟踪的新建文件），")}
-          <strong>{tr("无法恢复")}</strong>{tr("。已提交的历史记录和仓库目录不受影响。")}
+          {tr("将丢弃分支 {0} 上 {1} 个文件的未提交变更，并删除其中未跟踪的新文件。", mainBranchName, mainBranchStatus?.changedFiles.length ?? 0)}<strong>{tr("此操作无法撤销。")}</strong>
         </p>
       </NativeDialog>
 

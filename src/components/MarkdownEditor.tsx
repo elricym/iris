@@ -377,7 +377,7 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
                 attributes: {
                   "data-external-url": resolved,
                   "data-live-link": "true",
-                  title: tr("点击在 Chrome 中打开 {0}", resolved),
+                  title: tr("在 Chrome 中打开 {0}", resolved),
                 },
               }).range(start + 1, labelEnd)
             );
@@ -402,7 +402,7 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
                 attributes: {
                   "data-relative-link": href,
                   "data-live-link": "true",
-                  title: tr("点击在 Iris 中打开 {0}", href),
+                  title: tr("在 Iris 中打开 {0}", href),
                 },
               }).range(start + 1, labelEnd)
             );
@@ -463,7 +463,7 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
               "data-external-url": cleanUrl,
               ...(!isActive ? { "data-live-link": "true" } : {}),
               title: !isActive
-                ? tr("点击在 Chrome 中打开 {0}", cleanUrl)
+                ? tr("在 Chrome 中打开 {0}", cleanUrl)
                 : tr("按住 ⌘/Ctrl 点击在 Chrome 中打开 {0}", cleanUrl),
             },
           }).range(line.from + localStart, line.from + localEnd)
@@ -554,7 +554,7 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
           ranges.push(
             Decoration.mark({
               class: "cm-lp-wikilink",
-              attributes: { "data-wikilink": target, title: tr("按住 Cmd/Ctrl 点击跳转 [[{0}]]", target) },
+              attributes: { "data-wikilink": target, title: tr("按住 ⌘/Ctrl 并单击以打开 [[{0}]]", target) },
             }).range(start + 2, end - 2)
           );
           ranges.push(Decoration.replace({}).range(end - 2, end));

@@ -228,7 +228,7 @@ func getMarkdownDefaultStatus() DefaultAppStatus {
 	canSet := isPackagedAppBundle(bundleID, bundlePath)
 	reason := ""
 	if !canSet {
-		reason = i18n.T("当前为开发运行模式，请使用打包后的 Iris.app 来设为系统默认应用")
+		reason = i18n.T("开发模式下无法设置默认应用。请使用已打包的 Iris.app。")
 	}
 
 	targetBundleID := bundleID
@@ -258,7 +258,7 @@ func getMarkdownDefaultStatus() DefaultAppStatus {
 
 func setDefaultMarkdownApp() (DefaultAppStatus, error) {
 	if err := loadFrameworks(); err != nil {
-		return getMarkdownDefaultStatus(), fmt.Errorf(i18n.T("无法加载 macOS Launch Services: %w"), err)
+		return getMarkdownDefaultStatus(), fmt.Errorf(i18n.T("无法加载 macOS Launch Services：%w"), err)
 	}
 
 	bundleID, bundlePath, bundleURL := mainBundleInfo()
@@ -315,7 +315,7 @@ func setDefaultMarkdownApp() (DefaultAppStatus, error) {
 
 func restoreDefaultMarkdownApp() (DefaultAppStatus, error) {
 	if err := loadFrameworks(); err != nil {
-		return getMarkdownDefaultStatus(), fmt.Errorf(i18n.T("无法加载 macOS Launch Services: %w"), err)
+		return getMarkdownDefaultStatus(), fmt.Errorf(i18n.T("无法加载 macOS Launch Services：%w"), err)
 	}
 
 	bundleID, bundlePath, bundleURL := mainBundleInfo()

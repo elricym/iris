@@ -47,26 +47,26 @@ export function SplitDropOverlay({
 
     if (isSwap) {
       if (isSameOrigin) {
-        title = side === "left" ? tr("当前在左栏") : tr("当前在右栏");
-        detail = tr("拖到另一侧交换左右栏位置");
+        title = side === "left" ? tr("当前位于左栏") : tr("当前位于右栏");
+        detail = tr("拖至另一栏以交换位置");
         badge = tr("原位置");
       } else {
-        title = tr("交换左右栏");
-        detail = tr("把「{0}」移到{1}", drag.name, side === "left" ? tr("左栏") : tr("右栏"));
-        badge = isHovered ? tr("松手交换") : tr("拖到这里");
+        title = tr("交换左右分栏");
+        detail = tr("将「{0}」移至{1}", drag.name, side === "left" ? tr("左栏") : tr("右栏"));
+        badge = isHovered ? tr("释放以交换分栏") : tr("拖放至此");
       }
     } else if (split) {
       title = side === "left" ? tr("在左栏打开") : tr("在右栏打开");
-      detail = currentFile ? tr("替换「{0}」", shortName(currentFile)) : tr("在{0}查看", side === "left" ? tr("左栏") : tr("右栏"));
-      badge = isHovered ? tr("松手打开到{0}", side === "left" ? tr("左栏") : tr("右栏")) : tr("拖到这里");
+      detail = currentFile ? tr("替换「{0}」", shortName(currentFile)) : tr("在{0}中查看", side === "left" ? tr("左栏") : tr("右栏"));
+      badge = isHovered ? tr("释放以在{0}打开", side === "left" ? tr("左栏") : tr("右栏")) : tr("拖放至此");
     } else if (side === "left") {
-      title = tr("放到左栏");
-      detail = leftFile ? tr("「{0}」在左，当前文件移到右栏", drag.name) : tr("打开文件");
-      badge = isHovered ? tr("松手并排查看") : tr("拖到这里");
+      title = tr("在左栏打开");
+      detail = leftFile ? tr("在左栏打开「{0}」，当前文件移至右栏", drag.name) : tr("打开文件");
+      badge = isHovered ? tr("释放以并排查看") : tr("拖放至此");
     } else {
-      title = tr("放到右栏");
+      title = tr("在右栏打开");
       detail = leftFile ? tr("与当前文件并排查看") : tr("打开文件");
-      badge = isHovered ? tr("松手并排查看") : tr("拖到这里");
+      badge = isHovered ? tr("释放以并排查看") : tr("拖放至此");
     }
 
     const Icon = isSwap && !isSameOrigin ? ArrowLeftRight : side === "left" ? PanelLeft : PanelRight;

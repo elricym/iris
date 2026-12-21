@@ -33,17 +33,17 @@ type ExternalOpenTarget struct {
 func (m *Manager) ResolveExternalOpenTarget(ctx context.Context, filePath, currentRepoPath, activeRootDir string) (ExternalOpenTarget, error) {
 	trimmed := strings.TrimSpace(filePath)
 	if trimmed == "" {
-		return ExternalOpenTarget{}, errors.New(i18n.T("文件路径为空"))
+		return ExternalOpenTarget{}, errors.New(i18n.T("文件路径不能为空"))
 	}
 	absPath, err := filepath.Abs(trimmed)
 	if err != nil {
-		return ExternalOpenTarget{}, fmt.Errorf(i18n.T("无法解析文件路径: %w"), err)
+		return ExternalOpenTarget{}, fmt.Errorf(i18n.T("无法解析文件路径：%w"), err)
 	}
 	canonical := canonicalPath(absPath)
 
 	info, err := os.Stat(canonical)
 	if err != nil {
-		return ExternalOpenTarget{}, fmt.Errorf(i18n.T("找不到文件或无法访问: %w"), err)
+		return ExternalOpenTarget{}, fmt.Errorf(i18n.T("文件不存在或无法访问：%w"), err)
 	}
 
 	parentDir := filepath.Dir(canonical)

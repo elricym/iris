@@ -169,7 +169,7 @@ export function NativeDialog({
         <button
           type="button"
           className="icon-btn"
-          aria-label={tr("关闭弹窗")}
+          aria-label={tr("关闭对话框")}
           onClick={() => ref.current && void animateClose(ref.current)}
         >
           <X size={16} />

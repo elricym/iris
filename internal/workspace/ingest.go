@@ -170,15 +170,15 @@ func (s *stager) rel(full string) string {
 
 func (s *stager) reserve(size int64, label string) bool {
 	if s.count >= maxInboxEntries {
-		s.skipped = append(s.skipped, label+i18n.T("（超出单次文件数上限）"))
+		s.skipped = append(s.skipped, label+i18n.T("（超出单次导入文件数量上限）"))
 		return false
 	}
 	if size > maxInboxFileBytes {
-		s.skipped = append(s.skipped, label+i18n.T("（单个文件超过 200MB）"))
+		s.skipped = append(s.skipped, label+i18n.T("（文件大小超过 200 MB）"))
 		return false
 	}
 	if s.total+size > maxInboxTotalBytes {
-		s.skipped = append(s.skipped, label+i18n.T("（本次总大小超过 1GB）"))
+		s.skipped = append(s.skipped, label+i18n.T("（本次导入总大小超过 1 GB）"))
 		return false
 	}
 	s.total += size
@@ -291,7 +291,7 @@ func (m *Manager) StageInbox(worktreePath string, in IngestInput) (InboxBatch, e
 		return InboxBatch{}, errors.New(i18n.T("缺少草稿目录"))
 	}
 	if in.IsEmpty() {
-		return InboxBatch{}, errors.New(i18n.T("没有可整理的内容"))
+		return InboxBatch{}, errors.New(i18n.T("请添加需要整理的资料"))
 	}
 	batchID := time.Now().Format("20060102-150405.000")
 	batchID = strings.ReplaceAll(batchID, ".", "-")
@@ -327,7 +327,7 @@ func (m *Manager) StageInbox(worktreePath string, in IngestInput) (InboxBatch, e
 	if len(s.items) == 0 && len(urls) == 0 {
 		_ = os.RemoveAll(batchDir)
 		cleanupEmptyStaging(worktreePath)
-		msg := i18n.T("没有可整理的内容")
+		msg := i18n.T("请添加需要整理的资料")
 		if len(s.skipped) > 0 {
 			msg += ": " + strings.Join(s.skipped, "; ")
 		}
@@ -356,11 +356,11 @@ func cleanupEmptyStaging(worktreePath string) {
 func cleanRel(p string) (string, error) {
 	p = strings.TrimSpace(strings.ReplaceAll(p, "\\", "/"))
 	if p == "" || strings.HasPrefix(p, "/") {
-		return "", errors.New(i18n.T("非法路径"))
+		return "", errors.New(i18n.T("路径无效"))
 	}
 	c := path.Clean(p)
 	if c == "." || c == ".." || strings.HasPrefix(c, "../") {
-		return "", errors.New(i18n.T("非法路径"))
+		return "", errors.New(i18n.T("路径无效"))
 	}
 	first := strings.SplitN(c, "/", 2)[0]
 	if first == ".git" || first == InboxStagingDir {
@@ -374,19 +374,19 @@ func cleanRel(p string) (string, error) {
 func (m *Manager) ApplyInboxPlan(worktreePath, batchID string) (InboxApplyResult, error) {
 	var res InboxApplyResult
 	if batchID == "" || strings.ContainsAny(batchID, `/\`) || strings.HasPrefix(batchID, ".") {
-		return res, errors.New(i18n.T("无效的批次"))
+		return res, errors.New(i18n.T("导入批次无效"))
 	}
 	batchRel := InboxStagingDir + "/" + batchID
 	batchDir := filepath.Join(worktreePath, InboxStagingDir, batchID)
 	if _, err := os.Stat(batchDir); err != nil {
-		return res, fmt.Errorf(i18n.T("找不到待整理的暂存区：%w"), err)
+		return res, fmt.Errorf(i18n.T("未找到导入暂存区：%w"), err)
 	}
 	filesPrefix := batchRel + "/files/"
 
 	if raw, err := os.ReadFile(filepath.Join(batchDir, "plan.json")); err == nil {
 		var plan InboxPlan
 		if err := json.Unmarshal(raw, &plan); err != nil {
-			res.Rejected = append(res.Rejected, fmt.Sprintf(i18n.T("plan.json 无法解析：%v"), err))
+			res.Rejected = append(res.Rejected, fmt.Sprintf(i18n.T("无法解析 plan.json：%v"), err))
 		} else {
 			res.HadPlan = true
 			res.Summary = strings.TrimSpace(plan.Summary)
@@ -456,10 +456,10 @@ func applyInboxMove(worktreePath, filesPrefix string, mv InboxMove) (InboxMove, 
 	src := filepath.Join(worktreePath, filepath.FromSlash(from))
 	info, err := os.Lstat(src)
 	if err != nil {
-		return InboxMove{}, errors.New(i18n.T("来源文件不存在（可能已被移动）"))
+		return InboxMove{}, errors.New(i18n.T("源文件不存在，可能已移动"))
 	}
 	if !info.Mode().IsRegular() {
-		return InboxMove{}, errors.New(i18n.T("只能移动普通文件"))
+		return InboxMove{}, errors.New(i18n.T("仅支持移动普通文件"))
 	}
 	dst, err := safeJoin(worktreePath, to)
 	if err != nil {
@@ -491,7 +491,7 @@ func stagedRel(filesPrefix, p string) (string, error) {
 		from = strings.TrimSuffix(filesPrefix, "files/") + from
 	}
 	if !strings.HasPrefix(from, filesPrefix) {
-		return "", errors.New(i18n.T("来源不在本批暂存区内"))
+		return "", errors.New(i18n.T("源文件不在本次导入的暂存区内"))
 	}
 	return from, nil
 }
@@ -499,11 +499,11 @@ func stagedRel(filesPrefix, p string) (string, error) {
 func cleanRelAllowStaging(p string) (string, error) {
 	p = strings.TrimSpace(strings.ReplaceAll(p, "\\", "/"))
 	if p == "" || strings.HasPrefix(p, "/") {
-		return "", errors.New(i18n.T("非法路径"))
+		return "", errors.New(i18n.T("路径无效"))
 	}
 	c := path.Clean(p)
 	if c == "." || c == ".." || strings.HasPrefix(c, "../") {
-		return "", errors.New(i18n.T("非法路径"))
+		return "", errors.New(i18n.T("路径无效"))
 	}
 	return c, nil
 }

@@ -112,14 +112,14 @@ export function FilePreviewDialog({
   } else if (error) {
     body = (
       <div className="file-preview-state">
-        <div className="notice-banner warn">{tr("无法读取这个文件：")}{error}</div>
+        <div className="notice-banner warn">{tr("无法读取文件：")}{error}</div>
       </div>
     );
   } else if (stat?.isDir) {
     body = (
       <div className="file-preview-state">
         <FolderOpen size={28} strokeWidth={1.6} aria-hidden="true" />
-        <p>{tr("文件夹没法直接预览。可以把它作为知识库打开，或者交给收件 Agent 整理进当前项目。")}</p>
+        <p>{tr("文件夹不支持直接预览。可将其作为知识库打开，或使用 Agent 导入至当前项目。")}</p>
         <button type="button" className="btn" onClick={() => path && onOpenAsRepo(path)}>
           <FolderOpen size={14} aria-hidden="true" />
           {tr("作为知识库打开")}
@@ -132,9 +132,9 @@ export function FilePreviewDialog({
       body = (
         <MarkdownReader
           content={loaded.content}
-          onWikiLink={() => onNotify(tr("外部文件里的双链无法跳转"), "warning")}
+          onWikiLink={() => onNotify(tr("外部文件不支持双链跳转"), "warning")}
           onOpenExternalURL={(url) => void AppService.openExternalURL(url)}
-          onRelativeLink={() => onNotify(tr("外部文件里的相对链接无法跳转"), "warning")}
+          onRelativeLink={() => onNotify(tr("外部文件不支持相对链接跳转"), "warning")}
         />
       );
     } else if (stat.kind === "code") {
@@ -181,7 +181,7 @@ export function FilePreviewDialog({
           {stat && !stat.isDir && !isIrisDefaultForFile(stat, defaultAppStatus) ? (
             <button type="button" className="btn" onClick={openExternal}>
               <ExternalLink size={14} aria-hidden="true" />
-              {tr("用默认应用打开")}
+              {tr("使用默认应用打开")}
             </button>
           ) : null}
           {stat && !stat.isDir && dir ? (
@@ -189,7 +189,7 @@ export function FilePreviewDialog({
               type="button"
               className={`btn ${!hasRepo ? "btn-primary" : ""}`}
               onClick={() => onOpenAsRepo(dir, name)}
-              title={tr("将文件所在文件夹作为知识库打开并定位到此文件")}
+              title={tr("将所在文件夹作为知识库打开并定位到当前文件")}
             >
               <FolderOpen size={14} aria-hidden="true" />
               {tr("打开所在文件夹")}
@@ -201,10 +201,10 @@ export function FilePreviewDialog({
               className="btn btn-primary"
               onClick={() => path && onSendToInbox(path)}
               disabled={!path || Boolean(error)}
-              title={tr("交给收件 Agent，整理进当前项目的一份新草稿")}
+              title={tr("使用 Agent 将资料导入当前项目的新草稿")}
             >
               <Inbox size={14} aria-hidden="true" />
-              {tr("交给收件整理")}
+              {tr("导入至草稿")}
             </button>
           ) : null}
         </>

@@ -168,7 +168,7 @@ export function SearchModal({
           {tr("快速搜索文档")}
         </>
       }
-      subtitle={tr("在{0}里搜索", scopeLabel)}
+      subtitle={tr("搜索范围：{0}", scopeLabel)}
     >
       <div className="search-input-wrap">
         <input
@@ -177,7 +177,7 @@ export function SearchModal({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={tr("文件名、路径或正文…（空格分隔多个词，可用 文件:行号）")}
+          placeholder={tr("搜索文件名、路径或正文，支持空格分词和「文件:行号」定位")}
           role="combobox"
           aria-expanded={open}
           aria-controls={listboxId}
@@ -204,7 +204,7 @@ export function SearchModal({
       <div id={listboxId} className="search-results-list scroller" role="listbox">
         {hits.length === 0 ? (
           <div className="search-empty">
-            {tr("没有匹配的文档，试试用空格拆分目录与文件名关键词")}
+            {tr("未找到匹配的文档。可用空格分隔文件夹名和文件名。")}
           </div>
         ) : (
           hits.map((h, idx) => {
@@ -224,7 +224,7 @@ export function SearchModal({
               <React.Fragment key={`${h.path}:${h.line}:${h.matchKind ?? ""}`}>
                 {showFileHeader ? (
                   <div className="search-section-label" role="presentation">
-                    {tr("文件名")}
+                    {tr("文件名称")}
                   </div>
                 ) : null}
                 {showContentDivider ? (

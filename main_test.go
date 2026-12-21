@@ -70,10 +70,10 @@ func TestIngestTitle(t *testing.T) {
 		in   workspace.IngestInput
 		want string
 	}{
-		{workspace.IngestInput{Paths: []string{"/Users/a/Downloads/季度报告.pdf"}}, "整理收件：季度报告.pdf"},
-		{workspace.IngestInput{Paths: []string{"/x/a.md", "/x/b.md"}, URLs: []string{"https://e.com"}}, "整理收件：a.md 等 3 项"},
-		{workspace.IngestInput{URLs: []string{"https://docs.example.com/p"}}, "整理收件：docs.example.com"},
-		{workspace.IngestInput{Texts: []string{"hi"}}, "整理收件：粘贴内容"},
+		{workspace.IngestInput{Paths: []string{"/Users/a/Downloads/季度报告.pdf"}}, "导入资料：季度报告.pdf"},
+		{workspace.IngestInput{Paths: []string{"/x/a.md", "/x/b.md"}, URLs: []string{"https://e.com"}}, "导入资料：a.md 等 3 项"},
+		{workspace.IngestInput{URLs: []string{"https://docs.example.com/p"}}, "导入资料：docs.example.com"},
+		{workspace.IngestInput{Texts: []string{"hi"}}, "导入资料：粘贴的文本"},
 	}
 	for _, c := range cases {
 		if got := ingestTitle(c.in); got != c.want {
@@ -136,7 +136,7 @@ echo organized
 	if err != nil {
 		t.Fatalf("IngestToProject: %v", err)
 	}
-	if res.Task.Title != "整理收件：report.pdf 等 3 项" || len(res.Items) != 2 || len(res.URLs) != 1 {
+	if res.Task.Title != "导入资料：report.pdf 等 3 项" || len(res.Items) != 2 || len(res.URLs) != 1 {
 		t.Fatalf("unexpected result %+v", res)
 	}
 

@@ -55,7 +55,7 @@ export function useAnnotations(
     setSnapshot({ key, notes: next });
     writes = writes
       .then(() => AppService.saveAnnotations(root, path, next))
-      .catch(() => report.current(tr("保存本地批注失败，请检查磁盘权限")));
+      .catch(() => report.current(tr("无法保存本地批注，请检查磁盘写入权限")));
   }
 
   return {

@@ -169,7 +169,7 @@ func DiscoverSessions(ctx context.Context, repoRoot string, worktrees []Worktree
 // ReadSessionMessages loads the most recent cleaned user/assistant messages for a session.
 func ReadSessionMessages(ctx context.Context, agentName, sessionID, workDir string, limit int, opts DiscoverOptions) ([]SessionMessage, error) {
 	if !isSafeSessionID(sessionID) {
-		return nil, errors.New(i18n.T("无效的会话 ID"))
+		return nil, errors.New(i18n.T("会话 ID 无效"))
 	}
 	if limit <= 0 {
 		limit = 30

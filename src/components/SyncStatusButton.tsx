@@ -45,29 +45,29 @@ export function SyncStatusButton({ repo, syncing, onSync }: SyncStatusButtonProp
 
   if (syncing) {
     label = repo.hasRemote ? tr("正在同步…") : tr("正在刷新…");
-    hint = repo.hasRemote ? tr("正在从云端拉取最新正式版") : tr("正在重新读取本地文件");
+    hint = repo.hasRemote ? tr("正在同步远程主分支") : tr("正在重新读取本地文件");
   } else if (!repo.isGitRepo) {
     Icon = HardDrive;
     label = tr("本地文件夹");
-    hint = tr("未启用 Git，仅读取本地文件。点击刷新目录与对话");
+    hint = tr("尚未初始化 Git。可刷新本地文件和对话。");
   } else if (!repo.hasRemote) {
     Icon = HardDrive;
-    label = tr("仅本地，未连接云端");
-    hint = tr("此仓库没有配置远端。点击刷新目录与对话");
+    label = tr("仅本地");
+    hint = tr("未配置远程仓库。可刷新本地文件和对话。");
   } else if (lastSync.failed) {
     tone = "danger";
     Icon = CloudAlert;
-    label = tr("同步失败，点击重试");
+    label = tr("同步失败，重试");
     hint = lastSync.message;
   } else if (lastSync.fetched) {
     tone = repo.mainDirty ? "warn" : "ok";
     Icon = repo.mainDirty ? CloudAlert : CloudCheck;
     label = ago ? tr("已同步 · {0}", ago) : tr("已同步");
-    hint = tr("{0}{1}\n点击立即同步", lastSync.message, repo.mainDirty ? tr("\n主目录有未提交的改动，未被覆盖") : "");
+    hint = tr("{0}{1}\n立即同步", lastSync.message, repo.mainDirty ? tr("\n已保留主分支上的未提交变更") : "");
   } else {
     Icon = RefreshCw;
     label = tr("等待同步");
-    hint = tr("点击从云端拉取最新正式版");
+    hint = tr("从远程仓库同步最新正式版");
   }
 
   return (

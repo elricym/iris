@@ -389,12 +389,12 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
   const outlineMode: "markdown" | "code" = isMarkdownFile ? "markdown" : "code";
   const locale = useLocale();
   const outlineEmptyHint = useMemo(() => {
-    if (!fileStat || fileStat.kind === "markdown") return tr("当前文档暂无标题大纲");
-    if (fileStat.kind === "code") return tr("当前代码暂无可提取符号");
+    if (!fileStat || fileStat.kind === "markdown") return tr("文档中暂无标题");
+    if (fileStat.kind === "code") return tr("未检测到代码符号");
     if (fileStat.kind === "html" || (fileStat.kind === "image" && fileStat.ext === ".svg")) {
-      return tr("切换到「源码」视图可查看结构大纲");
+      return tr("切换至「源码」视图以查看大纲");
     }
-    return tr("当前文件格式暂不支持大纲");
+    return tr("当前文件格式不支持大纲");
   }, [fileStat, locale]);
 
   const outlineAvailable =
@@ -508,7 +508,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
           <div className="pane-header-title" title={filePath || (side === "left" ? tr("左栏（空）") : tr("右栏（空）"))}>
             {filePath ? renderPaneFileIcon(fileStat?.kind, filePath) : <Columns2 size={13} style={{ opacity: 0.55, flexShrink: 0 }} aria-hidden="true" />}
             <span className="pane-header-name">
-              {filePath ? fileDisplayName(filePath) : tr("拖入或选择文件")}
+              {filePath ? fileDisplayName(filePath) : tr("拖入文件或选择文件")}
             </span>
             {folderPrefix ? <span className="pane-header-folder">{folderPrefix}</span> : null}
             {isModified ? <span className="modified-dot" title={tr("已修改")} /> : null}
@@ -520,13 +520,13 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
                 type="button"
                 className="pane-header-pill is-error"
                 onClick={() => void flushSave()}
-                title={tr("保存失败，点击重试")}
+                title={tr("保存失败，请重试")}
               >
                 {tr("重试保存")}
               </button>
             ) : saveState !== "saved" ? (
               <span className="pane-save-label" role="status">
-                {saveState === "saving" ? tr("保存中…") : tr("未保存")}
+                {saveState === "saving" ? tr("正在保存…") : tr("未保存")}
               </span>
             ) : null}
 
@@ -547,8 +547,8 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
                 type="button"
                 className="icon-btn pane-header-btn"
                 onClick={onSwapPanes}
-                title={tr("交换左右两栏")}
-                aria-label={tr("交换左右两栏")}
+                title={tr("交换左右分栏")}
+                aria-label={tr("交换左右分栏")}
               >
                 <ArrowLeftRight size={13} />
               </button>
@@ -575,13 +575,13 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
             {showHeader ? (
               <div className="pane-empty-card">
                 <Columns2 size={24} strokeWidth={1.6} aria-hidden="true" />
-                <strong>{side === "left" ? tr("左栏等待打开文件") : tr("右栏等待打开文件")}</strong>
-                <p>{tr("从左侧文件树拖动文件到这里，或直接点击文件打开并排查看。")}</p>
+                <strong>{side === "left" ? tr("左栏未打开文件") : tr("右栏未打开文件")}</strong>
+                <p>{tr("从侧边栏拖入文件或选择文件，即可并排查看。")}</p>
                 <div className="pane-empty-actions">
                   {siblingFile && onDuplicateSibling ? (
                     <button type="button" className="btn btn-sm" onClick={onDuplicateSibling}>
                       <Copy size={13} aria-hidden="true" />
-                      {tr("打开另一栏同文件")}
+                      {tr("打开与另一栏相同的文件")}
                     </button>
                   ) : null}
                   <button type="button" className="btn btn-sm" onClick={onRequestSearch}>
@@ -592,7 +592,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
               </div>
             ) : (
               <div style={{ textAlign: "center", color: "var(--text-muted)" }}>
-                <p>{tr("从左侧选择一个文件开始阅读")}</p>
+                <p>{tr("在侧边栏选择文件以开始阅读")}</p>
                 <button type="button" className="btn" onClick={onRequestCreateFile}>
                   <FilePlus2 size={14} aria-hidden="true" />
                   {tr("新建文件")}
@@ -605,7 +605,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
             {tr("正在读取文件…")}
           </div>
         ) : !fileStat.isBinary && fileStat.size > MAX_TEXT_BYTES && fileStat.kind !== "html" ? (
-          <div className="document-scroll">{tr("文件超过 3 MB，请使用外部编辑器打开。")}</div>
+          <div className="document-scroll">{tr("文件大小超过 3 MB。请使用外部编辑器打开。")}</div>
         ) : fileStat.kind === "markdown" ? (
           markdownMode.active ? (
             <MarkdownEditor
@@ -643,7 +643,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
             onSaveNow={() => void flushSave()}
             onCopy={(text) => {
               void AppService.copyText(text);
-              onNotify(tr("已复制源码到剪贴板"));
+              onNotify(tr("源码已复制到剪贴板"));
             }}
             onOutlineChange={setCodeOutline}
             onActiveLineChange={setActiveCodeLine}

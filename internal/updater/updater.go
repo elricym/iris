@@ -355,7 +355,7 @@ func (m *Manager) StartDownload(parentCtx context.Context) error {
 	}
 	if m.pending == nil {
 		m.mu.Unlock()
-		return errors.New(i18n.T("当前没有可下载的新版本"))
+		return errors.New(i18n.T("暂无可下载的更新"))
 	}
 
 	rel := m.pending
@@ -468,7 +468,7 @@ func (m *Manager) Relaunch() error {
 	m.mu.Lock()
 	if m.state.Status != StatusReady {
 		m.mu.Unlock()
-		return errors.New(i18n.T("更新尚未下载完成"))
+		return errors.New(i18n.T("更新包尚未下载完成"))
 	}
 	m.mu.Unlock()
 
@@ -490,7 +490,7 @@ func friendlyError(err error) string {
 	case strings.Contains(lower, "not signed"):
 		return i18n.T("更新包签名校验失败，已中止安装")
 	case strings.Contains(lower, "cannot write next to the app"):
-		return i18n.T("当前应用目录不可写，请将 Iris 移至「应用程序」文件夹")
+		return i18n.T("当前应用目录不可写。请将 Iris 移至「应用程序」文件夹。")
 	default:
 		return msg
 	}

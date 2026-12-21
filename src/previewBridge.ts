@@ -60,62 +60,62 @@ startxref
 
 // Messages that normally arrive from Go. Keep sample paths, document text and chat history intact.
 const mockMessages = {
-  "PR #39 已合并 · 工作区干净，可安全清理": "PR #39 merged · Clean and safe to remove",
+  "PR #39 已合并 · 可清理": "PR #39 merged · Ready for cleanup",
   "已创建": "Created",
   "已完成编辑": "Editing complete",
-  "已提 PR": "PR opened",
+  "已创建 PR": "PR opened",
   "PR #39 已合并": "PR #39 merged",
-  "可安全清理": "Safe to remove",
-  "PR #39 已合并且工作区干净，可安全清理": "PR #39 merged and worktree clean. Safe to remove.",
-  "PR #36 已合并 · 工作区干净，可安全清理": "PR #36 merged · Clean and safe to remove",
+  "符合清理条件": "Eligible for cleanup",
+  "PR #39 已合并，工作区无未提交变更": "PR #39 merged. The worktree has no uncommitted changes.",
+  "PR #36 已合并 · 可清理": "PR #36 merged · Ready for cleanup",
   "PR #36 已合并": "PR #36 merged",
-  "PR #36 已合并且工作区干净，可安全清理": "PR #36 merged and worktree clean. Safe to remove.",
+  "PR #36 已合并，工作区无未提交变更": "PR #36 merged. The worktree has no uncommitted changes.",
   "PR #42 已批准 · 无冲突 · 等待合并": "PR #42 approved · No conflicts · Awaiting merge",
   "PR #42 已批准": "PR #42 approved",
   "待合并": "Ready to merge",
   "合并后可清理": "Remove after merging",
   "PR #42 仍在审核中，尚未合并": "PR #42 is in review and has not merged",
-  "PR #41 有冲突 · 等待合并": "PR #41 has conflicts · Awaiting merge",
-  "PR #41 有冲突": "PR #41 has conflicts",
+  "PR #41 存在冲突 · 等待合并": "PR #41 has conflicts · Awaiting merge",
+  "PR #41 存在冲突": "PR #41 has conflicts",
   "PR #41 仍在审核中，尚未合并": "PR #41 is in review and has not merged",
-  "PR 存在合并冲突，需处理后再合并": "Resolve PR conflicts before merging",
-  "落后 main 2 次提交": "Behind main by two commits",
-  "PR #35 已合并 · 但有 1 个未提交改动": "PR #35 merged · One uncommitted change",
+  "请先解决 PR 冲突，再执行合并": "Resolve PR conflicts before merging",
+  "落后 main 分支 2 个提交": "Behind main by 2",
+  "PR #35 已合并 · 1 项未提交变更": "PR #35 merged · One uncommitted change",
   "PR #35 已合并": "PR #35 merged",
-  "存在未提交改动": "Uncommitted changes",
-  "工作区仍有 1 个未提交改动，清理前请确认": "Review one uncommitted change before cleanup",
-  "目录已失效 · 可一键修剪": "Missing folder · Ready to prune",
-  "目录已丢失": "Folder missing",
+  "存在未提交变更": "Uncommitted changes",
+  "工作区有 1 项未提交变更，请在清理前确认是否保留": "Review pending changes before cleanup (1)",
+  "目录已失效 · 可移除记录": "Folder missing · Record can be removed",
+  "目录不存在": "Folder missing",
   "无关联 PR": "No linked PR",
   "已失效": "Stale",
-  "可修剪残影": "Ready to prune",
-  "目录已不存在，可安全修剪 Git 残留记录": "Folder missing. Safe to prune the Git record.",
-  "普通文件夹模式（未初始化 Git）": "Local folder (Git not initialized)",
+  "可移除记录": "Record can be removed",
+  "工作树目录已不存在，可移除对应的 Git 记录": "The worktree folder no longer exists. Its Git record can be removed.",
+  "本地文件夹（未初始化 Git）": "Local folder (Git not initialized)",
   "本地知识库已打开": "Local workspace opened",
   "文件不存在": "File not found",
-  "非法文件路径": "Invalid file path",
-  "非法文件名": "Invalid file name",
-  "同名文件已存在": "A file with this name already exists",
-  "存在同名文件夹，请换一个文件名": "A folder already has this name. Choose another file name.",
-  "非法文件夹路径": "Invalid folder path",
-  "非法文件夹名": "Invalid folder name",
-  "存在同名文件，请换一个名称": "A file already has this name. Choose another name.",
-  "同名文件夹已存在": "A folder with this name already exists",
+  "文件路径无效": "Invalid file path",
+  "文件名无效": "Invalid file name",
+  "已存在同名文件": "A file with this name already exists",
+  "已存在同名文件夹，请使用其他文件名": "A folder already has this name. Choose another file name.",
+  "文件夹路径无效": "Invalid folder path",
+  "文件夹名称无效": "Invalid folder name",
+  "已存在同名文件，请使用其他名称": "A file already has this name. Choose another name.",
+  "已存在同名文件夹": "A folder with this name already exists",
   "未找到文档": "Document not found",
-  "当前目录尚未初始化 Git，请先点击「初始化 Git」后再开启独立草稿": "Choose “Initialize Git” in this folder before creating a draft",
-  "暂无改动 · 基于 main": "No changes · Based on main",
-  "干净副本": "Clean copy",
+  "当前文件夹尚未初始化 Git。请先初始化 Git，再创建独立草稿。": "Choose “Initialize Git” in this folder before creating a draft",
+  "暂无变更 · 基于 main": "No changes · Based on main",
+  "无本地变更": "No local changes",
   "待编辑": "Awaiting edits",
   "待提交": "Awaiting commit",
   "已合并 / 可清理": "Merged / Removable",
-  "存在尚未合并的本地改动": "Unmerged local changes",
-  "暂无改动（干净副本，如不再需要可随时放弃）": "Clean copy. Discard when no longer needed.",
-  "落后 main 1 次提交": "Behind main by one commit",
-  "安全保护：该 Worktree 由外部工具创建，需明确确认后才能清理": "External worktrees require explicit confirmation before cleanup",
-  "该 Worktree 存在未提交改动，如需丢弃未提交内容请勾选强制清理": "This worktree has uncommitted changes. Select force cleanup to discard them.",
-  "没有可整理的内容": "Nothing to organize",
-  "当前没有可下载的新版本": "No update available to download",
-  "更新尚未下载完成": "Update download is incomplete",
+  "存在未合并的本地变更": "Unmerged local changes",
+  "当前草稿无变更。如无需保留，可删除草稿。": "This draft has no changes. Delete it if it is no longer needed.",
+  "落后 main 分支 1 个提交": "Behind main by 1",
+  "该工作树由外部工具创建，清理前需明确确认": "External worktrees require explicit confirmation before cleanup",
+  "工作树中存在未提交变更。如需继续，请确认丢弃这些变更。": "The worktree has uncommitted changes. Confirm that these changes can be discarded to continue.",
+  "请添加需要整理的资料": "Add material to import",
+  "暂无可下载的更新": "No update available to download",
+  "更新包尚未下载完成": "Update download is incomplete",
   "无法连接更新服务器，请检查网络或代理": "Cannot reach the update server. Check your connection or proxy."
 };
 function mockText(source: keyof typeof mockMessages) {
@@ -152,17 +152,17 @@ export function installBrowserPreviewMock() {
     [mainRoot]: {
       "README.md": `# 欢迎来到 Iris 知识库
 
-这是一个无需懂 Git 也能与 **AI Agents 并行协作**的多格式文档空间。
+此示例知识库介绍文档预览、独立草稿和 AI 辅助审核的使用方式。
 
-## 核心工作方式
+## 编辑与协作
 
 1. **选择编辑方式**：直接编辑主分支并保存到本地，或新建独立草稿，审阅后再合并。
 2. **多格式原生渲染**：支持 Markdown Live Preview、源码语法高亮、HTML 网页预览、PDF 文档、SVG/图片与 CSV 表格。
-3. **非阻塞提交审核与 AI 合并**：写完后在右侧栏直接提交审核，并调起本机 \`agy\` 协助检查格式、处理冲突并合并。
+3. **提交与合并**：在右侧栏提交变更，并使用本地 \`agy\` 协助检查格式、处理冲突并合并。
 
 ## 代码块渲染演示
 
-支持文件名标题、Shiki 双主题高亮、行号切换、自动换行、一键复制与指定行强调：
+支持文件名标题、Shiki 双主题高亮、行号切换、自动换行、复制与指定行强调：
 
 \`\`\`ts title="app/api/worktree.ts" showLineNumbers {5-8}
 export interface TaskSandbox {
@@ -208,14 +208,14 @@ status=ready · workspace=/demo-vault · mode=autosave
 
 > 本文档演示 **Live Preview** 实时排版与双链跳转，返回 [[README]]。
 
-## Phase 1：最小可用闭环
+## 第一阶段：基础功能
 
 - [x] 主视图自动同步主干
 - [x] 点击编辑自动创建独立草稿副本
 - [x] 侧边栏并行展示个人草稿与外部 AI 进展
 - [x] 支持 Code 语法高亮、HTML 网页渲染、PDF 与 CSV 表格
 
-## Phase 2：深度人机协作
+## 第二阶段：协作功能
 
 - [ ] 富文本级文档修订对比
 - [ ] 粘贴图片自动归档至相对路径
@@ -342,13 +342,13 @@ func (s *Server) Search(query string) ([]string, error) {
 <body>
   <div class="card">
     <h1>HTML 实时网页渲染演示</h1>
-    <p>这是直接运行在沙盒 iframe 里的 HTML 页面，你可以随时点击右上角切换到「源码」修改并实时刷新预览。</p>
+    <p>此 HTML 页面在隔离的 iframe 中运行。选择右上角的「源码」可编辑文件并刷新预览。</p>
     <div class="grid">
       <div class="pill">Code 高亮</div>
       <div class="pill">HTML 预览</div>
       <div class="pill">PDF 原生阅读</div>
     </div>
-    <button onclick="this.textContent = '交互脚本正常运行 ✓'">点击测试页面交互</button>
+    <button onclick="this.textContent = '交互脚本正常运行 ✓'">测试页面交互</button>
   </div>
 </body>
 </html>`,
@@ -363,17 +363,17 @@ func (s *Server) Search(query string) ([]string, error) {
   <text x="260" y="126" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#ece5f6">Git Worktree</text>
   <line x1="322" y1="110" x2="366" y2="110" stroke="#7c5cbf" stroke-width="2"/>
   <rect x="368" y="76" width="124" height="68" rx="12" fill="#ffffff" stroke="#257359" stroke-width="2"/>
-  <text x="430" y="106" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="600" fill="#1e1a28">AI 合并回主干</text>
+  <text x="430" y="106" text-anchor="middle" font-family="sans-serif" font-size="14" font-weight="600" fill="#1e1a28">AI 合并至主分支</text>
   <text x="430" y="126" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#257359">agy / PR</text>
 </svg>`,
       "文档归档/发布说明.pdf": "",
       "团队笔记/人机协作规范.md": `# 人机协作规范
 
-当人类和多个 AI Agent 同时编辑同一个知识库时，遵循以下三条约定：
+多人或多个 AI Agent 并行编辑同一知识库时，建议遵循以下规范。
 
-1. **永远不直接改正式版**：每个独立主题使用一份独立草稿，互不干扰。
-2. **语义冲突交给人类拍板**：排版、空行、不同段落由 AI 自动合并；同一句话或数据指标冲突时，AI 必须暂停并给出中文对比。
-3. **保持双链有效**：文档之间优先使用 \`[[文档名]]\` 互链，例如回到 [[产品路线图]]。
+1. **按主题创建草稿**：每个主题使用独立草稿，避免并行编辑相互影响。
+2. **人工确认语义冲突**：排版、空行、不同段落由 AI 自动合并；同一段落的含义或数据存在冲突时，AI 应暂停合并，列出差异并等待确认。
+3. **保持双链有效**：文档之间优先使用 \`[[文档名]]\` 互链，例如 [[产品路线图]]。
 `,
       "团队笔记/每周同步纪要.md": `# 每周同步纪要
 
@@ -391,10 +391,10 @@ func (s *Server) Search(query string) ([]string, error) {
 
 这是一个尚未初始化 Git 的普通本地文件夹，可以直接在 Iris 中阅读、检索与大纲跳转。
 
-## 为什么可以直接打开？
+## 本地文件夹的使用方式
 
-- **零门槛阅读**：选中任意本地文件夹即可预览 Markdown、代码、HTML、PDF 与表格。
-- **按需初始化 Git**：当你想使用「独立草稿」或「AI 修改」时，点击右上角 **初始化 Git** 即可一键启用。
+- **文件预览**：选中任意本地文件夹即可预览 Markdown、代码、HTML、PDF 与表格。
+- **按需初始化 Git**：选择「初始化 Git」后，可创建独立草稿并使用 AI 编辑。
 
 ## 关联文档
 
@@ -423,7 +423,7 @@ func (s *Server) Search(query string) ([]string, error) {
 
 - [x] 完成 \`go test ./...\` 全部单元测试
 - [x] 完成 1280×820 与 860×640 双视口及深浅双色像素走查
-- [x] 验证对比改动弹窗在宽屏双栏与窄屏单栏间无缝自适应
+- [x] 验证变更对比窗口在双栏与单栏布局间自动切换
 - [ ] 打包签名 macOS .app 产物
 `,
   };
@@ -508,16 +508,16 @@ func (s *Server) Search(query string) ([]string, error) {
       },
       stage: "cleanable",
       progressPercent: 100,
-      get statusSummary() { return mockText("PR #39 已合并 · 工作区干净，可安全清理"); },
+      get statusSummary() { return mockText("PR #39 已合并 · 可清理"); },
       steps: [
         { key: "created", get label() { return mockText("已创建"); }, state: "done", get detail() { return mockText("已创建"); } },
         { key: "edited", get label() { return tr("已编辑"); }, state: "done", get detail() { return mockText("已完成编辑"); } },
-        { key: "pr", get label() { return mockText("已提 PR"); }, state: "done", detail: "PR #39" },
+        { key: "pr", get label() { return mockText("已创建 PR"); }, state: "done", detail: "PR #39" },
         { key: "merged", get label() { return tr("已合并"); }, state: "done", get detail() { return mockText("PR #39 已合并"); } },
-        { key: "cleanable", get label() { return tr("可清理"); }, state: "active", get detail() { return mockText("可安全清理"); } },
+        { key: "cleanable", get label() { return tr("可清理"); }, state: "active", get detail() { return mockText("符合清理条件"); } },
       ],
       canCleanSafely: true,
-      get cleanReason() { return mockText("PR #39 已合并且工作区干净，可安全清理"); },
+      get cleanReason() { return mockText("PR #39 已合并，工作区无未提交变更"); },
     },
     {
       id: "wt-ext-codex-merged",
@@ -555,16 +555,16 @@ func (s *Server) Search(query string) ([]string, error) {
       },
       stage: "cleanable",
       progressPercent: 100,
-      get statusSummary() { return mockText("PR #36 已合并 · 工作区干净，可安全清理"); },
+      get statusSummary() { return mockText("PR #36 已合并 · 可清理"); },
       steps: [
         { key: "created", get label() { return mockText("已创建"); }, state: "done", get detail() { return mockText("已创建"); } },
         { key: "edited", get label() { return tr("已编辑"); }, state: "done", get detail() { return mockText("已完成编辑"); } },
-        { key: "pr", get label() { return mockText("已提 PR"); }, state: "done", detail: "PR #36" },
+        { key: "pr", get label() { return mockText("已创建 PR"); }, state: "done", detail: "PR #36" },
         { key: "merged", get label() { return tr("已合并"); }, state: "done", get detail() { return mockText("PR #36 已合并"); } },
-        { key: "cleanable", get label() { return tr("可清理"); }, state: "active", get detail() { return mockText("可安全清理"); } },
+        { key: "cleanable", get label() { return tr("可清理"); }, state: "active", get detail() { return mockText("符合清理条件"); } },
       ],
       canCleanSafely: true,
-      get cleanReason() { return mockText("PR #36 已合并且工作区干净，可安全清理"); },
+      get cleanReason() { return mockText("PR #36 已合并，工作区无未提交变更"); },
     },
     {
       id: "task-pr-review",
@@ -611,7 +611,7 @@ func (s *Server) Search(query string) ([]string, error) {
       steps: [
         { key: "created", get label() { return mockText("已创建"); }, state: "done", get detail() { return mockText("已创建"); } },
         { key: "edited", get label() { return tr("已编辑"); }, state: "done", get detail() { return tr("已编辑"); } },
-        { key: "pr", get label() { return mockText("已提 PR"); }, state: "active", get detail() { return mockText("PR #42 已批准"); } },
+        { key: "pr", get label() { return mockText("已创建 PR"); }, state: "active", get detail() { return mockText("PR #42 已批准"); } },
         { key: "merged", get label() { return tr("已合并"); }, state: "pending", get detail() { return mockText("待合并"); } },
         { key: "cleanable", get label() { return tr("可清理"); }, state: "pending", get detail() { return mockText("合并后可清理"); } },
       ],
@@ -654,17 +654,17 @@ func (s *Server) Search(query string) ([]string, error) {
       },
       stage: "pr_open",
       progressPercent: 65,
-      get statusSummary() { return mockText("PR #41 有冲突 · 等待合并"); },
+      get statusSummary() { return mockText("PR #41 存在冲突 · 等待合并"); },
       steps: [
         { key: "created", get label() { return mockText("已创建"); }, state: "done", get detail() { return mockText("已创建"); } },
         { key: "edited", get label() { return tr("已编辑"); }, state: "done", get detail() { return tr("已编辑"); } },
-        { key: "pr", get label() { return mockText("已提 PR"); }, state: "warning", get detail() { return mockText("PR #41 有冲突"); } },
+        { key: "pr", get label() { return mockText("已创建 PR"); }, state: "warning", get detail() { return mockText("PR #41 存在冲突"); } },
         { key: "merged", get label() { return tr("已合并"); }, state: "pending", get detail() { return mockText("待合并"); } },
         { key: "cleanable", get label() { return tr("可清理"); }, state: "pending", get detail() { return mockText("合并后可清理"); } },
       ],
       canCleanSafely: false,
       get cleanBlockReason() { return mockText("PR #41 仍在审核中，尚未合并"); },
-      get warnings() { return [mockText("PR 存在合并冲突，需处理后再合并"), mockText("落后 main 2 次提交")]; },
+      get warnings() { return [mockText("请先解决 PR 冲突，再执行合并"), mockText("落后 main 分支 2 个提交")]; },
     },
     {
       id: "task-merged-dirty",
@@ -703,17 +703,17 @@ func (s *Server) Search(query string) ([]string, error) {
       },
       stage: "merged",
       progressPercent: 85,
-      get statusSummary() { return mockText("PR #35 已合并 · 但有 1 个未提交改动"); },
+      get statusSummary() { return mockText("PR #35 已合并 · 1 项未提交变更"); },
       steps: [
         { key: "created", get label() { return mockText("已创建"); }, state: "done", get detail() { return mockText("已创建"); } },
         { key: "edited", get label() { return tr("已编辑"); }, state: "done", get detail() { return mockText("已完成编辑"); } },
-        { key: "pr", get label() { return mockText("已提 PR"); }, state: "done", detail: "PR #35" },
+        { key: "pr", get label() { return mockText("已创建 PR"); }, state: "done", detail: "PR #35" },
         { key: "merged", get label() { return tr("已合并"); }, state: "done", get detail() { return mockText("PR #35 已合并"); } },
-        { key: "cleanable", get label() { return tr("可清理"); }, state: "warning", get detail() { return mockText("存在未提交改动"); } },
+        { key: "cleanable", get label() { return tr("可清理"); }, state: "warning", get detail() { return mockText("存在未提交变更"); } },
       ],
       canCleanSafely: false,
-      get cleanBlockReason() { return mockText("工作区仍有 1 个未提交改动，清理前请确认"); },
-      get warnings() { return [mockText("工作区仍有 1 个未提交改动，清理前请确认")]; },
+      get cleanBlockReason() { return mockText("工作区有 1 项未提交变更，请在清理前确认是否保留"); },
+      get warnings() { return [mockText("工作区有 1 项未提交变更，请在清理前确认是否保留")]; },
     },
     {
       id: "wt-prunable-old",
@@ -739,16 +739,16 @@ func (s *Server) Search(query string) ([]string, error) {
       lastActivityAt: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString(),
       stage: "cleanable",
       progressPercent: 100,
-      get statusSummary() { return mockText("目录已失效 · 可一键修剪"); },
+      get statusSummary() { return mockText("目录已失效 · 可移除记录"); },
       steps: [
         { key: "created", get label() { return mockText("已创建"); }, state: "done", get detail() { return mockText("已创建"); } },
-        { key: "edited", get label() { return tr("已编辑"); }, state: "skipped", get detail() { return mockText("目录已丢失"); } },
-        { key: "pr", get label() { return mockText("已提 PR"); }, state: "skipped", get detail() { return mockText("无关联 PR"); } },
+        { key: "edited", get label() { return tr("已编辑"); }, state: "skipped", get detail() { return mockText("目录不存在"); } },
+        { key: "pr", get label() { return mockText("已创建 PR"); }, state: "skipped", get detail() { return mockText("无关联 PR"); } },
         { key: "merged", get label() { return tr("已合并"); }, state: "skipped", get detail() { return mockText("已失效"); } },
-        { key: "cleanable", get label() { return tr("可清理"); }, state: "active", get detail() { return mockText("可修剪残影"); } },
+        { key: "cleanable", get label() { return tr("可清理"); }, state: "active", get detail() { return mockText("可移除记录"); } },
       ],
       canCleanSafely: true,
-      get cleanReason() { return mockText("目录已不存在，可安全修剪 Git 残留记录"); },
+      get cleanReason() { return mockText("工作树目录已不存在，可移除对应的 Git 记录"); },
     },
   ];
 
@@ -797,7 +797,7 @@ func (s *Server) Search(query string) ([]string, error) {
       fetched: false,
       updated: false,
       mainDirty: false,
-      get message() { return mockText("普通文件夹模式（未初始化 Git）"); },
+      get message() { return mockText("本地文件夹（未初始化 Git）"); },
       syncedAt: new Date().toISOString(),
     },
   };
@@ -1155,28 +1155,28 @@ func (s *Server) Search(query string) ([]string, error) {
     "AppService.CreateFile": (wtPath: string, relPath: string, initialContent = "") => {
       const trimmed = relPath.trim().replace(/\\/g, "/");
       if (!trimmed) throw new Error(tr("文件名不能为空"));
-      if (trimmed.endsWith("/")) throw new Error(tr("请输入具体文件名，不能以目录结尾"));
-      if (trimmed.startsWith("/")) throw new Error(mockText("非法文件路径"));
+      if (trimmed.endsWith("/")) throw new Error(tr("请在路径末尾输入文件名"));
+      if (trimmed.startsWith("/")) throw new Error(mockText("文件路径无效"));
       const parts = trimmed.split("/");
       const stack: string[] = [];
       for (const seg of parts) {
         if (!seg || seg === ".") continue;
-        if (seg === "..") throw new Error(mockText("非法文件路径"));
+        if (seg === "..") throw new Error(mockText("文件路径无效"));
         stack.push(seg);
       }
-      if (stack.length === 0) throw new Error(mockText("非法文件名"));
+      if (stack.length === 0) throw new Error(mockText("文件名无效"));
       const last = stack[stack.length - 1]!;
       if (!last.includes(".")) {
         stack[stack.length - 1] = `${last}.md`;
       }
       const norm = stack.join("/");
       if (!filesByRoot[wtPath]) filesByRoot[wtPath] = { ...baseFiles };
-      if (norm in filesByRoot[wtPath]) throw new Error(mockText("同名文件已存在"));
+      if (norm in filesByRoot[wtPath]) throw new Error(mockText("已存在同名文件"));
       if (
         dirsByRoot[wtPath]?.has(norm) ||
         Object.keys(filesByRoot[wtPath]).some((p) => p.startsWith(norm + "/"))
       ) {
-        throw new Error(mockText("存在同名文件夹，请换一个文件名"));
+        throw new Error(mockText("已存在同名文件夹，请使用其他文件名"));
       }
       const fileName = norm.split("/").pop() ?? norm;
       const { kind } = classifyPreviewFile(fileName);
@@ -1192,24 +1192,24 @@ func (s *Server) Search(query string) ([]string, error) {
     "AppService.CreateDir": (wtPath: string, relPath: string) => {
       const trimmed = relPath.trim().replace(/\\/g, "/").replace(/\/+$/, "");
       if (!trimmed) throw new Error(tr("文件夹名不能为空"));
-      if (trimmed.startsWith("/")) throw new Error(mockText("非法文件夹路径"));
+      if (trimmed.startsWith("/")) throw new Error(mockText("文件夹路径无效"));
       const parts = trimmed.split("/");
       const stack: string[] = [];
       for (const seg of parts) {
         if (!seg || seg === ".") continue;
-        if (seg === "..") throw new Error(mockText("非法文件夹路径"));
+        if (seg === "..") throw new Error(mockText("文件夹路径无效"));
         stack.push(seg);
       }
-      if (stack.length === 0) throw new Error(mockText("非法文件夹名"));
+      if (stack.length === 0) throw new Error(mockText("文件夹名称无效"));
       const norm = stack.join("/");
       if (!filesByRoot[wtPath]) filesByRoot[wtPath] = { ...baseFiles };
       if (!dirsByRoot[wtPath]) dirsByRoot[wtPath] = new Set();
-      if (norm in filesByRoot[wtPath]) throw new Error(mockText("存在同名文件，请换一个名称"));
+      if (norm in filesByRoot[wtPath]) throw new Error(mockText("已存在同名文件，请使用其他名称"));
       if (
         dirsByRoot[wtPath].has(norm) ||
         Object.keys(filesByRoot[wtPath]).some((p) => p.startsWith(norm + "/"))
       ) {
-        throw new Error(mockText("同名文件夹已存在"));
+        throw new Error(mockText("已存在同名文件夹"));
       }
       dirsByRoot[wtPath].add(norm);
       return norm;
@@ -1547,7 +1547,7 @@ func (s *Server) Search(query string) ([]string, error) {
     },
     "AppService.CreateTask": (repoPath: string, title: string): TaskInfo => {
       if (repoPath === plainRoot && !plainRepoInfo.isGitRepo) {
-        throw new Error(mockText("当前目录尚未初始化 Git，请先点击「初始化 Git」后再开启独立草稿"));
+        throw new Error(mockText("当前文件夹尚未初始化 Git。请先初始化 Git，再创建独立草稿。"));
       }
       const id = "task-" + Date.now();
       const wt = `/.iris/worktrees/${repoPath === plainRoot ? "plain" : "demo"}/${id}`;
@@ -1604,7 +1604,7 @@ index 0000000..c51f0a2
 +
 +- [x] 完成 ` + "`go test ./...`" + ` 全部单元测试
 +- [x] 完成 1280×820 与 860×640 双视口及深浅双色像素走查
-+- [x] 验证对比改动弹窗在宽屏双栏与窄屏单栏间无缝自适应
++- [x] 验证变更对比窗口在双栏与单栏布局间自动切换
 +- [ ] 打包签名 macOS .app 产物`;
 
       if (relPath === "项目规划/产品路线图.md") return roadmapDiff;
@@ -1629,11 +1629,11 @@ index 0000000..c51f0a2
         pushed: true,
         pr: found.pr,
         hasRemotePr: true,
-        prompt: getLocale() === "en" ? `Check formatting and wiki links, then safely merge PR #42 (${found.title}).` : `你正在协助合并知识库审核请求 #42（${found.title}）。请检查格式、双链并安全合并。`,
+        prompt: getLocale() === "en" ? `Check formatting and wiki links, then safely merge PR #42 (${found.title}).` : `请合并知识库审核请求 #42（${found.title}）。请检查格式、双链并安全合并。`,
       };
     },
     "AppService.GenerateMergePrompt": (_repoPath: string, taskId: string) =>
-      getLocale() === "en" ? `Check formatting and wiki links for ${taskId}, then squash merge if there are no semantic conflicts.` : `你正在协助合并任务 ${taskId}。请检查格式与双链，无语义冲突后 Squash Merge。`,
+      getLocale() === "en" ? `Check formatting and wiki links for ${taskId}, then squash merge if there are no semantic conflicts.` : `请合并任务 ${taskId}。请检查格式与双链，无语义冲突后 Squash Merge。`,
     "AppService.DiscardTask": (repoPath: string, taskId: string) => {
       if (repoPath === plainRoot) {
         plainTasks = plainTasks.filter((t) => t.id !== taskId);
@@ -1687,7 +1687,7 @@ index 0000000..c51f0a2
       return handlers["AppService.GetMainBranchStatus"]!(repoPath) as MainBranchStatus;
     },
     "AppService.MoveMainChangesToDraft": (repoPath: string, title: string): TaskInfo => {
-      const created = handlers["AppService.CreateTask"]!(repoPath, title || tr("从主分支转出的草稿")) as TaskInfo;
+      const created = handlers["AppService.CreateTask"]!(repoPath, title || tr("来自主分支的草稿")) as TaskInfo;
       if (repoPath === mainRoot && filesByRoot[mainRoot]) {
         filesByRoot[created.worktreePath] = { ...filesByRoot[mainRoot] };
         const st = handlers["AppService.GetMainBranchStatus"]!(repoPath) as MainBranchStatus;
@@ -1742,15 +1742,15 @@ index 0000000..c51f0a2
             createdAt: t.createdAt,
             stage: t.changedFiles.length > 0 ? "edited" : "created",
             progressPercent: t.changedFiles.length > 0 ? 40 : 20,
-            statusSummary: t.changedFiles.length > 0 ? tr("{0} 未提交", t.changedFiles.length) : mockText("暂无改动 · 基于 main"),
+            statusSummary: t.changedFiles.length > 0 ? tr("{0} 未提交", t.changedFiles.length) : mockText("暂无变更 · 基于 main"),
             steps: [
-              { key: "created", label: mockText("已创建"), state: t.changedFiles.length > 0 ? "done" : "active", detail: mockText("干净副本") },
+              { key: "created", label: mockText("已创建"), state: t.changedFiles.length > 0 ? "done" : "active", detail: mockText("无本地变更") },
               { key: "edited", label: tr("已编辑"), state: t.changedFiles.length > 0 ? "active" : "pending", detail: t.changedFiles.length > 0 ? tr("{0} 未提交", t.changedFiles.length) : mockText("待编辑") },
               { key: "committed", label: tr("已提交"), state: "pending", detail: mockText("待提交") },
               { key: "cleanable", label: mockText("已合并 / 可清理"), state: "pending", detail: mockText("合并后可清理") },
             ],
             canCleanSafely: false,
-            cleanBlockReason: mockText("存在尚未合并的本地改动"),
+            cleanBlockReason: mockText("存在未合并的本地变更"),
           })),
         };
       }
@@ -1793,7 +1793,7 @@ index 0000000..c51f0a2
               steps: [
                 { key: "created", label: mockText("已创建"), state: "done", detail: mockText("已创建") },
                 { key: "edited", label: tr("已编辑"), state: "done", detail: tr("已编辑") },
-                { key: "pr", label: mockText("已提 PR"), state: "active", detail: `PR #${t.pr.number} · ${tr("审核中")}` },
+                { key: "pr", label: mockText("已创建 PR"), state: "active", detail: `PR #${t.pr.number} · ${tr("审核中")}` },
                 { key: "merged", label: tr("已合并"), state: "pending", detail: mockText("待合并") },
                 { key: "cleanable", label: tr("可清理"), state: "pending", detail: mockText("合并后可清理") },
               ],
@@ -1832,17 +1832,17 @@ index 0000000..c51f0a2
             progressPercent: hasEdits ? 40 : 20,
             statusSummary: hasEdits
               ? tr("{0} 未提交", uncommitted) + tr(" · 领先 {0}", 1)
-              : mockText("暂无改动 · 基于 main"),
+              : mockText("暂无变更 · 基于 main"),
             steps: [
               { key: "created", label: mockText("已创建"), state: hasEdits ? "done" : "active", detail: mockText("已创建") },
               { key: "edited", label: tr("已编辑"), state: hasEdits ? "active" : "pending", detail: hasEdits ? tr("{0} 未提交", uncommitted) : mockText("待编辑") },
-              { key: "pr", label: mockText("已提 PR"), state: "pending", detail: mockText("待提交") },
+              { key: "pr", label: mockText("已创建 PR"), state: "pending", detail: mockText("待提交") },
               { key: "merged", label: tr("已合并"), state: "pending", detail: mockText("待合并") },
               { key: "cleanable", label: tr("可清理"), state: "pending", detail: mockText("合并后可清理") },
             ],
             canCleanSafely: false,
-            cleanBlockReason: hasEdits ? mockText("存在尚未合并的本地改动") : mockText("暂无改动（干净副本，如不再需要可随时放弃）"),
-            warnings: isExternal ? [mockText("落后 main 1 次提交")] : undefined,
+            cleanBlockReason: hasEdits ? mockText("存在未合并的本地变更") : mockText("当前草稿无变更。如无需保留，可删除草稿。"),
+            warnings: isExternal ? [mockText("落后 main 分支 1 个提交")] : undefined,
           };
         }),
         ...extraMockStatuses.filter((item) => item.isPrunable),
@@ -1878,10 +1878,10 @@ index 0000000..c51f0a2
       const extFound = extraMockStatuses.find((s) => s.worktreePath === worktreePath);
       if (extFound) {
         if (!extFound.isManaged && !allowExternal) {
-          throw new Error(mockText("安全保护：该 Worktree 由外部工具创建，需明确确认后才能清理"));
+          throw new Error(mockText("该工作树由外部工具创建，清理前需明确确认"));
         }
         if (extFound.isDirty && !force) {
-          throw new Error(mockText("该 Worktree 存在未提交改动，如需丢弃未提交内容请勾选强制清理"));
+          throw new Error(mockText("工作树中存在未提交变更。如需继续，请确认丢弃这些变更。"));
         }
         tasks = tasks.filter((t) => t.worktreePath !== worktreePath);
         extraMockStatuses = extraMockStatuses.filter((s) => s.worktreePath !== worktreePath);
@@ -1890,10 +1890,10 @@ index 0000000..c51f0a2
       const taskFound = tasks.find((t) => t.worktreePath === worktreePath);
       if (taskFound) {
         if (taskFound.owner === "external" && !allowExternal) {
-          throw new Error(mockText("安全保护：该 Worktree 由外部工具创建，需明确确认后才能清理"));
+          throw new Error(mockText("该工作树由外部工具创建，清理前需明确确认"));
         }
         if (taskFound.changedFiles.some((f) => !f.committed) && !force) {
-          throw new Error(mockText("该 Worktree 存在未提交改动，如需丢弃未提交内容请勾选强制清理"));
+          throw new Error(mockText("工作树中存在未提交变更。如需继续，请确认丢弃这些变更。"));
         }
         tasks = tasks.filter((t) => t.worktreePath !== worktreePath);
       }
@@ -1936,8 +1936,8 @@ index 0000000..c51f0a2
           chunk,
           timestamp: new Date().toISOString(),
         } satisfies LogEvent);
-      send("running", `\x1b[36m▸\x1b[39m ${getLocale() === "en" ? `Started local ${runner} agent. Editing files…` : `已启动本机 ${runner} Agent，正在修改文件...`}\n`);
-      window.setTimeout(() => send("done", `\x1b[32m✓\x1b[39m ${getLocale() === "en" ? `Agent edits complete. Files refreshed.` : `Agent 修改已完成，已自动刷新内容。`}\n`), 900);
+      send("running", `\x1b[36m▸\x1b[39m ${getLocale() === "en" ? `Started local ${runner} agent. Editing files…` : `${runner} 已启动，正在编辑文件…`}\n`);
+      window.setTimeout(() => send("done", `\x1b[32m✓\x1b[39m ${getLocale() === "en" ? `Agent edits complete. Files refreshed.` : `Agent 编辑已完成，文档已刷新。`}\n`), 900);
     },
     "AppService.IngestToProject": (
       repoPath: string,
@@ -1950,13 +1950,13 @@ index 0000000..c51f0a2
         ...input.urls.map((u) => new URL(u).host),
         ...input.texts.map((_, i) => `pasted-${i + 1}.md`),
       ];
-      if (names.length === 0) throw new Error(mockText("没有可整理的内容"));
-      const title = getLocale() === "en" ? `Import: ${names[0]} (${names.length})` : names.length > 1 ? `整理收件：${names[0]} 等 ${names.length} 项` : `整理收件：${names[0] ?? "粘贴内容"}`;
+      if (names.length === 0) throw new Error(mockText("请添加需要整理的资料"));
+      const title = getLocale() === "en" ? `Import: ${names[0]} (${names.length})` : names.length > 1 ? `导入资料：${names[0]} 等 ${names.length} 项` : `导入资料：${names[0] ?? "粘贴内容"}`;
       const task = handlers["AppService.CreateTask"]!(repoPath, title) as TaskInfo;
       const send = (status: string, chunk: string) =>
         emit("agent:log", { taskId: task.id, mode: "edit", runner, status, chunk, timestamp: new Date().toISOString() } satisfies LogEvent);
       window.setTimeout(() => {
-        send("running", `\x1b[36m▸\x1b[39m ${getLocale() === "en" ? `Started ${runner} import. Analyzing ${names.length} items…` : `已启动本机 ${runner} 收件整理 Agent，正在分析 ${names.length} 项…`}\n`);
+        send("running", `\x1b[36m▸\x1b[39m ${getLocale() === "en" ? `Started ${runner} import. Analyzing ${names.length} items…` : `${runner} 已启动，正在分析 ${names.length} 项资料…`}\n`);
         window.setTimeout(() => {
           const files = filesByRoot[task.worktreePath] ?? (filesByRoot[task.worktreePath] = {});
           const folder = getLocale() === "en" ? "Imports" : "收件整理";
@@ -1965,7 +1965,7 @@ index 0000000..c51f0a2
           }
           task.changedFiles = names.map((n) => ({ path: `${folder}/${n}`, status: "A", committed: false }));
           send("running", getLocale() === "en" ? "\nMoving files…\n" : "\n正在按整理方案移动文件…\n");
-          send("done", `\n\x1b[32m✓\x1b[39m ${getLocale() === "en" ? "Import complete." : "收件整理完成。"}${names.map((n) => `\n  ✓ ${folder}/${n}`).join("")}\n`);
+          send("done", `\n\x1b[32m✓\x1b[39m ${getLocale() === "en" ? "Import complete." : "资料导入已完成。"}${names.map((n) => `\n  ✓ ${folder}/${n}`).join("")}\n`);
         }, 1400);
       }, 50);
       return {
@@ -1986,7 +1986,7 @@ index 0000000..c51f0a2
           chunk,
           timestamp: new Date().toISOString(),
         } satisfies LogEvent);
-      send("running", `\x1b[36m▸\x1b[39m ${getLocale() === "en" ? `Started ${runner}. Checking for merge conflicts…` : `已启动本机 ${runner} Agent，正在检查合并冲突...`}\n`);
+      send("running", `\x1b[36m▸\x1b[39m ${getLocale() === "en" ? `Started ${runner}. Checking for merge conflicts…` : `${runner} 已启动，正在检查合并冲突…`}\n`);
       window.setTimeout(() => send("done", `\x1b[32m✓\x1b[39m ${getLocale() === "en" ? `No semantic conflicts. Ready to merge.` : `无语义冲突，已完成合并准备。`}\n`), 900);
     },
     "AppService.StopMergeAgent": () => true,
@@ -2020,7 +2020,7 @@ index 0000000..c51f0a2
       });
       send("running", "");
       window.setTimeout(() => {
-        const reply = getLocale() === "en" ? `I checked “${message}” in the current worktree. See [[README]] for the index.` : `收到你的追问「${message}」。已基于当前 Worktree 上下文完成核对与补充：
+        const reply = getLocale() === "en" ? `I checked “${message}” in the current worktree. See [[README]] for the index.` : `已根据「${message}」检查当前工作树并更新文档。
 
 - 已同步更新对应文档，可跳转 [[README]] 查看索引
 - 校验命令示例：
@@ -2029,7 +2029,7 @@ index 0000000..c51f0a2
 git status --short
 \`\`\`
 
-你可以随时在正文区查看最新内容。`;
+最新内容已在文档中更新。`;
         thread.push({
           id: `a-${Date.now()}`,
           role: "assistant",
@@ -2065,7 +2065,7 @@ git status --short
     "AppService.StartUpdateDownload": () => {
       if (mockUpdateState.status === "downloading" || mockUpdateState.status === "ready") return;
       if (!mockUpdateState.latestVersion) {
-        throw new Error(mockText("当前没有可下载的新版本"));
+        throw new Error(mockText("暂无可下载的更新"));
       }
       if (mockDownloadTimer) {
         window.clearInterval(mockDownloadTimer);
@@ -2115,7 +2115,7 @@ git status --short
     "AppService.GetActiveAgentCount": () => mockActiveAgentCount,
     "AppService.RelaunchToUpdate": () => {
       if (mockUpdateState.status !== "ready") {
-        throw new Error(mockText("更新尚未下载完成"));
+        throw new Error(mockText("更新包尚未下载完成"));
       }
       mockUpdateState = {
         status: "idle",

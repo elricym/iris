@@ -306,7 +306,7 @@ func (s *AppService) GetWorktreeStatuses(repoPath string, refreshRemote bool) (w
 // CleanupWorktree safely removes a worktree (and optionally its local branch), refusing active Agent directories.
 func (s *AppService) CleanupWorktree(repoPath, worktreePath, branchName string, allowExternal, deleteBranch, force bool) error {
 	if s.runner != nil && s.runner.HasActiveWorkDir(worktreePath) {
-		return errors.New(i18n.T("当前目录有正在运行的 AI Agent 任务，请先停止后再清理"))
+		return errors.New(i18n.T("当前文件夹中有 AI 任务正在运行。请先停止任务，再清理草稿。"))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -325,7 +325,7 @@ func (s *AppService) CleanupWorktreesBatch(repoPath string, items []workspace.Cl
 				WorktreePath: it.WorktreePath,
 				Branch:       it.Branch,
 				Success:      false,
-				Error:        i18n.T("当前目录有正在运行的 AI Agent 任务，已跳过清理"),
+				Error:        i18n.T("当前文件夹中有 AI 任务正在运行，已跳过清理。"),
 			})
 			continue
 		}
@@ -371,7 +371,7 @@ func (s *AppService) MoveMainChangesToDraft(repoPath, title string) (workspace.T
 // RunMergeAgent launches a local AI Agent CLI (agy, claude, codex, gemini) to execute the merge prompt.
 func (s *AppService) RunMergeAgent(taskID, runnerName, workDir, prompt string) error {
 	if workDir == "" || prompt == "" {
-		return errors.New(i18n.T("缺少任务目录或合并 Prompt"))
+		return errors.New(i18n.T("缺少任务目录或合并指令"))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	repoRoot, _ := gitcli.MainRepoRoot(ctx, workDir)
@@ -382,7 +382,7 @@ func (s *AppService) RunMergeAgent(taskID, runnerName, workDir, prompt string) e
 		opts.Verify = func(ctx context.Context) agent.VerifyResult {
 			res, err := s.wm.VerifyTaskMerged(ctx, repoRoot, taskID)
 			if err != nil {
-				return agent.VerifyResult{Message: fmt.Sprintf(i18n.T("Agent 已结束，但无法核对合并结果：%v"), err)}
+				return agent.VerifyResult{Message: fmt.Sprintf(i18n.T("Agent 任务已结束，无法验证合并结果：%v"), err)}
 			}
 			return agent.VerifyResult{OK: res.Merged, Message: res.Message}
 		}
@@ -400,7 +400,7 @@ func (s *AppService) RunEditAgent(taskID, runnerName, workDir, taskTitle, active
 		return errors.New(i18n.T("缺少工作目录"))
 	}
 	if instruction == "" {
-		return errors.New(i18n.T("请输入修改指令"))
+		return errors.New(i18n.T("请输入编辑指令"))
 	}
 	prompt := agent.BuildEditPrompt(agent.EditPromptInput{
 		WorktreePath: workDir,
@@ -431,10 +431,10 @@ type IngestResult struct {
 // lands in inbox/. Progress streams as "edit" AgentLog events for the new draft's task ID.
 func (s *AppService) IngestToProject(repoPath, runnerName string, input workspace.IngestInput) (IngestResult, error) {
 	if input.IsEmpty() {
-		return IngestResult{}, errors.New(i18n.T("没有可整理的内容"))
+		return IngestResult{}, errors.New(i18n.T("请添加需要整理的资料"))
 	}
 	if gitcli.LookBinary(runnerName) == "" {
-		return IngestResult{}, fmt.Errorf(i18n.T("未在本机检测到 `%s` CLI，请先安装或换一个 Agent"), runnerName)
+		return IngestResult{}, fmt.Errorf(i18n.T("未检测到 `%s` 命令行工具。请安装该工具或选择其他 Agent。"), runnerName)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	task, err := s.wm.CreateTask(ctx, repoPath, ingestTitle(input))
@@ -472,8 +472,8 @@ func (s *AppService) IngestToProject(repoPath, runnerName string, input workspac
 
 	opts := agent.RunOptions{
 		AllowWebFetch: len(batch.URLs) > 0,
-		StartMessage:  fmt.Sprintf(i18n.T("已启动本机 %s 收件整理 Agent，正在分析 %d 个文件、%d 个链接…\n"), runnerName, len(batch.Items), len(batch.URLs)),
-		VerifyMessage: i18n.T("\n正在按整理方案移动文件…\n"),
+		StartMessage:  fmt.Sprintf(i18n.T("%s 已启动，正在分析 %d 个文件和 %d 个链接…\n"), runnerName, len(batch.Items), len(batch.URLs)),
+		VerifyMessage: i18n.T("\n正在按导入方案移动文件…\n"),
 		Verify: func(context.Context) agent.VerifyResult {
 			apply()
 			if applyErr != nil {
@@ -485,7 +485,7 @@ func (s *AppService) IngestToProject(repoPath, runnerName string, input workspac
 	emit := func(ev agent.LogEvent) {
 		if ev.Status == "stopped" || ev.StartFailed {
 			apply()
-			ev.Chunk += fmt.Sprintf(i18n.T("已把暂存文件放进 %s/，没有丢失。\n"), workspace.InboxFallbackDir)
+			ev.Chunk += fmt.Sprintf(i18n.T("暂存文件已保留在 %s/ 目录中。\n"), workspace.InboxFallbackDir)
 		}
 		if win := s.getWindow(); win != nil {
 			_ = AgentLog.Emit(win, ev)
@@ -520,20 +520,20 @@ func ingestTitle(in workspace.IngestInput) string {
 		}
 	}
 	if first == "" {
-		return i18n.T("整理收件：粘贴内容")
+		return i18n.T("导入资料：粘贴的文本")
 	}
 	if r := []rune(first); len(r) > 24 {
 		first = string(r[:24]) + "…"
 	}
 	if total > 1 {
-		return fmt.Sprintf(i18n.T("整理收件：%s 等 %d 项"), first, total)
+		return fmt.Sprintf(i18n.T("导入资料：%s 等 %d 项"), first, total)
 	}
-	return i18n.T("整理收件：") + first
+	return i18n.T("导入资料：") + first
 }
 
 func describeInboxResult(r workspace.InboxApplyResult) string {
 	var b strings.Builder
-	b.WriteString(i18n.T("收件整理完成。"))
+	b.WriteString(i18n.T("资料导入已完成。"))
 	if r.Summary != "" {
 		b.WriteString(r.Summary)
 	}
@@ -542,18 +542,18 @@ func describeInboxResult(r workspace.InboxApplyResult) string {
 		fmt.Fprintf(&b, "  ✓ %s\n", mv.To)
 	}
 	if n := len(r.Consumed); n > 0 {
-		fmt.Fprintf(&b, i18n.T("  ✓ %d 段粘贴内容已整理进笔记\n"), n)
+		fmt.Fprintf(&b, i18n.T("  ✓ 已将 %d 段粘贴文本整理为笔记\n"), n)
 	}
 	if !r.HadPlan && len(r.Leftovers) > 0 {
-		fmt.Fprintf(&b, i18n.T("Agent 没有给出移动方案，原始文件已放进 %s/。\n"), workspace.InboxFallbackDir)
+		fmt.Fprintf(&b, i18n.T("Agent 未提供移动方案。原始文件已保存至 %s/ 目录。\n"), workspace.InboxFallbackDir)
 	}
 	for _, l := range r.Leftovers {
-		fmt.Fprintf(&b, i18n.T("  • %s（待你确认位置）\n"), l)
+		fmt.Fprintf(&b, i18n.T("  • %s（待确认存放位置）\n"), l)
 	}
 	for _, rej := range r.Rejected {
 		fmt.Fprintf(&b, i18n.T("  ! 已忽略：%s\n"), rej)
 	}
-	b.WriteString(i18n.T("所有改动都在独立草稿里，确认无误后再提交审核。"))
+	b.WriteString(i18n.T("所有变更均已保存至独立草稿。请在提交前检查变更。"))
 	return b.String()
 }
 
@@ -613,24 +613,24 @@ func (s *AppService) OpenExternalURL(rawURL string) error {
 func parseExternalURL(rawURL string) (*url.URL, error) {
 	trimmed := strings.TrimSpace(rawURL)
 	if trimmed == "" {
-		return nil, errors.New(i18n.T("空的链接地址"))
+		return nil, errors.New(i18n.T("链接地址不能为空"))
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil {
-		return nil, fmt.Errorf(i18n.T("无效的链接地址: %w"), err)
+		return nil, fmt.Errorf(i18n.T("链接地址无效：%w"), err)
 	}
 	scheme := strings.ToLower(u.Scheme)
 	switch scheme {
 	case "http", "https":
 		if u.Host == "" {
-			return nil, errors.New(i18n.T("无效的网页链接"))
+			return nil, errors.New(i18n.T("网页链接无效"))
 		}
 	case "mailto":
 		if u.Opaque == "" && u.Path == "" {
-			return nil, errors.New(i18n.T("无效的邮箱链接"))
+			return nil, errors.New(i18n.T("电子邮件链接无效"))
 		}
 	default:
-		return nil, fmt.Errorf(i18n.T("不支持打开该协议链接: %s"), u.Scheme)
+		return nil, fmt.Errorf(i18n.T("不支持此链接协议：%s"), u.Scheme)
 	}
 	return u, nil
 }
@@ -948,7 +948,7 @@ func (svc *AppService) installMenu() {
 					},
 				},
 				{
-					Label: i18n.T("设为默认文件打开应用"),
+					Label: i18n.T("将 Iris 设为默认应用"),
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						if win := svc.getWindow(); win != nil {
 							win.Show()
@@ -963,10 +963,10 @@ func (svc *AppService) installMenu() {
 							)
 							if cur.IsDefault {
 								st, err = fileassoc.RestoreDefaultMarkdownApp()
-								msg = i18n.T("已恢复此前的默认打开方式")
+								msg = i18n.T("已恢复原有的默认应用设置")
 							} else {
 								st, err = fileassoc.SetDefaultMarkdownApp()
-								msg = i18n.T("已将 Iris 设为默认文件打开应用")
+								msg = i18n.T("已将 Iris 设为默认应用")
 							}
 							ev := fileassoc.DefaultAppChangeEvent{Status: st}
 							if err != nil {

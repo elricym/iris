@@ -46,7 +46,7 @@ export function UpdateButton({
   );
 
   if (status === "available" && latestVersion) {
-    const title = tr("Iris {0} 可用{1}。点击在后台下载，不影响使用", versionTag, currentTag ? tr("（当前 {0}）", currentTag) : "");
+    const title = tr("Iris {0} 已发布{1}。选择此项可在后台下载更新。", versionTag, currentTag ? tr("（当前版本：{0}）", currentTag) : "");
     return (
       <button type="button" className={`${base} update-btn-available`} onClick={onDownload} title={title} aria-label={title}>
         <ArrowUpCircle size={13} aria-hidden="true" />
@@ -82,7 +82,7 @@ export function UpdateButton({
   }
 
   if (status === "ready") {
-    const title = tr("Iris {0} 已下载。点击保存草稿并重启完成更新；不点也会在下次退出时自动更新", versionTag);
+    const title = tr("Iris {0} 已下载。可保存草稿并重启以安装更新，或在下次退出时自动安装。", versionTag);
     return (
       <button
         type="button"
@@ -93,13 +93,13 @@ export function UpdateButton({
         aria-label={title}
       >
         <RotateCw size={13} className={relaunching ? "icon-spin" : undefined} aria-hidden="true" />
-        {relaunching ? labels(tr("正在重启…"), tr("重启中")) : labels(tr("重启以完成更新"), tr("重启更新"))}
+        {relaunching ? labels(tr("正在重启…"), tr("正在重启…")) : labels(tr("重启以完成更新"), tr("重启并更新"))}
       </button>
     );
   }
 
   if (status === "error" && latestVersion) {
-    const title = tr("下载 Iris {0} 失败：{1}。点击重试", versionTag, error || tr("请检查网络连接"));
+    const title = tr("下载 Iris {0} 失败：{1}。请重试。", versionTag, error || tr("请检查网络连接"));
     return (
       <button type="button" className={`${base} update-btn-error`} onClick={onDownload} title={title} aria-label={title}>
         <AlertCircle size={13} aria-hidden="true" />

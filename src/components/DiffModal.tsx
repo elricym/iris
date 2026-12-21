@@ -111,7 +111,7 @@ function HunkSection({
   wrap: boolean;
 }) {
   const startLine = hunk.newStart > 0 ? hunk.newStart : hunk.oldStart;
-  const locationLabel = startLine > 0 ? tr("第 {0} 行起", startLine) : tr("文件变更");
+  const locationLabel = startLine > 0 ? tr("从第 {0} 行开始", startLine) : tr("文件变更");
 
   return (
     <section className="diff-hunk">
@@ -225,9 +225,9 @@ function FileDiffSection({
       ) : null}
 
       {file.isBinary ? (
-        <div className="diff-empty-note">{tr("二进制文件已变更，暂不支持逐行文本对比。")}</div>
+        <div className="diff-empty-note">{tr("二进制文件已变更，不支持逐行对比。")}</div>
       ) : file.hunks.length === 0 ? (
-        <div className="diff-empty-note">{tr("文件属性已变更，无文本内容差异。")}</div>
+        <div className="diff-empty-note">{tr("仅文件属性发生变更，文本内容未变。")}</div>
       ) : (
         file.hunks.map((hunk, idx) => (
           <HunkSection key={idx} hunk={hunk} mode={mode} wrap={wrap} />
@@ -440,7 +440,7 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
           <span className="diff-dialog-title-text">{tr("变更对比 ·")} {task.title}</span>
         </>
       }
-      subtitle={tr("正式版 → 这份草稿「{0}」", task.title)}
+      subtitle={tr("正式版 → 草稿「{0}」", task.title)}
       footer={
         <div className="diff-dialog-footer">
           <div className="diff-footer-meta">
@@ -451,7 +451,7 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
               </>
             ) : null}
             {autoCollapsed ? (
-              <span className="diff-compact-hint">{tr("窗口较窄，已自动切换为单栏视图")}</span>
+              <span className="diff-compact-hint">{tr("窗口宽度不足，已切换至单栏视图")}</span>
             ) : null}
           </div>
           <button type="button" className="btn" onClick={onClose}>
@@ -613,8 +613,8 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
                   onClick={() => setPreferredMode("split")}
                   title={
                     autoCollapsed
-                      ? tr("双栏对比（当前窗口较窄，拉宽后自动恢复双栏）")
-                      : tr("左右双栏对比")
+                      ? tr("双栏对比（窗口宽度足够时自动恢复）")
+                      : tr("双栏对比")
                   }
                 >
                   <Columns2 size={13} aria-hidden="true" />
@@ -625,7 +625,7 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
                   className={`diff-mode-btn ${preferredMode === "unified" ? "is-active" : ""}`}
                   aria-pressed={preferredMode === "unified"}
                   onClick={() => setPreferredMode("unified")}
-                  title={tr("单栏合并对比")}
+                  title={tr("单栏对比")}
                 >
                   <Rows3 size={13} aria-hidden="true" />
                   <span className="diff-mode-label">{tr("单栏")}</span>
@@ -652,7 +652,7 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
               <div className="diff-empty-note diff-empty-note--error">{errorText}</div>
             ) : !parsed.isStructured ? (
               <div className="diff-empty-note">
-                {diffText.trim() || tr("暂无可显示的文本差异。")}
+                {diffText.trim() || tr("暂无文本差异")}
               </div>
             ) : (
               <>
@@ -663,7 +663,7 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
                       <span className="diff-col-branch">{baseLabel}</span>
                     </div>
                     <div className="diff-col-header diff-col-header--right">
-                      <span className="diff-col-label">{tr("这份草稿")}</span>
+                      <span className="diff-col-label">{tr("当前草稿")}</span>
                       <span className="diff-col-branch">{draftLabel}</span>
                     </div>
                   </div>

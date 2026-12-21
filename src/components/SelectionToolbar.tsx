@@ -342,7 +342,7 @@ export function SelectionToolbar({
   function format(kind: Inline) {
     if (!formatState) return;
     if (kind === "link" && /^(?!https?:|mailto:|file:)[a-z][a-z0-9+.-]*:/i.test(text.trim())) {
-      notes.error(tr("请选择网页、邮件或本地文件链接"));
+      notes.error(tr("请输入网页地址、电子邮件地址或本地文件路径"));
       return;
     }
     const spec = formatInline(formatState, kind, text.trim());
@@ -525,14 +525,14 @@ export function SelectionToolbar({
             onClick={() => {
               onAI(
                 view
-                  ? tr("请修改以下选中文字：\n") + quote
-                  : tr("请只解释以下选中文字，不要修改文件：\n") + quote,
+                  ? tr("请修订以下选中文本：\n") + quote
+                  : tr("请解释以下选中文本，保留文件内容不变：\n") + quote,
               );
               close();
             }}
           >
             <Sparkles />
-            {view ? tr("AI 修改") : tr("询问 AI")}
+            {view ? tr("AI 编辑") : tr("询问 AI")}
           </button>
         </>
       )}
@@ -565,7 +565,7 @@ export function SelectionToolbar({
             <textarea
               autoFocus
               aria-label={tr("批注内容")}
-              placeholder={tr("写下批注…")}
+              placeholder={tr("输入批注…")}
               rows={3}
               value={text}
               onChange={(e) => setPopup({ ...popup, text: e.target.value })}

@@ -196,7 +196,7 @@ func hashRepoPath(repoPath string) string {
 
 func normalizeDir(dir string) (string, error) {
 	if strings.TrimSpace(dir) == "" {
-		return "", errors.New(i18n.T("目录路径不能为空"))
+		return "", errors.New(i18n.T("文件夹路径不能为空"))
 	}
 	absDir, err := filepath.Abs(dir)
 	if err != nil {
@@ -204,10 +204,10 @@ func normalizeDir(dir string) (string, error) {
 	}
 	st, err := os.Stat(absDir)
 	if err != nil {
-		return "", fmt.Errorf(i18n.T("无法访问所选目录: %w"), err)
+		return "", fmt.Errorf(i18n.T("无法访问所选文件夹：%w"), err)
 	}
 	if !st.IsDir() {
-		return "", errors.New(i18n.T("所选路径不是有效文件夹"))
+		return "", errors.New(i18n.T("所选路径不是有效的文件夹"))
 	}
 	if resolved, err := filepath.EvalSymlinks(absDir); err == nil {
 		return resolved, nil
@@ -229,7 +229,7 @@ func (m *Manager) OpenRepo(ctx context.Context, dir string) (RepoInfo, error) {
 	defBranch := ""
 	remote := ""
 	mainDirty := false
-	syncMsg := i18n.T("普通文件夹模式（未初始化 Git）")
+	syncMsg := i18n.T("本地文件夹（未初始化 Git）")
 
 	if gitRoot, gitErr := gitcli.RepoRoot(ctx, normDir); gitErr == nil {
 		root = gitRoot
@@ -238,7 +238,7 @@ func (m *Manager) OpenRepo(ctx context.Context, dir string) (RepoInfo, error) {
 		remote = gitcli.RemoteURL(ctx, root)
 		mainDirty = gitcli.IsDirty(ctx, root)
 		if remote != "" {
-			syncMsg = i18n.T("正在后台同步云端…")
+			syncMsg = i18n.T("正在后台同步远程仓库…")
 		} else {
 			syncMsg = i18n.T("本地知识库已打开")
 		}
@@ -328,7 +328,7 @@ func (m *Manager) SyncRepo(ctx context.Context, repoPath string) (RepoInfo, erro
 	}
 	if !info.IsGitRepo {
 		info.LastSync = gitcli.SyncResult{
-			Message:  i18n.T("普通文件夹模式（未初始化 Git，已刷新本地目录）"),
+			Message:  i18n.T("本地文件夹已刷新（未初始化 Git）"),
 			SyncedAt: time.Now().Format(time.RFC3339),
 		}
 		return info, nil
@@ -392,7 +392,7 @@ func makeSlug(title string) string {
 func (m *Manager) CreateTask(ctx context.Context, repoPath, title string) (TaskInfo, error) {
 	root, err := gitcli.RepoRoot(ctx, repoPath)
 	if err != nil {
-		return TaskInfo{}, errors.New(i18n.T("当前目录尚未初始化 Git，请先点击「初始化 Git」后再开启独立草稿"))
+		return TaskInfo{}, errors.New(i18n.T("当前文件夹尚未初始化 Git。请先初始化 Git，再创建独立草稿。"))
 	}
 	if err := gitcli.EnsureInitialCommit(ctx, root, i18n.T("chore: 初始化基线快照")); err != nil {
 		return TaskInfo{}, err
@@ -409,7 +409,7 @@ func (m *Manager) CreateTask(ctx context.Context, repoPath, title string) (TaskI
 
 	title = strings.TrimSpace(title)
 	if title == "" {
-		title = i18n.T("草稿任务 ") + time.Now().Format("01-02 15:04")
+		title = i18n.T("草稿 ") + time.Now().Format("01-02 15:04")
 	}
 
 	now := time.Now()
@@ -665,7 +665,7 @@ func (m *Manager) SubmitTask(ctx context.Context, repoPath, taskID, title, note 
 		}
 	}
 	if target == nil {
-		return SubmitResult{}, errors.New(i18n.T("未找到指定的草稿任务"))
+		return SubmitResult{}, errors.New(i18n.T("未找到指定草稿"))
 	}
 
 	if strings.TrimSpace(title) != "" {
@@ -696,13 +696,13 @@ func (m *Manager) SubmitTask(ctx context.Context, repoPath, taskID, title, note 
 	hasRemote := gitcli.RemoteURL(ctx, root) != ""
 	if hasRemote {
 		if pushErr := gitcli.PushBranch(ctx, target.WorktreePath, target.Branch); pushErr != nil {
-			res.Warning = fmt.Sprintf(i18n.T("本地已提交，但推送远端失败（仍可使用本地 Agent 合并）: %v"), pushErr)
+			res.Warning = fmt.Sprintf(i18n.T("已在本地提交，但推送至远程仓库失败。仍可使用本地 Agent 合并。错误信息：%v"), pushErr)
 		} else {
 			res.Pushed = true
 			prBody := buildPRBody(target.Title, target.Note, filePaths)
 			pr, prErr := gitcli.CreateOrGetPR(ctx, target.WorktreePath, firstNonEmpty(target.BaseBranch, defBranch), target.Branch, target.Title, prBody)
 			if prErr != nil {
-				res.Warning = fmt.Sprintf(i18n.T("分支已推送到远端，但自动创建 PR 失败（请检查 `gh auth status`）: %v"), prErr)
+				res.Warning = fmt.Sprintf(i18n.T("分支已推送，但未能自动创建 PR。请运行 `gh auth status` 检查登录状态。错误信息：%v"), prErr)
 			} else if pr != nil {
 				res.PR = pr
 				res.HasRemotePR = true
@@ -710,7 +710,7 @@ func (m *Manager) SubmitTask(ctx context.Context, repoPath, taskID, title, note 
 			}
 		}
 	} else {
-		res.Warning = i18n.T("当前为纯本地 Git 仓库（未配置 GitHub 远端），已为你提交到独立任务分支并生成本地 Agent 合并 Prompt。")
+		res.Warning = i18n.T("当前仓库未配置 GitHub 远程仓库。变更已提交至独立分支，并已生成本地合并指令。")
 	}
 
 	target.Status = "submitted"
@@ -793,7 +793,7 @@ func (m *Manager) VerifyTaskMerged(ctx context.Context, repoRoot, taskID string)
 		return MergeCheck{}, errors.New(i18n.T("未找到任务"))
 	}
 	base := firstNonEmpty(meta.BaseBranch, gitcli.DefaultBranch(ctx, repoRoot))
-	hint := i18n.T("常见原因：Agent 遇到需要你确认的冲突而主动停下，或合并命令执行失败。请查看上方日志后再试。")
+	hint := i18n.T("合并可能因冲突待确认或命令执行失败而中断。请查看执行日志后重试。")
 
 	prNote := ""
 	hasRemote := gitcli.RemoteURL(ctx, repoRoot) != ""
@@ -812,10 +812,10 @@ func (m *Manager) VerifyTaskMerged(ctx context.Context, repoRoot, taskID string)
 
 	tip := gitcli.ResolveRefSHA(ctx, repoRoot, meta.Branch)
 	if tip == "" {
-		return MergeCheck{Message: prNote + fmt.Sprintf(i18n.T("找不到草稿分支 %s，无法确认合并结果。"), meta.Branch)}, nil
+		return MergeCheck{Message: prNote + fmt.Sprintf(i18n.T("未找到草稿分支 %s，无法验证合并结果。"), meta.Branch)}, nil
 	}
 	if meta.BaseHead != "" && tip == meta.BaseHead {
-		return MergeCheck{Message: i18n.T("这份草稿还没有任何已提交的改动，没有可合并的内容。")}, nil
+		return MergeCheck{Message: i18n.T("草稿中暂无提交，没有可合并的内容。")}, nil
 	}
 	targets := []string{base}
 	if hasRemote {
@@ -824,10 +824,10 @@ func (m *Manager) VerifyTaskMerged(ctx context.Context, repoRoot, taskID string)
 	for _, target := range targets {
 		if merged, _ := gitcli.BranchMergedInto(ctx, repoRoot, meta.Branch, target); merged {
 			m.markTaskMerged(taskID, nil)
-			return MergeCheck{Merged: true, Message: fmt.Sprintf(i18n.T("已确认草稿改动已合并到 %s。"), target)}, nil
+			return MergeCheck{Merged: true, Message: fmt.Sprintf(i18n.T("已确认草稿变更已合并至 %s。"), target)}, nil
 		}
 	}
-	return MergeCheck{Message: prNote + fmt.Sprintf(i18n.T("Agent 已结束，但草稿改动还没有合并到 %s。"), base) + hint}, nil
+	return MergeCheck{Message: prNote + fmt.Sprintf(i18n.T("Agent 任务已结束，但草稿变更尚未合并到 %s。"), base) + hint}, nil
 }
 
 func (m *Manager) markTaskMerged(taskID string, pr *gitcli.PRInfo) {
@@ -867,7 +867,7 @@ func (m *Manager) DiscardTask(ctx context.Context, repoPath, taskID string) erro
 		return errors.New(i18n.T("任务不存在或已清理"))
 	}
 	if target.Owner != "user" {
-		return errors.New(i18n.T("安全保护：不能直接删除外部 Agent 创建的 Worktree"))
+		return errors.New(i18n.T("无法直接删除外部 Agent 创建的工作树"))
 	}
 
 	if err := gitcli.RemoveWorktree(ctx, root, target.WorktreePath, target.Branch, true); err != nil {
@@ -1060,7 +1060,7 @@ func buildTree(baseDir, relDir string) ([]FileNode, error) {
 func safeJoin(rootDir, relPath string) (string, error) {
 	cleaned := filepath.Clean(filepath.FromSlash(relPath))
 	if filepath.IsAbs(cleaned) || strings.HasPrefix(cleaned, "..") {
-		return "", errors.New(i18n.T("非法文件路径"))
+		return "", errors.New(i18n.T("文件路径无效"))
 	}
 	full := filepath.Join(rootDir, cleaned)
 	absRoot, err := filepath.Abs(rootDir)
@@ -1072,7 +1072,7 @@ func safeJoin(rootDir, relPath string) (string, error) {
 		return "", err
 	}
 	if absFull != absRoot && !strings.HasPrefix(absFull, absRoot+string(os.PathSeparator)) {
-		return "", errors.New(i18n.T("路径超出仓库边界"))
+		return "", errors.New(i18n.T("文件路径超出仓库范围"))
 	}
 	return absFull, nil
 }
@@ -1210,18 +1210,18 @@ func (m *Manager) CreateFile(worktreePath, relPath, initialContent string) (stri
 		return "", errors.New(i18n.T("文件名不能为空"))
 	}
 	if strings.HasSuffix(relPath, "/") {
-		return "", errors.New(i18n.T("请输入具体文件名，不能以目录结尾"))
+		return "", errors.New(i18n.T("请在路径末尾输入文件名"))
 	}
 	if strings.HasPrefix(relPath, "/") {
-		return "", errors.New(i18n.T("非法文件路径"))
+		return "", errors.New(i18n.T("文件路径无效"))
 	}
 	cleaned := path.Clean(relPath)
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return "", errors.New(i18n.T("非法文件路径"))
+		return "", errors.New(i18n.T("文件路径无效"))
 	}
 	base := path.Base(cleaned)
 	if base == "" || base == "." || base == ".." {
-		return "", errors.New(i18n.T("非法文件名"))
+		return "", errors.New(i18n.T("文件名无效"))
 	}
 	if !strings.Contains(base, ".") {
 		cleaned += ".md"
@@ -1232,9 +1232,9 @@ func (m *Manager) CreateFile(worktreePath, relPath, initialContent string) (stri
 	}
 	if info, err := os.Stat(full); err == nil {
 		if info.IsDir() {
-			return "", errors.New(i18n.T("存在同名文件夹，请换一个文件名"))
+			return "", errors.New(i18n.T("已存在同名文件夹，请使用其他文件名"))
 		}
-		return "", errors.New(i18n.T("同名文件已存在"))
+		return "", errors.New(i18n.T("已存在同名文件"))
 	}
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		return "", err
@@ -1260,15 +1260,15 @@ func (m *Manager) CreateDir(worktreePath, relPath string) (string, error) {
 		return "", errors.New(i18n.T("文件夹名不能为空"))
 	}
 	if strings.HasPrefix(relPath, "/") {
-		return "", errors.New(i18n.T("非法文件夹路径"))
+		return "", errors.New(i18n.T("文件夹路径无效"))
 	}
 	cleaned := path.Clean(relPath)
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return "", errors.New(i18n.T("非法文件夹路径"))
+		return "", errors.New(i18n.T("文件夹路径无效"))
 	}
 	base := path.Base(cleaned)
 	if base == "" || base == "." || base == ".." {
-		return "", errors.New(i18n.T("非法文件夹名"))
+		return "", errors.New(i18n.T("文件夹名称无效"))
 	}
 	full, err := safeJoin(worktreePath, cleaned)
 	if err != nil {
@@ -1276,9 +1276,9 @@ func (m *Manager) CreateDir(worktreePath, relPath string) (string, error) {
 	}
 	if info, err := os.Stat(full); err == nil {
 		if info.IsDir() {
-			return "", errors.New(i18n.T("同名文件夹已存在"))
+			return "", errors.New(i18n.T("已存在同名文件夹"))
 		}
-		return "", errors.New(i18n.T("存在同名文件，请换一个名称"))
+		return "", errors.New(i18n.T("已存在同名文件，请使用其他名称"))
 	}
 	if err := os.MkdirAll(full, 0o755); err != nil {
 		return "", err
@@ -1296,7 +1296,7 @@ func (m *Manager) ResolveWikiLink(rootDir, target string) (string, error) {
 		target = strings.TrimSpace(target[:idx])
 	}
 	if target == "" {
-		return "", errors.New(i18n.T("空链接"))
+		return "", errors.New(i18n.T("链接不能为空"))
 	}
 
 	targetLower := strings.ToLower(target)
@@ -1342,7 +1342,7 @@ var lineFragRe = regexp.MustCompile(`(?i)^L(\d+)(?:-L?\d+)?$`)
 func (m *Manager) ResolveLocalLink(rootDir, repoRoot, currentFile, rawHref string) (ResolvedLink, error) {
 	trimmed := strings.TrimSpace(rawHref)
 	if trimmed == "" {
-		return ResolvedLink{}, errors.New(i18n.T("空的链接地址"))
+		return ResolvedLink{}, errors.New(i18n.T("链接地址不能为空"))
 	}
 
 	pathPart := trimmed
@@ -1370,7 +1370,7 @@ func (m *Manager) ResolveLocalLink(rootDir, repoRoot, currentFile, rawHref strin
 	if isFileScheme {
 		u, err := url.Parse(pathPart)
 		if err != nil {
-			return ResolvedLink{}, fmt.Errorf(i18n.T("无效的本地文件链接: %w"), err)
+			return ResolvedLink{}, fmt.Errorf(i18n.T("本地文件链接无效：%w"), err)
 		}
 		decodedPath = u.Path
 	} else {
@@ -1380,7 +1380,7 @@ func (m *Manager) ResolveLocalLink(rootDir, repoRoot, currentFile, rawHref strin
 	}
 	decodedPath = strings.TrimSpace(decodedPath)
 	if decodedPath == "" {
-		return ResolvedLink{}, errors.New(i18n.T("空的文件路径"))
+		return ResolvedLink{}, errors.New(i18n.T("文件路径不能为空"))
 	}
 
 	var candidates []string

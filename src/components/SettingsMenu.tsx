@@ -143,7 +143,7 @@ export function SettingsMenu({
         aria-label={tr("应用设置")}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={tr("应用设置（语言、主题、正文字号、默认打开方式）")}
+        title={tr("应用设置（语言、主题、字号和默认应用）")}
         onClick={() => {
           setPos(null);
           setOpen((v) => !v);
@@ -206,14 +206,14 @@ export function SettingsMenu({
                 <div className="settings-switch-row">
                   <div className="settings-switch-text">
                     <span className="settings-label" id={defaultAppLabelId}>
-                      {tr("设为默认文件打开应用")}
+                      {tr("将 Iris 设为默认应用")}
                     </span>
                     <span className="settings-hint">
                       {defaultAppStatus.isDefault
-                        ? tr("Markdown、配置、文本、表格与常见代码")
+                        ? tr("适用于 Markdown、配置文件、纯文本、表格和常见源代码文件")
                         : defaultAppStatus.currentHandlerName
-                        ? tr("当前默认：{0}", defaultAppStatus.currentHandlerName)
-                        : tr("Markdown、配置、文本、表格与常见代码")}
+                        ? tr("当前默认应用：{0}", defaultAppStatus.currentHandlerName)
+                        : tr("适用于 Markdown、配置文件、纯文本、表格和常见源代码文件")}
                     </span>
                   </div>
                   <button
@@ -226,8 +226,8 @@ export function SettingsMenu({
                     title={
                       defaultAppStatus.reason ||
                       (defaultAppStatus.isDefault
-                        ? tr("关闭并恢复此前的默认打开方式")
-                        : tr("将 Markdown、配置、纯文本、表格与常见代码设为默认用 Iris 打开"))
+                        ? tr("恢复原有的默认应用设置")
+                        : tr("默认使用 Iris 打开 Markdown、配置文件、纯文本、表格和常见源代码文件"))
                     }
                     onClick={() => onToggleDefaultApp?.(!defaultAppStatus.isDefault)}
                   >

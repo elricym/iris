@@ -20,8 +20,8 @@ import (
 )
 
 var (
-	errInvalidPath = errors.New(i18n.T("非法文件路径"))
-	errOutOfBounds = errors.New(i18n.T("路径超出仓库边界"))
+	errInvalidPath = errors.New(i18n.T("文件路径无效"))
+	errOutOfBounds = errors.New(i18n.T("文件路径超出仓库范围"))
 )
 
 // Server serves files from registered local repository/worktree roots over 127.0.0.1

@@ -215,7 +215,7 @@ function InlineCreateRow({ kind, parentDir, depth, onSubmit, onCancel }: InlineC
           className="tree-inline-input"
           value={value}
           disabled={submitting}
-          placeholder={kind === "folder" ? tr("输入文件夹名…") : tr("输入文件名（默认 .md）")}
+          placeholder={kind === "folder" ? tr("输入文件夹名称…") : tr("输入文件名（默认扩展名为 .md）")}
           aria-label={kind === "folder" ? tr("新建文件夹名称") : tr("新建文件名称")}
           aria-invalid={Boolean(error)}
           onChange={(e) => {
@@ -433,11 +433,11 @@ export const FileTree = React.memo(function FileTree({
           onClick={() => onSelect(node.path)}
           onPointerDown={(e) => onFilePointerDown?.(node.path, node.name, e)}
           onContextMenu={(e) => openMenuAt(e, parentDirOf(node.path), node.path, true)}
-          title={tr("{0}（可拖到右侧阅读区左/右栏并排查看）", node.path)}
+          title={tr("{0}（拖至任一分栏可并排查看）", node.path)}
         >
           {renderFileIconByKind(node.kind, node.path)}
           <span className="nav-item-label">{node.name}</span>
-          {isModified ? <span className="modified-dot" title={tr("本草稿已修改")} /> : null}
+          {isModified ? <span className="modified-dot" title={tr("当前草稿中已修改")} /> : null}
         </button>
       );
     });
@@ -462,7 +462,7 @@ export const FileTree = React.memo(function FileTree({
 
       {nodes.length === 0 && !hasRootInline ? (
         <div style={{ padding: "8px 10px", fontSize: "12px", color: "var(--text-muted)" }}>
-          {tr("当前目录下暂无文件，右键可新建")}
+          {tr("此文件夹为空。右键单击可新建文件。")}
         </div>
       ) : (
         renderNodes(nodes, 0)
@@ -474,7 +474,7 @@ export const FileTree = React.memo(function FileTree({
               ref={menuRef}
               className="tree-context-menu"
               role="menu"
-              aria-label={tr("目录操作菜单")}
+              aria-label={tr("文件夹操作")}
               style={{ left: `${menuPos.left}px`, top: `${menuPos.top}px` }}
             >
               {menu.isFile && onOpenInSide ? (

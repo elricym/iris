@@ -12,7 +12,7 @@ func getMarkdownDefaultStatus() DefaultAppStatus {
 	return DefaultAppStatus{
 		Supported: false,
 		CanSet:    false,
-		Reason:    i18n.T("仅 macOS 支持设置系统默认打开方式"),
+		Reason:    i18n.T("仅 macOS 支持设置默认应用"),
 	}
 }
 
