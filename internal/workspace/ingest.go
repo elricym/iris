@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"iris/internal/i18n"
 )
 
 // Inbox ingestion: material dropped or pasted anywhere in Iris (files, folders, links, text)
@@ -168,15 +170,15 @@ func (s *stager) rel(full string) string {
 
 func (s *stager) reserve(size int64, label string) bool {
 	if s.count >= maxInboxEntries {
-		s.skipped = append(s.skipped, label+"（超出单次文件数上限）")
+		s.skipped = append(s.skipped, label+i18n.T("（超出单次文件数上限）"))
 		return false
 	}
 	if size > maxInboxFileBytes {
-		s.skipped = append(s.skipped, label+"（单个文件超过 200MB）")
+		s.skipped = append(s.skipped, label+i18n.T("（单个文件超过 200MB）"))
 		return false
 	}
 	if s.total+size > maxInboxTotalBytes {
-		s.skipped = append(s.skipped, label+"（本次总大小超过 1GB）")
+		s.skipped = append(s.skipped, label+i18n.T("（本次总大小超过 1GB）"))
 		return false
 	}
 	s.total += size
@@ -209,7 +211,7 @@ func (s *stager) addPath(src string) {
 	label := filepath.Base(src)
 	info, err := os.Stat(src)
 	if err != nil {
-		s.skipped = append(s.skipped, label+"（无法读取）")
+		s.skipped = append(s.skipped, label+i18n.T("（无法读取）"))
 		return
 	}
 	if !info.IsDir() {
@@ -218,7 +220,7 @@ func (s *stager) addPath(src string) {
 		}
 		dst := uniquePath(filepath.Join(s.filesDir, sanitizeFileName(info.Name())))
 		if err := copyFile(src, dst, info.Mode()); err != nil {
-			s.skipped = append(s.skipped, fmt.Sprintf("%s（复制失败：%v）", label, err))
+			s.skipped = append(s.skipped, fmt.Sprintf(i18n.T("%s（复制失败：%v）"), label, err))
 			return
 		}
 		s.items = append(s.items, s.rel(dst))
@@ -257,7 +259,7 @@ func (s *stager) addPath(src string) {
 		}
 		dst := filepath.Join(root, relInSrc)
 		if err := copyFile(p, dst, fi.Mode()); err != nil {
-			s.skipped = append(s.skipped, fmt.Sprintf("%s（复制失败：%v）", filepath.Join(label, relInSrc), err))
+			s.skipped = append(s.skipped, fmt.Sprintf(i18n.T("%s（复制失败：%v）"), filepath.Join(label, relInSrc), err))
 			return nil
 		}
 		s.items = append(s.items, s.rel(dst))
@@ -272,11 +274,11 @@ func (s *stager) addBytes(name string, data []byte) {
 	}
 	dst := uniquePath(filepath.Join(s.filesDir, name))
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		s.skipped = append(s.skipped, fmt.Sprintf("%s（写入失败：%v）", name, err))
+		s.skipped = append(s.skipped, fmt.Sprintf(i18n.T("%s（写入失败：%v）"), name, err))
 		return
 	}
 	if err := os.WriteFile(dst, data, 0o644); err != nil {
-		s.skipped = append(s.skipped, fmt.Sprintf("%s（写入失败：%v）", name, err))
+		s.skipped = append(s.skipped, fmt.Sprintf(i18n.T("%s（写入失败：%v）"), name, err))
 		return
 	}
 	s.items = append(s.items, s.rel(dst))
@@ -286,10 +288,10 @@ func (s *stager) addBytes(name string, data []byte) {
 // Pasted texts become pasted-N.md files; links are returned for the Agent to fetch.
 func (m *Manager) StageInbox(worktreePath string, in IngestInput) (InboxBatch, error) {
 	if strings.TrimSpace(worktreePath) == "" {
-		return InboxBatch{}, errors.New("缺少草稿目录")
+		return InboxBatch{}, errors.New(i18n.T("缺少草稿目录"))
 	}
 	if in.IsEmpty() {
-		return InboxBatch{}, errors.New("没有可整理的内容")
+		return InboxBatch{}, errors.New(i18n.T("没有可整理的内容"))
 	}
 	batchID := time.Now().Format("20060102-150405.000")
 	batchID = strings.ReplaceAll(batchID, ".", "-")
@@ -307,7 +309,7 @@ func (m *Manager) StageInbox(worktreePath string, in IngestInput) (InboxBatch, e
 	for _, b := range in.Blobs {
 		data, err := base64.StdEncoding.DecodeString(b.Base64)
 		if err != nil {
-			s.skipped = append(s.skipped, sanitizeFileName(b.Name)+"（数据无法解码）")
+			s.skipped = append(s.skipped, sanitizeFileName(b.Name)+i18n.T("（数据无法解码）"))
 			continue
 		}
 		s.addBytes(b.Name, data)
@@ -325,9 +327,9 @@ func (m *Manager) StageInbox(worktreePath string, in IngestInput) (InboxBatch, e
 	if len(s.items) == 0 && len(urls) == 0 {
 		_ = os.RemoveAll(batchDir)
 		cleanupEmptyStaging(worktreePath)
-		msg := "没有可整理的内容"
+		msg := i18n.T("没有可整理的内容")
 		if len(s.skipped) > 0 {
-			msg += "：" + strings.Join(s.skipped, "；")
+			msg += ": " + strings.Join(s.skipped, "; ")
 		}
 		return InboxBatch{}, errors.New(msg)
 	}
@@ -354,15 +356,15 @@ func cleanupEmptyStaging(worktreePath string) {
 func cleanRel(p string) (string, error) {
 	p = strings.TrimSpace(strings.ReplaceAll(p, "\\", "/"))
 	if p == "" || strings.HasPrefix(p, "/") {
-		return "", errors.New("非法路径")
+		return "", errors.New(i18n.T("非法路径"))
 	}
 	c := path.Clean(p)
 	if c == "." || c == ".." || strings.HasPrefix(c, "../") {
-		return "", errors.New("非法路径")
+		return "", errors.New(i18n.T("非法路径"))
 	}
 	first := strings.SplitN(c, "/", 2)[0]
 	if first == ".git" || first == InboxStagingDir {
-		return "", errors.New("目标位于受保护目录")
+		return "", errors.New(i18n.T("目标位于受保护目录"))
 	}
 	return c, nil
 }
@@ -372,26 +374,26 @@ func cleanRel(p string) (string, error) {
 func (m *Manager) ApplyInboxPlan(worktreePath, batchID string) (InboxApplyResult, error) {
 	var res InboxApplyResult
 	if batchID == "" || strings.ContainsAny(batchID, `/\`) || strings.HasPrefix(batchID, ".") {
-		return res, errors.New("无效的批次")
+		return res, errors.New(i18n.T("无效的批次"))
 	}
 	batchRel := InboxStagingDir + "/" + batchID
 	batchDir := filepath.Join(worktreePath, InboxStagingDir, batchID)
 	if _, err := os.Stat(batchDir); err != nil {
-		return res, fmt.Errorf("找不到待整理的暂存区：%w", err)
+		return res, fmt.Errorf(i18n.T("找不到待整理的暂存区：%w"), err)
 	}
 	filesPrefix := batchRel + "/files/"
 
 	if raw, err := os.ReadFile(filepath.Join(batchDir, "plan.json")); err == nil {
 		var plan InboxPlan
 		if err := json.Unmarshal(raw, &plan); err != nil {
-			res.Rejected = append(res.Rejected, fmt.Sprintf("plan.json 无法解析：%v", err))
+			res.Rejected = append(res.Rejected, fmt.Sprintf(i18n.T("plan.json 无法解析：%v"), err))
 		} else {
 			res.HadPlan = true
 			res.Summary = strings.TrimSpace(plan.Summary)
 			for _, mv := range plan.Moves {
 				placed, err := applyInboxMove(worktreePath, filesPrefix, mv)
 				if err != nil {
-					res.Rejected = append(res.Rejected, fmt.Sprintf("%s → %s：%v", mv.From, mv.To, err))
+					res.Rejected = append(res.Rejected, fmt.Sprintf("%s → %s: %v", mv.From, mv.To, err))
 					continue
 				}
 				res.Placed = append(res.Placed, placed)
@@ -399,7 +401,7 @@ func (m *Manager) ApplyInboxPlan(worktreePath, batchID string) (InboxApplyResult
 			for _, c := range plan.Consumed {
 				rel, err := stagedRel(filesPrefix, c)
 				if err != nil {
-					res.Rejected = append(res.Rejected, fmt.Sprintf("consumed %s：%v", c, err))
+					res.Rejected = append(res.Rejected, fmt.Sprintf("consumed %s: %v", c, err))
 					continue
 				}
 				full := filepath.Join(worktreePath, filepath.FromSlash(rel))
@@ -454,10 +456,10 @@ func applyInboxMove(worktreePath, filesPrefix string, mv InboxMove) (InboxMove, 
 	src := filepath.Join(worktreePath, filepath.FromSlash(from))
 	info, err := os.Lstat(src)
 	if err != nil {
-		return InboxMove{}, errors.New("来源文件不存在（可能已被移动）")
+		return InboxMove{}, errors.New(i18n.T("来源文件不存在（可能已被移动）"))
 	}
 	if !info.Mode().IsRegular() {
-		return InboxMove{}, errors.New("只能移动普通文件")
+		return InboxMove{}, errors.New(i18n.T("只能移动普通文件"))
 	}
 	dst, err := safeJoin(worktreePath, to)
 	if err != nil {
@@ -489,7 +491,7 @@ func stagedRel(filesPrefix, p string) (string, error) {
 		from = strings.TrimSuffix(filesPrefix, "files/") + from
 	}
 	if !strings.HasPrefix(from, filesPrefix) {
-		return "", errors.New("来源不在本批暂存区内")
+		return "", errors.New(i18n.T("来源不在本批暂存区内"))
 	}
 	return from, nil
 }
@@ -497,11 +499,11 @@ func stagedRel(filesPrefix, p string) (string, error) {
 func cleanRelAllowStaging(p string) (string, error) {
 	p = strings.TrimSpace(strings.ReplaceAll(p, "\\", "/"))
 	if p == "" || strings.HasPrefix(p, "/") {
-		return "", errors.New("非法路径")
+		return "", errors.New(i18n.T("非法路径"))
 	}
 	c := path.Clean(p)
 	if c == "." || c == ".." || strings.HasPrefix(c, "../") {
-		return "", errors.New("非法路径")
+		return "", errors.New(i18n.T("非法路径"))
 	}
 	return c, nil
 }

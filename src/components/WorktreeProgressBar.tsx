@@ -1,3 +1,4 @@
+import { getLocale, tr, useLocale } from "../i18n";
 import React from "react";
 import type { LifecycleStep } from "../mygo";
 
@@ -20,6 +21,7 @@ export const WorktreeProgressBar = React.memo(function WorktreeProgressBar({
   tone = "accent",
   isAgentRunning = false,
 }: WorktreeProgressBarProps) {
+  useLocale();
   const clamped = Math.max(0, Math.min(100, Math.round(percent)));
   const stepTooltip =
     steps.length > 0
@@ -54,7 +56,7 @@ export const WorktreeProgressBar = React.memo(function WorktreeProgressBar({
         <span
           className={`wt-steps ${isAgentRunning ? "is-running" : ""}`}
           role="img"
-          aria-label={`草稿进度：${steps.map((s) => s.label).join("、")} · ${statusSummary}`}
+          aria-label={tr("草稿进度：{0} · {1}", steps.map((s) => s.label).join(getLocale() === "en" ? ", " : "、"), statusSummary)}
         >
           {steps.map((s, i) => (
             <span key={`${s.label}-${i}`} className={`wt-step is-${s.state}`} />
@@ -64,7 +66,7 @@ export const WorktreeProgressBar = React.memo(function WorktreeProgressBar({
         <span
           className={`wt-bar-track ${isAgentRunning ? "is-running" : ""}`}
           role="progressbar"
-          aria-label="草稿进度"
+          aria-label={tr("草稿进度")}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={clamped}

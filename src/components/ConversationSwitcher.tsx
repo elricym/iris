@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import React, { useEffect, useRef, useState } from "react";
 import { ChevronDown, MessageSquare, Plus } from "lucide-react";
 import type { AgentSession } from "../mygo";
@@ -90,14 +91,14 @@ export function ConversationSwitcher({
         aria-haspopup={hasHistory ? "menu" : undefined}
         aria-expanded={hasHistory ? open : undefined}
         disabled={!hasHistory}
-        title={active ? active.title : hasHistory ? "切换到这份草稿的其他对话" : undefined}
+        title={active ? active.title : hasHistory ? tr("切换到这份草稿的其他对话") : undefined}
       >
         <MessageSquare size={13} className="conv-current-icon" aria-hidden="true" />
-        <span className="conv-current-title">{active ? active.title : "新对话"}</span>
+        <span className="conv-current-title">{active ? active.title : tr("新对话")}</span>
         {active ? (
           <span className={`agent-mini-tag agent-${active.agent}`}>{agentLabel(active.agent)}</span>
         ) : hasHistory ? (
-          <span className="conv-current-count">{sessions.length} 条历史</span>
+          <span className="conv-current-count">{sessions.length} {tr("条历史")}</span>
         ) : null}
         {hasHistory ? <ChevronDown size={13} className="conv-current-chevron" aria-hidden="true" /> : null}
       </button>
@@ -109,15 +110,15 @@ export function ConversationSwitcher({
           type="button"
           className="icon-btn conv-new-btn"
           onClick={onNew}
-          title="新对话"
-          aria-label="新对话"
+          title={tr("新对话")}
+          aria-label={tr("新对话")}
         >
           <Plus size={14} />
         </button>
       ) : null}
 
       {open ? (
-        <div ref={menuRef} className="tree-context-menu conv-menu" role="menu" aria-label="这份草稿的对话">
+        <div ref={menuRef} className="tree-context-menu conv-menu" role="menu" aria-label={tr("这份草稿的对话")}>
           <button
             type="button"
             role="menuitemradio"
@@ -126,7 +127,7 @@ export function ConversationSwitcher({
             onClick={pick(onNew)}
           >
             <Plus size={13} className="conv-menu-lead" aria-hidden="true" />
-            <span className="conv-menu-title">新对话</span>
+            <span className="conv-menu-title">{tr("新对话")}</span>
           </button>
           <div className="tree-context-sep" role="separator" />
           <div className="conv-menu-list scroller">
@@ -146,7 +147,7 @@ export function ConversationSwitcher({
                   <span className={`status-dot conv-menu-lead ${replying ? "draft is-pulsing" : "plain"}`} />
                   <span className="conv-menu-title">{s.title}</span>
                   <span className={`agent-mini-tag agent-${s.agent}`}>{agentLabel(s.agent)}</span>
-                  <span className="conv-menu-time">{replying ? "回复中" : formatRelativeTime(s.updatedAt)}</span>
+                  <span className="conv-menu-time">{replying ? tr("回复中") : formatRelativeTime(s.updatedAt)}</span>
                 </button>
               );
             })}

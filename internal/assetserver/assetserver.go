@@ -15,11 +15,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"iris/internal/i18n"
 )
 
 var (
-	errInvalidPath = errors.New("非法文件路径")
-	errOutOfBounds = errors.New("路径超出仓库边界")
+	errInvalidPath = errors.New(i18n.T("非法文件路径"))
+	errOutOfBounds = errors.New(i18n.T("路径超出仓库边界"))
 )
 
 // Server serves files from registered local repository/worktree roots over 127.0.0.1
@@ -97,7 +99,7 @@ func resolveSafePath(absRoot, relPath string) (string, string, os.FileInfo, erro
 // URLFor registers rootDir and returns an authenticated loopback URL for relPath.
 func (s *Server) URLFor(rootDir, relPath string) (string, error) {
 	if s == nil {
-		return "", errors.New("本地资源服务未启动")
+		return "", errors.New(i18n.T("本地资源服务未启动"))
 	}
 	absRoot, err := filepath.Abs(rootDir)
 	if err != nil {

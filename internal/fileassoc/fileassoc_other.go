@@ -2,13 +2,17 @@
 
 package fileassoc
 
-import "errors"
+import (
+	"errors"
+
+	"iris/internal/i18n"
+)
 
 func getMarkdownDefaultStatus() DefaultAppStatus {
 	return DefaultAppStatus{
 		Supported: false,
 		CanSet:    false,
-		Reason:    "仅 macOS 支持设置系统默认打开方式",
+		Reason:    i18n.T("仅 macOS 支持设置系统默认打开方式"),
 	}
 }
 

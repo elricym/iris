@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import React, { useEffect, useRef, useState } from "react";
 import { BookOpen, ChevronsUpDown, Folder, FolderOpen, LogOut } from "lucide-react";
 import type { RecentRepo, RepoInfo } from "../mygo";
@@ -34,7 +35,7 @@ export function RepoMenu({
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const others = recentRepos.filter((r) => r.path !== repo.path).slice(0, MAX_RECENT);
-  const subtitle = repo.isGitRepo ? repo.defaultBranch || "Git 仓库" : "本地文件夹";
+  const subtitle = repo.isGitRepo ? repo.defaultBranch || tr("Git 仓库") : tr("本地文件夹");
 
   useEffect(() => {
     if (!open) return;
@@ -101,10 +102,10 @@ export function RepoMenu({
       </button>
 
       {open ? (
-        <div ref={menuRef} className="tree-context-menu repo-menu" role="menu" aria-label="知识库">
+        <div ref={menuRef} className="tree-context-menu repo-menu" role="menu" aria-label={tr("知识库")}>
           {others.length > 0 ? (
             <>
-              <div className="repo-menu-label">最近打开</div>
+              <div className="repo-menu-label">{tr("最近打开")}</div>
               {others.map((r) => (
                 <button
                   key={r.path}
@@ -126,16 +127,16 @@ export function RepoMenu({
           ) : null}
           <button type="button" role="menuitem" className="tree-context-item" onClick={run(onPickFolder)}>
             <FolderOpen size={13.5} aria-hidden="true" />
-            <span>打开其他文件夹…</span>
+            <span>{tr("打开其他文件夹…")}</span>
           </button>
           <button type="button" role="menuitem" className="tree-context-item" onClick={run(onRevealInFinder)}>
             <Folder size={13.5} aria-hidden="true" />
-            <span>在 Finder 中显示</span>
+            <span>{tr("在 Finder 中显示")}</span>
           </button>
           <div className="tree-context-sep" role="separator" />
           <button type="button" role="menuitem" className="tree-context-item" onClick={run(onClose)}>
             <LogOut size={13.5} aria-hidden="true" />
-            <span>关闭知识库</span>
+            <span>{tr("关闭知识库")}</span>
           </button>
         </div>
       ) : null}

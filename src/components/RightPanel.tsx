@@ -1,3 +1,4 @@
+import { tr, useLocale } from "../i18n";
 import type { NoteProps } from "./SelectionToolbar";
 import { AnnotationPanel } from "./AnnotationPanel";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -66,7 +67,7 @@ function AgentLogCodeBlock({
   logs: string;
   contentRef: React.RefObject<HTMLPreElement | null>;
 }) {
-  const displayLogs = logs || "等待输出…";
+  const displayLogs = logs || tr("等待输出…");
   const lines = useHighlightedCode(displayLogs, "ansi");
   const cleanCopy = useMemo(() => stripAnsi(logs), [logs]);
 
@@ -89,7 +90,7 @@ function AgentLogCodeBlock({
         <CodeBlockActions>
           <CodeBlockCopyButton
             value={cleanCopy}
-            label="复制执行日志"
+            label={tr("复制执行日志")}
             disabled={!logs}
           />
         </CodeBlockActions>
@@ -161,34 +162,39 @@ interface RightPanelProps {
   onRequestDiscardMain: () => void;
 }
 
-const changeLabels: Record<string, string> = { added: "新增", modified: "修改", deleted: "删除", renamed: "重命名" };
+const changeLabels: Record<string, string> = {
+  get added() { return tr("新增"); },
+  get modified() { return tr("修改"); },
+  get deleted() { return tr("已删除"); },
+  get renamed() { return tr("已重命名"); },
+};
 
 const OUTLINE_KIND_META: Record<
   OutlineSymbolKind,
   { glyph: string; label: string }
 > = {
-  heading: { glyph: "H", label: "标题" },
-  function: { glyph: "ƒ", label: "函数" },
-  method: { glyph: "m", label: "方法" },
-  class: { glyph: "C", label: "类 / 结构体" },
-  interface: { glyph: "I", label: "接口" },
-  type: { glyph: "T", label: "类型" },
-  enum: { glyph: "E", label: "枚举" },
-  const: { glyph: "K", label: "常量" },
-  section: { glyph: "#", label: "区块" },
-  property: { glyph: "·", label: "属性" },
+  heading: { glyph: "H", get label() { return tr("标题"); } },
+  function: { glyph: "ƒ", get label() { return tr("函数"); } },
+  method: { glyph: "m", get label() { return tr("方法"); } },
+  class: { glyph: "C", get label() { return tr("类 / 结构体"); } },
+  interface: { glyph: "I", get label() { return tr("接口"); } },
+  type: { glyph: "T", get label() { return tr("类型"); } },
+  enum: { glyph: "E", get label() { return tr("枚举"); } },
+  const: { glyph: "K", get label() { return tr("常量"); } },
+  section: { glyph: "#", get label() { return tr("区块"); } },
+  property: { glyph: "·", get label() { return tr("属性"); } },
 };
 
-const QUICK_EDIT_PRESETS = [
-  { label: "润色文字", text: "请润色当前文档的语言表达，使其更清晰自然、适合非技术人员阅读，保留原有结构与全部信息。" },
-  { label: "提炼要点", text: "请在当前文档开头补充一段「核心要点摘要」（3-5 条），并优化整体小标题结构。" },
-  { label: "检查格式与双链", text: "请检查当前文档的 Markdown 排版、标题层级、列表格式与 [[双链]] 引用，修复格式问题。" },
-  { label: "翻译为英文", text: "请将当前文档流畅地翻译为自然地道的英文，保留原有 Markdown 排版与代码块。" },
+const QUICK_EDIT_PRESETS = () => [
+  { label: tr("润色文字"), text: tr("请润色当前文档的语言表达，使其更清晰自然、适合非技术人员阅读，保留原有结构与全部信息。") },
+  { label: tr("提炼要点"), text: tr("请在当前文档开头补充一段「核心要点摘要」（3-5 条），并优化整体小标题结构。") },
+  { label: tr("检查格式与双链"), text: tr("请检查当前文档的 Markdown 排版、标题层级、列表格式与 [[双链]] 引用，修复格式问题。") },
+  { label: tr("翻译为英文"), text: tr("请将当前文档流畅地翻译为自然地道的英文，保留原有 Markdown 排版与代码块。") },
 ];
 
 /** Why a runner chip is greyed out, and how to get it. */
 function runnerMissingHint(id: RunnerName, label: string): string {
-  return `本机未检测到 ${id} 命令行工具。安装 ${label} CLI 后重新打开 Iris 即可使用`;
+  return tr("本机未检测到 {0} 命令行工具。安装 {1} CLI 后重新打开 Iris 即可使用", id, label);
 }
 
 function defaultRunner(env: EnvStatus | null): RunnerName {
@@ -245,6 +251,7 @@ export const RightPanel = React.memo(function RightPanel({
   onMoveMainToDraft,
   onRequestDiscardMain,
 }: RightPanelProps) {
+  useLocale();
   const [selectedRunner, setSelectedRunner] = useState<RunnerName>("agy");
   const [instruction, setInstruction] = useState("");
   const instructionRef = useRef<HTMLTextAreaElement>(null);
@@ -690,7 +697,7 @@ export const RightPanel = React.memo(function RightPanel({
     } else if (isMainContext && allowDirectMainAI) {
       tid = MAIN_EDIT_TASK_ID;
       workDir = repoPath;
-      taskTitle = `主分支 (${mainBranchName})`;
+      taskTitle = tr("主分支 ({0})", mainBranchName);
     } else {
       const targetTask = await onEnsureTaskForAI();
       if (!targetTask) return;
@@ -730,7 +737,7 @@ export const RightPanel = React.memo(function RightPanel({
     const onlyPush = !mainHasChanges && mainHasUnpushed;
     const msg = mainCommitMsg.trim();
     if (!onlyPush && !msg) {
-      onNotify("请输入提交说明", "error");
+      onNotify(tr("请输入提交说明"), "error");
       return;
     }
     setCommittingMain(true);
@@ -746,16 +753,16 @@ export const RightPanel = React.memo(function RightPanel({
       await onMainStatusChanged();
       if (res.pushError) {
         setMainPushError(res.pushError);
-        onNotify(res.committed ? "已提交到本地主分支，但推送远端失败" : "推送远端主分支失败", "error");
+        onNotify(res.committed ? tr("已提交到本地主分支，但推送远端失败") : tr("推送远端主分支失败"), "error");
       } else if (res.committed && res.pushed) {
-        onNotify(`已提交并推送到主分支 (${mainBranchName})`, "success");
+        onNotify(tr("已提交并推送到主分支 ({0})", mainBranchName), "success");
       } else if (res.committed) {
-        onNotify(`已提交到本地主分支 (${mainBranchName})`, "success");
+        onNotify(tr("已提交到本地主分支 ({0})", mainBranchName), "success");
       } else if (res.pushed) {
-        onNotify(`已推送本地提交到主分支 (${mainBranchName})`, "success");
+        onNotify(tr("已推送本地提交到主分支 ({0})", mainBranchName), "success");
       }
     } catch (err) {
-      onNotify(`提交失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      onNotify(tr("提交失败：{0}", err instanceof Error ? err.message : String(err)), "error");
     } finally {
       setCommittingMain(false);
     }
@@ -867,13 +874,13 @@ export const RightPanel = React.memo(function RightPanel({
       setPrompts((prev) => ({ ...prev, [task.id]: res.prompt }));
       onSubmitted(res);
       if (mergeRunner) {
-        onNotify(`已提交，正在让 ${mergeRunner.label} 合并…`);
+        onNotify(tr("已提交，正在让 {0} 合并…", mergeRunner.label));
         await handleRunMergeAgent(mergeRunner.id, res.prompt, task);
       } else {
-        onNotify("已提交。本机没有可用的 AI 助手，可复制指令交给其他 AI 合并", "warning");
+        onNotify(tr("已提交。本机没有可用的 AI 助手，可复制指令交给其他 AI 合并"), "warning");
       }
     } catch (err) {
-      onNotify(`提交失败：${err instanceof Error ? err.message : String(err)}`, "error");
+      onNotify(tr("提交失败：{0}", err instanceof Error ? err.message : String(err)), "error");
     } finally {
       setSubmitting(false);
     }
@@ -882,7 +889,7 @@ export const RightPanel = React.memo(function RightPanel({
   const handleCopyPrompt = async () => {
     await AppService.copyText(curPrompt);
     setCopied(true);
-    onNotify("已复制合并指令");
+    onNotify(tr("已复制合并指令"));
     setTimeout(() => setCopied(false), 2000);
   };
 
@@ -922,7 +929,7 @@ export const RightPanel = React.memo(function RightPanel({
     <aside
       ref={panelRef}
       className={`right-panel ${open ? "is-open" : "is-closed"} ${tab === "outline" || tab === "notes" ? "compact" : ""}`}
-      aria-label="右侧协作栏"
+      aria-label={tr("右侧协作栏")}
       aria-hidden={!open}
     >
       <div className="right-panel-inner">
@@ -930,7 +937,7 @@ export const RightPanel = React.memo(function RightPanel({
           <div
             className="right-panel-tabs"
             role="tablist"
-            aria-label="右侧栏"
+            aria-label={tr("右侧栏")}
             onKeyDown={(e) => {
               // Arrow keys move between tabs and activate them.
               const order: RightPanelTab[] = outlineAvailable ? ["ai", "submit", "outline"] : ["ai", "submit"];
@@ -964,7 +971,7 @@ export const RightPanel = React.memo(function RightPanel({
               ) : (
                 <MessageSquareCode size={13.5} aria-hidden="true" />
               )}
-              <span>{activeSession ? "AI 对话" : "AI 修改"}</span>
+              <span>{activeSession ? tr("AI 对话") : tr("AI 修改")}</span>
               {editRunning || sessionRunning ? <span className="pulse-dot" /> : null}
             </button>
             <button
@@ -981,7 +988,7 @@ export const RightPanel = React.memo(function RightPanel({
               ) : (
                 <GitMerge size={13} aria-hidden="true" />
               )}
-              <span>{isMainContext ? "提交" : "合并"}</span>
+              <span>{isMainContext ? tr("提交") : tr("合并")}</span>
               {mergeRunning ? <span className="pulse-dot" /> : null}
             </button>
             <button
@@ -991,12 +998,12 @@ export const RightPanel = React.memo(function RightPanel({
               tabIndex={tab === "outline" ? 0 : -1}
               aria-selected={tab === "outline"}
               disabled={!outlineAvailable}
-              title={outlineAvailable ? undefined : "这个文件没有大纲"}
+              title={outlineAvailable ? undefined : tr("这个文件没有大纲")}
               className={`rp-tab ${tab === "outline" ? "active" : ""}`}
               onClick={() => onTabChange("outline")}
             >
               <ListTree size={13} />
-              <span>大纲</span>
+              <span>{tr("大纲")}</span>
             </button>
             {annotationProps && (
               <button type="button" role="tab" data-tab="notes"
@@ -1004,7 +1011,7 @@ export const RightPanel = React.memo(function RightPanel({
                 aria-selected={tab === "notes"}
                 className={`rp-tab ${tab === "notes" ? "active" : ""}`}
                 onClick={() => onTabChange("notes")}>
-                批注 {annotationProps.notes.notes.length || ""}
+                {tr("批注")} {annotationProps.notes.notes.length || ""}
               </button>
             )}
           </div>
@@ -1013,8 +1020,8 @@ export const RightPanel = React.memo(function RightPanel({
             type="button"
             className="icon-btn"
             onClick={onClose}
-            aria-label="收起右侧栏"
-            title="收起右侧栏"
+            aria-label={tr("收起右侧栏")}
+            title={tr("收起右侧栏")}
           >
             <X size={15} />
           </button>
@@ -1035,10 +1042,10 @@ export const RightPanel = React.memo(function RightPanel({
                     type="button"
                     className="btn btn-ghost btn-sm conv-bar-action"
                     onClick={onOpenDiff}
-                    title="查看这份草稿的改动"
+                    title={tr("查看这份草稿的改动")}
                   >
                     <FileDiff size={11} />
-                    改动 {activeTask.changedFiles.length}
+                    {tr("改动")} {activeTask.changedFiles.length}
                   </button>
                 ) : null
               }
@@ -1048,19 +1055,19 @@ export const RightPanel = React.memo(function RightPanel({
               {loadingSessionKey === activeSession.key && curSessionMsgs.length === 0 ? (
                 <div className="session-thread-empty">
                   <RefreshCw size={14} className="icon-spin" />
-                  <span>正在读取历史对话…</span>
+                  <span>{tr("正在读取历史对话…")}</span>
                 </div>
               ) : curSessionMsgs.length === 0 && !sessionRunning ? (
                 <div className="session-thread-empty">
                   <MessageSquare size={16} style={{ opacity: 0.6 }} />
-                  <span>已连接到 {agentLabel(activeSession.agent)} 会话，在下方输入即可接着对话</span>
+                  <span>{tr("已连接到 {0} 会话，在下方输入即可接着对话", agentLabel(activeSession.agent))}</span>
                 </div>
               ) : (
                 <>
                   {curSessionMsgs.map((m) => (
                     <div key={m.id} className={`chat-msg ${m.role === "user" ? "user" : "assistant"}`}>
                       <div className="chat-msg-role">
-                        {m.role === "user" ? "我" : agentLabel(activeSession.agent)}
+                        {m.role === "user" ? tr("我") : agentLabel(activeSession.agent)}
                       </div>
                       <ChatMarkdown
                         content={m.content}
@@ -1078,7 +1085,7 @@ export const RightPanel = React.memo(function RightPanel({
                 <div className="chat-msg assistant streaming">
                   <div className="chat-msg-role">
                     <span className="pulse-dot" />
-                    <span>{agentLabel(activeSession.agent)} 正在回复…</span>
+                    <span>{agentLabel(activeSession.agent)} {tr("正在回复…")}</span>
                   </div>
                   {curSessionRun?.logs?.trim() ? (
                     <ChatMarkdown
@@ -1089,16 +1096,16 @@ export const RightPanel = React.memo(function RightPanel({
                       onAsyncRendered={scrollSessionToBottom}
                     />
                   ) : (
-                    <div className="chat-msg-body chat-msg-placeholder">正在思考…</div>
+                    <div className="chat-msg-body chat-msg-placeholder">{tr("正在思考…")}</div>
                   )}
                 </div>
               ) : curSessionRun?.status === "error" ? (
                 <div className="notice-banner warn" style={{ margin: "4px 0 0" }}>
-                  {curSessionRun.logs || "继续会话失败"}
+                  {curSessionRun.logs || tr("继续会话失败")}
                 </div>
               ) : curSessionRun?.status === "stopped" ? (
                 <div className="notice-banner" style={{ margin: "4px 0 0" }}>
-                  已停止本轮回复，可以继续发送新消息。
+                  {tr("已停止本轮回复，可以继续发送新消息。")}
                 </div>
               ) : null}
             </div>
@@ -1116,7 +1123,7 @@ export const RightPanel = React.memo(function RightPanel({
                     void handleSendSessionMessage();
                   }
                 }}
-                placeholder={`接着 ${agentLabel(activeSession.agent)} 会话继续对话…（⌘+Enter 发送）`}
+                placeholder={tr("接着 {0} 会话继续对话…（⌘+Enter 发送）", agentLabel(activeSession.agent))}
                 disabled={sessionRunning}
               />
               <div className="session-composer-actions">
@@ -1127,7 +1134,7 @@ export const RightPanel = React.memo(function RightPanel({
                   {sessionRunning ? (
                     <button type="button" className="btn btn-danger btn-sm" onClick={handleStopSession}>
                       <Square size={11} />
-                      停止
+                      {tr("停止")}
                     </button>
                   ) : null}
                   <button
@@ -1137,7 +1144,7 @@ export const RightPanel = React.memo(function RightPanel({
                     onClick={() => void handleSendSessionMessage()}
                   >
                     <Send size={12} />
-                    继续发送
+                    {tr("继续发送")}
                   </button>
                 </div>
               </div>
@@ -1158,7 +1165,7 @@ export const RightPanel = React.memo(function RightPanel({
             {!isGitRepo ? (
               <div className="rp-empty">
                 <div className="notice-banner">
-                  这个文件夹还没有初始化 Git。为了不让 AI 直接改动原文件，Iris 会让 AI 在草稿里修改。
+                  {tr("这个文件夹还没有初始化 Git。为了不让 AI 直接改动原文件，Iris 会让 AI 在草稿里修改。")}
                 </div>
                 <button
                   type="button"
@@ -1167,16 +1174,16 @@ export const RightPanel = React.memo(function RightPanel({
                   onClick={onRequestInitGit}
                 >
                   <GitBranch size={14} />
-                  初始化 Git
+                  {tr("初始化 Git")}
                 </button>
               </div>
             ) : (
               <>
                 <div className="rp-section">
                   <div className="rp-label-row">
-                    <span className="rp-label">AI 助手</span>
-                    <span className="rp-meta" title={activeFile || "整个知识库"}>
-                      {activeFile ? activeFile.split("/").pop() : "整个知识库"}
+                    <span className="rp-label">{tr("AI 助手")}</span>
+                    <span className="rp-meta" title={activeFile || tr("整个知识库")}>
+                      {activeFile ? activeFile.split("/").pop() : tr("整个知识库")}
                     </span>
                   </div>
                   <div className="runner-pills">
@@ -1205,13 +1212,13 @@ export const RightPanel = React.memo(function RightPanel({
                       <>
                         <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, marginBottom: 4 }}>
                           <AlertTriangle size={13} aria-hidden="true" />
-                          AI 将直接修改主分支（{mainBranchName}）
+                          {tr("AI 将直接修改主分支（{0}）", mainBranchName)}
                         </div>
-                        不会创建隔离草稿；AI 不会自动提交或推送，改完后你可以检查改动、提交、转为草稿或撤销。
+                        {tr("不会创建隔离草稿；AI 不会自动提交或推送，改完后你可以检查改动、提交、转为草稿或撤销。")}
                       </>
                     ) : (
                       <>
-                        AI 默认在<strong>独立草稿</strong>里修改，不包含主分支未提交的改动。
+                        {tr("AI 默认在")}<strong>{tr("独立草稿")}</strong>{tr("里修改，不包含主分支未提交的改动。")}
                       </>
                     )}
                     <label className="main-ai-checkbox">
@@ -1221,22 +1228,22 @@ export const RightPanel = React.memo(function RightPanel({
                         disabled={editRunning}
                         onChange={(e) => setAllowDirectMainAI(e.target.checked)}
                       />
-                      <span>允许 {selectedRunnerLabel} 直接编辑 {mainBranchName}</span>
+                      <span>{tr("允许 {0} 直接编辑 {1}", selectedRunnerLabel, mainBranchName)}</span>
                     </label>
                   </div>
                 ) : !isEditableTask ? (
                   <div className="notice-banner" style={{ marginBottom: 12 }}>
                     {activeTask?.owner === "external"
-                      ? "这份草稿由 Agent 创建，在 Iris 中只读。"
-                      : "当前文件夹只读。"}
-                    发送后会先自动创建<strong>草稿</strong>，再让 {selectedRunnerLabel} 在草稿里修改，正式版不受影响。
+                      ? tr("这份草稿由 Agent 创建，在 Iris 中只读。")
+                      : tr("当前文件夹只读。")}
+                    {tr("发送后会先自动创建")}<strong>{tr("草稿")}</strong>{tr("，再让")} {selectedRunnerLabel} {tr("在草稿里修改，正式版不受影响。")}
                   </div>
                 ) : null}
 
                 <div className="rp-section">
-                  <span className="rp-label">常用指令（点击填入，可再修改）</span>
+                  <span className="rp-label">{tr("常用指令（点击填入，可再修改）")}</span>
                   <div className="quick-chips">
-                    {QUICK_EDIT_PRESETS.map((p) => (
+                    {QUICK_EDIT_PRESETS().map((p) => (
                       <button
                         key={p.label}
                         type="button"
@@ -1255,7 +1262,7 @@ export const RightPanel = React.memo(function RightPanel({
 
                 <div className="field" style={{ marginBottom: 10 }}>
                   <label htmlFor="ai-edit-instruction">
-                    修改要求 <span className="rp-label-hint">⌘↩ 发送</span>
+                    {tr("修改要求")} <span className="rp-label-hint">{tr("⌘↩ 发送")}</span>
                   </label>
                   <textarea
                     ref={instructionRef}
@@ -1270,7 +1277,7 @@ export const RightPanel = React.memo(function RightPanel({
                         void handleStartAIEdit();
                       }
                     }}
-                    placeholder="例如：把第二章改写得更清晰，并补一个要点对比表格…"
+                    placeholder={tr("例如：把第二章改写得更清晰，并补一个要点对比表格…")}
                     disabled={editRunning}
                   />
                 </div>
@@ -1286,14 +1293,14 @@ export const RightPanel = React.memo(function RightPanel({
                     {editRunning ? (
                       <>
                         <RefreshCw size={13} className="icon-spin" />
-                        {runnerOptions.find((r) => r.id === curEditRun?.runner)?.label ?? curEditRun?.runner} 正在修改…
+                        {runnerOptions.find((r) => r.id === curEditRun?.runner)?.label ?? curEditRun?.runner} {tr("正在修改…")}
                       </>
                     ) : (
                       <>
                         <Send size={13} />
                         {isMainContext && allowDirectMainAI
-                          ? `让 ${selectedRunnerLabel} 直接改主分支`
-                          : `让 ${selectedRunnerLabel} 修改`}
+                          ? tr("让 {0} 直接改主分支", selectedRunnerLabel)
+                          : tr("让 {0} 修改", selectedRunnerLabel)}
                       </>
                     )}
                   </button>
@@ -1301,7 +1308,7 @@ export const RightPanel = React.memo(function RightPanel({
                   {editRunning ? (
                     <button type="button" className="btn btn-danger" onClick={handleStopAIEdit}>
                       <Square size={12} />
-                      停止
+                      {tr("停止")}
                     </button>
                   ) : null}
                 </div>
@@ -1310,12 +1317,12 @@ export const RightPanel = React.memo(function RightPanel({
                   <AgentLogCodeBlock
                     title={
                       curEditRun?.status === "running"
-                        ? "正在修改…"
+                        ? tr("正在修改…")
                         : curEditRun?.status === "done"
-                        ? "修改完成"
+                        ? tr("修改完成")
                         : curEditRun?.status === "stopped"
-                        ? "已停止"
-                        : "修改失败"
+                        ? tr("已停止")
+                        : tr("修改失败")
                     }
                     runner={curEditRun?.runner || selectedRunner}
                     running={editRunning}
@@ -1329,18 +1336,18 @@ export const RightPanel = React.memo(function RightPanel({
                   <div className="rp-next-actions">
                     <button type="button" className="btn btn-sm" onClick={onOpenDiff}>
                       <FileDiff size={13} />
-                      查看改动
+                      {tr("查看改动")}
                     </button>
                     <button type="button" className="btn btn-sm" onClick={() => onTabChange("submit")}>
                       {isMainContext ? (
                         <>
                           <GitCommitHorizontal size={13} aria-hidden="true" />
-                          去提交
+                          {tr("去提交")}
                         </>
                       ) : (
                         <>
                           <GitMerge size={13} aria-hidden="true" />
-                          去合并
+                          {tr("去合并")}
                         </>
                       )}
                     </button>
@@ -1358,7 +1365,7 @@ export const RightPanel = React.memo(function RightPanel({
             {!isGitRepo ? (
               <div className="rp-empty">
                 <div className="notice-banner">
-                  草稿、查看改动和合并都需要 Git。初始化只在本地新建版本记录，不会改动现有文件。
+                  {tr("草稿、查看改动和合并都需要 Git。初始化只在本地新建版本记录，不会改动现有文件。")}
                 </div>
                 <button
                   type="button"
@@ -1367,20 +1374,20 @@ export const RightPanel = React.memo(function RightPanel({
                   onClick={onRequestInitGit}
                 >
                   <GitBranch size={14} />
-                  初始化 Git
+                  {tr("初始化 Git")}
                 </button>
               </div>
             ) : activeTask && activeTask.owner === "external" ? (
               // An agent's draft: you are not looking at the main version, and there is no 开始编辑 here.
               <div className="rp-empty">
                 <p className="rp-copy">
-                  {`这份草稿由 ${creatorName} 创建，放在它自己的工作区里，Iris 只读打开，不会从这里合并它。`}
-                  {`要把这些改动放进正式版，请回到 ${creatorName} 里完成合并。`}
+                  {tr("这份草稿由 {0} 创建，放在它自己的工作区里，Iris 只读打开，不会从这里合并它。", creatorName)}
+                  {tr("要把这些改动放进正式版，请回到 {0} 里完成合并。", creatorName)}
                 </p>
                 {activeTask.changedFiles.length > 0 ? (
                   <button type="button" className="btn" style={{ width: "100%" }} onClick={onOpenDiff}>
                     <FileDiff size={13} aria-hidden="true" />
-                    看看改了什么（{activeTask.changedFiles.length} 个文件）
+                    {tr("看看改了什么（{0} 个文件）", activeTask.changedFiles.length)}
                   </button>
                 ) : null}
               </div>
@@ -1389,20 +1396,20 @@ export const RightPanel = React.memo(function RightPanel({
                 <div className="notice-banner warn">
                   <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, marginBottom: 4 }}>
                     <AlertTriangle size={13} aria-hidden="true" />
-                    主分支（{mainBranchName}）
+                    {tr("主分支 ({0})", mainBranchName)}
                   </div>
-                  {mainHasChanges ? "提交会包含所有未提交的文件，包括在其他应用中所做的改动。" : "只有推送后，远端仓库才会更新。"}
+                  {mainHasChanges ? tr("提交会包含所有未提交的文件，包括在其他应用中所做的改动。") : tr("只有推送后，远端仓库才会更新。")}
                 </div>
 
                 {mainHasChanges ? (
                   <div className="rp-section">
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
                       <span className="rp-label" style={{ marginBottom: 0 }}>
-                        未提交改动（{mainBranchStatus?.changedFiles.length ?? 0} 个文件）
+                        {tr("未提交改动（{0} 个文件）", mainBranchStatus?.changedFiles.length ?? 0)}
                       </span>
                       <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenDiff}>
                         <FileDiff size={12} aria-hidden="true" />
-                        查看改动
+                        {tr("查看改动")}
                       </button>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -1423,30 +1430,30 @@ export const RightPanel = React.memo(function RightPanel({
                       ))}
                       {(mainBranchStatus?.changedFiles.length ?? 0) > 8 ? (
                         <span style={{ fontSize: 12, color: "var(--text-muted)", paddingLeft: 4 }}>
-                          还有 {(mainBranchStatus?.changedFiles.length ?? 0) - 8} 个文件，点「查看改动」浏览全部
+                          {tr("还有 {0} 个文件，点「查看改动」浏览全部", (mainBranchStatus?.changedFiles.length ?? 0) - 8)}
                         </span>
                       ) : null}
                     </div>
                   </div>
                 ) : mainHasUnpushed ? (
                   <div className="notice-banner" style={{ marginBottom: 12 }}>
-                    本地主分支有 <strong>{mainBranchStatus?.unpushedCount}</strong> 个尚未推送到远端的提交。
+                    {tr("本地主分支有 {0} 个尚未推送到远端的提交。", mainBranchStatus?.unpushedCount)}
                   </div>
                 ) : (
                   <div className="notice-banner" style={{ marginBottom: 12 }}>
-                    主分支目前还没有改动。直接编辑文档保存后，即可在这里提交或转为草稿。
+                    {tr("主分支目前还没有改动。直接编辑文档保存后，即可在这里提交或转为草稿。")}
                   </div>
                 )}
 
                 {mainHasChanges ? (
                   <div className="field">
-                    <label htmlFor="rp-main-commit-msg">提交说明</label>
+                    <label htmlFor="rp-main-commit-msg">{tr("提交说明")}</label>
                     <input
                       id="rp-main-commit-msg"
                       className="input"
                       value={mainCommitMsg}
                       onChange={(e) => setMainCommitMsg(e.target.value)}
-                      placeholder="例如：docs: 修正正文错别字"
+                      placeholder={tr("例如：docs: 修正正文错别字")}
                       disabled={committingMain}
                       required
                     />
@@ -1461,7 +1468,7 @@ export const RightPanel = React.memo(function RightPanel({
                       disabled={committingMain}
                       onChange={(e) => setMainPushAfterCommit(e.target.checked)}
                     />
-                    <span>提交后立即推送到远端 <code>origin/{mainBranchName}</code></span>
+                    <span>{tr("提交后立即推送到远端")} <code>origin/{mainBranchName}</code></span>
                   </label>
                 ) : null}
 
@@ -1484,24 +1491,24 @@ export const RightPanel = React.memo(function RightPanel({
                   {committingMain ? (
                     <>
                       <RefreshCw size={13} className="icon-spin" />
-                      正在提交…
+                      {tr("正在提交…")}
                     </>
                   ) : mainHasChanges ? (
                     <>
                       <GitCommitHorizontal size={14} aria-hidden="true" />
                       {mainPushAfterCommit && mainBranchStatus?.hasRemote
-                        ? `提交并推送到 ${mainBranchName}`
-                        : `提交到本地 ${mainBranchName}`}
+                        ? tr("提交并推送到 {0}", mainBranchName)
+                        : tr("提交到本地 {0}", mainBranchName)}
                     </>
                   ) : mainHasUnpushed ? (
                     <>
                       <GitCommitHorizontal size={14} aria-hidden="true" />
-                      推送 {mainBranchStatus?.unpushedCount} 个本地提交
+                      {tr("推送 {0} 个本地提交", mainBranchStatus?.unpushedCount)}
                     </>
                   ) : (
                     <>
                       <GitCommitHorizontal size={14} aria-hidden="true" />
-                      暂无可提交改动
+                      {tr("暂无可提交改动")}
                     </>
                   )}
                 </button>
@@ -1514,20 +1521,20 @@ export const RightPanel = React.memo(function RightPanel({
                       style={{ flex: 1 }}
                       disabled={movingMainToDraft || committingMain}
                       onClick={() => void handleMoveMainToDraftClick()}
-                      title="把当前未提交改动迁移到新草稿分支，主分支恢复干净"
+                      title={tr("把当前未提交改动迁移到新草稿分支，主分支恢复干净")}
                     >
                       <GitBranch size={13} aria-hidden="true" />
-                      {movingMainToDraft ? "正在转草稿…" : "转为独立草稿"}
+                      {movingMainToDraft ? tr("正在转草稿…") : tr("转为独立草稿")}
                     </button>
                     <button
                       type="button"
                       className="btn btn-danger btn-sm"
                       disabled={committingMain || movingMainToDraft}
                       onClick={onRequestDiscardMain}
-                      title="撤销主分支上的全部未提交改动"
+                      title={tr("撤销主分支上的全部未提交改动")}
                     >
                       <RotateCcw size={13} aria-hidden="true" />
-                      撤销改动
+                      {tr("撤销改动")}
                     </button>
                   </div>
                 ) : null}
@@ -1535,11 +1542,11 @@ export const RightPanel = React.memo(function RightPanel({
             ) : !isEditableTask || !activeTask ? (
               <div className="rp-empty">
                 <p className="rp-copy">
-                  打开主分支可直接修改本地文件，或点「新建草稿」在独立副本里编辑后再合并。
+                  {tr("打开主分支可直接修改本地文件，或点「新建草稿」在独立副本里编辑后再合并。")}
                 </p>
                 {userTasks.length > 0 ? (
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                    <span className="rp-label">我的草稿</span>
+                    <span className="rp-label">{tr("我的草稿")}</span>
                     {userTasks.map((t) => (
                       <button
                         key={t.id}
@@ -1549,7 +1556,7 @@ export const RightPanel = React.memo(function RightPanel({
                         onClick={() => onSelectTask(t.id)}
                       >
                         <span style={{ fontWeight: 500 }}>{t.title}</span>
-                        <span className="count-pill accent">{t.changedFiles.length} 个改动</span>
+                        <span className="count-pill accent">{tr("{0} 个改动", t.changedFiles.length)}</span>
                       </button>
                     ))}
                   </div>
@@ -1558,45 +1565,45 @@ export const RightPanel = React.memo(function RightPanel({
             ) : !isSubmittedStage ? (
               <form onSubmit={handleSubmitPR}>
                 <div className="notice-banner">
-                  点「合并到正式版」后，AI 会把这份草稿合并进正式版；只有遇到需要你决定的冲突才会停下来说明。
+                  {tr("点「合并到正式版」后，AI 会把这份草稿合并进正式版；只有遇到需要你决定的冲突才会停下来说明。")}
                 </div>
 
                 <div className="field">
-                  <label htmlFor="rp-pr-title">标题</label>
+                  <label htmlFor="rp-pr-title">{tr("标题")}</label>
                   <input
                     id="rp-pr-title"
                     className="input"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="例如：更新 Q4 产品路线图"
+                    placeholder={tr("例如：更新 Q4 产品路线图")}
                     required
                   />
                 </div>
 
                 <div className="field">
-                  <label htmlFor="rp-pr-note">改动说明 <span className="rp-label-hint">可选，帮助 AI 处理冲突</span></label>
+                  <label htmlFor="rp-pr-note">{tr("改动说明")} <span className="rp-label-hint">{tr("可选，帮助 AI 处理冲突")}</span></label>
                   <textarea
                     id="rp-pr-note"
                     className="textarea"
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
-                    placeholder="说明改了什么；如果和别人改到同一处，应保留哪一版…"
+                    placeholder={tr("说明改了什么；如果和别人改到同一处，应保留哪一版…")}
                   />
                 </div>
 
                 <div className="field">
                   <div className="rp-label-row">
-                    <label>改动的文件（{activeTask.changedFiles.length}）</label>
+                    <label>{tr("改动的文件（{0}）", activeTask.changedFiles.length)}</label>
                     {activeTask.changedFiles.length > 0 ? (
                       <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenDiff}>
                         <FileDiff size={12} aria-hidden="true" />
-                        查看改动
+                        {tr("查看改动")}
                       </button>
                     ) : null}
                   </div>
                   {activeTask.changedFiles.length === 0 ? (
                     <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>
-                      暂未检测到新改动，仍可继续提交
+                      {tr("暂未检测到新改动，仍可继续提交")}
                     </div>
                   ) : (
                     <div className="rp-file-chips">
@@ -1607,7 +1614,7 @@ export const RightPanel = React.memo(function RightPanel({
                           className="context-branch"
                           style={{ cursor: "pointer" }}
                           onClick={() => onSelectFile(f.path)}
-                          title="打开这个文件"
+                          title={tr("打开这个文件")}
                         >
                           {f.path}
                         </button>
@@ -1617,7 +1624,7 @@ export const RightPanel = React.memo(function RightPanel({
                 </div>
 
                 <div className="field">
-                  <label>合并助手</label>
+                  <label>{tr("合并助手")}</label>
                   <div className="runner-pills">
                     {runnerOptions.map((r) => {
                       const RunnerIcon = getRunnerIcon(r.id);
@@ -1647,12 +1654,12 @@ export const RightPanel = React.memo(function RightPanel({
                   {submitting ? (
                     <>
                       <RefreshCw size={14} className="icon-spin" />
-                      正在提交…
+                      {tr("正在提交…")}
                     </>
                   ) : (
                     <>
                       <GitMerge size={14} aria-hidden="true" />
-                      {mergeRunner ? "合并到正式版" : "提交，稍后合并"}
+                      {mergeRunner ? tr("合并到正式版") : tr("提交，稍后合并")}
                     </>
                   )}
                 </button>
@@ -1666,7 +1673,7 @@ export const RightPanel = React.memo(function RightPanel({
                 {activePR ? (
                   <div className="notice-banner success" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                     <div>
-                      <strong>GitHub 审核：{prStateLabel(activePR.state)}</strong>
+                      <strong>{tr("GitHub 审核：")}{prStateLabel(activePR.state)}</strong>
                       <span className="rp-pr-number"> · #{activePR.number}</span>
                       <div style={{ fontSize: "12px", marginTop: 2, opacity: 0.9 }}>{activePR.title}</div>
                     </div>
@@ -1677,7 +1684,7 @@ export const RightPanel = React.memo(function RightPanel({
                       onClick={() => AppService.openExternalURL(activePR.url)}
                     >
                       <ExternalLink size={12} />
-                      在 GitHub 中打开
+                      {tr("在 GitHub 中打开")}
                     </button>
                   </div>
                 ) : null}
@@ -1686,12 +1693,12 @@ export const RightPanel = React.memo(function RightPanel({
                   <AgentLogCodeBlock
                     title={
                       curMergeRun?.status === "running"
-                        ? "正在合并…"
+                        ? tr("正在合并…")
                         : curMergeRun?.status === "done"
-                        ? "已合并到正式版"
+                        ? tr("已合并到正式版")
                         : curMergeRun?.status === "stopped"
-                        ? "已停止合并"
-                        : "合并没有完成"
+                        ? tr("已停止合并")
+                        : tr("合并没有完成")
                     }
                     runner={curMergeRun?.runner}
                     running={mergeRunning}
@@ -1705,7 +1712,7 @@ export const RightPanel = React.memo(function RightPanel({
                   {mergeRunning ? (
                     <button type="button" className="btn btn-danger btn-sm" onClick={handleStopMergeAgent}>
                       <Square size={11} />
-                      停止合并
+                      {tr("停止合并")}
                     </button>
                   ) : isMerged ? (
                     <button
@@ -1715,7 +1722,7 @@ export const RightPanel = React.memo(function RightPanel({
                       onClick={() => onRequestCleanup(activeTask)}
                     >
                       <Trash2 size={13} />
-                      已合并到正式版 · 清理这份草稿
+                      {tr("已合并到正式版 · 清理这份草稿")}
                     </button>
                   ) : (
                     <>
@@ -1724,15 +1731,15 @@ export const RightPanel = React.memo(function RightPanel({
                         className="btn btn-primary btn-sm"
                         disabled={!mergeRunner}
                         onClick={() => mergeRunner && void handleRunMergeAgent(mergeRunner.id)}
-                        title={mergeRunner ? `让 ${mergeRunner.label} 合并` : "本机没有可用的 AI 助手"}
+                        title={mergeRunner ? tr("让 {0} 合并", mergeRunner.label) : tr("本机没有可用的 AI 助手")}
                       >
                         <GitMerge size={12.5} />
-                        {curMergeRun ? "重新合并" : "开始合并"}
-                        {mergeRunner ? `（${mergeRunner.label}）` : ""}
+                        {curMergeRun ? tr("重新合并") : tr("开始合并")}
+                        {mergeRunner ? ` (${mergeRunner.label})` : ""}
                       </button>
                       <button type="button" className="btn btn-sm" onClick={handleCopyPrompt}>
                         {copied ? <Check size={12} /> : <Copy size={12} />}
-                        {copied ? "已复制" : "复制指令"}
+                        {copied ? tr("已复制") : tr("复制指令")}
                       </button>
                     </>
                   )}
@@ -1749,7 +1756,7 @@ export const RightPanel = React.memo(function RightPanel({
             {outline.length === 0 ? (
               <div style={{ fontSize: "12.5px", color: "var(--text-muted)", lineHeight: 1.55 }}>
                 {outlineEmptyHint ||
-                  (outlineMode === "code" ? "这个文件里没有可显示的符号" : "这篇文档还没有标题")}
+                  (outlineMode === "code" ? tr("这个文件里没有可显示的符号") : tr("这篇文档还没有标题"))}
               </div>
             ) : (
               <>
@@ -1762,15 +1769,15 @@ export const RightPanel = React.memo(function RightPanel({
                         className="outline-filter-input"
                         value={outlineQuery}
                         onChange={(e) => setOutlineQuery(e.target.value)}
-                        placeholder={`筛选 ${outline.length} 个符号…`}
-                        aria-label="筛选代码符号大纲"
+                        placeholder={tr("筛选 {0} 个符号…", outline.length)}
+                        aria-label={tr("筛选代码符号大纲")}
                       />
                       {outlineQuery ? (
                         <button
                           type="button"
                           className="outline-filter-clear"
                           onClick={() => setOutlineQuery("")}
-                          aria-label="清空符号筛选"
+                          aria-label={tr("清空符号筛选")}
                         >
                           <X size={11} />
                         </button>
@@ -1781,11 +1788,11 @@ export const RightPanel = React.memo(function RightPanel({
 
                 {filteredOutline.length === 0 ? (
                   <div style={{ fontSize: "12.5px", color: "var(--text-muted)", padding: "6px 2px" }}>
-                    未找到匹配的符号
+                    {tr("未找到匹配的符号")}
                   </div>
                 ) : (
                   <nav
-                    aria-label={outlineMode === "code" ? "代码符号大纲" : "文档章节大纲"}
+                    aria-label={outlineMode === "code" ? tr("代码符号大纲") : tr("文档章节大纲")}
                     className="outline-list"
                   >
                     {filteredOutline.map((h) => {
@@ -1801,7 +1808,7 @@ export const RightPanel = React.memo(function RightPanel({
                       const tooltip = [
                         symMeta ? symMeta.label : null,
                         h.detail ? `${h.detail}.${h.text}` : h.text,
-                        showLineNum ? `第 ${h.lineNumber} 行` : null,
+                        showLineNum ? tr("第 {0} 行", h.lineNumber) : null,
                       ]
                         .filter(Boolean)
                         .join(" · ");

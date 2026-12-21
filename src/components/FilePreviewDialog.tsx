@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import React, { useEffect, useState } from "react";
 import { ExternalLink, Eye, FolderOpen, Inbox, RefreshCw } from "lucide-react";
 import { AppService, type DefaultAppStatus, type FileStat } from "../mygo";
@@ -90,10 +91,10 @@ export function FilePreviewDialog({
 
   const copy = (text: string) => {
     void AppService.copyText(text);
-    onNotify("已复制到剪贴板");
+    onNotify(tr("已复制到剪贴板"));
   };
   const openExternal = () => {
-    AppService.openFileExternal(dir, name).catch((err) => onNotify(`打开失败：${err instanceof Error ? err.message : String(err)}`, "error"));
+    AppService.openFileExternal(dir, name).catch((err) => onNotify(tr("打开失败：{0}", err instanceof Error ? err.message : String(err)), "error"));
   };
   const reveal = () => {
     if (path) void AppService.revealInFinder(path);
@@ -105,23 +106,23 @@ export function FilePreviewDialog({
     body = (
       <div className="file-preview-state">
         <RefreshCw size={18} className="icon-spin" aria-hidden="true" />
-        正在读取…
+        {tr("正在读取…")}
       </div>
     );
   } else if (error) {
     body = (
       <div className="file-preview-state">
-        <div className="notice-banner warn">无法读取这个文件：{error}</div>
+        <div className="notice-banner warn">{tr("无法读取这个文件：")}{error}</div>
       </div>
     );
   } else if (stat?.isDir) {
     body = (
       <div className="file-preview-state">
         <FolderOpen size={28} strokeWidth={1.6} aria-hidden="true" />
-        <p>文件夹没法直接预览。可以把它作为知识库打开，或者交给收件 Agent 整理进当前项目。</p>
+        <p>{tr("文件夹没法直接预览。可以把它作为知识库打开，或者交给收件 Agent 整理进当前项目。")}</p>
         <button type="button" className="btn" onClick={() => path && onOpenAsRepo(path)}>
           <FolderOpen size={14} aria-hidden="true" />
-          作为知识库打开
+          {tr("作为知识库打开")}
         </button>
       </div>
     );
@@ -131,9 +132,9 @@ export function FilePreviewDialog({
       body = (
         <MarkdownReader
           content={loaded.content}
-          onWikiLink={() => onNotify("外部文件里的双链无法跳转", "warning")}
+          onWikiLink={() => onNotify(tr("外部文件里的双链无法跳转"), "warning")}
           onOpenExternalURL={(url) => void AppService.openExternalURL(url)}
-          onRelativeLink={() => onNotify("外部文件里的相对链接无法跳转", "warning")}
+          onRelativeLink={() => onNotify(tr("外部文件里的相对链接无法跳转"), "warning")}
         />
       );
     } else if (stat.kind === "code") {
@@ -166,8 +167,8 @@ export function FilePreviewDialog({
       title={
         <>
           <Eye size={16} />
-          <span className="file-preview-title">{name || "预览"}</span>
-          <span className="file-preview-badge">只读预览</span>
+          <span className="file-preview-title">{name || tr("预览")}</span>
+          <span className="file-preview-badge">{tr("只读预览")}</span>
         </>
       }
       subtitle={<span title={path ?? ""}>{dir}</span>}
@@ -175,12 +176,12 @@ export function FilePreviewDialog({
         <>
           <button type="button" className="btn" onClick={reveal} disabled={!path}>
             <FolderOpen size={14} aria-hidden="true" />
-            在 Finder 中显示
+            {tr("在 Finder 中显示")}
           </button>
           {stat && !stat.isDir && !isIrisDefaultForFile(stat, defaultAppStatus) ? (
             <button type="button" className="btn" onClick={openExternal}>
               <ExternalLink size={14} aria-hidden="true" />
-              用默认应用打开
+              {tr("用默认应用打开")}
             </button>
           ) : null}
           {stat && !stat.isDir && dir ? (
@@ -188,10 +189,10 @@ export function FilePreviewDialog({
               type="button"
               className={`btn ${!hasRepo ? "btn-primary" : ""}`}
               onClick={() => onOpenAsRepo(dir, name)}
-              title="将文件所在文件夹作为知识库打开并定位到此文件"
+              title={tr("将文件所在文件夹作为知识库打开并定位到此文件")}
             >
               <FolderOpen size={14} aria-hidden="true" />
-              打开所在文件夹
+              {tr("打开所在文件夹")}
             </button>
           ) : null}
           {hasRepo ? (
@@ -200,10 +201,10 @@ export function FilePreviewDialog({
               className="btn btn-primary"
               onClick={() => path && onSendToInbox(path)}
               disabled={!path || Boolean(error)}
-              title="交给收件 Agent，整理进当前项目的一份新草稿"
+              title={tr("交给收件 Agent，整理进当前项目的一份新草稿")}
             >
               <Inbox size={14} aria-hidden="true" />
-              交给收件整理
+              {tr("交给收件整理")}
             </button>
           ) : null}
         </>

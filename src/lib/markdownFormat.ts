@@ -1,15 +1,16 @@
+import { tr } from "../i18n";
 import { EditorSelection, type EditorState, type TransactionSpec } from "@codemirror/state";
 
-export const blocks = [
-  "正文",
-  "一级标题",
-  "二级标题",
-  "三级标题",
-  "四级标题",
-  "引用",
-  "无序列表",
-  "有序列表",
-  "任务列表",
+export const blocks = () => [
+  tr("正文"),
+  tr("一级标题"),
+  tr("二级标题"),
+  tr("三级标题"),
+  tr("四级标题"),
+  tr("引用"),
+  tr("无序列表"),
+  tr("有序列表"),
+  tr("任务列表"),
 ];
 const prefixes = ["", "# ", "## ", "### ", "#### ", "> ", "- ", "1. ", "- [ ] "];
 const marker = /^( {0,3})(#{1,6}\s+|>\s*|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+[.)]\s+)?/;

@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import React from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeftRight, FileText, PanelLeft, PanelRight } from "lucide-react";
@@ -46,26 +47,26 @@ export function SplitDropOverlay({
 
     if (isSwap) {
       if (isSameOrigin) {
-        title = side === "left" ? "当前在左栏" : "当前在右栏";
-        detail = "拖到另一侧交换左右栏位置";
-        badge = "原位置";
+        title = side === "left" ? tr("当前在左栏") : tr("当前在右栏");
+        detail = tr("拖到另一侧交换左右栏位置");
+        badge = tr("原位置");
       } else {
-        title = "交换左右栏";
-        detail = `把「${drag.name}」移到${side === "left" ? "左栏" : "右栏"}`;
-        badge = isHovered ? "松手交换" : "拖到这里";
+        title = tr("交换左右栏");
+        detail = tr("把「{0}」移到{1}", drag.name, side === "left" ? tr("左栏") : tr("右栏"));
+        badge = isHovered ? tr("松手交换") : tr("拖到这里");
       }
     } else if (split) {
-      title = side === "left" ? "在左栏打开" : "在右栏打开";
-      detail = currentFile ? `替换「${shortName(currentFile)}」` : `在${side === "left" ? "左栏" : "右栏"}查看`;
-      badge = isHovered ? `松手打开到${side === "left" ? "左栏" : "右栏"}` : "拖到这里";
+      title = side === "left" ? tr("在左栏打开") : tr("在右栏打开");
+      detail = currentFile ? tr("替换「{0}」", shortName(currentFile)) : tr("在{0}查看", side === "left" ? tr("左栏") : tr("右栏"));
+      badge = isHovered ? tr("松手打开到{0}", side === "left" ? tr("左栏") : tr("右栏")) : tr("拖到这里");
     } else if (side === "left") {
-      title = "放到左栏";
-      detail = leftFile ? `「${drag.name}」在左，当前文件移到右栏` : "打开文件";
-      badge = isHovered ? "松手并排查看" : "拖到这里";
+      title = tr("放到左栏");
+      detail = leftFile ? tr("「{0}」在左，当前文件移到右栏", drag.name) : tr("打开文件");
+      badge = isHovered ? tr("松手并排查看") : tr("拖到这里");
     } else {
-      title = "放到右栏";
-      detail = leftFile ? "与当前文件并排查看" : "打开文件";
-      badge = isHovered ? "松手并排查看" : "拖到这里";
+      title = tr("放到右栏");
+      detail = leftFile ? tr("与当前文件并排查看") : tr("打开文件");
+      badge = isHovered ? tr("松手并排查看") : tr("拖到这里");
     }
 
     const Icon = isSwap && !isSameOrigin ? ArrowLeftRight : side === "left" ? PanelLeft : PanelRight;
@@ -109,7 +110,7 @@ export function SplitDropOverlay({
           <span className="drag-file-ghost-name">{drag.name}</span>
           {hoverSide && !(isSwap && drag.fromSide === hoverSide) ? (
             <span className="drag-file-ghost-side">
-              {isSwap ? "交换" : hoverSide === "left" ? "左栏" : "右栏"}
+              {isSwap ? tr("交换") : hoverSide === "left" ? tr("左栏") : tr("右栏")}
             </span>
           ) : null}
         </div>,

@@ -1,3 +1,5 @@
+import { useEditorLanguage } from "../i18n/editor";
+import { tr, getLocale } from "../i18n";
 import type { MarkdownEditStart } from "../hooks/useMarkdownMode";
 import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
 import { annotationLayer, syncAnnotations } from "../lib/annotationMarks";
@@ -136,6 +138,7 @@ class CodeFenceBadgeWidget extends WidgetType {
 }
 
 class CheckboxWidget extends WidgetType {
+  readonly locale = getLocale();
   constructor(
     readonly checked: boolean,
     readonly pos: number
@@ -144,7 +147,7 @@ class CheckboxWidget extends WidgetType {
   }
 
   eq(other: CheckboxWidget) {
-    return other.checked === this.checked && other.pos === this.pos;
+    return other.locale === this.locale && other.checked === this.checked && other.pos === this.pos;
   }
 
   toDOM(view: EditorView) {
@@ -152,7 +155,7 @@ class CheckboxWidget extends WidgetType {
     input.type = "checkbox";
     input.checked = this.checked;
     input.className = "cm-lp-checkbox";
-    input.setAttribute("aria-label", this.checked ? "已完成待办" : "未完成待办");
+    input.setAttribute("aria-label", this.checked ? tr("已完成待办") : tr("未完成待办"));
     input.addEventListener("mousedown", (e) => {
       e.preventDefault();
       const next = this.checked ? "[ ]" : "[x]";
@@ -374,7 +377,7 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
                 attributes: {
                   "data-external-url": resolved,
                   "data-live-link": "true",
-                  title: `点击在 Chrome 中打开 ${resolved}`,
+                  title: tr("点击在 Chrome 中打开 {0}", resolved),
                 },
               }).range(start + 1, labelEnd)
             );
@@ -385,7 +388,7 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
                 class: "cm-lp-extlink",
                 attributes: {
                   "data-external-url": resolved,
-                  title: `按住 ⌘/Ctrl 点击在 Chrome 中打开 ${resolved}`,
+                  title: tr("按住 ⌘/Ctrl 点击在 Chrome 中打开 {0}", resolved),
                 },
               }).range(start, end)
             );
@@ -399,7 +402,7 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
                 attributes: {
                   "data-relative-link": href,
                   "data-live-link": "true",
-                  title: `点击在 Iris 中打开 ${href}`,
+                  title: tr("点击在 Iris 中打开 {0}", href),
                 },
               }).range(start + 1, labelEnd)
             );
@@ -410,7 +413,7 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
                 class: "cm-lp-extlink",
                 attributes: {
                   "data-relative-link": href,
-                  title: `按住 ⌘/Ctrl 点击在 Iris 中打开 ${href}`,
+                  title: tr("按住 ⌘/Ctrl 点击在 Iris 中打开 {0}", href),
                 },
               }).range(start, end)
             );
@@ -424,7 +427,7 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
                 attributes: {
                   "data-anchor-link": href,
                   "data-live-link": "true",
-                  title: `跳转到小节 ${href}`,
+                  title: tr("跳转到小节 {0}", href),
                 },
               }).range(start + 1, labelEnd)
             );
@@ -435,7 +438,7 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
                 class: "cm-lp-extlink",
                 attributes: {
                   "data-anchor-link": href,
-                  title: `按住 ⌘/Ctrl 点击跳转到小节 ${href}`,
+                  title: tr("按住 ⌘/Ctrl 点击跳转到小节 {0}", href),
                 },
               }).range(start, end)
             );
@@ -460,8 +463,8 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
               "data-external-url": cleanUrl,
               ...(!isActive ? { "data-live-link": "true" } : {}),
               title: !isActive
-                ? `点击在 Chrome 中打开 ${cleanUrl}`
-                : `按住 ⌘/Ctrl 点击在 Chrome 中打开 ${cleanUrl}`,
+                ? tr("点击在 Chrome 中打开 {0}", cleanUrl)
+                : tr("按住 ⌘/Ctrl 点击在 Chrome 中打开 {0}", cleanUrl),
             },
           }).range(line.from + localStart, line.from + localEnd)
         );
@@ -551,7 +554,7 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
           ranges.push(
             Decoration.mark({
               class: "cm-lp-wikilink",
-              attributes: { "data-wikilink": target, title: `按住 Cmd/Ctrl 点击跳转 [[${target}]]` },
+              attributes: { "data-wikilink": target, title: tr("按住 Cmd/Ctrl 点击跳转 [[{0}]]", target) },
             }).range(start + 2, end - 2)
           );
           ranges.push(Decoration.replace({}).range(end - 2, end));
@@ -579,7 +582,7 @@ const livePreviewPlugin = ViewPlugin.fromClass(
       this.decorations = buildLivePreviewDecorations(view, this.contentFont);
     }
     update(update: ViewUpdate) {
-      if (update.docChanged || update.selectionSet || update.viewportChanged) {
+      if (update.docChanged || update.selectionSet || update.viewportChanged || update.startState.phrase("Find") !== update.state.phrase("Find")) {
         this.decorations = buildLivePreviewDecorations(update.view, this.contentFont);
       }
     }
@@ -600,6 +603,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
     notesRef.current = notes;
     const hostRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
+    const language = useEditorLanguage(viewRef);
     const onChangeRef = useRef(onChange);
     const onSaveRef = useRef(onSaveNow);
     const onWikiLinkRef = useRef(onWikiLink);
@@ -726,6 +730,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
         doc: value,
         selection: start.span ? { anchor: start.span.from, head: start.span.to } : undefined,
         extensions: [
+          language,
           history(),
           saveKeymap,
           keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),

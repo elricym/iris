@@ -76,7 +76,7 @@ describe("codeIcons helpers", () => {
     expect(isTerminalLanguage("ZSH")).toBe(true);
     expect(isTerminalLanguage("typescript")).toBe(false);
 
-    expect(formatLanguageLabel("")).toBe("Plain Text");
+    expect(formatLanguageLabel("")).toBe("纯文本");
     expect(formatLanguageLabel("ts")).toBe("TypeScript");
     expect(formatLanguageLabel("dockerfile")).toBe("Dockerfile");
     expect(formatLanguageLabel("zig")).toBe("ZIG");

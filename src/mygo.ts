@@ -258,6 +258,7 @@ export interface SubmitResult {
 }
 
 export interface SyncResult {
+  failed: boolean;
   fetched: boolean;
   updated: boolean;
   mainDirty: boolean;
@@ -446,6 +447,8 @@ export const AppService = {
    * (at most one confirmation dialog; other declared types rely on Info.plist Owner rank).
    */
   setDefaultMarkdownApp: bind<[], DefaultAppStatus>("AppService.SetDefaultMarkdownApp", () => []),
+  /** SetLocale keeps MyGo's menus and the WebView on the same language. */
+  setLocale: bind<[string], void>("AppService.SetLocale", (language: string) => [language]),
   /** StartUpdateDownload downloads and verifies the discovered update in the background. */
   startUpdateDownload: bind<[], void>("AppService.StartUpdateDownload", () => []),
   /** StatFile inspects file extension, size, binary flag, and renderer kind inside rootDir. */

@@ -1,3 +1,4 @@
+import { tr, formatShortDate } from "../i18n";
 import type { AgentSession, RepoInfo, TaskInfo, WorktreeStatus } from "../mygo";
 
 /**
@@ -109,17 +110,14 @@ export function formatRelativeTime(iso: string, now: number = Date.now()): strin
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return "";
   const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
-  if (diffSec < 60) return "刚刚";
+  if (diffSec < 60) return tr("刚刚");
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}分钟前`;
+  if (diffMin < 60) return tr("{0}分钟前", diffMin);
   const diffHour = Math.floor(diffMin / 60);
-  if (diffHour < 24) return `${diffHour}小时前`;
+  if (diffHour < 24) return tr("{0}小时前", diffHour);
   const diffDay = Math.floor(diffHour / 24);
-  if (diffDay < 7) return `${diffDay}天前`;
-  const d = new Date(ts);
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${mm}-${dd}`;
+  if (diffDay < 7) return tr("{0}天前", diffDay);
+  return formatShortDate(ts);
 }
 
 // Never fall back to writing main while a draft is unavailable or still loading.

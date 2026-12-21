@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   Code2,
@@ -123,7 +124,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
   // --- 1. HTML / Web Preview + Source ---
   if (stat.kind === "html") {
     const modeSwitch = (
-      <div className="segmented-control" role="tablist" aria-label="HTML 视图切换">
+      <div className="segmented-control" role="tablist" aria-label={tr("HTML 视图切换")}>
         <button
           type="button"
           role="tab"
@@ -132,7 +133,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
           onClick={() => setSubMode("preview")}
         >
           <Globe size={12} />
-          网页预览
+          {tr("网页预览")}
         </button>
         <button
           type="button"
@@ -142,7 +143,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
           onClick={() => setSubMode("source")}
         >
           <Code2 size={12} />
-          源码
+          {tr("源码")}
         </button>
       </div>
     );
@@ -176,7 +177,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
           <div className="viewer-toolbar-left">
             <span className="viewer-pill">
               <Globe size={12} />
-              HTML 网页渲染
+              {tr("HTML 网页渲染")}
             </span>
             <span className="viewer-meta">{formatBytes(stat.size)}</span>
           </div>
@@ -186,14 +187,14 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
               type="button"
               className="btn btn-sm btn-ghost"
               onClick={() => setReloadNonce((n) => n + 1)}
-              title="重新加载网页预览"
+              title={tr("重新加载网页预览")}
             >
               <RefreshCw size={13} />
-              刷新
+              {tr("刷新")}
             </button>
             <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenExternal}>
               <ExternalLink size={13} />
-              系统打开
+              {tr("系统打开")}
             </button>
           </div>
         </div>
@@ -219,18 +220,18 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
           <div className="viewer-toolbar-left">
             <span className="viewer-pill">
               <FileText size={12} />
-              PDF 文档
+              {tr("PDF 文档")}
             </span>
             <span className="viewer-meta">{formatBytes(stat.size)}</span>
           </div>
           <div className="viewer-toolbar-right">
             <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenExternal}>
               <ExternalLink size={13} />
-              系统预览打开
+              {tr("系统预览打开")}
             </button>
             <button type="button" className="btn btn-sm btn-ghost" onClick={onRevealInFinder}>
               <FolderOpen size={13} />
-              在 Finder 显示
+              {tr("在 Finder 显示")}
             </button>
           </div>
         </div>
@@ -243,7 +244,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
             <div className="binary-card">
               <FileText size={32} style={{ color: "var(--accent)" }} />
               <h2>{stat.name}</h2>
-              <p>正在加载 PDF 渲染地址…</p>
+              <p>{tr("正在加载 PDF 渲染地址…")}</p>
             </div>
           </div>
         )}
@@ -255,7 +256,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
   if (stat.kind === "image") {
     const isSvg = stat.ext === ".svg";
     const svgSwitch = isSvg ? (
-      <div className="segmented-control" role="tablist" aria-label="SVG 视图切换">
+      <div className="segmented-control" role="tablist" aria-label={tr("SVG 视图切换")}>
         <button
           type="button"
           role="tab"
@@ -264,7 +265,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
           onClick={() => setSubMode("preview")}
         >
           <ImageIcon size={12} />
-          图像
+          {tr("图像")}
         </button>
         <button
           type="button"
@@ -274,7 +275,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
           onClick={() => setSubMode("source")}
         >
           <Code2 size={12} />
-          SVG 源码
+          {tr("SVG 源码")}
         </button>
       </div>
     ) : null;
@@ -309,7 +310,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
           <div className="viewer-toolbar-left">
             <span className="viewer-pill">
               <ImageIcon size={12} />
-              {stat.ext.replace(".", "").toUpperCase()} 图像
+              {stat.ext.replace(".", "").toUpperCase()} {tr("图像")}
             </span>
             <span className="viewer-meta">{formatBytes(stat.size)}</span>
           </div>
@@ -319,7 +320,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
               type="button"
               className={`btn btn-sm ${checkerboard ? "btn-soft-active" : "btn-ghost"}`}
               onClick={() => setCheckerboard((v) => !v)}
-              title="切换透明网格背景"
+              title={tr("切换透明网格背景")}
             >
               <Grid size={13} />
             </button>
@@ -327,7 +328,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
               type="button"
               className="btn btn-sm btn-ghost"
               onClick={() => setZoom((z) => Math.max(0.25, +(z - 0.25).toFixed(2)))}
-              aria-label="缩小"
+              aria-label={tr("缩小")}
             >
               <ZoomOut size={13} />
             </button>
@@ -336,7 +337,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
               className="btn btn-sm btn-ghost"
               style={{ fontVariantNumeric: "tabular-nums", minWidth: 52 }}
               onClick={() => setZoom(1)}
-              title="重置缩放"
+              title={tr("重置缩放")}
             >
               {Math.round(zoom * 100)}%
             </button>
@@ -344,13 +345,13 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
               type="button"
               className="btn btn-sm btn-ghost"
               onClick={() => setZoom((z) => Math.min(3, +(z + 0.25).toFixed(2)))}
-              aria-label="放大"
+              aria-label={tr("放大")}
             >
               <ZoomIn size={13} />
             </button>
             <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenExternal}>
               <ExternalLink size={13} />
-              打开
+              {tr("打开")}
             </button>
           </div>
         </div>
@@ -363,7 +364,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
               style={{ transform: `scale(${zoom})` }}
             />
           ) : (
-            <div style={{ color: "var(--text-muted)" }}>正在加载图像…</div>
+            <div style={{ color: "var(--text-muted)" }}>{tr("正在加载图像…")}</div>
           )}
         </div>
       </div>
@@ -379,14 +380,14 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
           <div className="viewer-toolbar-left">
             <span className="viewer-pill">
               {isAudio ? <Music size={12} aria-hidden="true" /> : <Film size={12} aria-hidden="true" />}
-              {stat.ext.replace(".", "").toUpperCase()} 媒体
+              {stat.ext.replace(".", "").toUpperCase()} {tr("媒体")}
             </span>
             <span className="viewer-meta">{formatBytes(stat.size)}</span>
           </div>
           <div className="viewer-toolbar-right">
             <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenExternal}>
               <ExternalLink size={13} />
-              系统播放器打开
+              {tr("系统播放器打开")}
             </button>
           </div>
         </div>
@@ -408,7 +409,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
   if (stat.kind === "table") {
     const delimiter = stat.ext === ".tsv" ? "\t" : ",";
     const modeSwitch = (
-      <div className="segmented-control" role="tablist" aria-label="表格视图切换">
+      <div className="segmented-control" role="tablist" aria-label={tr("表格视图切换")}>
         <button
           type="button"
           role="tab"
@@ -417,7 +418,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
           onClick={() => setSubMode("preview")}
         >
           <TableIcon size={12} />
-          表格
+          {tr("表格")}
         </button>
         <button
           type="button"
@@ -427,7 +428,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
           onClick={() => setSubMode("source")}
         >
           <Code2 size={12} />
-          源码
+          {tr("源码")}
         </button>
       </div>
     );
@@ -470,18 +471,18 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
           <File size={34} style={{ color: "var(--accent)" }} />
           <h2 style={{ margin: "10px 0 4px", fontSize: 17 }}>{stat.name}</h2>
           <p style={{ margin: "0 0 18px", color: "var(--text-secondary)", fontSize: 13 }}>
-            {stat.ext ? `${stat.ext.replace(".", "").toUpperCase()} 文件` : "二进制文件"} · {formatBytes(stat.size)}
+            {stat.ext ? tr("{0} 文件", stat.ext.replace(".", "").toUpperCase()) : tr("二进制文件")} · {formatBytes(stat.size)}
             <br />
-            暂不支持直接内嵌预览该格式，可调用 macOS 系统默认应用打开。
+            {tr("暂不支持直接内嵌预览该格式，可调用 macOS 系统默认应用打开。")}
           </p>
           <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
             <button type="button" className="btn btn-primary" onClick={onOpenExternal}>
               <ExternalLink size={14} />
-              使用默认应用打开
+              {tr("使用默认应用打开")}
             </button>
             <button type="button" className="btn" onClick={onRevealInFinder}>
               <FolderOpen size={14} />
-              在 Finder 中显示
+              {tr("在 Finder 中显示")}
             </button>
           </div>
         </div>
@@ -520,10 +521,10 @@ function CsvTableView({
         <div className="viewer-toolbar-left">
           <span className="viewer-pill">
             <TableIcon size={12} />
-            {stat.ext.replace(".", "").toUpperCase()} 表格
+            {stat.ext.replace(".", "").toUpperCase()} {tr("表格")}
           </span>
           <span className="viewer-meta">
-            {filtered.length} / {body.length} 行 · {header.length} 列
+            {tr("{0} / {1} 行 · {2} 列", filtered.length, body.length, header.length)}
           </span>
         </div>
         <div className="viewer-toolbar-right">
@@ -532,7 +533,7 @@ function CsvTableView({
             className="input viewer-filter-input"
             value={filter}
             onChange={(e) => onFilterChange(e.target.value)}
-            placeholder="筛选表格内容…"
+            placeholder={tr("筛选表格内容…")}
           />
           {modeSwitch}
         </div>

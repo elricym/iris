@@ -10,6 +10,7 @@ describe("parseSettings", () => {
 
   test("keeps known values", () => {
     expect(parseSettings('{"theme":"dark","proseSize":"large","proseWidth":"wide"}')).toEqual({
+      language: "auto",
       theme: "dark",
       proseSize: "large",
       proseWidth: "wide",

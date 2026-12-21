@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import React from "react";
 import { AlertCircle, ArrowUpCircle, RefreshCw, RotateCw } from "lucide-react";
 import type { State as UpdateState } from "../mygo";
@@ -33,7 +34,7 @@ export function UpdateButton({
   if (!state) return null;
 
   const { status, currentVersion, latestVersion, downloadedBytes, totalBytes, progress, error } = state;
-  const versionTag = toTag(latestVersion) || "新版本";
+  const versionTag = toTag(latestVersion) || tr("新版本");
   const currentTag = toTag(currentVersion);
   const base = `btn update-btn ${compact ? "update-btn-compact" : ""}`;
 
@@ -45,11 +46,11 @@ export function UpdateButton({
   );
 
   if (status === "available" && latestVersion) {
-    const title = `Iris ${versionTag} 可用${currentTag ? `（当前 ${currentTag}）` : ""}。点击在后台下载，不影响使用`;
+    const title = tr("Iris {0} 可用{1}。点击在后台下载，不影响使用", versionTag, currentTag ? tr("（当前 {0}）", currentTag) : "");
     return (
       <button type="button" className={`${base} update-btn-available`} onClick={onDownload} title={title} aria-label={title}>
         <ArrowUpCircle size={13} aria-hidden="true" />
-        {labels(`更新到 ${versionTag}`, "更新")}
+        {labels(tr("更新到 {0}", versionTag), tr("更新"))}
       </button>
     );
   }
@@ -58,8 +59,8 @@ export function UpdateButton({
     const pct = Math.max(0, Math.min(100, Math.round((progress ?? 0) * 100)));
     const dlText = formatBytes(downloadedBytes);
     const totalText = formatBytes(totalBytes);
-    const sizeHint = dlText && totalText ? `（${dlText} / ${totalText}）` : "";
-    const title = `正在下载 Iris ${versionTag}${sizeHint}`;
+    const sizeHint = dlText && totalText ? ` (${dlText} / ${totalText})` : "";
+    const title = tr("正在下载 Iris {0}{1}", versionTag, sizeHint);
     return (
       <button
         type="button"
@@ -70,7 +71,7 @@ export function UpdateButton({
         aria-busy="true"
       >
         <RefreshCw size={13} className="icon-spin" aria-hidden="true" />
-        {labels(`下载中 ${pct}%`, `${pct}%`)}
+        {labels(tr("下载中 {0}%", pct), `${pct}%`)}
         <span
           className="update-btn-progress"
           aria-hidden="true"
@@ -81,7 +82,7 @@ export function UpdateButton({
   }
 
   if (status === "ready") {
-    const title = `Iris ${versionTag} 已下载。点击保存草稿并重启完成更新；不点也会在下次退出时自动更新`;
+    const title = tr("Iris {0} 已下载。点击保存草稿并重启完成更新；不点也会在下次退出时自动更新", versionTag);
     return (
       <button
         type="button"
@@ -92,17 +93,17 @@ export function UpdateButton({
         aria-label={title}
       >
         <RotateCw size={13} className={relaunching ? "icon-spin" : undefined} aria-hidden="true" />
-        {relaunching ? labels("正在重启…", "重启中") : labels("重启以完成更新", "重启更新")}
+        {relaunching ? labels(tr("正在重启…"), tr("重启中")) : labels(tr("重启以完成更新"), tr("重启更新"))}
       </button>
     );
   }
 
   if (status === "error" && latestVersion) {
-    const title = `下载 Iris ${versionTag} 失败：${error || "请检查网络连接"}。点击重试`;
+    const title = tr("下载 Iris {0} 失败：{1}。点击重试", versionTag, error || tr("请检查网络连接"));
     return (
       <button type="button" className={`${base} update-btn-error`} onClick={onDownload} title={title} aria-label={title}>
         <AlertCircle size={13} aria-hidden="true" />
-        {labels("更新失败，重试", "重试")}
+        {labels(tr("更新失败，重试"), tr("重试"))}
       </button>
     );
   }

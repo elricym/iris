@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"iris/internal/gitcli"
+	"iris/internal/i18n"
 )
 
 // Lifecycle stage constants (ordered along the Worktree progress pipeline).
@@ -25,9 +26,9 @@ const (
 
 // LifecycleStep represents one visual node on a Worktree's progress bar.
 type LifecycleStep struct {
-	Key    string `json:"key"`    // created, edited, pr, committed, merged, cleanable
-	Label  string `json:"label"`  // 已创建, 已编辑, 已提 PR, 已提交, 已合并, 可清理
-	State  string `json:"state"`  // done, active, pending, warning, skipped, closed
+	Key    string `json:"key"`   // created, edited, pr, committed, merged, cleanable
+	Label  string `json:"label"` // 已创建, 已编辑, 已提 PR, 已提交, 已合并, 可清理
+	State  string `json:"state"` // done, active, pending, warning, skipped, closed
 	Detail string `json:"detail,omitempty"`
 }
 
@@ -146,7 +147,7 @@ func ComputeWorktreeLifecycle(in LifecycleInput) LifecycleOutput {
 	}
 
 	if in.IsLocked {
-		out.Warnings = append(out.Warnings, "Worktree 已锁定（git worktree lock）")
+		out.Warnings = append(out.Warnings, i18n.T("Worktree 已锁定（git worktree lock）"))
 	}
 
 	// 1. Prunable worktree (directory already gone on disk, stale Git metadata)
@@ -157,20 +158,20 @@ func ComputeWorktreeLifecycle(in LifecycleInput) LifecycleOutput {
 			out.Stage = StageMerged
 			out.ProgressPercent = 85
 			out.CanCleanSafely = false
-			out.CleanBlockReason = "Worktree 已锁定，需先解除锁定才能修剪"
-			out.StatusSummary = "目录已丢失，但 Worktree 处于锁定状态"
+			out.CleanBlockReason = i18n.T("Worktree 已锁定，需先解除锁定才能修剪")
+			out.StatusSummary = i18n.T("目录已丢失，但 Worktree 处于锁定状态")
 		} else {
 			out.CanCleanSafely = true
-			out.CleanReason = "目录已不存在，可安全修剪 Git 残留记录"
-			out.StatusSummary = "目录已失效 · 可一键修剪"
+			out.CleanReason = i18n.T("目录已不存在，可安全修剪 Git 残留记录")
+			out.StatusSummary = i18n.T("目录已失效 · 可一键修剪")
 		}
 		out.Steps = buildSteps(in.HasRemote, map[string]LifecycleStep{
-			"created":   {State: "done", Detail: "已创建"},
-			"edited":    {State: "skipped", Detail: "目录已丢失"},
-			"pr":        prStepOrSkipped(in.PR, "无关联 PR"),
-			"committed": {State: "skipped", Detail: "目录已丢失"},
-			"merged":    mergedStepOrSkipped(prState == "MERGED", "已失效"),
-			"cleanable": {State: ternary(out.CanCleanSafely, "active", "warning"), Detail: ternary(out.CanCleanSafely, "可修剪残影", "已锁定")},
+			"created":   {State: "done", Detail: i18n.T("已创建")},
+			"edited":    {State: "skipped", Detail: i18n.T("目录已丢失")},
+			"pr":        prStepOrSkipped(in.PR, i18n.T("无关联 PR")),
+			"committed": {State: "skipped", Detail: i18n.T("目录已丢失")},
+			"merged":    mergedStepOrSkipped(prState == "MERGED", i18n.T("已失效")),
+			"cleanable": {State: ternary(out.CanCleanSafely, "active", "warning"), Detail: ternary(out.CanCleanSafely, i18n.T("可修剪残影"), i18n.T("已锁定"))},
 		})
 		return out
 	}
@@ -178,13 +179,13 @@ func ComputeWorktreeLifecycle(in LifecycleInput) LifecycleOutput {
 	// 2. Merged (either remote PR MERGED or locally merged into base)
 	isMerged := prState == "MERGED" || in.IsMergedLocally
 	if isMerged {
-		prStep := LifecycleStep{State: "skipped", Detail: "本地合并"}
+		prStep := LifecycleStep{State: "skipped", Detail: i18n.T("本地合并")}
 		if in.PR != nil {
 			prStep = LifecycleStep{State: "done", Detail: fmt.Sprintf("PR #%d", in.PR.Number)}
 		}
-		mergedDetail := "已合入 " + baseName
+		mergedDetail := i18n.T("已合入 ") + baseName
 		if in.PR != nil && prState == "MERGED" {
-			mergedDetail = fmt.Sprintf("PR #%d 已合并", in.PR.Number)
+			mergedDetail = fmt.Sprintf(i18n.T("PR #%d 已合并"), in.PR.Number)
 		}
 
 		if !in.IsDirty && !in.IsLocked {
@@ -192,19 +193,19 @@ func ComputeWorktreeLifecycle(in LifecycleInput) LifecycleOutput {
 			out.ProgressPercent = 100
 			out.CanCleanSafely = true
 			if in.PR != nil && prState == "MERGED" {
-				out.CleanReason = fmt.Sprintf("PR #%d 已合并且工作区干净，可安全清理", in.PR.Number)
-				out.StatusSummary = fmt.Sprintf("PR #%d 已合并 · 工作区干净，可安全清理", in.PR.Number)
+				out.CleanReason = fmt.Sprintf(i18n.T("PR #%d 已合并且工作区干净，可安全清理"), in.PR.Number)
+				out.StatusSummary = fmt.Sprintf(i18n.T("PR #%d 已合并 · 工作区干净，可安全清理"), in.PR.Number)
 			} else {
-				out.CleanReason = fmt.Sprintf("已合并回 %s 且工作区干净，可安全清理", baseName)
-				out.StatusSummary = fmt.Sprintf("已合并回 %s · 工作区干净，可安全清理", baseName)
+				out.CleanReason = fmt.Sprintf(i18n.T("已合并回 %s 且工作区干净，可安全清理"), baseName)
+				out.StatusSummary = fmt.Sprintf(i18n.T("已合并回 %s · 工作区干净，可安全清理"), baseName)
 			}
 			out.Steps = buildSteps(in.HasRemote, map[string]LifecycleStep{
-				"created":   {State: "done", Detail: "已创建"},
-				"edited":    {State: "done", Detail: "已完成编辑"},
+				"created":   {State: "done", Detail: i18n.T("已创建")},
+				"edited":    {State: "done", Detail: i18n.T("已完成编辑")},
 				"pr":        prStep,
-				"committed": {State: "done", Detail: "已提交"},
+				"committed": {State: "done", Detail: i18n.T("已提交")},
 				"merged":    {State: "done", Detail: mergedDetail},
-				"cleanable": {State: "active", Detail: "可安全清理"},
+				"cleanable": {State: "active", Detail: i18n.T("可安全清理")},
 			})
 			return out
 		}
@@ -218,20 +219,20 @@ func ComputeWorktreeLifecycle(in LifecycleInput) LifecycleOutput {
 			if count <= 0 {
 				count = 1
 			}
-			out.CleanBlockReason = fmt.Sprintf("工作区仍有 %d 个未提交改动，清理前请确认", count)
+			out.CleanBlockReason = fmt.Sprintf(i18n.T("工作区仍有 %d 个未提交改动，清理前请确认"), count)
 			out.Warnings = append(out.Warnings, out.CleanBlockReason)
-			out.StatusSummary = fmt.Sprintf("%s · 但有 %d 个未提交改动", mergedDetail, count)
+			out.StatusSummary = fmt.Sprintf(i18n.T("%s · 但有 %d 个未提交改动"), mergedDetail, count)
 		} else {
-			out.CleanBlockReason = "Worktree 已锁定，请先解除锁定后再清理"
-			out.StatusSummary = mergedDetail + " · Worktree 已锁定"
+			out.CleanBlockReason = i18n.T("Worktree 已锁定，请先解除锁定后再清理")
+			out.StatusSummary = mergedDetail + i18n.T(" · Worktree 已锁定")
 		}
 		out.Steps = buildSteps(in.HasRemote, map[string]LifecycleStep{
-			"created":   {State: "done", Detail: "已创建"},
-			"edited":    {State: "done", Detail: "已完成编辑"},
+			"created":   {State: "done", Detail: i18n.T("已创建")},
+			"edited":    {State: "done", Detail: i18n.T("已完成编辑")},
 			"pr":        prStep,
-			"committed": {State: "done", Detail: "已提交"},
+			"committed": {State: "done", Detail: i18n.T("已提交")},
 			"merged":    {State: "done", Detail: mergedDetail},
-			"cleanable": {State: "warning", Detail: ternary(in.IsDirty, "存在未提交改动", "已锁定")},
+			"cleanable": {State: "warning", Detail: ternary(in.IsDirty, i18n.T("存在未提交改动"), i18n.T("已锁定"))},
 		})
 		return out
 	}
@@ -242,15 +243,15 @@ func ComputeWorktreeLifecycle(in LifecycleInput) LifecycleOutput {
 			out.Stage = StageCleanable
 			out.ProgressPercent = 100
 			out.CanCleanSafely = true
-			out.CleanReason = fmt.Sprintf("PR #%d 已关闭且工作区干净，可安全清理", in.PR.Number)
-			out.StatusSummary = fmt.Sprintf("PR #%d 已关闭 · 工作区干净，可安全清理", in.PR.Number)
+			out.CleanReason = fmt.Sprintf(i18n.T("PR #%d 已关闭且工作区干净，可安全清理"), in.PR.Number)
+			out.StatusSummary = fmt.Sprintf(i18n.T("PR #%d 已关闭 · 工作区干净，可安全清理"), in.PR.Number)
 			out.Steps = buildSteps(in.HasRemote, map[string]LifecycleStep{
-				"created":   {State: "done", Detail: "已创建"},
-				"edited":    {State: "done", Detail: "已编辑"},
-				"pr":        {State: "closed", Detail: fmt.Sprintf("PR #%d 已关闭", in.PR.Number)},
-				"committed": {State: "done", Detail: "已提交"},
-				"merged":    {State: "skipped", Detail: "未合并"},
-				"cleanable": {State: "active", Detail: "可安全清理"},
+				"created":   {State: "done", Detail: i18n.T("已创建")},
+				"edited":    {State: "done", Detail: i18n.T("已编辑")},
+				"pr":        {State: "closed", Detail: fmt.Sprintf(i18n.T("PR #%d 已关闭"), in.PR.Number)},
+				"committed": {State: "done", Detail: i18n.T("已提交")},
+				"merged":    {State: "skipped", Detail: i18n.T("未合并")},
+				"cleanable": {State: "active", Detail: i18n.T("可安全清理")},
 			})
 			return out
 		}
@@ -260,20 +261,20 @@ func ComputeWorktreeLifecycle(in LifecycleInput) LifecycleOutput {
 		out.CanCleanSafely = false
 		if in.IsDirty {
 			count := maxInt(in.UncommittedCount, 1)
-			out.CleanBlockReason = fmt.Sprintf("PR #%d 已关闭，但工作区仍有 %d 个未提交改动", in.PR.Number, count)
+			out.CleanBlockReason = fmt.Sprintf(i18n.T("PR #%d 已关闭，但工作区仍有 %d 个未提交改动"), in.PR.Number, count)
 			out.Warnings = append(out.Warnings, out.CleanBlockReason)
 			out.StatusSummary = out.CleanBlockReason
 		} else {
-			out.CleanBlockReason = "Worktree 已锁定，请先解除锁定后再清理"
-			out.StatusSummary = fmt.Sprintf("PR #%d 已关闭 · Worktree 已锁定", in.PR.Number)
+			out.CleanBlockReason = i18n.T("Worktree 已锁定，请先解除锁定后再清理")
+			out.StatusSummary = fmt.Sprintf(i18n.T("PR #%d 已关闭 · Worktree 已锁定"), in.PR.Number)
 		}
 		out.Steps = buildSteps(in.HasRemote, map[string]LifecycleStep{
-			"created":   {State: "done", Detail: "已创建"},
-			"edited":    {State: "warning", Detail: "仍有未提交改动"},
-			"pr":        {State: "closed", Detail: fmt.Sprintf("PR #%d 已关闭", in.PR.Number)},
-			"committed": {State: "done", Detail: "已提交"},
-			"merged":    {State: "skipped", Detail: "未合并"},
-			"cleanable": {State: "warning", Detail: "存在未提交改动"},
+			"created":   {State: "done", Detail: i18n.T("已创建")},
+			"edited":    {State: "warning", Detail: i18n.T("仍有未提交改动")},
+			"pr":        {State: "closed", Detail: fmt.Sprintf(i18n.T("PR #%d 已关闭"), in.PR.Number)},
+			"committed": {State: "done", Detail: i18n.T("已提交")},
+			"merged":    {State: "skipped", Detail: i18n.T("未合并")},
+			"cleanable": {State: "warning", Detail: i18n.T("存在未提交改动")},
 		})
 		return out
 	}
@@ -283,58 +284,58 @@ func ComputeWorktreeLifecycle(in LifecycleInput) LifecycleOutput {
 		out.Stage = StagePROpen
 		out.ProgressPercent = 65
 		out.CanCleanSafely = false
-		out.CleanBlockReason = fmt.Sprintf("PR #%d 仍在审核中，尚未合并", in.PR.Number)
+		out.CleanBlockReason = fmt.Sprintf(i18n.T("PR #%d 仍在审核中，尚未合并"), in.PR.Number)
 
 		prStepState := "active"
-		prDetail := fmt.Sprintf("PR #%d 审核中", in.PR.Number)
+		prDetail := fmt.Sprintf(i18n.T("PR #%d 审核中"), in.PR.Number)
 		if in.PR.IsDraft {
-			prDetail = fmt.Sprintf("PR #%d 草稿", in.PR.Number)
+			prDetail = fmt.Sprintf(i18n.T("PR #%d 草稿"), in.PR.Number)
 			out.ProgressPercent = 60
 		} else if strings.EqualFold(in.PR.ReviewDecision, "APPROVED") {
-			prDetail = fmt.Sprintf("PR #%d 已批准", in.PR.Number)
+			prDetail = fmt.Sprintf(i18n.T("PR #%d 已批准"), in.PR.Number)
 			out.ProgressPercent = 74
 		} else if strings.EqualFold(in.PR.ReviewDecision, "CHANGES_REQUESTED") {
-			prDetail = fmt.Sprintf("PR #%d 需修改", in.PR.Number)
+			prDetail = fmt.Sprintf(i18n.T("PR #%d 需修改"), in.PR.Number)
 			prStepState = "warning"
-			out.Warnings = append(out.Warnings, "PR 审核要求修改")
+			out.Warnings = append(out.Warnings, i18n.T("PR 审核要求修改"))
 		}
 
 		if strings.EqualFold(in.PR.Mergeable, "CONFLICTING") {
 			prStepState = "warning"
-			prDetail = fmt.Sprintf("PR #%d 有冲突", in.PR.Number)
-			out.Warnings = append(out.Warnings, "PR 存在合并冲突，需处理后再合并")
+			prDetail = fmt.Sprintf(i18n.T("PR #%d 有冲突"), in.PR.Number)
+			out.Warnings = append(out.Warnings, i18n.T("PR 存在合并冲突，需处理后再合并"))
 		}
 		if in.IsDirty {
 			count := maxInt(in.UncommittedCount, 1)
-			out.Warnings = append(out.Warnings, fmt.Sprintf("本地还有 %d 个未提交改动尚未同步到 PR", count))
+			out.Warnings = append(out.Warnings, fmt.Sprintf(i18n.T("本地还有 %d 个未提交改动尚未同步到 PR"), count))
 		}
 		if in.UnpushedCommits > 0 {
-			out.Warnings = append(out.Warnings, fmt.Sprintf("有 %d 次本地提交尚未推送到远端 PR", in.UnpushedCommits))
+			out.Warnings = append(out.Warnings, fmt.Sprintf(i18n.T("有 %d 次本地提交尚未推送到远端 PR"), in.UnpushedCommits))
 		}
 		if in.CommitsBehind > 0 {
-			out.Warnings = append(out.Warnings, fmt.Sprintf("落后 %s %d 次提交", baseName, in.CommitsBehind))
+			out.Warnings = append(out.Warnings, fmt.Sprintf(i18n.T("落后 %s %d 次提交"), baseName, in.CommitsBehind))
 		}
 
 		summaryParts := []string{prDetail}
 		if strings.EqualFold(in.PR.Mergeable, "MERGEABLE") {
-			summaryParts = append(summaryParts, "无冲突")
+			summaryParts = append(summaryParts, i18n.T("无冲突"))
 		}
 		if in.IsDirty {
-			summaryParts = append(summaryParts, fmt.Sprintf("本地另有 %d 处未提交改动", maxInt(in.UncommittedCount, 1)))
+			summaryParts = append(summaryParts, fmt.Sprintf(i18n.T("本地另有 %d 处未提交改动"), maxInt(in.UncommittedCount, 1)))
 		} else if in.UnpushedCommits > 0 {
-			summaryParts = append(summaryParts, fmt.Sprintf("%d 次提交待推送", in.UnpushedCommits))
+			summaryParts = append(summaryParts, fmt.Sprintf(i18n.T("%d 次提交待推送"), in.UnpushedCommits))
 		} else {
-			summaryParts = append(summaryParts, "等待合并")
+			summaryParts = append(summaryParts, i18n.T("等待合并"))
 		}
 		out.StatusSummary = strings.Join(summaryParts, " · ")
 
 		out.Steps = buildSteps(in.HasRemote, map[string]LifecycleStep{
-			"created":   {State: "done", Detail: "已创建"},
-			"edited":    {State: "done", Detail: "已编辑"},
+			"created":   {State: "done", Detail: i18n.T("已创建")},
+			"edited":    {State: "done", Detail: i18n.T("已编辑")},
 			"pr":        {State: prStepState, Detail: prDetail},
-			"committed": {State: "done", Detail: "已提交"},
-			"merged":    {State: "pending", Detail: "待合并"},
-			"cleanable": {State: "pending", Detail: "合并后可清理"},
+			"committed": {State: "done", Detail: i18n.T("已提交")},
+			"merged":    {State: "pending", Detail: i18n.T("待合并")},
+			"cleanable": {State: "pending", Detail: i18n.T("合并后可清理")},
 		})
 		return out
 	}
@@ -344,38 +345,38 @@ func ComputeWorktreeLifecycle(in LifecycleInput) LifecycleOutput {
 	if hasEdits {
 		out.Stage = StageEdited
 		out.CanCleanSafely = false
-		out.CleanBlockReason = "存在尚未合并的本地改动"
+		out.CleanBlockReason = i18n.T("存在尚未合并的本地改动")
 		if in.CommitsBehind > 0 {
-			out.Warnings = append(out.Warnings, fmt.Sprintf("落后 %s %d 次提交", baseName, in.CommitsBehind))
+			out.Warnings = append(out.Warnings, fmt.Sprintf(i18n.T("落后 %s %d 次提交"), baseName, in.CommitsBehind))
 		}
 
 		var parts []string
 		if in.IsDirty {
-			parts = append(parts, fmt.Sprintf("%d 个文件未提交", maxInt(in.UncommittedCount, 1)))
+			parts = append(parts, fmt.Sprintf(i18n.T("%d 个文件未提交"), maxInt(in.UncommittedCount, 1)))
 		}
 		if in.CommitsAhead > 0 {
-			parts = append(parts, fmt.Sprintf("领先 %s %d 次提交", baseName, in.CommitsAhead))
+			parts = append(parts, fmt.Sprintf(i18n.T("领先 %s %d 次提交"), baseName, in.CommitsAhead))
 		}
 		if in.HasRemote {
 			if in.HasRemoteBranch && in.UnpushedCommits == 0 && !in.IsDirty {
 				out.ProgressPercent = 52
-				parts = append(parts, "已推送到远端，待创建 PR")
+				parts = append(parts, i18n.T("已推送到远端，待创建 PR"))
 			} else if in.HasRemoteBranch && in.UnpushedCommits > 0 {
 				out.ProgressPercent = 46
-				parts = append(parts, fmt.Sprintf("%d 次提交未推送", in.UnpushedCommits))
+				parts = append(parts, fmt.Sprintf(i18n.T("%d 次提交未推送"), in.UnpushedCommits))
 			} else {
 				out.ProgressPercent = 40
 				if !in.IsDirty && in.CommitsAhead > 0 {
-					parts = append(parts, "未推送")
+					parts = append(parts, i18n.T("未推送"))
 				}
 			}
 			out.StatusSummary = strings.Join(parts, " · ")
 			out.Steps = buildSteps(true, map[string]LifecycleStep{
-				"created":   {State: "done", Detail: "已创建"},
+				"created":   {State: "done", Detail: i18n.T("已创建")},
 				"edited":    {State: "active", Detail: editedStepDetail(in)},
-				"pr":        {State: "pending", Detail: ternary(in.HasRemoteBranch && !in.IsDirty, "待创建 PR", "待提交")},
-				"merged":    {State: "pending", Detail: "待合并"},
-				"cleanable": {State: "pending", Detail: "合并后可清理"},
+				"pr":        {State: "pending", Detail: ternary(in.HasRemoteBranch && !in.IsDirty, i18n.T("待创建 PR"), i18n.T("待提交"))},
+				"merged":    {State: "pending", Detail: i18n.T("待合并")},
+				"cleanable": {State: "pending", Detail: i18n.T("合并后可清理")},
 			})
 			return out
 		}
@@ -383,22 +384,22 @@ func ComputeWorktreeLifecycle(in LifecycleInput) LifecycleOutput {
 		// Local-only repo (no origin remote): 4-step pipeline
 		if in.CommitsAhead > 0 && !in.IsDirty {
 			out.ProgressPercent = 60
-			parts = append(parts, "待合并回 "+baseName)
+			parts = append(parts, i18n.T("待合并回 ")+baseName)
 			out.StatusSummary = strings.Join(parts, " · ")
 			out.Steps = buildSteps(false, map[string]LifecycleStep{
-				"created":   {State: "done", Detail: "已创建"},
-				"edited":    {State: "done", Detail: "已编辑"},
-				"committed": {State: "active", Detail: fmt.Sprintf("领先 %d 提交", in.CommitsAhead)},
-				"cleanable": {State: "pending", Detail: "合并后可清理"},
+				"created":   {State: "done", Detail: i18n.T("已创建")},
+				"edited":    {State: "done", Detail: i18n.T("已编辑")},
+				"committed": {State: "active", Detail: fmt.Sprintf(i18n.T("领先 %d 提交"), in.CommitsAhead)},
+				"cleanable": {State: "pending", Detail: i18n.T("合并后可清理")},
 			})
 		} else {
 			out.ProgressPercent = 40
 			out.StatusSummary = strings.Join(parts, " · ")
 			out.Steps = buildSteps(false, map[string]LifecycleStep{
-				"created":   {State: "done", Detail: "已创建"},
+				"created":   {State: "done", Detail: i18n.T("已创建")},
 				"edited":    {State: "active", Detail: editedStepDetail(in)},
-				"committed": {State: "pending", Detail: "待提交"},
-				"cleanable": {State: "pending", Detail: "合并后可清理"},
+				"committed": {State: "pending", Detail: i18n.T("待提交")},
+				"cleanable": {State: "pending", Detail: i18n.T("合并后可清理")},
 			})
 		}
 		return out
@@ -408,20 +409,20 @@ func ComputeWorktreeLifecycle(in LifecycleInput) LifecycleOutput {
 	out.Stage = StageCreated
 	out.ProgressPercent = 20
 	out.CanCleanSafely = false
-	out.CleanBlockReason = "暂无改动（干净副本，如不再需要可随时放弃）"
+	out.CleanBlockReason = i18n.T("暂无改动（干净副本，如不再需要可随时放弃）")
 	if in.CommitsBehind > 0 {
-		out.StatusSummary = fmt.Sprintf("暂无改动 · 落后 %s %d 次提交", baseName, in.CommitsBehind)
-		out.Warnings = append(out.Warnings, fmt.Sprintf("落后 %s %d 次提交", baseName, in.CommitsBehind))
+		out.StatusSummary = fmt.Sprintf(i18n.T("暂无改动 · 落后 %s %d 次提交"), baseName, in.CommitsBehind)
+		out.Warnings = append(out.Warnings, fmt.Sprintf(i18n.T("落后 %s %d 次提交"), baseName, in.CommitsBehind))
 	} else {
-		out.StatusSummary = "暂无改动 · 基于 " + baseName
+		out.StatusSummary = i18n.T("暂无改动 · 基于 ") + baseName
 	}
 	out.Steps = buildSteps(in.HasRemote, map[string]LifecycleStep{
-		"created":   {State: "active", Detail: "干净副本"},
-		"edited":    {State: "pending", Detail: "待编辑"},
-		"pr":        {State: "pending", Detail: "待提 PR"},
-		"committed": {State: "pending", Detail: "待提交"},
-		"merged":    {State: "pending", Detail: "待合并"},
-		"cleanable": {State: "pending", Detail: "完成后可清理"},
+		"created":   {State: "active", Detail: i18n.T("干净副本")},
+		"edited":    {State: "pending", Detail: i18n.T("待编辑")},
+		"pr":        {State: "pending", Detail: i18n.T("待提 PR")},
+		"committed": {State: "pending", Detail: i18n.T("待提交")},
+		"merged":    {State: "pending", Detail: i18n.T("待合并")},
+		"cleanable": {State: "pending", Detail: i18n.T("完成后可清理")},
 	})
 	return out
 }
@@ -432,11 +433,11 @@ func buildSteps(hasRemote bool, overrides map[string]LifecycleStep) []LifecycleS
 			key   string
 			label string
 		}{
-			{"created", "已创建"},
-			{"edited", "已编辑"},
-			{"pr", "已提 PR"},
-			{"merged", "已合并"},
-			{"cleanable", "可清理"},
+			{"created", i18n.T("已创建")},
+			{"edited", i18n.T("已编辑")},
+			{"pr", i18n.T("已提 PR")},
+			{"merged", i18n.T("已合并")},
+			{"cleanable", i18n.T("可清理")},
 		}
 		steps := make([]LifecycleStep, 0, len(keys))
 		for _, k := range keys {
@@ -456,10 +457,10 @@ func buildSteps(hasRemote bool, overrides map[string]LifecycleStep) []LifecycleS
 		key   string
 		label string
 	}{
-		{"created", "已创建"},
-		{"edited", "已编辑"},
-		{"committed", "已提交"},
-		{"cleanable", "已合并 / 可清理"},
+		{"created", i18n.T("已创建")},
+		{"edited", i18n.T("已编辑")},
+		{"committed", i18n.T("已提交")},
+		{"cleanable", i18n.T("已合并 / 可清理")},
 	}
 	steps := make([]LifecycleStep, 0, len(keys))
 	for _, k := range keys {
@@ -479,26 +480,26 @@ func prStepOrSkipped(pr *gitcli.PRInfo, fallback string) LifecycleStep {
 		return LifecycleStep{State: "skipped", Detail: fallback}
 	}
 	if strings.EqualFold(pr.State, "CLOSED") {
-		return LifecycleStep{State: "closed", Detail: fmt.Sprintf("PR #%d 已关闭", pr.Number)}
+		return LifecycleStep{State: "closed", Detail: fmt.Sprintf(i18n.T("PR #%d 已关闭"), pr.Number)}
 	}
 	return LifecycleStep{State: "done", Detail: fmt.Sprintf("PR #%d", pr.Number)}
 }
 
 func mergedStepOrSkipped(merged bool, fallback string) LifecycleStep {
 	if merged {
-		return LifecycleStep{State: "done", Detail: "已合并"}
+		return LifecycleStep{State: "done", Detail: i18n.T("已合并")}
 	}
 	return LifecycleStep{State: "skipped", Detail: fallback}
 }
 
 func editedStepDetail(in LifecycleInput) string {
 	if in.IsDirty {
-		return fmt.Sprintf("%d 未提交", maxInt(in.UncommittedCount, 1))
+		return fmt.Sprintf(i18n.T("%d 未提交"), maxInt(in.UncommittedCount, 1))
 	}
 	if in.CommitsAhead > 0 {
-		return fmt.Sprintf("领先 %d 提交", in.CommitsAhead)
+		return fmt.Sprintf(i18n.T("领先 %d 提交"), in.CommitsAhead)
 	}
-	return "已编辑"
+	return i18n.T("已编辑")
 }
 
 func prCacheKey(repoHash, branch string) string {
@@ -579,7 +580,7 @@ func (m *Manager) GetWorktreeStatuses(ctx context.Context, repoPath string, refr
 	livePRByBranch := make(map[string]*gitcli.PRInfo)
 	if refreshRemote && hasRemote {
 		if !ghAvailable {
-			report.RemoteError = "未检测到 GitHub CLI (gh)，仅显示本地 Git 状态"
+			report.RemoteError = i18n.T("未检测到 GitHub CLI (gh)，仅显示本地 Git 状态")
 		} else {
 			// Best-effort lightweight fetch so ahead/behind and ancestor checks reflect remote merges
 			fetchCtx, fetchCancel := context.WithTimeout(ctx, 8*time.Second)
@@ -590,7 +591,7 @@ func (m *Manager) GetWorktreeStatuses(ctx context.Context, repoPath string, refr
 			batchPRs, batchErr := gitcli.ListPRsByBranch(prCtx, root)
 			prCancel()
 			if batchErr != nil {
-				report.RemoteError = fmt.Sprintf("同步 GitHub PR 状态失败（已保留缓存与本地状态）: %v", batchErr)
+				report.RemoteError = fmt.Sprintf(i18n.T("同步 GitHub PR 状态失败（已保留缓存与本地状态）: %v"), batchErr)
 			} else {
 				report.RemoteSynced = true
 				for br, pr := range batchPRs {
@@ -877,12 +878,12 @@ func (m *Manager) CleanupWorktree(ctx context.Context, repoPath, worktreePath, b
 		return err
 	}
 	if strings.TrimSpace(worktreePath) == "" {
-		return errors.New("缺少 Worktree 目录路径")
+		return errors.New(i18n.T("缺少 Worktree 目录路径"))
 	}
 
 	normWT := resolvePathAllowMissing(worktreePath)
 	if normWT == root {
-		return errors.New("安全保护：不能删除主仓库根目录")
+		return errors.New(i18n.T("安全保护：不能删除主仓库根目录"))
 	}
 
 	repoHash := hashRepoPath(root)
@@ -937,15 +938,15 @@ func (m *Manager) CleanupWorktree(ctx context.Context, repoPath, worktreePath, b
 				return nil
 			}
 		}
-		return errors.New("未找到指定的 Worktree（可能已清理）")
+		return errors.New(i18n.T("未找到指定的 Worktree（可能已清理）"))
 	}
 	if matched.IsLocked {
-		return errors.New("该 Worktree 已被锁定（git worktree lock），请先解除锁定后再清理")
+		return errors.New(i18n.T("该 Worktree 已被锁定（git worktree lock），请先解除锁定后再清理"))
 	}
 
 	isManaged := matchedTaskID != "" || strings.HasPrefix(matched.Path, wtRootPrefix)
 	if !isManaged && !allowExternal {
-		return errors.New("安全保护：该 Worktree 由外部工具创建，需明确确认后才能清理")
+		return errors.New(i18n.T("安全保护：该 Worktree 由外部工具创建，需明确确认后才能清理"))
 	}
 
 	effectiveBranch := firstNonEmpty(branchName, matched.Branch)
@@ -958,7 +959,7 @@ func (m *Manager) CleanupWorktree(ctx context.Context, repoPath, worktreePath, b
 		}
 	} else {
 		if !force && gitcli.IsDirty(ctx, matched.Path) {
-			return errors.New("该 Worktree 存在未提交改动，如需丢弃未提交内容请勾选强制清理")
+			return errors.New(i18n.T("该 Worktree 存在未提交改动，如需丢弃未提交内容请勾选强制清理"))
 		}
 		if err := gitcli.RemoveWorktreeWithOptions(ctx, root, matched.Path, effectiveBranch, force, deleteBranch); err != nil {
 			return err

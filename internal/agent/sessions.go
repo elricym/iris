@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"iris/internal/gitcli"
+	"iris/internal/i18n"
 )
 
 // WorktreeRef links an active Git worktree path to its Iris task ID and branch.
@@ -168,7 +169,7 @@ func DiscoverSessions(ctx context.Context, repoRoot string, worktrees []Worktree
 // ReadSessionMessages loads the most recent cleaned user/assistant messages for a session.
 func ReadSessionMessages(ctx context.Context, agentName, sessionID, workDir string, limit int, opts DiscoverOptions) ([]SessionMessage, error) {
 	if !isSafeSessionID(sessionID) {
-		return nil, errors.New("无效的会话 ID")
+		return nil, errors.New(i18n.T("无效的会话 ID"))
 	}
 	if limit <= 0 {
 		limit = 30
@@ -431,7 +432,7 @@ LIMIT 200;`
 			title = cleanOneLine(r.Preview, 80)
 		}
 		if title == "" {
-			title = "agy 会话 " + shortID(r.ConversationID)
+			title = i18n.T("agy 会话 ") + shortID(r.ConversationID)
 		}
 		preview := cleanOneLine(r.Preview, 120)
 		status := "idle"
@@ -1210,7 +1211,7 @@ LIMIT 200;`
 			title = cleanOneLine(r.FirstUserMessage, 80)
 		}
 		if title == "" {
-			title = "Codex 会话 " + shortID(r.ID)
+			title = i18n.T("Codex 会话 ") + shortID(r.ID)
 		}
 
 		preview := cleanOneLine(r.Preview, 120)

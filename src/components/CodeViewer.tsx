@@ -1,3 +1,5 @@
+import { useEditorLanguage } from "../i18n/editor";
+import { tr } from "../i18n";
 import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Compartment, EditorState, Transaction, StateEffect, StateField } from "@codemirror/state";
 import {
@@ -76,7 +78,7 @@ function detectLanguageLabel(filePath: string): string {
   const matched = LanguageDescription.matchFilename(languages, filePath);
   if (matched) return matched.name;
   const ext = filePath.split(".").pop()?.toUpperCase();
-  return ext && ext !== filePath.toUpperCase() ? ext : "Plain Text";
+  return ext && ext !== filePath.toUpperCase() ? ext : tr("纯文本");
 }
 
 export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps>(function CodeViewer(
@@ -96,6 +98,7 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
 ) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const language = useEditorLanguage(viewRef);
   const langCompRef = useRef(new Compartment());
   const wrapCompRef = useRef(new Compartment());
   const flashTimerRef = useRef<number | null>(null);
@@ -161,7 +164,7 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
   const [wordWrap, setWordWrap] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const langLabel = useMemo(() => detectLanguageLabel(filePath), [filePath]);
+  const langLabel = detectLanguageLabel(filePath);
   const LangIcon = useMemo(() => getCodeLanguageIcon(filePath), [filePath]);
   const lineCount = useMemo(() => (value ? value.split("\n").length : 1), [value]);
 
@@ -202,6 +205,7 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
     ]);
 
     const extensions = [
+      language,
       lineNumbers(),
       foldGutter(),
       bracketMatching(),
@@ -339,8 +343,8 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
             <LangIcon size={12} aria-hidden="true" />
             {langLabel}
           </span>
-          <span className="viewer-meta">{lineCount} 行</span>
-          {readOnly ? <span className="viewer-meta">只读源码</span> : <span className="viewer-meta">可编辑</span>}
+          <span className="viewer-meta">{tr("{0} 行", lineCount)}</span>
+          {readOnly ? <span className="viewer-meta">{tr("只读源码")}</span> : <span className="viewer-meta">{tr("可编辑")}</span>}
         </div>
         <div className="viewer-toolbar-right">
           {extraToolbar}
@@ -349,14 +353,14 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
             className={`btn btn-sm ${wordWrap ? "btn-soft-active" : "btn-ghost"}`}
             aria-pressed={wordWrap}
             onClick={() => setWordWrap((v) => !v)}
-            title="切换自动换行"
+            title={tr("切换自动换行")}
           >
             <WrapText size={13} aria-hidden="true" />
-            换行
+            {tr("换行")}
           </button>
           <button type="button" className="btn btn-sm btn-ghost" onClick={handleCopy}>
             {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-            {copied ? "已复制" : "复制"}
+            {copied ? tr("已复制") : tr("复制")}
           </button>
         </div>
       </div>

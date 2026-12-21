@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import type { EnvStatus } from "../mygo";
 
 /** Material handed to the global inbox agent by one or more drops / pastes. */
@@ -112,7 +113,7 @@ export function fileToBase64(file: File): Promise<string> {
       const idx = res.indexOf(",");
       resolve(idx >= 0 ? res.slice(idx + 1) : res);
     };
-    reader.onerror = () => reject(reader.error ?? new Error("读取文件失败"));
+    reader.onerror = () => reject(reader.error ?? new Error(tr("读取文件失败")));
     reader.readAsDataURL(file);
   });
 }

@@ -1,3 +1,4 @@
+import { getLocale, tr } from "../i18n";
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { isMyGo } from "mygo-runtime";
 import { ArrowRight, File as FileIcon, FileText, Folder, GitBranch, Inbox, Link2, RefreshCw, X } from "lucide-react";
@@ -58,10 +59,10 @@ interface InboxCaptureProps {
 
 const RUNNER_LABEL: Record<InboxRunner, string> = { agy: "agy", claude: "Claude", codex: "Codex", gemini: "Gemini" };
 const JOB_STATUS_LABEL: Record<InboxJob["status"], string> = {
-  running: "整理中",
-  done: "已完成",
-  error: "出错",
-  stopped: "已停止",
+  get running() { return tr("整理中"); },
+  get done() { return tr("已完成"); },
+  get error() { return tr("出错"); },
+  get stopped() { return tr("已停止"); },
 };
 
 /**
@@ -184,7 +185,7 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
         blobs.push({ name, base64: await fileToBase64(f) });
       }
       if (tooBig.length > 0) {
-        onNotify(`${tooBig.join("、")} 超过 25MB，请直接从 Finder 拖入`, "warning");
+        onNotify(tr("{0} 超过 25MB，请直接从 Finder 拖入", tooBig.join(getLocale() === "en" ? ", " : "、")), "warning");
         if (blobs.length === 0 && payload.paths.length + payload.urls.length + payload.texts.length === 0) return;
       }
       const res = await AppService.ingestToProject(repoPath, runner, {
@@ -199,7 +200,7 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
       setPayload(emptyPayload());
       setNote("");
     } catch (err) {
-      onNotify(`收件整理没有启动：${err instanceof Error ? err.message : String(err)}`, "error");
+      onNotify(tr("收件整理没有启动：{0}", err instanceof Error ? err.message : String(err)), "error");
     } finally {
       setSubmitting(false);
     }
@@ -225,14 +226,14 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
         title={
           <>
             <Inbox size={16} />
-            收件整理
+            {tr("收件整理")}
           </>
         }
-        subtitle="Agent 会读懂内容，按项目现有结构把它们放到合适的位置"
+        subtitle={tr("Agent 会读懂内容，按项目现有结构把它们放到合适的位置")}
         footer={
           <>
             <button type="button" className="btn" onClick={closeSheet} disabled={submitting}>
-              取消
+              {tr("取消")}
             </button>
             {isGitRepo ? (
               <button
@@ -245,19 +246,19 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
                 {submitting ? (
                   <>
                     <RefreshCw size={14} className="icon-spin" />
-                    正在创建草稿…
+                    {tr("正在创建草稿…")}
                   </>
                 ) : (
                   <>
                     <ArrowRight size={14} />
-                    开始整理{count > 0 ? ` ${count} 项` : ""}
+                    {tr("开始整理")}{count > 0 ? tr(" {0} 项", count) : ""}
                   </>
                 )}
               </button>
             ) : (
               <button type="button" className="btn btn-primary" onClick={onRequestInitGit}>
                 <GitBranch size={14} />
-                初始化 Git
+                {tr("初始化 Git")}
               </button>
             )}
           </>
@@ -265,11 +266,11 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
       >
         <div className="inbox-sheet-body" {...{ [INBOX_DROP_ZONE_ATTR]: "" }} {...zoneHandlers}>
           {!isGitRepo ? (
-            <div className="notice-banner warn">整理结果会放进独立草稿，需要先初始化 Git。</div>
+            <div className="notice-banner warn">{tr("整理结果会放进独立草稿，需要先初始化 Git。")}</div>
           ) : null}
           {!anyRunner ? (
             <div className="notice-banner warn">
-              本机没有检测到 agy / Claude / Codex / Gemini CLI，安装其中一个后才能自动整理。
+              {tr("本机没有检测到 agy / Claude / Codex / Gemini CLI，安装其中一个后才能自动整理。")}
             </div>
           ) : null}
 
@@ -283,18 +284,18 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
               <Inbox size={22} strokeWidth={1.6} aria-hidden="true" />
               <span>
                 {zoneActive ? (
-                  "松手，加入这次整理"
+                  tr("松手，加入这次整理")
                 ) : (
                   <>
-                    把文件、文件夹或网页链接拖到这里，
+                    {tr("把文件、文件夹或网页链接拖到这里，")}
                     <br />
-                    或者点这里后按 <kbd>⌘V</kbd> 粘贴链接、文字或截图
+                    {tr("或者点这里后按")} <kbd>⌘V</kbd> {tr("粘贴链接、文字或截图")}
                   </>
                 )}
               </span>
             </div>
           ) : (
-            <ul className="inbox-items" aria-label="待整理内容">
+            <ul className="inbox-items" aria-label={tr("待整理内容")}>
               {payload.paths.map((p, i) => (
                 <InboxItemRow key={`p-${p}`} icon={/\.[^/\\]+$/.test(p) ? <FileIcon size={14} /> : <Folder size={14} />} label={basename(p)} detail={p} onRemove={() => removeItem("paths", i)} />
               ))}
@@ -302,10 +303,10 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
                 <InboxItemRow key={`f-${f.name}-${f.size}-${i}`} icon={<FileIcon size={14} />} label={blobDisplayName(f, i)} detail={formatBytes(f.size)} onRemove={() => removeItem("files", i)} />
               ))}
               {payload.urls.map((u, i) => (
-                <InboxItemRow key={`u-${u}`} icon={<Link2 size={14} />} label={u} detail="读取网页并整理成笔记" onRemove={() => removeItem("urls", i)} />
+                <InboxItemRow key={`u-${u}`} icon={<Link2 size={14} />} label={u} detail={tr("读取网页并整理成笔记")} onRemove={() => removeItem("urls", i)} />
               ))}
               {payload.texts.map((t, i) => (
-                <InboxItemRow key={`t-${i}`} icon={<FileText size={14} />} label={t.trim().split(/\r?\n/)[0]!.slice(0, 80)} detail={`粘贴的文字 · ${t.length} 字`} onRemove={() => removeItem("texts", i)} />
+                <InboxItemRow key={`t-${i}`} icon={<FileText size={14} />} label={t.trim().split(/\r?\n/)[0]!.slice(0, 80)} detail={tr("粘贴的文字 · {0} 字", t.length)} onRemove={() => removeItem("texts", i)} />
               ))}
             </ul>
           )}
@@ -315,19 +316,19 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
               data-inbox-paste-zone=""
               tabIndex={0}
             >
-              {zoneActive ? "松手，加入这次整理" : "继续拖入文件，或点这里按 ⌘V 粘贴更多"}
+              {zoneActive ? tr("松手，加入这次整理") : tr("继续拖入文件，或点这里按 ⌘V 粘贴更多")}
             </div>
           ) : null}
 
           <label className="rp-label" htmlFor="inbox-note" style={{ display: "block", marginTop: 14 }}>
-            整理要求（可选）
+            {tr("整理要求（可选）")}
           </label>
           <textarea
             id="inbox-note"
             className="textarea"
             style={{ minHeight: 56, marginTop: 6 }}
             value={note}
-            placeholder="例如：都放到「调研/竞品」下，并在 README 里加索引"
+            placeholder={tr("例如：都放到「调研/竞品」下，并在 README 里加索引")}
             onChange={(e) => setNote(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -337,7 +338,7 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
             }}
           />
 
-          <div className="runner-pills" style={{ marginTop: 12 }} role="radiogroup" aria-label="选择整理用的 Agent">
+          <div className="runner-pills" style={{ marginTop: 12 }} role="radiogroup" aria-label={tr("选择整理用的 Agent")}>
             {INBOX_RUNNERS.map((r) => {
               const RunnerIcon = getRunnerIcon(r);
               const available = Boolean(env?.[r]?.available);
@@ -353,7 +354,7 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
                     setRunner(r);
                     setRunnerTouched(true);
                   }}
-                  title={available ? `${RUNNER_LABEL[r]} (${env?.[r]?.path})` : `本机未检测到 ${RUNNER_LABEL[r]}`}
+                  title={available ? `${RUNNER_LABEL[r]} (${env?.[r]?.path})` : tr("本机未检测到 {0}", RUNNER_LABEL[r])}
                 >
                   <RunnerIcon size={12.5} strokeWidth={1.9} aria-hidden="true" />
                   {RUNNER_LABEL[r]}
@@ -364,7 +365,7 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
 
           {recentJobs.length > 0 ? (
             <div className="inbox-jobs">
-              <span className="rp-label">最近整理</span>
+              <span className="rp-label">{tr("最近整理")}</span>
               <ul>
                 {recentJobs.map((job) => (
                   <li key={job.taskId}>
@@ -375,7 +376,7 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
                         setSheetOpen(false);
                         onOpenJob(job.taskId);
                       }}
-                      title="打开这份草稿查看整理过程和结果"
+                      title={tr("打开这份草稿查看整理过程和结果")}
                     >
                       {job.status === "running" ? <span className="pulse-dot" aria-hidden="true" /> : null}
                       <span className="inbox-job-title">{job.title}</span>
@@ -416,7 +417,7 @@ function InboxItemRow({
           {detail}
         </span>
       </span>
-      <button type="button" className="inbox-item-remove" aria-label={`移除 ${label}`} onClick={onRemove}>
+      <button type="button" className="inbox-item-remove" aria-label={tr("移除 {0}", label)} onClick={onRemove}>
         <X size={13} />
       </button>
     </li>

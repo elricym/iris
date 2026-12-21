@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
 import { AppService, type MatchRange, type SearchHit } from "../mygo";
@@ -164,10 +165,10 @@ export function SearchModal({
       title={
         <>
           <Search size={16} />
-          快速搜索文档
+          {tr("快速搜索文档")}
         </>
       }
-      subtitle={`在${scopeLabel}里搜索`}
+      subtitle={tr("在{0}里搜索", scopeLabel)}
     >
       <div className="search-input-wrap">
         <input
@@ -176,7 +177,7 @@ export function SearchModal({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="文件名、路径或正文…（空格分隔多个词，可用 文件:行号）"
+          placeholder={tr("文件名、路径或正文…（空格分隔多个词，可用 文件:行号）")}
           role="combobox"
           aria-expanded={open}
           aria-controls={listboxId}
@@ -189,7 +190,7 @@ export function SearchModal({
           <button
             type="button"
             className="search-clear-btn"
-            aria-label="清空搜索词"
+            aria-label={tr("清空搜索词")}
             onClick={() => {
               setQuery("");
               inputRef.current?.focus();
@@ -203,7 +204,7 @@ export function SearchModal({
       <div id={listboxId} className="search-results-list scroller" role="listbox">
         {hits.length === 0 ? (
           <div className="search-empty">
-            没有匹配的文档，试试用空格拆分目录与文件名关键词
+            {tr("没有匹配的文档，试试用空格拆分目录与文件名关键词")}
           </div>
         ) : (
           hits.map((h, idx) => {
@@ -223,12 +224,12 @@ export function SearchModal({
               <React.Fragment key={`${h.path}:${h.line}:${h.matchKind ?? ""}`}>
                 {showFileHeader ? (
                   <div className="search-section-label" role="presentation">
-                    文件名
+                    {tr("文件名")}
                   </div>
                 ) : null}
                 {showContentDivider ? (
                   <div className="search-section-label" role="presentation">
-                    正文
+                    {tr("正文")}
                   </div>
                 ) : null}
                 <button
@@ -266,7 +267,7 @@ export function SearchModal({
                     {isContentHit && cleaned && cleaned.text ? (
                       <div className="search-hit-snippet">
                         {h.line > 0 ? (
-                          <span className="search-hit-line-num">第 {h.line} 行 · </span>
+                          <span className="search-hit-line-num">{tr("第 {0} 行 ·", h.line)} </span>
                         ) : null}
                         <HighlightedText text={cleaned.text} ranges={cleaned.ranges} />
                       </div>
@@ -281,13 +282,13 @@ export function SearchModal({
       <div className="search-key-hints" aria-hidden="true">
         <span>
           <kbd>↑</kbd>
-          <kbd>↓</kbd> 选择
+          <kbd>↓</kbd> {tr("选择")}
         </span>
         <span>
-          <kbd>↵</kbd> 打开
+          <kbd>↵</kbd> {tr("打开")}
         </span>
         <span>
-          <kbd>esc</kbd> 关闭
+          <kbd>esc</kbd> {tr("关闭")}
         </span>
       </div>
     </NativeDialog>

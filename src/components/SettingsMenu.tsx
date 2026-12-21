@@ -1,3 +1,4 @@
+import { tr, useLocale } from "../i18n";
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Settings2 } from "lucide-react";
 import type { DefaultAppStatus } from "../mygo";
@@ -88,6 +89,7 @@ export function SettingsMenu({
   onRefreshDefaultApp,
   onToggleDefaultApp,
 }: SettingsMenuProps) {
+  const locale = useLocale();
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -104,7 +106,7 @@ export function SettingsMenu({
     if (!t) return;
     const width = panelRef.current?.getBoundingClientRect().width ?? 300;
     setPos({ top: t.bottom + 6, left: Math.max(8, Math.min(t.left, window.innerWidth - width - 8)) });
-  }, [open]);
+  }, [open, locale]);
 
   useEffect(() => {
     if (!open) return;
@@ -138,10 +140,10 @@ export function SettingsMenu({
         ref={triggerRef}
         type="button"
         className={`icon-btn ${open ? "is-active" : ""}`}
-        aria-label="应用设置"
+        aria-label={tr("应用设置")}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title="应用设置（主题、正文字号、默认打开方式）"
+        title={tr("应用设置（语言、主题、正文字号、默认打开方式）")}
         onClick={() => {
           setPos(null);
           setOpen((v) => !v);
@@ -154,37 +156,47 @@ export function SettingsMenu({
           ref={panelRef}
           className="settings-popover"
           role="dialog"
-          aria-label="应用设置"
+          aria-label={tr("应用设置")}
           style={pos ? { top: pos.top, left: pos.left } : { top: -9999, left: -9999 }}
         >
+          <Segmented<Settings["language"]>
+            label={tr("语言")}
+            value={settings.language}
+            onChange={(v) => set("language", v)}
+            options={[
+              { value: "auto", label: tr("跟随系统") },
+              { value: "zh-CN", label: "简体中文" },
+              { value: "en", label: "English" },
+            ]}
+          />
           <Segmented<ThemePref>
-            label="主题"
+            label={tr("主题")}
             value={settings.theme}
             onChange={(v) => set("theme", v)}
             options={[
-              { value: "auto", label: "跟随系统" },
-              { value: "light", label: "浅色" },
-              { value: "dark", label: "深色" },
+              { value: "auto", label: tr("跟随系统") },
+              { value: "light", label: tr("浅色") },
+              { value: "dark", label: tr("深色") },
             ]}
           />
           <Segmented<ProseSize>
-            label="正文字号"
+            label={tr("正文字号")}
             value={settings.proseSize}
             onChange={(v) => set("proseSize", v)}
             options={[
-              { value: "small", label: "小" },
-              { value: "standard", label: "标准" },
-              { value: "large", label: "大" },
+              { value: "small", label: tr("小") },
+              { value: "standard", label: tr("标准") },
+              { value: "large", label: tr("大") },
             ]}
           />
           <Segmented<ProseWidth>
-            label="正文宽度"
+            label={tr("正文宽度")}
             value={settings.proseWidth}
             onChange={(v) => set("proseWidth", v)}
             options={[
-              { value: "narrow", label: "窄" },
-              { value: "standard", label: "标准" },
-              { value: "wide", label: "宽" },
+              { value: "narrow", label: tr("窄") },
+              { value: "standard", label: tr("标准") },
+              { value: "wide", label: tr("宽") },
             ]}
           />
           {defaultAppStatus?.supported ? (
@@ -194,14 +206,14 @@ export function SettingsMenu({
                 <div className="settings-switch-row">
                   <div className="settings-switch-text">
                     <span className="settings-label" id={defaultAppLabelId}>
-                      设为默认文件打开应用
+                      {tr("设为默认文件打开应用")}
                     </span>
                     <span className="settings-hint">
                       {defaultAppStatus.isDefault
-                        ? "Markdown、配置、文本、表格与常见代码"
+                        ? tr("Markdown、配置、文本、表格与常见代码")
                         : defaultAppStatus.currentHandlerName
-                        ? `当前默认：${defaultAppStatus.currentHandlerName}`
-                        : "Markdown、配置、文本、表格与常见代码"}
+                        ? tr("当前默认：{0}", defaultAppStatus.currentHandlerName)
+                        : tr("Markdown、配置、文本、表格与常见代码")}
                     </span>
                   </div>
                   <button
@@ -214,8 +226,8 @@ export function SettingsMenu({
                     title={
                       defaultAppStatus.reason ||
                       (defaultAppStatus.isDefault
-                        ? "关闭并恢复此前的默认打开方式"
-                        : "将 Markdown、配置、纯文本、表格与常见代码设为默认用 Iris 打开")
+                        ? tr("关闭并恢复此前的默认打开方式")
+                        : tr("将 Markdown、配置、纯文本、表格与常见代码设为默认用 Iris 打开"))
                     }
                     onClick={() => onToggleDefaultApp?.(!defaultAppStatus.isDefault)}
                   >

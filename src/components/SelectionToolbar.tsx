@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { EditorState } from "@codemirror/state";
 import type { StartEditing } from "../hooks/useMarkdownMode";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
@@ -47,11 +48,11 @@ type Popup = Span & {
   menu: Menu;
   text: string;
 };
-const inline = [
-  ["bold", "加粗", Bold],
-  ["italic", "斜体", Italic],
-  ["strike", "删除线", Strikethrough],
-  ["code", "行内代码", Code],
+const inline = () => [
+  ["bold", tr("加粗"), Bold],
+  ["italic", tr("斜体"), Italic],
+  ["strike", tr("删除线"), Strikethrough],
+  ["code", tr("行内代码"), Code],
 ] as const;
 
 export function SelectionToolbar({
@@ -118,7 +119,7 @@ export function SelectionToolbar({
         (el) => el.dataset.noteId?.split(" ").includes(note.id),
       );
       if (!mark) {
-        latest.current.error("当前视图无法显示该批注");
+        latest.current.error(tr("当前视图无法显示该批注"));
         return;
       }
       mark.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -341,7 +342,7 @@ export function SelectionToolbar({
   function format(kind: Inline) {
     if (!formatState) return;
     if (kind === "link" && /^(?!https?:|mailto:|file:)[a-z][a-z0-9+.-]*:/i.test(text.trim())) {
-      notes.error("请选择网页、邮件或本地文件链接");
+      notes.error(tr("请选择网页、邮件或本地文件链接"));
       return;
     }
     const spec = formatInline(formatState, kind, text.trim());
@@ -363,7 +364,7 @@ export function SelectionToolbar({
       className="selection-box no-drag"
       ref={box}
       role="group"
-      aria-label="选区操作"
+      aria-label={tr("选区操作")}
       onMouseDown={(e) => {
         if ((e.target as HTMLElement).closest("button")) e.preventDefault();
       }}
@@ -406,19 +407,19 @@ export function SelectionToolbar({
                 }}
               >
                 <button
-                  title="段落类型"
+                  title={tr("段落类型")}
                   aria-expanded={menu === "blocks"}
                   onClick={() => open("blocks")}
                 >
                   {blockIndex(formatState) >= 1 && blockIndex(formatState) <= 4
                     ? "H" + blockIndex(formatState)
-                    : (blocks[blockIndex(formatState)] ?? "标题")}
+                    : (blocks()[blockIndex(formatState)] ?? tr("标题"))}
                   <ChevronDown />
                 </button>
                 {menu === "blocks" && (
                   <div className="note-block-popover">
                     <div className="note-blocks">
-                      {blocks.map((label, index) => (
+                      {blocks().map((label, index) => (
                         <button
                           key={label}
                           aria-pressed={index === blockIndex(formatState)}
@@ -440,7 +441,7 @@ export function SelectionToolbar({
                 )}
               </div>
               <i />
-              {inline.map(([kind, label, Icon]) => (
+              {inline().map(([kind, label, Icon]) => (
                 <button
                   key={kind}
                   title={label}
@@ -454,8 +455,8 @@ export function SelectionToolbar({
               ))}
               <button
                 disabled={multi}
-                title="插入链接"
-                aria-label="插入链接"
+                title={tr("插入链接")}
+                aria-label={tr("插入链接")}
                 onClick={() => open("link")}
               >
                 <Link2 />
@@ -471,32 +472,32 @@ export function SelectionToolbar({
               }}
             >
               <Copy />
-              复制
+              {tr("复制")}
             </button>
           )}
           {notes.ready && (
             <>
               <button
-                title="高亮"
-                aria-label="高亮"
+                title={tr("高亮")}
+                aria-label={tr("高亮")}
                 onClick={() => (note ? open("colors") : save(color, ""))}
               >
                 <Highlighter className={"note-" + activeColor} />
               </button>
-              <button title="高亮颜色" aria-label="高亮颜色" onClick={() => open("colors")}>
+              <button title={tr("高亮颜色")} aria-label={tr("高亮颜色")} onClick={() => open("colors")}>
                 <ChevronDown />
               </button>
               <button
-                title={note?.comment ? "编辑批注" : "添加批注"}
-                aria-label={note?.comment ? "编辑批注" : "添加批注"}
+                title={note?.comment ? tr("编辑批注") : tr("添加批注")}
+                aria-label={note?.comment ? tr("编辑批注") : tr("添加批注")}
                 onClick={() => open("comment")}
               >
                 <MessageSquarePlus />
               </button>
               {note && !note.comment && (
                 <button
-                  title="移除高亮"
-                  aria-label="移除高亮"
+                  title={tr("移除高亮")}
+                  aria-label={tr("移除高亮")}
                   onClick={() => {
                     finishAnnotation();
                     notes.remove(note.id);
@@ -513,7 +514,7 @@ export function SelectionToolbar({
                     notes.update({ from, to }, n.color, n.comment, n);
                   }}
                 >
-                  关联原文
+                  {tr("关联原文")}
                 </button>
               )}
               <i />
@@ -524,14 +525,14 @@ export function SelectionToolbar({
             onClick={() => {
               onAI(
                 view
-                  ? "请修改以下选中文字：\n" + quote
-                  : "请只解释以下选中文字，不要修改文件：\n" + quote,
+                  ? tr("请修改以下选中文字：\n") + quote
+                  : tr("请只解释以下选中文字，不要修改文件：\n") + quote,
               );
               close();
             }}
           >
             <Sparkles />
-            {view ? "AI 修改" : "询问 AI"}
+            {view ? tr("AI 修改") : tr("询问 AI")}
           </button>
         </>
       )}
@@ -539,8 +540,8 @@ export function SelectionToolbar({
         Object.entries(colors).map(([shade, label]) => (
           <button
             key={shade}
-            title={label + "色"}
-            aria-label={label + "色"}
+            title={label + tr("色")}
+            aria-label={label + tr("色")}
             aria-pressed={shade === activeColor}
             onClick={() => {
               localStorage.setItem("iris.highlight", shade);
@@ -563,8 +564,8 @@ export function SelectionToolbar({
           {menu === "comment" ? (
             <textarea
               autoFocus
-              aria-label="批注"
-              placeholder="写下批注…"
+              aria-label={tr("批注内容")}
+              placeholder={tr("写下批注…")}
               rows={3}
               value={text}
               onChange={(e) => setPopup({ ...popup, text: e.target.value })}
@@ -578,8 +579,8 @@ export function SelectionToolbar({
           ) : (
             <input
               autoFocus
-              aria-label="链接地址"
-              placeholder="https:// 或相对路径"
+              aria-label={tr("链接地址")}
+              placeholder={tr("https:// 或相对路径")}
               value={text}
               onChange={(e) => setPopup({ ...popup, text: e.target.value })}
             />
@@ -588,7 +589,7 @@ export function SelectionToolbar({
             {note && (
               <>
                 <button type="button" onClick={() => open("colors")}>
-                  颜色
+                  {tr("颜色")}
                 </button>
                 <button
                   type="button"
@@ -597,15 +598,15 @@ export function SelectionToolbar({
                     notes.remove(note.id);
                   }}
                 >
-                  删除
+                  {tr("删除")}
                 </button>
               </>
             )}
             <button type="button" onClick={close}>
-              取消
+              {tr("取消")}
             </button>
             <button className="note-ai" disabled={!text.trim()}>
-              保存 ↵
+              {tr("保存 ↵")}
             </button>
           </div>
         </form>

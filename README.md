@@ -60,7 +60,7 @@ flowchart LR
 2. **Draft**: when you choose New draft, Iris creates a Git worktree on its own branch (`task/<time>-<title>`) under `~/.iris/worktrees/<repo-hash>/`. It is fully isolated from the main version and from other drafts. Changes save automatically as you type, and you can view the diff at any time.
 3. **Review and merge**: when you submit, Iris pushes and opens a PR if the repo has a GitHub remote. For a local-only repo, it commits to the draft branch. You can then have a local agent merge it using the instructions Iris generates, or copy those instructions to any agent you like.
 
-> The app's interface is currently in Chinese. Button names in this README are translated; the on-screen labels are: New draft = 新建草稿, AI edit = AI 修改, Submit for review = 提交审核, Main version = 正式版, Draft = 草稿.
+> Choose **Settings → Language** to switch between English, Simplified Chinese and the system default. Iris uses Simplified Chinese for Chinese system locales and English otherwise. The choice is saved locally and applies to new agent instructions. Your documents and previous conversations stay as written.
 
 ---
 

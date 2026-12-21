@@ -1,7 +1,14 @@
+import { tr } from "../i18n";
 import type { Annotation } from "../mygo";
 import type { ChangeDesc } from "@codemirror/state";
 
-export const colors = { yellow: "黄", green: "绿", blue: "蓝", purple: "紫", red: "红" };
+export const colors = {
+  get yellow() { return tr("黄"); },
+  get green() { return tr("绿"); },
+  get blue() { return tr("蓝"); },
+  get purple() { return tr("紫"); },
+  get red() { return tr("红"); },
+};
 export type Span = { from: number; to: number };
 
 export function anchor(doc: string, { from, to }: Span) {

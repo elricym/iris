@@ -1,3 +1,4 @@
+import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -214,8 +215,8 @@ function InlineCreateRow({ kind, parentDir, depth, onSubmit, onCancel }: InlineC
           className="tree-inline-input"
           value={value}
           disabled={submitting}
-          placeholder={kind === "folder" ? "输入文件夹名…" : "输入文件名（默认 .md）"}
-          aria-label={kind === "folder" ? "新建文件夹名称" : "新建文件名称"}
+          placeholder={kind === "folder" ? tr("输入文件夹名…") : tr("输入文件名（默认 .md）")}
+          aria-label={kind === "folder" ? tr("新建文件夹名称") : tr("新建文件名称")}
           aria-invalid={Boolean(error)}
           onChange={(e) => {
             setValue(e.target.value);
@@ -252,6 +253,7 @@ export const FileTree = React.memo(function FileTree({
   onCancelInlineCreate,
   onRevealInFinder,
 }: FileTreeProps) {
+  useLocale();
   // Collapse directories by default on large repositories (>80 nodes) so DOM stays small and responsive.
   const isLargeTree = useMemo(() => countTreeNodes(nodes, 81) > 80, [nodes]);
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
@@ -431,11 +433,11 @@ export const FileTree = React.memo(function FileTree({
           onClick={() => onSelect(node.path)}
           onPointerDown={(e) => onFilePointerDown?.(node.path, node.name, e)}
           onContextMenu={(e) => openMenuAt(e, parentDirOf(node.path), node.path, true)}
-          title={`${node.path}（可拖到右侧阅读区左/右栏并排查看）`}
+          title={tr("{0}（可拖到右侧阅读区左/右栏并排查看）", node.path)}
         >
           {renderFileIconByKind(node.kind, node.path)}
           <span className="nav-item-label">{node.name}</span>
-          {isModified ? <span className="modified-dot" title="本草稿已修改" /> : null}
+          {isModified ? <span className="modified-dot" title={tr("本草稿已修改")} /> : null}
         </button>
       );
     });
@@ -460,7 +462,7 @@ export const FileTree = React.memo(function FileTree({
 
       {nodes.length === 0 && !hasRootInline ? (
         <div style={{ padding: "8px 10px", fontSize: "12px", color: "var(--text-muted)" }}>
-          当前目录下暂无文件，右键可新建
+          {tr("当前目录下暂无文件，右键可新建")}
         </div>
       ) : (
         renderNodes(nodes, 0)
@@ -472,7 +474,7 @@ export const FileTree = React.memo(function FileTree({
               ref={menuRef}
               className="tree-context-menu"
               role="menu"
-              aria-label="目录操作菜单"
+              aria-label={tr("目录操作菜单")}
               style={{ left: `${menuPos.left}px`, top: `${menuPos.top}px` }}
             >
               {menu.isFile && onOpenInSide ? (
@@ -488,7 +490,7 @@ export const FileTree = React.memo(function FileTree({
                     }}
                   >
                     <PanelLeft size={13.5} aria-hidden="true" />
-                    <span>在左栏打开</span>
+                    <span>{tr("在左栏打开")}</span>
                   </button>
                   <button
                     type="button"
@@ -501,7 +503,7 @@ export const FileTree = React.memo(function FileTree({
                     }}
                   >
                     <PanelRight size={13.5} aria-hidden="true" />
-                    <span>在右栏打开</span>
+                    <span>{tr("在右栏打开")}</span>
                   </button>
                   <div className="tree-context-sep" role="separator" />
                 </>
@@ -513,7 +515,7 @@ export const FileTree = React.memo(function FileTree({
                 onClick={() => triggerCreateFromMenu("file")}
               >
                 <FilePlus2 size={13.5} aria-hidden="true" />
-                <span>新建文件</span>
+                <span>{tr("新建文件")}</span>
               </button>
               <button
                 type="button"
@@ -522,7 +524,7 @@ export const FileTree = React.memo(function FileTree({
                 onClick={() => triggerCreateFromMenu("folder")}
               >
                 <FolderPlus size={13.5} aria-hidden="true" />
-                <span>新建文件夹</span>
+                <span>{tr("新建文件夹")}</span>
               </button>
               {onRevealInFinder ? (
                 <>
@@ -538,7 +540,7 @@ export const FileTree = React.memo(function FileTree({
                     }}
                   >
                     <FolderOpen size={13.5} aria-hidden="true" />
-                    <span>在 Finder 中显示</span>
+                    <span>{tr("在 Finder 中显示")}</span>
                   </button>
                 </>
               ) : null}
