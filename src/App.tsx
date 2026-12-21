@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Asterisk,
   BookOpen,
+  Bookmark,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -70,6 +71,7 @@ import {
   type PaneSnapshot,
 } from "./components/DocumentPane";
 import { SplitDropOverlay, type InternalDragPayload } from "./components/SplitDropOverlay";
+import { reading } from "./lib/reading";
 import type { OutlineHeading } from "./components/MarkdownReader";
 import {
   SPLIT_RATIO_DEFAULT,
@@ -529,6 +531,16 @@ export function App() {
     if (activeTask) return activeTask.worktreePath;
     return repo?.path ?? "";
   }, [activeTask, repo]);
+
+  const [bookmarkVersion, setBookmarkVersion] = useState(0);
+  const [bookmarksOpen, setBookmarksOpen] = useState(true);
+  const bookmarks = useMemo(() => reading.bookmarks(activeRootDir), [activeRootDir, bookmarkVersion]);
+  const bookmarked = bookmarks.includes(activeFile);
+  function toggleBookmark(path: string) {
+    if (!bookmarks.includes(path)) setBookmarksOpen(true);
+    reading.toggle(activeRootDir, path);
+    setBookmarkVersion(v => v + 1);
+  }
 
   const currentFile = useRef({ activeRootDir, activeFile });
   currentFile.current = { activeRootDir, activeFile };
@@ -3067,6 +3079,34 @@ export function App() {
               )}
             </div>
 
+            {bookmarks.length > 0 && (
+              <section className="nav-section" aria-label="重要书签">
+                <button className="nav-item" aria-expanded={bookmarksOpen}
+                  onClick={() => setBookmarksOpen(open => !open)}>
+                  {bookmarksOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  <span className="nav-item-label">重要书签</span>
+                  <span className="count-pill">{bookmarks.length}</span>
+                </button>
+                {bookmarksOpen && bookmarks.map(path => (
+                  <div className="bookmark-row" key={path}>
+                    <button className={`nav-item ${!overviewOpen && path === activeFile ? "active" : ""}`}
+                      title={path} onClick={() => {
+                        if (treeContainsPath(files, path)) handleSelectFileClick(path);
+                        else notify(`文件已移动或删除：${path}`, "error");
+                      }}>
+                      <Bookmark size={13} fill="currentColor" aria-hidden="true" />
+                      <span className="nav-item-label">
+                        {fileBaseName(path)}
+                        {path.includes("/") && <small>{path.slice(0, path.lastIndexOf("/"))}</small>}
+                      </span>
+                    </button>
+                    <button className="icon-btn" aria-label={`移除书签 ${path}`} title="移除书签"
+                      onClick={() => toggleBookmark(path)}><X size={13} /></button>
+                  </div>
+                ))}
+              </section>
+            )}
+
             {/* File Tree */}
             <div className="nav-section" style={{ flex: 1 }}>
               <div className="nav-section-header">
@@ -3200,6 +3240,14 @@ export function App() {
                 <span className={`mode-badge ${isEditableTask ? "task" : isExternalAgent ? "external" : isGitRepo ? "main" : "plain"}`}>
                   {isEditableTask ? "草稿" : isExternalAgent ? "Agent 草稿" : isGitRepo ? "主分支" : "本地文件夹"}
                 </span>
+                {activeFile && (
+                  <button className={`icon-btn no-drag ${bookmarked ? "is-active" : ""}`}
+                    aria-label="重要书签" aria-pressed={bookmarked}
+                    title={bookmarked ? "移除重要书签" : "添加重要书签"}
+                    onClick={() => toggleBookmark(activeFile)}>
+                    <Bookmark size={16} fill={bookmarked ? "currentColor" : "none"} />
+                  </button>
+                )}
                 <div className="breadcrumb" title={activeFile}>
                   <strong>{activeFile ? fileBaseName(activeFile) : "未打开文件"}</strong>
                   {activeFile.includes("/") && (

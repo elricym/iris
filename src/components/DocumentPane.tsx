@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftRight,
   BookOpen,
@@ -15,6 +15,7 @@ import {
   Table as TableIcon,
   X,
 } from "lucide-react";
+import { reading, trackPosition } from "../lib/reading";
 import { AppService, type FileStat } from "../mygo";
 import { SaveQueue } from "../lib/saveQueue";
 import { useMarkdownMode } from "../hooks/useMarkdownMode";
@@ -190,6 +191,52 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     pendingScrollRef.current = pendingScrollRatio.ratio;
   }
 
+  const contentRef = useRef<HTMLDivElement>(null);
+  const readingKey = loadedKey === `${rootDir}::${filePath}` ? JSON.stringify([rootDir, filePath]) : "";
+  useEffect(() => {
+    if (!readingKey) return;
+
+    // Wait for the viewer to mount. Cancel a stale jump when quickly switching files.
+    let frame = requestAnimationFrame(() => {
+      const target = pendingLinkRef.current;
+      const ratio = pendingScrollRef.current ?? reading.position(readingKey);
+      pendingLinkRef.current = null;
+      pendingScrollRef.current = null;
+      if (target) {
+        frame = requestAnimationFrame(() => {
+          if (target.line && target.line > 0) docScrollRef.current?.scrollToLine?.(target.line);
+          else if (target.fragment) docScrollRef.current?.scrollToAnchor?.(target.fragment);
+        });
+      } else if (ratio > 0) {
+        const table = contentRef.current?.querySelector<HTMLElement>(".csv-stage");
+        if (table) table.scrollTop = ratio * (table.scrollHeight - table.clientHeight);
+        else docScrollRef.current?.setScrollRatio(ratio);
+      }
+    });
+
+    return () => cancelAnimationFrame(frame);
+  }, [readingKey]);
+
+  useLayoutEffect(() => {
+    const host = contentRef.current;
+    if (!readingKey || !host) return;
+    // Capture both reader and editor scrolls, ignoring nested code blocks.
+    const tracker = trackPosition(ratio => reading.remember(readingKey, ratio));
+    function onScroll(event: Event) {
+      const el = event.target;
+      if (!(el instanceof HTMLElement) || !el.clientHeight || el.scrollHeight <= el.clientHeight) return;
+      if (!el.matches(".document-scroll, .cm-editor-host, .code-cm-host, .csv-stage")) return;
+      tracker.update(el.scrollTop / (el.scrollHeight - el.clientHeight));
+    }
+    host.addEventListener("scroll", onScroll, true);
+    window.addEventListener("pagehide", tracker.flush);
+    return () => {
+      host.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("pagehide", tracker.flush);
+      tracker.flush();
+    };
+  }, [readingKey]);
+
   const isEditableCurrent = Boolean(editRoot);
   const isMarkdownFile = !fileStat || fileStat.kind === "markdown";
 
@@ -230,27 +277,6 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
         setContent(text);
         setLoadedKey(`${targetRoot}::${targetPath}`);
         setSaveState("saved");
-
-        if (pendingLinkRef.current) {
-          const target = pendingLinkRef.current;
-          pendingLinkRef.current = null;
-          pendingScrollRef.current = null;
-          requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-              if (target.line && target.line > 0) {
-                docScrollRef.current?.scrollToLine?.(target.line);
-              } else if (target.fragment) {
-                docScrollRef.current?.scrollToAnchor?.(target.fragment);
-              }
-            });
-          });
-        } else if (pendingScrollRef.current !== null) {
-          const ratio = pendingScrollRef.current;
-          pendingScrollRef.current = null;
-          requestAnimationFrame(() => {
-            docScrollRef.current?.setScrollRatio(ratio);
-          });
-        }
       } catch {
         if (seq !== loadSeqRef.current || saves.dirty) return;
         setFileStat(null);
@@ -541,7 +567,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
         </div>
       ) : null}
 
-      <div className="document-pane-content">
+      <div ref={contentRef} className="document-pane-content">
         {!filePath ? (
           <div className="document-scroll scroller document-pane-empty">
             {showHeader ? (

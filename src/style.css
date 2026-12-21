@@ -903,6 +903,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   letter-spacing: 0.02em;
 }
 
+.bookmark-row { display: flex; align-items: center; gap: 2px; }
+.bookmark-row .nav-item { flex: 1; }
+.bookmark-row .icon-btn { width: 23px; height: 24px; }
+.bookmark-row .nav-item svg { color: var(--accent); }
+.bookmark-row small { display: block; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; }
+
 .draft-nav-row {
   display: flex;
   align-items: center;
