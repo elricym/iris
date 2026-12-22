@@ -31,8 +31,12 @@ var (
 )
 
 // Locker returns the profile's interprocess lock. Lock files hold no secrets.
-func (g GrantStore) Locker() mcpclient.Locker {
-	dir := g.LockDir
+func (g GrantStore) Locker() mcpclient.Locker { return CredentialLocker(g.LockDir, g.Key) }
+
+// CredentialLocker returns the interprocess file lock for key, in lockDir
+// (default ~/.iris/credentials/locks). Different keys never share a lock.
+func CredentialLocker(lockDir string, key CredentialKey) mcpclient.Locker {
+	dir := lockDir
 	if dir == "" {
 		base, err := DefaultCredentialDir()
 		if err != nil {
@@ -40,7 +44,7 @@ func (g GrantStore) Locker() mcpclient.Locker {
 		}
 		dir = filepath.Join(base, "locks")
 	}
-	sum := sha256.Sum256([]byte(g.Key.Service + "\x00" + g.Key.Account))
+	sum := sha256.Sum256([]byte(key.Service + "\x00" + key.Account))
 	l, err := mcpclient.NewFileLocker(filepath.Join(dir, hex.EncodeToString(sum[:16])+".lock"))
 	if err != nil {
 		return errLocker{err}

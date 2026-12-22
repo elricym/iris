@@ -2,6 +2,7 @@ import { getLocale, resolveLocale, tr, type Language } from "./i18n";
 import { loadSettings } from "./lib/settings";
 import type {
   AgentSession,
+  AuthInfo,
   BatchCleanupResult,
   ChangedFile,
   CleanupItem,
@@ -13,12 +14,15 @@ import type {
   MainBranchStatus,
   MatchRange,
   RecentRepo,
+  RemoteItem,
+  RemoteTree,
   RepoInfo,
   SearchHit,
   SessionMessage,
   State as UpdateState,
   SubmitResult,
   TaskInfo,
+  TreeNode,
   WorktreeStatus,
   WorktreeStatusReport,
 } from "./mygo";
@@ -116,7 +120,30 @@ const mockMessages = {
   "请添加需要整理的资料": "Add material to import",
   "暂无可下载的更新": "No update available to download",
   "更新包尚未下载完成": "Update download is incomplete",
-  "无法连接更新服务器，请检查网络或代理": "Cannot reach the update server. Check your connection or proxy."
+  "无法连接更新服务器，请检查网络或代理": "Cannot reach the update server. Check your connection or proxy.",
+  // External sources (Notion) sample data and Go messages.
+  "已取消连接": "Connection cancelled",
+  "网页链接无效": "Invalid web link",
+  "Token 格式无效：应以 ntn_ 或 secret_ 开头": "Invalid token format: it should start with ntn_ or secret_",
+  "Notion 拒绝了该 Token，请检查后重试": "Notion rejected this token. Check it and try again.",
+  "无法连接 Notion，请检查网络后重试": "Cannot reach Notion. Check your network and try again.",
+  "无法访问该页面：它可能已被删除，或未授权给当前连接": "Cannot access this page: it may have been deleted or not shared with this connection",
+  "Internal Integration Token 无法远程撤销。如需彻底停用，请在 Notion 集成设置中重新生成或删除该 Token。": "Internal Integration Tokens cannot be revoked remotely. To disable it completely, regenerate or delete the token in Notion's integration settings.",
+  "Acme 产品团队": "Acme Product",
+  "产品设计总纲": "Product design overview",
+  "背景调研": "Background research",
+  "用户访谈记录": "User interviews",
+  "竞品分析": "Competitive analysis",
+  "需求规格": "Requirements",
+  "交互细节": "Interaction details",
+  "上线追踪": "Launch tracker",
+  "私人笔记": "Private notes",
+  "Q3 路线图": "Q3 roadmap",
+  "团队手册": "Team handbook",
+  "规划": "Planning",
+  "…Q3 路线图聚焦外部数据源与 AI 协作…": "…the Q3 roadmap focuses on external sources and AI collaboration…",
+  "…产品设计总纲汇总了背景、需求与交互约定…": "…the product design overview gathers background, requirements and interaction rules…",
+  "…新成员入职请先阅读团队手册…": "…new teammates should start with the team handbook…",
 };
 function mockText(source: keyof typeof mockMessages) {
   return getLocale() === "en" ? mockMessages[source] : source;
@@ -1055,7 +1082,124 @@ func (s *Server) Search(query string) ([]string, error) {
     }
   };
 
+  // ---- External sources (Notion) mock: connect / search / subtree preview ----
+  const notionDisconnected = (): AuthInfo => ({ provider: "notion", state: "disconnected" });
+  let mockNotion: AuthInfo = notionDisconnected();
+  let mockAuthWait: { timer: number; reject: (e: Error) => void } | null = null;
+  const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+  const notionInfo = (method: "mcp-oauth" | "rest-token"): AuthInfo => ({
+    provider: "notion",
+    state: "connected",
+    method,
+    workspaceName: mockText("Acme 产品团队"),
+    accountLabel: method === "mcp-oauth" ? "Morgan" : "Iris Importer",
+    backend: "keychain",
+    features: {
+      semanticSearch: method === "mcp-oauth",
+      searchSnippets: method === "mcp-oauth",
+      breadcrumbs: method === "mcp-oauth",
+      fetchMarkdown: method === "mcp-oauth",
+      workspaceWide: method === "mcp-oauth",
+      remoteRevocation: method === "mcp-oauth",
+      workspaceIdentity: true,
+    },
+  });
+  const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000).toISOString();
+  const nid = (n: number) => n.toString(16).padStart(32, "0");
+  const notionResults = (): RemoteItem[] => {
+    const rest = mockNotion.method === "rest-token";
+    const item = (n: number, key: Parameters<typeof mockText>[0], kind: string, edited: string, path: string[], snippet: Parameters<typeof mockText>[0] | ""): RemoteItem => ({
+      id: nid(n),
+      kind,
+      title: mockText(key),
+      url: n % 2 ? `https://app.notion.com/p/${nid(n)}?pvs=204` : `https://www.notion.so/${nid(n)}`,
+      path: rest ? undefined : path,
+      snippet: rest || !snippet ? undefined : mockText(snippet),
+      editedAt: edited,
+    });
+    return [
+      item(1, "产品设计总纲", "page", daysAgo(0.1), [mockText("Acme 产品团队")], "…产品设计总纲汇总了背景、需求与交互约定…"),
+      item(2, "Q3 路线图", "page", daysAgo(2), [mockText("Acme 产品团队"), mockText("规划")], "…Q3 路线图聚焦外部数据源与 AI 协作…"),
+      item(3, "上线追踪", "database", daysAgo(5), [mockText("Acme 产品团队"), mockText("规划")], ""),
+      item(4, "团队手册", "page", daysAgo(30), [mockText("Acme 产品团队")], "…新成员入职请先阅读团队手册…"),
+    ];
+  };
+  const leaf = (n: number, key: Parameters<typeof mockText>[0], extra: Partial<TreeNode> = {}): TreeNode => ({
+    item: { id: nid(n), kind: "page", title: mockText(key), url: `https://www.notion.so/${nid(n)}`, editedAt: daysAgo(n) },
+    ...extra,
+  });
+  const sampleTree = (rootID: string): RemoteTree => {
+    const id = rootID.match(/[0-9a-f]{32}/i)?.[0]?.toLowerCase() ?? nid(1);
+    const rootHit = notionResults().find((r) => r.id === id);
+    if (rootHit && rootHit.kind === "database") {
+      return { root: { item: rootHit, readOnly: true }, nodeCount: 1, truncated: false, inaccessibleCount: 0, maxDepth: 6, maxNodes: 150, method: mockNotion.method };
+    }
+    const root: TreeNode = {
+      item: rootHit ?? { id, kind: "page", title: mockText("产品设计总纲"), url: `https://www.notion.so/${id}` },
+      children: [
+        leaf(11, "背景调研", { children: [leaf(111, "用户访谈记录"), leaf(112, "竞品分析", { truncatedBy: "remote" })] }),
+        leaf(12, "需求规格", { children: [leaf(121, "交互细节", { truncatedBy: "max-depth" })] }),
+        { item: { id: nid(13), kind: "database", title: mockText("上线追踪"), url: `https://www.notion.so/${nid(13)}` }, readOnly: true },
+        leaf(14, "私人笔记", { inaccessible: true }),
+      ],
+    };
+    return { root, nodeCount: 9, truncated: true, inaccessibleCount: 1, maxDepth: 6, maxNodes: 150, method: mockNotion.method };
+  };
+  (globalThis as any).__irisMockNotion = (state: "disconnected" | "mcp-oauth" | "rest-token" | "reauth-required") => {
+    mockNotion = state === "disconnected" ? notionDisconnected() : state === "reauth-required" ? { provider: "notion", state, method: "mcp-oauth" } : notionInfo(state);
+  };
+
   const handlers: Record<string, (...args: any[]) => any> = {
+    "AppService.GetSourceAuthStatus": async () => {
+      await sleep(180);
+      return { ...mockNotion };
+    },
+    "AppService.ConnectSource": async (_provider: string, mode: string, token: string) => {
+      if (mode === "rest-token") {
+        await sleep(700);
+        if (!/^(ntn|secret)_[A-Za-z0-9]{20,}$/.test(token.trim())) throw new Error(mockText("Token 格式无效：应以 ntn_ 或 secret_ 开头"));
+        if (/bad/i.test(token)) throw new Error(mockText("Notion 拒绝了该 Token，请检查后重试"));
+        mockNotion = notionInfo("rest-token");
+        return { ...mockNotion };
+      }
+      // Simulated browser sign-in; CancelSourceAuth rejects it.
+      await new Promise<void>((resolve, reject) => {
+        mockAuthWait = { timer: window.setTimeout(resolve, 2200), reject };
+      }).finally(() => {
+        mockAuthWait = null;
+      });
+      mockNotion = notionInfo("mcp-oauth");
+      return { ...mockNotion };
+    },
+    "AppService.CancelSourceAuth": () => {
+      if (!mockAuthWait) return false;
+      window.clearTimeout(mockAuthWait.timer);
+      mockAuthWait.reject(new Error(mockText("已取消连接")));
+      return true;
+    },
+    "AppService.DisconnectSource": async () => {
+      await sleep(300);
+      const wasRest = mockNotion.method === "rest-token";
+      mockNotion = notionDisconnected();
+      return wasRest
+        ? { localCleared: true, remoteRevoked: false, remoteDetail: mockText("Internal Integration Token 无法远程撤销。如需彻底停用，请在 Notion 集成设置中重新生成或删除该 Token。") }
+        : { localCleared: true, remoteRevoked: true };
+    },
+    "AppService.SearchRemoteSource": async (_provider: string, query: string): Promise<RemoteItem[]> => {
+      await sleep(260 + Math.random() * 240);
+      const q = query.trim().toLowerCase();
+      if (q === "offline") throw new Error(mockText("无法连接 Notion，请检查网络后重试"));
+      const all = notionResults();
+      const hits = all.filter((r) => [r.title, r.snippet ?? "", ...(r.path ?? [])].some((t) => t.toLowerCase().includes(q)));
+      return hits.length > 0 || q.length < 2 ? hits : all.slice(0, 2);
+    },
+    "AppService.InspectRemoteTree": async (_provider: string, rootID: string): Promise<RemoteTree> => {
+      await sleep(520);
+      if (/private|deadbeef/i.test(rootID)) {
+        throw new Error(mockText("无法访问该页面：它可能已被删除，或未授权给当前连接"));
+      }
+      return sampleTree(rootID);
+    },
     "AppService.SetLocale": (language: Language) => {
       previewLanguage = language;
       updateLocale();
@@ -2045,9 +2189,18 @@ git status --short
       void navigator.clipboard?.writeText(text);
     },
     "AppService.OpenExternalURL": (url: string) => {
-      if (typeof url === "string" && url.trim()) {
-        window.open(url, "_blank", "noopener,noreferrer");
+      // Mirror Go's parseExternalURL: http(s) with a host, or mailto. Anything
+      // else (javascript:, data:, file: …) is refused.
+      let parsed: URL;
+      try {
+        parsed = new URL(String(url).trim());
+      } catch {
+        throw new Error(mockText("网页链接无效"));
       }
+      const scheme = parsed.protocol;
+      const ok = ((scheme === "http:" || scheme === "https:") && parsed.hostname) || (scheme === "mailto:" && parsed.pathname);
+      if (!ok) throw new Error(mockText("网页链接无效"));
+      window.open(parsed.href, "_blank", "noopener,noreferrer");
     },
     "AppService.RevealInFinder": () => {},
     "AppService.GetUpdateState": () => mockUpdateState,
@@ -2281,14 +2434,24 @@ git status --short
         return Promise.reject(e);
       }
     },
-    callWith: (method: string, args: unknown[]) => {
+    callWith: (method: string, args: unknown[], options?: { signal?: AbortSignal }) => {
       const fn = handlers[method];
       if (!fn) return Promise.reject(new Error(`Mock missing: ${method}`));
+      const signal = options?.signal;
+      if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+      let result: Promise<unknown>;
       try {
-        return Promise.resolve(fn(...args));
+        result = Promise.resolve(fn(...args));
       } catch (e) {
         return Promise.reject(e);
       }
+      if (!signal) return result;
+      // Like the real runtime: aborting rejects with the signal's reason.
+      return new Promise((resolve, reject) => {
+        const onAbort = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+        signal.addEventListener("abort", onAbort, { once: true });
+        result.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+      });
     },
     on: (event: string, listener: (payload: unknown) => void) => {
       if (!listeners.has(event)) listeners.set(event, new Set());

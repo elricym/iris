@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -30,16 +31,39 @@ func TestCatalog(t *testing.T) {
 	}
 }
 
-// Go's message keys are string literals. Check them even in platform-specific files.
-func TestEveryCallHasTranslation(t *testing.T) {
-	paths, err := filepath.Glob("../*/*.go")
+// goSources lists every non-test Go file under internal/ (nested packages such
+// as internal/datasource/notion included) and main.go.
+func goSources(t *testing.T) []string {
+	t.Helper()
+	var paths []string
+	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && path != ".." && strings.HasPrefix(d.Name(), ".") {
+			return filepath.SkipDir
+		}
+		if !d.IsDir() && strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+			paths = append(paths, path)
+		}
+		return nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range append(paths, "../../main.go") {
-		if strings.HasSuffix(path, "_test.go") {
-			continue
-		}
+	return append(paths, "../../main.go")
+}
+
+func TestSourceWalkCoversNestedPackages(t *testing.T) {
+	want := filepath.Join("..", "datasource", "notion", "provider.go")
+	if !slices.Contains(goSources(t), want) {
+		t.Fatalf("catalog check does not reach %s", want)
+	}
+}
+
+// Go's message keys are string literals. Check them even in platform-specific files.
+func TestEveryCallHasTranslation(t *testing.T) {
+	for _, path := range goSources(t) {
 		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 		if err != nil {
 			t.Fatal(err)

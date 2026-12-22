@@ -17,6 +17,8 @@ import (
 	"github.com/egoist/mygo"
 	"iris/internal/agent"
 	"iris/internal/assetserver"
+	"iris/internal/datasource"
+	"iris/internal/datasource/notion"
 	"iris/internal/fileassoc"
 	"iris/internal/gitcli"
 	"iris/internal/i18n"
@@ -41,6 +43,8 @@ type AppService struct {
 	wm     *workspace.Manager
 	runner *agent.Runner
 	upd    *updater.Manager
+	// sources routes external data source calls (Notion) under appCtx.
+	sources *datasource.Manager
 
 	appCtx    context.Context
 	appCancel context.CancelFunc
@@ -68,6 +72,11 @@ func newAppService() (*AppService, error) {
 		appCtx:    appCtx,
 		appCancel: appCancel,
 	}
+	svc.sources, err = newSourceManager(appCtx)
+	if err != nil {
+		appCancel()
+		return nil, err
+	}
 	svc.upd = updater.NewManager(updater.Options{
 		OnChange: func(st updater.State) {
 			if win := svc.getWindow(); win != nil {
@@ -76,6 +85,18 @@ func newAppService() (*AppService, error) {
 		},
 	})
 	return svc, nil
+}
+
+// newSourceManager registers the external data source providers. OAuth
+// consent pages open through the same external browser helper as links.
+func newSourceManager(appCtx context.Context) (*datasource.Manager, error) {
+	reg := datasource.NewRegistry()
+	if err := reg.Register(notion.New(notion.Options{})); err != nil {
+		return nil, err
+	}
+	return datasource.NewManager(appCtx, reg, func(_ context.Context, authURL string) error {
+		return openExternalURL(authURL)
+	}), nil
 }
 
 func (s *AppService) startBackgroundUpdates() {
@@ -597,6 +618,41 @@ func (s *AppService) ResumeAgentSession(sessionKey, agentName, sessionID, workDi
 // StopAgentSession cancels an active resumed Agent session turn.
 func (s *AppService) StopAgentSession(sessionKey string) bool {
 	return s.runner.Stop(sessionKey, "session")
+}
+
+// GetSourceAuthStatus reports whether an external data source (e.g. "notion") is connected,
+// through which driver, and what that driver can and cannot do. Credentials are never returned.
+func (s *AppService) GetSourceAuthStatus(ctx context.Context, provider string) (datasource.AuthInfo, error) {
+	return s.sources.AuthStatus(ctx, provider)
+}
+
+// ConnectSource connects an external data source. mode "mcp-oauth" opens the browser sign-in
+// and waits for it (CancelSourceAuth stops it); mode "rest-token" validates and stores token
+// in the Keychain. The token is never logged or returned.
+func (s *AppService) ConnectSource(ctx context.Context, provider, mode, token string) (datasource.AuthInfo, error) {
+	return s.sources.Connect(ctx, provider, mode, token)
+}
+
+// DisconnectSource revokes (where supported) and deletes the source's stored credentials.
+func (s *AppService) DisconnectSource(ctx context.Context, provider string) (datasource.DisconnectResult, error) {
+	return s.sources.Disconnect(ctx, provider)
+}
+
+// CancelSourceAuth stops a pending browser sign-in. It reports whether one was running.
+func (s *AppService) CancelSourceAuth(provider string) bool {
+	return s.sources.CancelAuth(provider)
+}
+
+// SearchRemoteSource searches pages and databases of a connected source. A newer search
+// for the same source cancels this one.
+func (s *AppService) SearchRemoteSource(ctx context.Context, provider, query string) ([]datasource.RemoteItem, error) {
+	return s.sources.Search(ctx, provider, query)
+}
+
+// InspectRemoteTree previews the subtree under rootID (an id or link) down to maxDepth levels
+// (default 6, at most 150 nodes), reporting truncation and inaccessible nodes.
+func (s *AppService) InspectRemoteTree(ctx context.Context, provider, rootID string, maxDepth int) (datasource.RemoteTree, error) {
+	return s.sources.InspectTree(ctx, provider, rootID, maxDepth)
 }
 
 // CopyText copies text to the native system clipboard.

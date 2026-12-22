@@ -28,6 +28,7 @@ import {
   Orbit,
   PanelLeft,
   PencilLine,
+  Plug,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -41,6 +42,7 @@ import {
   AppService,
   events,
   type AgentSession,
+  type AuthInfo,
   type DefaultAppChangeEvent,
   type DefaultAppStatus,
   type EnvStatus,
@@ -102,6 +104,7 @@ import {
 } from "./lib/splitView";
 import { RightPanel, type RightPanelTab } from "./components/RightPanel";
 import { InboxCapture, type InboxCaptureHandle, type InboxJob } from "./components/InboxCapture";
+import { ExternalSourcesDialog, NOTION, isSourceConnected } from "./components/ExternalSourcesDialog";
 import { FilePreviewDialog } from "./components/FilePreviewDialog";
 import { FileDropOverlay } from "./components/FileDropOverlay";
 import { decideDropAction, isInInboxDropZone, payloadFromDrop, resolveDroppedFile, splitPath, INBOX_DROP_ZONE_ATTR, type DropZone } from "./lib/inbox";
@@ -460,6 +463,8 @@ export function App() {
   const [togglingDefaultApp, setTogglingDefaultApp] = useState(false);
 
   const [ingestJobs, setIngestJobs] = useState<InboxJob[]>([]);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [notionStatus, setNotionStatus] = useState<AuthInfo | null>(null);
   const inboxRef = useRef<InboxCaptureHandle>(null);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
@@ -1916,6 +1921,20 @@ export function App() {
       off();
     };
   }, [notify]);
+
+  // External sources: learn the Notion connection once so the sidebar entry can show it.
+  useEffect(() => {
+    let active = true;
+    void AppService.getSourceAuthStatus(NOTION)
+      .then((st) => {
+        if (active) setNotionStatus((cur) => cur ?? st);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+  const notionConnected = isSourceConnected(notionStatus);
 
   const refreshDefaultAppStatus = useCallback(() => {
     void AppService.getDefaultMarkdownAppStatus()
@@ -3391,6 +3410,17 @@ export function App() {
                   >
                     <Inbox size={13} />
                   </button>
+                  <button
+                    type="button"
+                    className={`icon-btn nav-section-btn src-entry${sourcesOpen ? " is-active" : ""}`}
+                    onClick={() => setSourcesOpen(true)}
+                    title={notionConnected ? tr("外部数据源 · Notion 已连接") : tr("外部数据源")}
+                    aria-label={notionConnected ? tr("外部数据源 · Notion 已连接") : tr("外部数据源")}
+                    aria-haspopup="dialog"
+                  >
+                    <Plug size={13} />
+                    {notionConnected ? <span className="src-entry-dot" aria-hidden="true" /> : null}
+                  </button>
                 </div>
               </div>
               <FileTree
@@ -4034,6 +4064,15 @@ export function App() {
         onRequestInitGit={handleRequestInitGit}
         onStarted={handleIngestStarted}
         onOpenJob={(taskId) => void handleOpenIngestJob(taskId)}
+        onNotify={notify}
+      />
+
+      <ExternalSourcesDialog
+        open={sourcesOpen}
+        onClose={() => setSourcesOpen(false)}
+        repoPath={repo.path}
+        status={notionStatus}
+        onStatusChange={setNotionStatus}
         onNotify={notify}
       />
 

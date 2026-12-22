@@ -602,8 +602,13 @@ func LoginWithDiscovery(ctx context.Context, cfg *OAuthConfig, d *Discovery) (*G
 	if err != nil {
 		return nil, fmt.Errorf("exchange authorization code: %w", err)
 	}
+	grantID, err := NewGrantID()
+	if err != nil {
+		return nil, err
+	}
 	g := &Grant{
 		Version:            grantVersion,
+		GrantID:            grantID,
 		Issuer:             d.AuthServer.Issuer,
 		Resource:           d.Resource,
 		ClientID:           reg.ClientID,
