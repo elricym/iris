@@ -35,6 +35,9 @@ var UpdateState = mygo.NewEvent[updater.State]("update:state")
 // FileOpened delivers a local file path opened via macOS Finder, Dock drop, or CLI launch.
 var FileOpened = mygo.NewEvent[string]("file:opened")
 
+// NotionSync streams Notion sidebar sync transitions and cache updates (with the resulting state).
+var NotionSync = mygo.NewEvent[datasource.NotionSyncEvent]("notion:sync")
+
 // DefaultAppChanged notifies the frontend when macOS default Markdown app status changes from the native menu.
 var DefaultAppChanged = mygo.NewEvent[fileassoc.DefaultAppChangeEvent]("default-app:changed")
 
@@ -45,6 +48,8 @@ type AppService struct {
 	upd    *updater.Manager
 	// sources routes external data source calls (Notion) under appCtx.
 	sources *datasource.Manager
+	// notion mirrors the connected Notion workspace read-only for the sidebar.
+	notion *notion.Library
 
 	appCtx    context.Context
 	appCancel context.CancelFunc
@@ -72,7 +77,11 @@ func newAppService() (*AppService, error) {
 		appCtx:    appCtx,
 		appCancel: appCancel,
 	}
-	svc.sources, err = newSourceManager(appCtx)
+	svc.sources, svc.notion, err = newSourceManager(appCtx, func(ev datasource.NotionSyncEvent) {
+		if win := svc.getWindow(); win != nil {
+			_ = NotionSync.Emit(win, ev)
+		}
+	})
 	if err != nil {
 		appCancel()
 		return nil, err
@@ -87,21 +96,32 @@ func newAppService() (*AppService, error) {
 	return svc, nil
 }
 
-// newSourceManager registers the external data source providers. OAuth
-// consent pages open through the same external browser helper as links.
-func newSourceManager(appCtx context.Context) (*datasource.Manager, error) {
+// newSourceManager registers the external data source providers and the
+// Notion sidebar library. OAuth consent pages open through the same external
+// browser helper as links.
+func newSourceManager(appCtx context.Context, onNotionSync func(datasource.NotionSyncEvent)) (*datasource.Manager, *notion.Library, error) {
 	reg := datasource.NewRegistry()
-	if err := reg.Register(notion.New(notion.Options{})); err != nil {
-		return nil, err
+	np := notion.New(notion.Options{})
+	if err := reg.Register(np); err != nil {
+		return nil, nil, err
 	}
-	return datasource.NewManager(appCtx, reg, func(_ context.Context, authURL string) error {
+	lib, err := notion.NewLibrary(appCtx, np, notion.LibraryOptions{OnChange: onNotionSync})
+	if err != nil {
+		return nil, nil, err
+	}
+	mgr := datasource.NewManager(appCtx, reg, func(_ context.Context, authURL string) error {
 		return openExternalURL(authURL)
-	}), nil
+	})
+	return mgr, lib, nil
 }
 
 func (s *AppService) startBackgroundUpdates() {
 	if s.upd != nil {
 		s.upd.StartBackgroundLoop(s.appCtx)
+	}
+	if s.notion != nil {
+		// Syncs every 15 minutes while Notion is connected; stops with appCtx.
+		s.notion.Start()
 	}
 }
 
@@ -630,12 +650,22 @@ func (s *AppService) GetSourceAuthStatus(ctx context.Context, provider string) (
 // and waits for it (CancelSourceAuth stops it); mode "rest-token" validates and stores token
 // in the Keychain. The token is never logged or returned.
 func (s *AppService) ConnectSource(ctx context.Context, provider, mode, token string) (datasource.AuthInfo, error) {
-	return s.sources.Connect(ctx, provider, mode, token)
+	info, err := s.sources.Connect(ctx, provider, mode, token)
+	if err == nil && provider == notion.ProviderID && s.notion != nil {
+		// Adopt the new account's cache and sync it right away.
+		go s.notion.OnConnected()
+	}
+	return info, err
 }
 
 // DisconnectSource revokes (where supported) and deletes the source's stored credentials.
+// For Notion it also stops the background sync and deletes the local page cache.
 func (s *AppService) DisconnectSource(ctx context.Context, provider string) (datasource.DisconnectResult, error) {
-	return s.sources.Disconnect(ctx, provider)
+	res, err := s.sources.Disconnect(ctx, provider)
+	if err == nil && provider == notion.ProviderID && s.notion != nil {
+		s.notion.OnDisconnected()
+	}
+	return res, err
 }
 
 // CancelSourceAuth stops a pending browser sign-in. It reports whether one was running.
@@ -653,6 +683,30 @@ func (s *AppService) SearchRemoteSource(ctx context.Context, provider, query str
 // (default 6, at most 150 nodes), reporting truncation and inaccessible nodes.
 func (s *AppService) InspectRemoteTree(ctx context.Context, provider, rootID string, maxDepth int) (datasource.RemoteTree, error) {
 	return s.sources.InspectTree(ctx, provider, rootID, maxDepth)
+}
+
+// GetNotionSidebarState returns the Notion sidebar tree from the local cache (no network):
+// connection, sync status, root ids and every cached node.
+func (s *AppService) GetNotionSidebarState(ctx context.Context) (datasource.NotionSidebarState, error) {
+	return s.notion.State(ctx)
+}
+
+// ExpandNotionNode loads a page's immediate children once (later expansions come from the
+// cache, which the background sync keeps fresh) and returns the updated sidebar state.
+func (s *AppService) ExpandNotionNode(ctx context.Context, pageID string) (datasource.NotionSidebarState, error) {
+	return s.notion.Expand(ctx, pageID)
+}
+
+// ReadNotionPage returns a Notion page as Markdown for the read-only reader: the cached copy
+// unless forceRefresh is set (or nothing is cached yet), otherwise a fresh fetch that is cached.
+func (s *AppService) ReadNotionPage(ctx context.Context, pageID string, forceRefresh bool) (datasource.NotionPage, error) {
+	return s.notion.Read(ctx, pageID, forceRefresh)
+}
+
+// SyncNotionNow runs an incremental Notion sync now (joining one already running) and returns
+// the resulting sidebar state; sync failures are reported in its lastError.
+func (s *AppService) SyncNotionNow(ctx context.Context) (datasource.NotionSidebarState, error) {
+	return s.notion.SyncNow(ctx)
 }
 
 // CopyText copies text to the native system clipboard.

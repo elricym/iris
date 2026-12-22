@@ -1,25 +1,13 @@
 import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Database, ExternalLink, FileText, KeyRound, Link2, Plug, RefreshCw, Search, Unplug } from "lucide-react";
-import { AppService, type AuthInfo, type RemoteItem, type RemoteTree, type TreeNode, type Warning } from "../mygo";
+import { KeyRound, Plug, RefreshCw, Unplug } from "lucide-react";
+import { AppService, type AuthInfo, type NotionSidebarState, type Warning } from "../mygo";
 import { NativeDialog } from "./NativeDialog";
-import { SourceSubtree } from "./SourceSubtree";
-import { formatRelativeTime } from "../lib/drafts";
 import type { Notify } from "../lib/notify";
-import { DebouncedSearch, EMPTY_SEARCH, isSafeNotionURL, runLatest, type SearchState } from "../lib/sourceSearch";
-import {
-  LatestRequest,
-  countSelected,
-  initialExpanded,
-  initialSelection,
-  isNotionLink,
-  setAll,
-  summarizeTree,
-  toggleSubtree,
-} from "../lib/sourceTree";
+import { syncStatusText } from "../lib/notionTree";
+import { LatestRequest, runLatest } from "../lib/sourceSearch";
 
 export const NOTION = "notion";
-const SEARCH_DEBOUNCE_MS = 350;
 
 export function isSourceConnected(status: AuthInfo | null): boolean {
   return status?.state === "connected";
@@ -33,18 +21,21 @@ function errorText(err: unknown): string {
 interface ExternalSourcesDialogProps {
   open: boolean;
   onClose: () => void;
-  /** The open knowledge base. Switching it voids every pending request. */
-  repoPath: string;
   status: AuthInfo | null;
   onStatusChange: (status: AuthInfo) => void;
+  /** The sidebar mirror: sync time, errors and the sync interval. */
+  sidebar: NotionSidebarState | null;
+  onSyncNow: () => void;
   onNotify: Notify;
 }
 
 /**
- * Connect Notion, search it, and preview a page's subtree with tri-state
- * selection. Pinning the selection into a draft arrives in the next milestone.
+ * Notion connection and sync settings: browser sign-in (with an Internal
+ * Token fallback), what the active connection can do, the background sync
+ * status with a manual sync, and disconnecting. Browsing happens in the
+ * sidebar, not here.
  */
-export function ExternalSourcesDialog({ open, onClose, repoPath, status, onStatusChange, onNotify }: ExternalSourcesDialogProps) {
+export function ExternalSourcesDialog({ open, onClose, status, onStatusChange, sidebar, onSyncNow, onNotify }: ExternalSourcesDialogProps) {
   useLocale();
   const statusReq = useRef(new LatestRequest()).current;
   const [checking, setChecking] = useState(false);
@@ -71,14 +62,13 @@ export function ExternalSourcesDialog({ open, onClose, repoPath, status, onStatu
     <NativeDialog
       open={open}
       onClose={onClose}
-      size="wide"
       title={
         <>
           <Plug size={16} aria-hidden="true" />
-          {tr("外部数据源")}
+          {tr("Notion 连接与同步设置")}
         </>
       }
-      subtitle={tr("检索 Notion 页面并预览子树。内容只在你确认后才会写入草稿。")}
+      subtitle={tr("连接后，Notion 页面会直接出现在侧边栏。页面只读缓存在本机（不在任何 Git 仓库中），并定时自动同步。")}
       bodyClassName="src-dialog-body"
     >
       {status === null && checking ? (
@@ -87,7 +77,7 @@ export function ExternalSourcesDialog({ open, onClose, repoPath, status, onStatu
           {tr("正在检查连接…")}
         </div>
       ) : connected && status ? (
-        <ConnectedView open={open} repoPath={repoPath} status={status} onStatusChange={onStatusChange} onRefreshStatus={refreshStatus} onNotify={onNotify} />
+        <ConnectedView open={open} status={status} sidebar={sidebar} onSyncNow={onSyncNow} onStatusChange={onStatusChange} onRefreshStatus={refreshStatus} onNotify={onNotify} />
       ) : (
         <ConnectPanel open={open} status={status} onStatusChange={onStatusChange} onNotify={onNotify} />
       )}
@@ -188,7 +178,7 @@ function ConnectPanel({ open, status, onStatusChange, onNotify }: ConnectPanelPr
           <div className="src-connect-text">
             <h2 className="src-connect-title">Notion</h2>
             <p className="src-connect-copy">
-              {tr("在浏览器中登录 Notion 并授权 Iris，即可检索你有权限的页面。凭证只保存在本机钥匙串中，Iris 不经过任何服务器。")}
+              {tr("在浏览器中登录 Notion 并授权 Iris，你有权限的页面就会出现在侧边栏中。凭证只保存在本机钥匙串中，Iris 不经过任何服务器。")}
             </p>
           </div>
         </div>
@@ -299,14 +289,15 @@ export function featureNotes(status: AuthInfo): string[] {
 
 interface ConnectedViewProps {
   open: boolean;
-  repoPath: string;
   status: AuthInfo;
+  sidebar: NotionSidebarState | null;
+  onSyncNow: () => void;
   onStatusChange: (status: AuthInfo) => void;
   onRefreshStatus: () => Promise<void>;
   onNotify: Notify;
 }
 
-function ConnectedView({ open, repoPath, status, onStatusChange, onRefreshStatus, onNotify }: ConnectedViewProps) {
+function ConnectedView({ open, status, sidebar, onSyncNow, onStatusChange, onRefreshStatus, onNotify }: ConnectedViewProps) {
   useLocale();
   const [confirming, setConfirming] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
@@ -332,6 +323,7 @@ function ConnectedView({ open, repoPath, status, onStatusChange, onRefreshStatus
   };
 
   const who = [status.workspaceName, status.accountLabel].filter(Boolean).join(" · ");
+  const syncing = Boolean(sidebar?.syncing);
   return (
     <div className="src-connected">
       <div className="src-status-card">
@@ -368,7 +360,7 @@ function ConnectedView({ open, repoPath, status, onStatusChange, onRefreshStatus
               </button>
             </>
           ) : (
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setConfirming(true)}>
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setConfirming(true)} title={tr("断开后会删除本机缓存的 Notion 页面")}>
               <Unplug size={12} aria-hidden="true" />
               {tr("断开连接")}
             </button>
@@ -381,304 +373,29 @@ function ConnectedView({ open, repoPath, status, onStatusChange, onRefreshStatus
         </div>
       ) : null}
       <WarningList warnings={status.warnings} />
-      <SourceBrowser open={open} repoPath={repoPath} onRefreshStatus={onRefreshStatus} />
-    </div>
-  );
-}
 
-// ---------- Search + subtree preview ----------
-
-interface SourceBrowserProps {
-  open: boolean;
-  repoPath: string;
-  onRefreshStatus: () => Promise<void>;
-}
-
-function SourceBrowser({ open, repoPath, onRefreshStatus }: SourceBrowserProps) {
-  useLocale();
-  const inspectReq = useRef(new LatestRequest()).current;
-  const refreshRef = useRef(onRefreshStatus);
-  refreshRef.current = onRefreshStatus;
-
-  const [query, setQuery] = useState("");
-  const [search, setSearch] = useState<SearchState>(EMPTY_SEARCH);
-  const searcherRef = useRef<DebouncedSearch | null>(null);
-  if (!searcherRef.current) {
-    searcherRef.current = new DebouncedSearch({
-      delayMs: SEARCH_DEBOUNCE_MS,
-      run: (q, signal) => AppService.searchRemoteSource.with({ signal })(NOTION, q),
-      onChange: (patch) => setSearch((cur) => ({ ...cur, ...patch })),
-      onError: () => void refreshRef.current(),
-      errorText,
-    });
-  }
-  const searcher = searcherRef.current;
-
-  const [active, setActive] = useState<{ id: string; title: string; url?: string } | null>(null);
-  const [tree, setTree] = useState<RemoteTree | null>(null);
-  const [inspecting, setInspecting] = useState(false);
-  const [inspectError, setInspectError] = useState("");
-  const [selected, setSelected] = useState<Set<string>>(() => new Set());
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const inspectingRef = useRef(false);
-  inspectingRef.current = inspecting;
-
-  const resetPreview = useCallback(() => {
-    inspectReq.invalidate();
-    setActive(null);
-    setTree(null);
-    setInspecting(false);
-    setInspectError("");
-    setSelected(new Set());
-    setExpanded(new Set());
-  }, [inspectReq]);
-
-  // Closing the dialog voids in-flight requests; results stay for reopening.
-  useEffect(() => {
-    if (open) return;
-    searcher.cancel();
-    if (inspectingRef.current) resetPreview();
-  }, [open, searcher, resetPreview]);
-
-  // Another knowledge base: nothing from the previous one may land here.
-  const firstRepo = useRef(repoPath);
-  useEffect(() => {
-    if (firstRepo.current === repoPath) return;
-    firstRepo.current = repoPath;
-    searcher.cancel();
-    setQuery("");
-    setSearch(EMPTY_SEARCH);
-    resetPreview();
-  }, [repoPath, searcher, resetPreview]);
-
-  useEffect(() => () => {
-    searcher.cancel();
-    inspectReq.invalidate();
-  }, [searcher, inspectReq]);
-
-  // A new query voids at once whatever is still loading — the search and a
-  // preview in flight — before the debounced search starts.
-  const changeQuery = (value: string) => {
-    setQuery(value);
-    if (inspectingRef.current) resetPreview();
-    if (isNotionLink(value)) searcher.cancel();
-    else searcher.input(value);
-  };
-
-  const inspect = useCallback(
-    async (target: { id: string; title: string; url?: string }) => {
-      setActive(target);
-      setTree(null);
-      setInspectError("");
-      setInspecting(true);
-      const outcome = await runLatest(inspectReq, (signal) => AppService.inspectRemoteTree.with({ signal })(NOTION, target.id, 0));
-      if (outcome.status === "stale") return;
-      setInspecting(false);
-      if (outcome.status === "ok") {
-        setTree(outcome.value);
-        setSelected(initialSelection(outcome.value));
-        setExpanded(initialExpanded(outcome.value));
-      } else {
-        setInspectError(errorText(outcome.error));
-        void refreshRef.current();
-      }
-    },
-    [inspectReq]
-  );
-
-  // Only https links on Notion's own hosts are ever opened from here.
-  const openInNotion = (url: string | undefined) => {
-    if (isSafeNotionURL(url)) void AppService.openExternalURL(url!.trim()).catch(() => {});
-  };
-
-  const searching = search.loading;
-  const searchError = search.error;
-  const searchedQuery = search.query;
-  const results = search.results;
-  const link = isNotionLink(query) ? query.trim() : "";
-  const summary = summarizeTree(tree);
-  const selectedCount = countSelected(tree, selected);
-  const root = tree?.root ?? null;
-
-  return (
-    <div className="src-browser">
-      <div className="src-search">
-        <Search size={14} className="src-search-icon" aria-hidden="true" />
-        <input
-          className="input src-search-input"
-          type="search"
-          data-autofocus
-          value={query}
-          placeholder={tr("搜索 Notion 页面，或粘贴页面链接")}
-          aria-label={tr("搜索 Notion")}
-          onChange={(e) => changeQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key !== "Enter") return;
-            e.preventDefault();
-            // Enter searches now; the pending debounced search is cancelled.
-            if (link) void inspect({ id: link, title: link, url: link });
-            else void searcher.submit(query);
-          }}
-        />
-        {searching ? <RefreshCw size={13} className="icon-spin src-search-spinner" aria-label={tr("正在搜索…")} /> : null}
-      </div>
-
-      <div className="src-panes">
-        <section className="src-results" aria-label={tr("搜索结果")}>
-          {link ? (
-            <button type="button" className="src-result is-link" onClick={() => void inspect({ id: link, title: link, url: link })}>
-              <Link2 size={14} className="src-result-icon" aria-hidden="true" />
-              <span className="src-result-main">
-                <span className="src-result-title">{tr("预览此链接的子树")}</span>
-                <span className="src-result-path">{link}</span>
-              </span>
-            </button>
-          ) : searchError ? (
-            <div className="notice-banner warn" role="alert">
-              {searchError}
-            </div>
-          ) : !searchedQuery ? (
-            <p className="src-hint">{tr("输入关键词开始搜索。")}</p>
-          ) : results.length === 0 && !searching ? (
-            <p className="src-hint">{tr("没有找到与「{0}」匹配的页面。", searchedQuery)}</p>
-          ) : (
-            <ul className="src-result-list" aria-busy={searching}>
-              {results.map((item) => (
-                <ResultRow
-                  key={item.id}
-                  item={item}
-                  active={active?.id === item.id}
-                  onSelect={() => void inspect({ id: item.id, title: item.title, url: item.url })}
-                  onOpen={() => openInNotion(item.url)}
-                />
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className="src-preview" aria-label={tr("子树预览")} aria-busy={inspecting}>
-          {!active ? (
-            <div className="src-empty">{tr("选择一个页面以预览它的子页面结构。")}</div>
-          ) : inspecting ? (
-            <div className="src-empty" role="status">
-              <RefreshCw size={14} className="icon-spin" aria-hidden="true" />
-              {tr("正在读取「{0}」的子树…", active.title || tr("无标题"))}
-            </div>
-          ) : inspectError ? (
-            <div className="src-preview-error">
-              <div className="notice-banner warn" role="alert">
-                {inspectError}
-              </div>
-              <button type="button" className="btn btn-sm" onClick={() => void inspect(active)}>
-                <RefreshCw size={12} aria-hidden="true" />
-                {tr("重试")}
-              </button>
-            </div>
-          ) : root ? (
-            <>
-              <div className="src-preview-head">
-                <div className="src-preview-title-wrap">
-                  <h3 className="src-preview-title" title={root.item.title}>
-                    {root.item.title || tr("无标题")}
-                  </h3>
-                  <span className="src-preview-meta">
-                    {tr("{0} 个页面 · {1} 个数据库", summary.pages, summary.databases)}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title={tr("在 Notion 中打开")}
-                  aria-label={tr("在 Notion 中打开 {0}", root.item.title || tr("无标题"))}
-                  onClick={() => openInNotion(root.item.url || active.url)}
-                >
-                  <ExternalLink size={14} />
-                </button>
-              </div>
-              {tree?.truncated ? (
-                <div className="notice-banner warn" role="status">
-                  {summary.truncated["max-nodes"]
-                    ? tr("子树较大，只预览了前 {0} 个节点。可以改为从更下层的页面开始锁定。", tree.nodeCount)
-                    : tr("部分分支未完全展开（深度上限为 {0} 层或内容被截断），已在对应节点标注。", tree.maxDepth)}
-                </div>
-              ) : null}
-              {summary.inaccessible > 0 ? (
-                <div className="notice-banner" role="status">
-                  {tr("有 {0} 个页面无法访问（已删除或未授权给当前连接），将被跳过。", summary.inaccessible)}
-                </div>
-              ) : null}
-              <div className="src-tree-scroll scroller">
-                <SourceSubtree
-                  root={root}
-                  selected={selected}
-                  expanded={expanded}
-                  onToggleSelect={(node: TreeNode) => setSelected((cur) => toggleSubtree(node, cur))}
-                  onToggleExpand={(id) =>
-                    setExpanded((cur) => {
-                      const next = new Set(cur);
-                      if (next.has(id)) next.delete(id);
-                      else next.add(id);
-                      return next;
-                    })
-                  }
-                />
-              </div>
-              <div className="src-preview-foot">
-                <span className="src-count" aria-live="polite">
-                  {tr("已选择 {0} / {1} 个节点", selectedCount, summary.selectable)}
-                </span>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSelected(setAll(tree, true))} disabled={selectedCount === summary.selectable}>
-                  {tr("全选")}
-                </button>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => setSelected(setAll(tree, false))} disabled={selectedCount === 0}>
-                  {tr("清空")}
-                </button>
-                <span className="src-foot-spacer" />
-                <span className="src-next-note" id="src-pin-note">
-                  {tr("锁定到草稿将在下一版本提供")}
-                </span>
-                <button type="button" className="btn btn-sm btn-primary" disabled aria-describedby="src-pin-note">
-                  {tr("锁定到草稿")}
-                </button>
-              </div>
-            </>
+      <div className="src-sync-card">
+        <div className="src-sync-main">
+          <div className="src-status-line">
+            <strong>{tr("同步")}</strong>
+            <span className="src-sync-time" role="status">
+              {syncStatusText(sidebar)}
+            </span>
+          </div>
+          <p className="src-connect-copy">
+            {tr("每 {0} 分钟自动增量同步：只刷新已展开或已阅读过的页面，不会遍历整个工作区。页面缓存在 ~/.iris/sources/notion/，断开连接时一并删除。", sidebar?.intervalMinutes || 15)}
+          </p>
+          {sidebar?.lastError ? (
+            <p className="src-field-error" role="alert">
+              {sidebar.lastError}
+            </p>
           ) : null}
-        </section>
+        </div>
+        <button type="button" className="btn btn-sm" data-autofocus onClick={onSyncNow} disabled={syncing}>
+          <RefreshCw size={12} className={syncing ? "icon-spin" : ""} aria-hidden="true" />
+          {syncing ? tr("正在同步…") : tr("立即同步")}
+        </button>
       </div>
     </div>
-  );
-}
-
-interface ResultRowProps {
-  item: RemoteItem;
-  active: boolean;
-  onSelect: () => void;
-  onOpen: () => void;
-}
-
-function ResultRow({ item, active, onSelect, onOpen }: ResultRowProps) {
-  const title = item.title || tr("无标题");
-  const when = item.editedAt ? formatRelativeTime(item.editedAt) : item.editedLabel ?? "";
-  const isDatabase = item.kind === "database";
-  return (
-    <li className={`src-result-item${active ? " is-active" : ""}`}>
-      <button type="button" className="src-result" aria-pressed={active} onClick={onSelect}>
-        {isDatabase ? <Database size={14} className="src-result-icon" aria-hidden="true" /> : <FileText size={14} className="src-result-icon" aria-hidden="true" />}
-        <span className="src-result-main">
-          <span className="src-result-title">{title}</span>
-          {item.path?.length ? <span className="src-result-path">{item.path.join(" › ")}</span> : null}
-          {item.snippet ? <span className="src-result-snippet">{item.snippet}</span> : null}
-          <span className="src-result-meta">
-            <span className={`src-badge${isDatabase ? " is-database" : ""}`}>{isDatabase ? tr("数据库") : tr("页面")}</span>
-            {when ? <span>{tr("更新于 {0}", when)}</span> : null}
-          </span>
-        </span>
-      </button>
-      {isSafeNotionURL(item.url) ? (
-        <button type="button" className="icon-btn src-result-open" title={tr("在 Notion 中打开")} aria-label={tr("在 Notion 中打开 {0}", title)} onClick={onOpen}>
-          <ExternalLink size={13} />
-        </button>
-      ) : null}
-    </li>
   );
 }

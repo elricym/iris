@@ -312,4 +312,6 @@ var en = map[string]string{
 	"Notion 未确认撤销旧的授权，它将在过期后失效":                                               "Notion did not confirm revoking the previous authorization. It stays valid until it expires.",
 	"未能删除不再使用的 Notion 凭证，Iris 会在下次操作时重试":                                      "Could not delete Notion credentials that are no longer used. Iris will retry next time.",
 	"Notion 授权已在其他窗口中更换，请重试":                                                  "The Notion authorization was replaced in another window. Try again.",
+	"无法使用 Notion 本地缓存：%v":                                                     "Cannot use the local Notion cache: %v",
+	"Notion 连接已更换，请重试":                                                        "The Notion connection changed. Try again.",
 }

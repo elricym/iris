@@ -43,6 +43,7 @@ import {
   events,
   type AgentSession,
   type AuthInfo,
+  type NotionSidebarState,
   type DefaultAppChangeEvent,
   type DefaultAppStatus,
   type EnvStatus,
@@ -105,6 +106,8 @@ import {
 import { RightPanel, type RightPanelTab } from "./components/RightPanel";
 import { InboxCapture, type InboxCaptureHandle, type InboxJob } from "./components/InboxCapture";
 import { ExternalSourcesDialog, NOTION, isSourceConnected } from "./components/ExternalSourcesDialog";
+import { NotionSidebarTree } from "./components/NotionSidebarTree";
+import { NotionPageView } from "./components/NotionPageView";
 import { FilePreviewDialog } from "./components/FilePreviewDialog";
 import { FileDropOverlay } from "./components/FileDropOverlay";
 import { decideDropAction, isInInboxDropZone, payloadFromDrop, resolveDroppedFile, splitPath, INBOX_DROP_ZONE_ATTR, type DropZone } from "./lib/inbox";
@@ -151,6 +154,7 @@ const EMPTY_PANE_SNAPSHOT: PaneSnapshot = {
 
 const REPO_SESSIONS_STORAGE_KEY = "iris:repo-sessions:v1";
 const SIDEBAR_WIDTH_STORAGE_KEY = "iris:sidebar-width:v1";
+const NOTION_SECTION_OPEN_KEY = "iris:notion-section-open:v1";
 const SIDEBAR_MIN_WIDTH = 200;
 const SIDEBAR_MAX_WIDTH = 520;
 const SIDEBAR_DEFAULT_WIDTH = 276;
@@ -376,7 +380,16 @@ export function App() {
   const [tasks, setTasks] = useState<TaskInfo[]>([]);
   // The overview sits above the current document, preserving its editor and AI sessions.
   const [draftsExpanded, setDraftsExpanded] = useState(true);
-  const [overviewOpen, setOverviewOpen] = useState(false);
+  const [overviewOpen, setOverviewOpenState] = useState(false);
+  // A Notion page open in the main pane (read-only); like the overview it sits
+  // above the documents, which stay mounted behind it.
+  const [notionView, setNotionView] = useState<string | null>(null);
+  // Every navigation goes through here (open a file, switch context, the
+  // overview…), so it also leaves the Notion page.
+  const setOverviewOpen = useCallback((open: boolean) => {
+    setNotionView(null);
+    setOverviewOpenState(open);
+  }, []);
   const [activeCtx, setDocumentContext] = useState<Exclude<ActiveContext, { kind: "worktrees" }>>({ kind: "main" });
   const setActiveCtx = useCallback((next: Exclude<ActiveContext, { kind: "worktrees" }>) => {
     setOverviewOpen(false);
@@ -465,6 +478,22 @@ export function App() {
   const [ingestJobs, setIngestJobs] = useState<InboxJob[]>([]);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [notionStatus, setNotionStatus] = useState<AuthInfo | null>(null);
+  const [notionSidebar, setNotionSidebar] = useState<NotionSidebarState | null>(null);
+  const [notionOpen, setNotionOpenState] = useState(() => {
+    try {
+      return window.localStorage.getItem(NOTION_SECTION_OPEN_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const setNotionOpen = useCallback((open: boolean) => {
+    setNotionOpenState(open);
+    try {
+      window.localStorage.setItem(NOTION_SECTION_OPEN_KEY, open ? "1" : "0");
+    } catch {
+      // Not remembered; the section still toggles.
+    }
+  }, []);
   const inboxRef = useRef<InboxCaptureHandle>(null);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
@@ -1934,7 +1963,61 @@ export function App() {
       active = false;
     };
   }, []);
-  const notionConnected = isSourceConnected(notionStatus);
+  const notionConnected = Boolean(notionSidebar?.connected) || isSourceConnected(notionStatus);
+
+  // The Notion sidebar mirror: read the cached tree once, then follow sync events.
+  const refreshNotionSidebar = useCallback(() => {
+    void AppService.getNotionSidebarState()
+      .then(setNotionSidebar)
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    refreshNotionSidebar();
+    return events.notionSync.on((ev) => setNotionSidebar(ev.state));
+  }, [refreshNotionSidebar]);
+  // Connecting or disconnecting in the settings dialog changes the mirror too.
+  useEffect(() => {
+    if (notionStatus) refreshNotionSidebar();
+  }, [notionStatus?.state, notionStatus?.method, refreshNotionSidebar]);
+  // A disconnected mirror has no pages to show.
+  useEffect(() => {
+    if (notionSidebar && !notionSidebar.connected) setNotionView(null);
+  }, [notionSidebar]);
+  // Another knowledge base starts on its own documents.
+  useEffect(() => {
+    setNotionView(null);
+  }, [repo?.path]);
+
+  const handleOpenNotionPage = useCallback((id: string) => {
+    setOverviewOpenState(false);
+    setNotionView(id);
+  }, []);
+
+  const handleExpandNotionNode = useCallback(
+    async (id: string) => {
+      try {
+        setNotionSidebar(await AppService.expandNotionNode(id));
+      } catch (err) {
+        notify(tr("无法展开 Notion 页面：{0}", err instanceof Error ? err.message : String(err)), "error");
+        refreshNotionSidebar();
+        throw err;
+      }
+    },
+    [notify, refreshNotionSidebar]
+  );
+
+  const handleSyncNotion = useCallback(() => {
+    setNotionSidebar((cur) => (cur ? { ...cur, syncing: true } : cur));
+    void AppService.syncNotionNow()
+      .then((st) => {
+        setNotionSidebar(st);
+        if (st.lastError) notify(tr("Notion 同步失败：{0}", st.lastError), "error");
+      })
+      .catch((err) => {
+        notify(tr("Notion 同步失败：{0}", err instanceof Error ? err.message : String(err)), "error");
+        refreshNotionSidebar();
+      });
+  }, [notify, refreshNotionSidebar]);
 
   const refreshDefaultAppStatus = useCallback(() => {
     void AppService.getDefaultMarkdownAppStatus()
@@ -3414,8 +3497,8 @@ export function App() {
                     type="button"
                     className={`icon-btn nav-section-btn src-entry${sourcesOpen ? " is-active" : ""}`}
                     onClick={() => setSourcesOpen(true)}
-                    title={notionConnected ? tr("外部数据源 · Notion 已连接") : tr("外部数据源")}
-                    aria-label={notionConnected ? tr("外部数据源 · Notion 已连接") : tr("外部数据源")}
+                    title={notionConnected ? tr("Notion 设置 · 已连接") : tr("连接 Notion")}
+                    aria-label={notionConnected ? tr("Notion 设置 · 已连接") : tr("连接 Notion")}
                     aria-haspopup="dialog"
                   >
                     <Plug size={13} />
@@ -3438,6 +3521,17 @@ export function App() {
                 onRevealInFinder={handleRevealTreePath}
               />
             </div>
+
+            <NotionSidebarTree
+              state={notionSidebar}
+              activeId={notionView}
+              open={notionOpen}
+              onOpenChange={setNotionOpen}
+              onOpenPage={handleOpenNotionPage}
+              onExpand={handleExpandNotionNode}
+              onSync={handleSyncNotion}
+              onOpenSettings={() => setSourcesOpen(true)}
+            />
           </div>
 
           <div className="sidebar-footer">
@@ -3491,7 +3585,19 @@ export function App() {
               </button>
             ) : null}
 
-            {overviewOpen ? (
+            {notionView ? (
+              <>
+                <button type="button" className="icon-btn" onClick={() => setNotionView(null)}
+                  aria-label={tr("返回文档")} title={tr("返回 {0}", activeFile || tr("工作区"))}>
+                  <ArrowLeft size={16} />
+                </button>
+                <span className="mode-badge notion">{tr("Notion · 只读")}</span>
+                <div className="breadcrumb" title={notionSidebar?.nodes[notionView]?.title}>
+                  <strong>{notionSidebar?.nodes[notionView]?.title || tr("无标题")}</strong>
+                  {notionSidebar?.workspaceName ? <span className="breadcrumb-folder">{notionSidebar.workspaceName}</span> : null}
+                </div>
+              </>
+            ) : overviewOpen ? (
               <>
                 <button type="button" className="icon-btn" onClick={() => setOverviewOpen(false)}
                   aria-label={tr("返回文档")} title={tr("返回 {0} (⌘⇧G)", activeFile || tr("工作区"))}>
@@ -3540,7 +3646,17 @@ export function App() {
           </div>
 
           <div className="topbar-right">
-            {overviewOpen ? (
+            {notionView ? (
+              !sidebarOpen ? (
+                <UpdateButton
+                  compact
+                  state={updateState}
+                  relaunching={relaunchingUpdate}
+                  onDownload={() => void handleStartUpdateDownload()}
+                  onRelaunch={() => void handleRequestRelaunchUpdate()}
+                />
+              ) : null
+            ) : overviewOpen ? (
               <>
                 {!sidebarOpen ? (
                   <UpdateButton
@@ -3720,7 +3836,7 @@ export function App() {
 
         {/* Smooth Grid-Animated Task / External Agent / Direct Main-Branch Warning Context Banner */}
         <div
-          style={overviewOpen ? { display: "none" } : undefined}
+          style={overviewOpen || notionView ? { display: "none" } : undefined}
           className={`context-banner-wrap ${
             (activeTask && activeCtx.kind === "task") || (activeCtx.kind === "main" && showMainInProgress)
               ? "open"
@@ -3796,6 +3912,15 @@ export function App() {
           </div>
         </div>
 
+        {notionView ? (
+          <NotionPageView
+            pageId={notionView}
+            sidebar={notionSidebar}
+            onOpenPage={handleOpenNotionPage}
+            onOpenExternalURL={handleOpenExternalURL}
+            onNotify={notify}
+          />
+        ) : null}
         {/* Keep editor history, scroll and running conversations mounted behind the overview. */}
         {overviewOpen ? (
           <WorktreeStatusPage
@@ -3822,7 +3947,7 @@ export function App() {
           className={`${bodyGridClass} ${splitState.split ? "is-split-mode" : ""} ${
             resizingRightPanel ? "is-resizing-right-panel" : ""
           }`}
-          style={overviewOpen ? { ...documentBodyStyle, display: "none" } : documentBodyStyle}
+          style={overviewOpen || notionView ? { ...documentBodyStyle, display: "none" } : documentBodyStyle}
         >
           <div
             ref={splitStageRef}
@@ -4070,9 +4195,10 @@ export function App() {
       <ExternalSourcesDialog
         open={sourcesOpen}
         onClose={() => setSourcesOpen(false)}
-        repoPath={repo.path}
         status={notionStatus}
         onStatusChange={setNotionStatus}
+        sidebar={notionSidebar}
+        onSyncNow={handleSyncNotion}
         onNotify={notify}
       />
 

@@ -163,19 +163,11 @@ func (d *mcpDriver) readNode(ctx context.Context, ref childRef, root bool) (node
 }
 
 func (d *mcpDriver) fetchPage(ctx context.Context, id string) (datasource.RemotePage, error) {
-	res, err := d.call(ctx, toolFetch, map[string]any{"id": id})
+	f, err := d.fetchParsed(ctx, id)
 	if err != nil {
 		return datasource.RemotePage{}, err
 	}
-	f, err := parseMCPFetch(id, res)
-	if err != nil {
-		return datasource.RemotePage{}, err
-	}
-	return datasource.RemotePage{
-		Meta:     datasource.RemotePageMeta{ID: f.Item.ID, Title: f.Item.Title, URL: f.Item.URL, EditedAt: f.Item.EditedAt},
-		Markdown: f.Markdown,
-		Assets:   f.Assets,
-	}, nil
+	return mcpPage(id, f), nil
 }
 
 func (d *mcpDriver) close() {

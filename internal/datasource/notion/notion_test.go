@@ -784,8 +784,13 @@ func TestRESTConnectSearchAndStatus(t *testing.T) {
 	if st, _ := p.AuthStatus(context.Background()); st.WorkspaceName != "Acme" || r.hitCount("users/me") != before {
 		t.Errorf("status = %+v, users/me %d→%d", st, before, r.hitCount("users/me"))
 	}
-	if _, err := p.FetchPage(context.Background(), nid(1)); !errors.Is(err, datasource.ErrUnsupported) {
-		t.Errorf("REST FetchPage must say unsupported, got %v", err)
+	if !info.Features[datasource.FeatureFetchMarkdown] {
+		t.Errorf("REST renders pages as Markdown now: %v", info.Features)
+	}
+	r.pages[nid(1)] = "Product"
+	page, err := p.FetchPage(context.Background(), nid(1))
+	if err != nil || page.Meta.Title != "Product" {
+		t.Errorf("REST FetchPage = %+v, %v", page, err)
 	}
 }
 

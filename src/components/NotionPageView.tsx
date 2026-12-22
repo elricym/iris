@@ -1,0 +1,162 @@
+import { tr, useLocale } from "../i18n";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ExternalLink, RefreshCw } from "lucide-react";
+import { AppService, type NotionPage, type NotionSidebarState } from "../mygo";
+import { MarkdownReader } from "./MarkdownReader";
+import type { Notify } from "../lib/notify";
+import { nodeTitle, notionPageId, syncedAgo } from "../lib/notionTree";
+import { LatestRequest, isSafeNotionURL, runLatest } from "../lib/sourceSearch";
+
+export interface NotionPageViewProps {
+  pageId: string;
+  sidebar: NotionSidebarState | null;
+  /** Opens another Notion page inside Iris (links between pages). */
+  onOpenPage: (id: string) => void;
+  /** Opens any other link in the browser. */
+  onOpenExternalURL: (url: string) => void;
+  onNotify: Notify;
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * A Notion page in the main pane: the locally cached Markdown in Iris's
+ * reader, read-only, under a slim bar with its sync time, a refresh button
+ * and a link to the page in Notion. Only the latest request for the latest
+ * page may land, so switching pages (or leaving) never shows a stale page.
+ */
+export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL, onNotify }: NotionPageViewProps) {
+  useLocale();
+  const req = useRef(new LatestRequest()).current;
+  const [page, setPage] = useState<NotionPage | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+  const [now, setNow] = useState(() => Date.now());
+  const node = sidebar?.nodes[pageId];
+
+  const load = useCallback(
+    async (force: boolean) => {
+      if (force) setRefreshing(true);
+      const outcome = await runLatest(req, (signal) => AppService.readNotionPage.with({ signal })(pageId, force));
+      if (outcome.status === "stale") return;
+      setLoading(false);
+      setRefreshing(false);
+      setNow(Date.now());
+      if (outcome.status === "ok") {
+        setPage(outcome.value);
+        setError("");
+        return;
+      }
+      const text = errorText(outcome.error);
+      if (force) onNotify(tr("刷新 Notion 页面失败：{0}", text), "error");
+      setError(text);
+    },
+    [onNotify, pageId, req]
+  );
+
+  // A new page starts from a clean slate; leaving voids whatever is in flight.
+  useEffect(() => {
+    setPage(null);
+    setError("");
+    setLoading(true);
+    setRefreshing(false);
+    void load(false);
+    return () => req.invalidate();
+  }, [pageId, load, req]);
+
+  // The background sync rewrote the cached copy: show the new version. Only a
+  // change of the synced version triggers a reload.
+  const syncedEdit = node?.cached ? node.lastEditedAt ?? "" : "";
+  const latest = useRef({ page, refreshing, load });
+  latest.current = { page, refreshing, load };
+  useEffect(() => {
+    const cur = latest.current;
+    if (!cur.page || !syncedEdit || cur.refreshing || syncedEdit === (cur.page.lastEditedAt ?? "")) return;
+    void cur.load(false);
+  }, [syncedEdit]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const handleLink = useCallback(
+    (url: string) => {
+      const id = notionPageId(url);
+      if (id) onOpenPage(id);
+      else onOpenExternalURL(url);
+    },
+    [onOpenExternalURL, onOpenPage]
+  );
+
+  const title = page?.title || nodeTitle(node);
+  const url = page?.url || node?.url;
+  const syncedAt = page?.syncedAt || node?.syncedAt || "";
+  const inaccessible = Boolean(node?.inaccessible);
+
+  return (
+    <section className="notion-view" aria-label={tr("Notion 页面：{0}", title)}>
+      <div className="notion-view-bar">
+        <span className="notion-mark" aria-hidden="true">
+          N
+        </span>
+        <span className="notion-view-meta">
+          <strong>Notion</strong>
+          <span>{tr("只读缓存")}</span>
+          {syncedAt ? <span>{syncedAgo(syncedAt, now)}</span> : null}
+        </span>
+        <span className="notion-view-spacer" />
+        <button type="button" className="btn btn-sm" onClick={() => void load(true)} disabled={refreshing || loading} title={tr("从 Notion 重新获取此页面")}>
+          <RefreshCw size={13} className={refreshing ? "icon-spin" : ""} aria-hidden="true" />
+          {refreshing ? tr("正在刷新…") : tr("刷新页面")}
+        </button>
+        {isSafeNotionURL(url) ? (
+          <button type="button" className="btn btn-sm" onClick={() => void AppService.openExternalURL(url!.trim()).catch(() => {})}>
+            <ExternalLink size={13} aria-hidden="true" />
+            {tr("在 Notion 中打开")}
+          </button>
+        ) : null}
+      </div>
+
+      {inaccessible && page ? (
+        <div className="notice-banner warn notion-view-banner" role="status">
+          {tr("此页面已无法访问（已删除或不再共享给当前连接），本地缓存已移除。")}
+        </div>
+      ) : null}
+      {page?.truncated ? (
+        <div className="notice-banner notion-view-banner" role="status">
+          {tr("Notion 只返回了此页面的部分内容。")}
+        </div>
+      ) : null}
+      {page?.kind === "database" ? (
+        <div className="notice-banner notion-view-banner" role="status">
+          {tr("数据库条目暂不在 Iris 中展示，请在 Notion 中查看。")}
+        </div>
+      ) : null}
+
+      <div className="notion-view-body">
+        {page ? (
+          <MarkdownReader key={page.id} content={page.markdown} onWikiLink={() => {}} onOpenExternalURL={handleLink} onRelativeLink={() => {}} />
+        ) : loading ? (
+          <div className="document-scroll notion-view-status" role="status">
+            <RefreshCw size={14} className="icon-spin" aria-hidden="true" />
+            {tr("正在读取「{0}」…", title)}
+          </div>
+        ) : (
+          <div className="document-scroll notion-view-status">
+            <div className="notice-banner warn" role="alert">
+              {error}
+            </div>
+            <button type="button" className="btn btn-sm" onClick={() => void load(false)}>
+              <RefreshCw size={12} aria-hidden="true" />
+              {tr("重试")}
+            </button>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
