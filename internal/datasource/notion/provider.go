@@ -524,10 +524,12 @@ func (p *Provider) forget(s *session, err error) {
 // cannot be reached the state stays connected with an explanatory Detail.
 func (p *Provider) AuthStatus(ctx context.Context) (datasource.AuthInfo, error) {
 	base := datasource.AuthInfo{Provider: ProviderID, State: datasource.AuthDisconnected}
-	if _, err := p.credStore(); err != nil {
+	store, err := p.credStore()
+	if err != nil {
 		base.State, base.Detail = datasource.AuthError, friendly(err).Error()
 		return base, nil
 	}
+	base.Backend = store.Backend()
 	s, st, err := p.session(ctx)
 	warns := p.currentWarnings()
 	switch {
@@ -545,7 +547,6 @@ func (p *Provider) AuthStatus(ctx context.Context) (datasource.AuthInfo, error) 
 		base.State, base.Detail = datasource.AuthError, friendly(err).Error()
 		return base, nil
 	}
-	store, _ := p.credStore()
 	info := p.authInfo(st.method, identity{}, store, st.canRevoke)
 	info.Warnings = warns
 	info.Detail = friendly(err).Error()

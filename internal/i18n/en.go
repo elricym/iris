@@ -313,5 +313,6 @@ var en = map[string]string{
 	"未能删除不再使用的 Notion 凭证，Iris 会在下次操作时重试":                                      "Could not delete Notion credentials that are no longer used. Iris will retry next time.",
 	"Notion 授权已在其他窗口中更换，请重试":                                                  "The Notion authorization was replaced in another window. Try again.",
 	"无法使用 Notion 本地缓存：%v":                                                     "Cannot use the local Notion cache: %v",
+	"无法安全保存 Notion 凭证：~/.iris/credentials 是符号链接、权限不安全或位于 Git 仓库中":             "Cannot store Notion credentials safely: ~/.iris/credentials is a symlink, has unsafe permissions, or is inside a Git repository",
 	"Notion 连接已更换，请重试":                                                        "The Notion connection changed. Try again.",
 }

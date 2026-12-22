@@ -1098,7 +1098,7 @@ func (s *Server) Search(query string) ([]string, error) {
     method,
     workspaceName: mockText("Acme 产品团队"),
     accountLabel: method === "mcp-oauth" ? "Morgan" : "Iris Importer",
-    backend: "keychain",
+    backend: "file",
     features: {
       semanticSearch: method === "mcp-oauth",
       searchSnippets: method === "mcp-oauth",

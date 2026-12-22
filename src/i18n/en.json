@@ -862,5 +862,6 @@
   "Notion 只返回了此页面的部分内容。": "Notion returned only part of this page.",
   "数据库条目暂不在 Iris 中展示，请在 Notion 中查看。": "Database entries are not shown in Iris yet. Open the database in Notion to see them.",
   "正在读取「{0}」…": "Reading “{0}”…",
-  "刚刚同步": "Synced just now"
+  "刚刚同步": "Synced just now",
+  "在浏览器中登录 Notion 并授权 Iris，你有权限的页面就会出现在侧边栏中。凭证只保存在本机仅你可读的 ~/.iris/credentials 中，Iris 不经过任何服务器。": "Sign in to Notion in your browser and authorize Iris; the pages you can access appear in the sidebar. Credentials stay on this Mac in ~/.iris/credentials, readable only by you; no Iris server is involved."
 }

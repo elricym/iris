@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -101,7 +102,7 @@ func newAppService() (*AppService, error) {
 // browser helper as links.
 func newSourceManager(appCtx context.Context, onNotionSync func(datasource.NotionSyncEvent)) (*datasource.Manager, *notion.Library, error) {
 	reg := datasource.NewRegistry()
-	np := notion.New(notion.Options{})
+	np := notion.New(notion.Options{OpenStore: openDesktopCredentialStore})
 	if err := reg.Register(np); err != nil {
 		return nil, nil, err
 	}
@@ -113,6 +114,17 @@ func newSourceManager(appCtx context.Context, onNotionSync func(datasource.Notio
 		return openExternalURL(authURL)
 	})
 	return mgr, lib, nil
+}
+
+// desktopStoreOptions picks the credential store: the private file store under
+// ~/.iris/credentials (no Keychain access, so no login-password prompts after
+// a rebuild) unless IRIS_CREDENTIAL_STORE=keychain opts in to the Keychain.
+func desktopStoreOptions() datasource.StoreOptions {
+	return datasource.DesktopStoreOptions(os.Getenv)
+}
+
+func openDesktopCredentialStore() (datasource.CredentialStore, error) {
+	return datasource.OpenCredentialStore(desktopStoreOptions())
 }
 
 func (s *AppService) startBackgroundUpdates() {

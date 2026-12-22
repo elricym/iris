@@ -98,7 +98,7 @@ var safeSentinels = []error{
 	datasource.ErrUnsupported, datasource.ErrRateLimited, datasource.ErrAuthCancelled,
 	datasource.ErrCredentialNotFound, datasource.ErrKeychainUnavailable, datasource.ErrKeychainLocked,
 	datasource.ErrKeychainDenied, datasource.ErrKeychainCancelled, datasource.ErrNoSecureStore,
-	datasource.ErrPlaintextNotAllowed, datasource.ErrSecretTooLarge,
+	datasource.ErrPlaintextNotAllowed, datasource.ErrSecretTooLarge, datasource.ErrInsecureCredentialPath,
 	mcpclient.ErrUnauthorized, mcpclient.ErrSessionExpired, mcpclient.ErrNoResponse,
 	mcpclient.ErrStateMismatch, mcpclient.ErrIssuerMismatch, mcpclient.ErrCallbackTimeout,
 	mcpclient.ErrRegistrationNotOffered, mcpclient.ErrPKCEUnsupported, mcpclient.ErrPublicClientRejected,
@@ -213,6 +213,8 @@ func friendly(err error) error {
 		return userErr(err, i18n.T("Notion MCP 服务缺少搜索或读取工具，暂时无法使用"))
 	case errors.Is(err, datasource.ErrKeychainLocked), errors.Is(err, datasource.ErrKeychainDenied), errors.Is(err, datasource.ErrKeychainCancelled):
 		return userErr(err, i18n.T("无法访问钥匙串：请解锁钥匙串并允许 Iris 访问后重试"))
+	case errors.Is(err, datasource.ErrInsecureCredentialPath):
+		return userErr(err, i18n.T("无法安全保存 Notion 凭证：~/.iris/credentials 是符号链接、权限不安全或位于 Git 仓库中"))
 	case errors.Is(err, datasource.ErrNoSecureStore), errors.Is(err, datasource.ErrKeychainUnavailable):
 		return userErr(err, i18n.T("此设备没有可用的安全凭证存储，无法保存 Notion 凭证"))
 	case errors.As(err, &ae):

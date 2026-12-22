@@ -178,7 +178,9 @@ function ConnectPanel({ open, status, onStatusChange, onNotify }: ConnectPanelPr
           <div className="src-connect-text">
             <h2 className="src-connect-title">Notion</h2>
             <p className="src-connect-copy">
-              {tr("在浏览器中登录 Notion 并授权 Iris，你有权限的页面就会出现在侧边栏中。凭证只保存在本机钥匙串中，Iris 不经过任何服务器。")}
+              {status?.backend === "keychain"
+                ? tr("在浏览器中登录 Notion 并授权 Iris，你有权限的页面就会出现在侧边栏中。凭证只保存在本机钥匙串中，Iris 不经过任何服务器。")
+                : tr("在浏览器中登录 Notion 并授权 Iris，你有权限的页面就会出现在侧边栏中。凭证只保存在本机仅你可读的 ~/.iris/credentials 中，Iris 不经过任何服务器。")}
             </p>
           </div>
         </div>
