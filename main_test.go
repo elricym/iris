@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -223,5 +224,24 @@ func TestDesktopCredentialStoreAvoidsKeychainByDefault(t *testing.T) {
 	t.Setenv(datasource.EnvCredentialStore, "keychain")
 	if opts := desktopStoreOptions(); opts.Backend != datasource.BackendKeychain || opts.AllowPlaintextFile {
 		t.Errorf("IRIS_CREDENTIAL_STORE=keychain → %+v", opts)
+	}
+}
+
+func TestSearchAllNotionHelpers(t *testing.T) {
+	docs, current := notionSearchDocs(context.Background(), nil)
+	if len(docs) != 0 || !current() {
+		t.Fatalf("no library: %+v", docs)
+	}
+	hits := []workspace.SearchHit{
+		{Path: "a.md", Name: "a.md"},
+		{Path: "Product/Roadmap", Name: "Roadmap", Source: notionSearchSource, SourceID: "p1"},
+		{Path: "b.md", Name: "b.md"},
+	}
+	if got := dropStaleNotionHits(append([]workspace.SearchHit(nil), hits...), false); len(got) != 3 {
+		t.Errorf("current connection lost hits: %+v", got)
+	}
+	got := dropStaleNotionHits(append([]workspace.SearchHit(nil), hits...), true)
+	if len(got) != 2 || got[0].Path != "a.md" || got[1].Path != "b.md" {
+		t.Errorf("stale connection kept Notion hits: %+v", got)
 	}
 }

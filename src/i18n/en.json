@@ -894,5 +894,14 @@
   "选择条目": "Choose entries",
   "选择要挂载的 Notion 内容": "Choose Notion content to mount",
   "选择要挂载的页面或数据库": "Choose pages or databases to mount",
-  "页面": "Page"
+  "页面": "Page",
+  "已挂载的 Notion 页面": "Mounted Notion pages",
+  "{0} 与已挂载的 Notion 页面": "{0} and mounted Notion pages",
+  "搜索 Notion 页面…": "Search Notion pages…",
+  "返回": "Back",
+  "文件与页面标题": "Files and page titles",
+  "搜索已挂载的 Notion 页面标题或正文": "Search titles and text of mounted Notion pages",
+  "搜索文件、Notion 页面或正文，支持空格分词和「文件:行号」定位": "Search files, Notion pages or text. Separate terms with spaces or enter file:line.",
+  "查看原图": "View full image",
+  "关闭图片": "Close image"
 }

@@ -483,6 +483,11 @@ export function App() {
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [notionStatus, setNotionStatus] = useState<AuthInfo | null>(null);
   const [notionSidebar, setNotionSidebar] = useState<NotionSidebarState | null>(null);
+  // Global search covers the mounted Notion pages too, even without a knowledge base.
+  const notionSearchable = Boolean(notionSidebar?.connected && (notionSidebar.rootIds?.length ?? 0) > 0);
+  // A Notion search hit in a page's text scrolls the reader to that line.
+  const [notionJump, setNotionJump] = useState<{ line: number; seq: number } | null>(null);
+  const notionJumpSeq = useRef(0);
   const [mountPicker, setMountPicker] = useState<{ open: boolean; query: string }>({ open: false, query: "" });
   const [notionOpen, setNotionOpenState] = useState(() => {
     try {
@@ -1046,7 +1051,7 @@ export function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        if (repo) setSearchOpen(true);
+        if (repo || notionSearchable) setSearchOpen(true);
       } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "g") {
         e.preventDefault();
         if (repo) {
@@ -1088,7 +1093,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeCtx, overviewOpen, activeFile, flushSave, handleToggleSplit, repo, revealRightTab, startInlineCreate, switchContext]);
+  }, [activeCtx, overviewOpen, activeFile, flushSave, handleToggleSplit, notionSearchable, repo, revealRightTab, startInlineCreate, switchContext]);
 
   const openRightTab = (tab: RightPanelTab) => {
     if (rightPanelOpen && rightPanelTab === tab) {
@@ -2009,9 +2014,18 @@ export function App() {
         return;
       }
       setOverviewOpenState(false);
+      setNotionJump(null);
       setNotionView(id);
     },
     [notify]
+  );
+
+  const handleSearchNotionPage = useCallback(
+    (id: string, line?: number) => {
+      handleOpenNotionPage(id);
+      if (line && line > 0) setNotionJump({ line, seq: ++notionJumpSeq.current });
+    },
+    [handleOpenNotionPage]
   );
 
   const handleOpenMountPicker = useCallback((query?: string) => {
@@ -3064,6 +3078,20 @@ export function App() {
     ? tr("知识库正式版")
     : tr("当前文件夹");
 
+  const searchModal = (
+    <SearchModal
+      open={searchOpen}
+      onClose={() => setSearchOpen(false)}
+      rootDir={repo ? activeRootDir : ""}
+      scopeLabel={
+        !repo ? tr("已挂载的 Notion 页面") : notionSearchable ? tr("{0} 与已挂载的 Notion 页面", searchScopeLabel) : searchScopeLabel
+      }
+      includesNotion={notionSearchable}
+      onSelectFile={(p, line) => void switchFile(p, line && line > 0 ? { line } : undefined)}
+      onSelectNotionPage={handleSearchNotionPage}
+    />
+  );
+
   // --- Bootstrapping (prevent welcome screen flash while restoring last session repo) ---
   if (bootstrapping && !repo) {
     return (
@@ -3126,6 +3154,15 @@ export function App() {
       <div className="welcome-screen">
         <div className="welcome-drag-strip" aria-hidden="true" />
         <div className="welcome-top-actions">
+          {notionSearchable && !notionView ? (
+            <button type="button" className="search-trigger welcome-search-trigger" onClick={() => setSearchOpen(true)}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                <Search size={13} aria-hidden="true" />
+                {tr("搜索 Notion 页面…")}
+              </span>
+              <span className="kbd-hint">⌘K</span>
+            </button>
+          ) : null}
           <UpdateButton
             state={updateState}
             relaunching={relaunchingUpdate}
@@ -3142,7 +3179,21 @@ export function App() {
           />
         </div>
         {openingTarget ? <div className="top-loading-bar" role="progressbar" aria-label={tr("正在打开知识库")} /> : null}
-        <div className="welcome-panel">
+        {notionView ? (
+          <div className="welcome-notion-reader">
+            <NotionPageView
+              key={`${notionScopeKey}:${notionView}`}
+              pageId={notionView}
+              sidebar={notionSidebar}
+              jump={notionJump}
+              onOpenPage={handleOpenNotionPage}
+              onOpenExternalURL={handleOpenExternalURL}
+              onNotify={notify}
+              onClose={() => setNotionView(null)}
+            />
+          </div>
+        ) : null}
+        <div className="welcome-panel" hidden={Boolean(notionView)}>
           <div>
             <div className="welcome-brand">
               <IrisLogo size={42} className="welcome-logo" />
@@ -3251,6 +3302,7 @@ export function App() {
           ) : null}
         </div>
         {relaunchConfirmDialog}
+        {searchModal}
         <FilePreviewDialog
           path={previewPath}
           hasRepo={false}
@@ -3961,6 +4013,7 @@ export function App() {
             key={`${notionScopeKey}:${notionView}`}
             pageId={notionView}
             sidebar={notionSidebar}
+            jump={notionJump}
             onOpenPage={handleOpenNotionPage}
             onOpenExternalURL={handleOpenExternalURL}
             onNotify={notify}
@@ -4267,13 +4320,7 @@ export function App() {
         task={diffTarget ?? activeTask ?? (activeCtx.kind === "main" ? mainDiffTask : null)}
       />
 
-      <SearchModal
-        open={searchOpen}
-        onClose={() => setSearchOpen(false)}
-        rootDir={activeRootDir}
-        scopeLabel={searchScopeLabel}
-        onSelectFile={(p, line) => void switchFile(p, line && line > 0 ? { line } : undefined)}
-      />
+      {searchModal}
 
       {/* Init Git Repository Confirmation Dialog */}
       <NativeDialog

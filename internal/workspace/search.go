@@ -27,6 +27,25 @@ type SearchHit struct {
 	NameMatches    []MatchRange `json:"nameMatches,omitempty"`
 	PathMatches    []MatchRange `json:"pathMatches,omitempty"`
 	SnippetMatches []MatchRange `json:"snippetMatches,omitempty"`
+	// Source is "" for a file of the work tree, otherwise where the hit comes
+	// from (ExternalDoc.Source, e.g. "notion"); SourceID identifies it there.
+	// For such hits Path is the breadcrumb ("Parent/Child/Title"), not a file.
+	Source   string `json:"source,omitempty"`
+	SourceID string `json:"sourceId,omitempty"`
+}
+
+// ExternalDoc is a read-only document from outside the work tree (a mounted
+// Notion page) searched together with the local files, with the same
+// title/path fuzzy ranking, content matching, snippets and highlights.
+type ExternalDoc struct {
+	Source string
+	ID     string
+	// Name is the title; Dir the "/"-joined breadcrumb of its parents.
+	Name string
+	Dir  string
+	// Load returns the locally cached text; ok is false when nothing is
+	// cached, in which case only the title and breadcrumb are searched.
+	Load func() (text string, ok bool)
 }
 
 type parsedQuery struct {
@@ -35,12 +54,17 @@ type parsedQuery struct {
 	targetLine int
 }
 
+// fileEntry is a search candidate: a file of the work tree, or (source set)
+// an external document whose text comes from load.
 type fileEntry struct {
 	absPath    string
 	rel        string
 	name       string
 	searchable bool
 	entry      fs.DirEntry
+	source     string
+	sourceID   string
+	load       func() (string, bool)
 }
 
 type scoredFileHit struct {
@@ -50,20 +74,38 @@ type scoredFileHit struct {
 }
 
 const (
-	maxEmptyHits      = 50
-	maxFileHits       = 40
-	maxTotalHits      = 50
-	maxContentScan    = 600
-	maxContentSize    = 512 * 1024
-	maxSnippetRunes   = 110
-	searchNegInf      = -1 << 29
+	maxEmptyHits     = 50
+	maxEmptyExternal = 15
+	maxFileHits      = 40
+	maxTotalHits     = 50
+	maxContentScan   = 600
+	maxContentSize   = 512 * 1024
+	maxSnippetRunes  = 110
+	searchNegInf     = -1 << 29
 )
 
 // SearchFiles searches files using VS Code-style free-order name+path fuzzy matching,
 // followed by secondary content matches for searchable text documents.
 func (m *Manager) SearchFiles(rootDir, query string) ([]SearchHit, error) {
-	pq := parseSearchQuery(query)
+	return m.SearchAll(rootDir, nil, query)
+}
 
+// SearchAll searches the files under rootDir ("" searches none) together with
+// docs, ranked as one list: every candidate goes through the same name+path
+// fuzzy tier and the same content tier.
+func (m *Manager) SearchAll(rootDir string, docs []ExternalDoc, query string) ([]SearchHit, error) {
+	var entries []fileEntry
+	if rootDir != "" {
+		local, err := walkSearchEntries(rootDir)
+		if err != nil {
+			return nil, err
+		}
+		entries = local
+	}
+	return searchEntries(entries, externalEntries(docs), parseSearchQuery(query)), nil
+}
+
+func walkSearchEntries(rootDir string) ([]fileEntry, error) {
 	var entries []fileEntry
 	err := filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -95,74 +137,135 @@ func (m *Manager) SearchFiles(rootDir, query string) ([]SearchHit, error) {
 		})
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
+	return entries, err
+}
 
-	// Empty query: return a clean, deterministic list (root-level files first, then path order).
+var lineBreaks = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ")
+
+func externalEntries(docs []ExternalDoc) []fileEntry {
+	out := make([]fileEntry, 0, len(docs))
+	for _, d := range docs {
+		name := strings.TrimSpace(lineBreaks.Replace(d.Name))
+		if d.Source == "" || name == "" {
+			continue
+		}
+		rel := name
+		if dir := strings.Trim(strings.TrimSpace(lineBreaks.Replace(d.Dir)), "/"); dir != "" {
+			rel = dir + "/" + name
+		}
+		out = append(out, fileEntry{
+			rel:        rel,
+			name:       name,
+			searchable: d.Load != nil,
+			source:     d.Source,
+			sourceID:   d.ID,
+			load:       d.Load,
+		})
+	}
+	return out
+}
+
+func (e fileEntry) hit() SearchHit {
+	return SearchHit{Path: e.rel, Name: e.name, Source: e.source, SourceID: e.sourceID}
+}
+
+// readText returns the candidate's text for content search (size-capped).
+func (e fileEntry) readText() (string, bool) {
+	if e.load != nil {
+		text, ok := e.load()
+		if !ok || len(text) >= maxContentSize {
+			return "", false
+		}
+		return text, true
+	}
+	if e.entry != nil {
+		if info, err := e.entry.Info(); err != nil || info.Size() >= maxContentSize {
+			return "", false
+		}
+	}
+	data, err := os.ReadFile(e.absPath)
+	if err != nil || len(data) >= maxContentSize {
+		return "", false
+	}
+	return string(data), true
+}
+
+func lessScored(a, b scoredFileHit, byName bool) bool {
+	if a.hit.Score != b.hit.Score {
+		return a.hit.Score > b.hit.Score
+	}
+	if a.relLen != b.relLen {
+		return a.relLen < b.relLen
+	}
+	if byName && a.nameLen != b.nameLen {
+		return a.nameLen < b.nameLen
+	}
+	if a.hit.Path != b.hit.Path {
+		return a.hit.Path < b.hit.Path
+	}
+	if a.hit.Source != b.hit.Source {
+		return a.hit.Source < b.hit.Source
+	}
+	return a.hit.SourceID < b.hit.SourceID
+}
+
+func searchEntries(local, external []fileEntry, pq parsedQuery) []SearchHit {
+	// Empty query: return a clean, deterministic list (root-level files first,
+	// then path order), followed by external documents in the given order.
 	if len(pq.tokens) == 0 {
-		sort.Slice(entries, func(i, j int) bool {
-			di := strings.Count(entries[i].rel, "/")
-			dj := strings.Count(entries[j].rel, "/")
+		sort.Slice(local, func(i, j int) bool {
+			di := strings.Count(local[i].rel, "/")
+			dj := strings.Count(local[j].rel, "/")
 			if di != dj {
 				return di < dj
 			}
-			return strings.ToLower(entries[i].rel) < strings.ToLower(entries[j].rel)
+			return strings.ToLower(local[i].rel) < strings.ToLower(local[j].rel)
 		})
-		limit := len(entries)
-		if limit > maxEmptyHits {
-			limit = maxEmptyHits
+		localLimit := maxEmptyHits - min(len(external), maxEmptyExternal)
+		if len(local) < localLimit {
+			localLimit = len(local)
 		}
-		hits := make([]SearchHit, 0, limit)
-		for _, e := range entries[:limit] {
-			hits = append(hits, SearchHit{
-				Path:      e.rel,
-				Name:      e.name,
-				Line:      0,
-				MatchKind: "",
-			})
+		hits := make([]SearchHit, 0, maxEmptyHits)
+		for _, e := range local[:localLimit] {
+			hits = append(hits, e.hit())
 		}
-		return hits, nil
+		for _, e := range external {
+			if len(hits) >= maxEmptyHits {
+				break
+			}
+			hits = append(hits, e.hit())
+		}
+		return hits
 	}
 
-	// Tier 1: VS Code-style free-combination name + path fuzzy search across all files.
-	matchedRel := make(map[string]struct{}, 64)
+	entries := make([]fileEntry, 0, len(local)+len(external))
+	entries = append(entries, local...)
+	entries = append(entries, external...)
+
+	// Tier 1: VS Code-style free-combination name + path fuzzy search across all candidates.
+	matched := make([]bool, len(entries))
 	var fileHits []scoredFileHit
 
-	for _, e := range entries {
+	for i, e := range entries {
 		score, nameRanges, pathRanges, ok := matchFileTokens(e.rel, e.name, pq.tokens)
 		if !ok {
 			continue
 		}
-		matchedRel[e.rel] = struct{}{}
+		matched[i] = true
+		hit := e.hit()
+		hit.Line = pq.targetLine
+		hit.Score = score
+		hit.MatchKind = "file"
+		hit.NameMatches = nameRanges
+		hit.PathMatches = pathRanges
 		fileHits = append(fileHits, scoredFileHit{
-			hit: SearchHit{
-				Path:        e.rel,
-				Name:        e.name,
-				Line:        pq.targetLine,
-				Snippet:     "",
-				Score:       score,
-				MatchKind:   "file",
-				NameMatches: nameRanges,
-				PathMatches: pathRanges,
-			},
+			hit:     hit,
 			relLen:  len([]rune(e.rel)),
 			nameLen: len([]rune(e.name)),
 		})
 	}
 
-	sort.Slice(fileHits, func(i, j int) bool {
-		if fileHits[i].hit.Score != fileHits[j].hit.Score {
-			return fileHits[i].hit.Score > fileHits[j].hit.Score
-		}
-		if fileHits[i].relLen != fileHits[j].relLen {
-			return fileHits[i].relLen < fileHits[j].relLen
-		}
-		if fileHits[i].nameLen != fileHits[j].nameLen {
-			return fileHits[i].nameLen < fileHits[j].nameLen
-		}
-		return fileHits[i].hit.Path < fileHits[j].hit.Path
-	})
+	sort.Slice(fileHits, func(i, j int) bool { return lessScored(fileHits[i], fileHits[j], true) })
 
 	if len(fileHits) > maxFileHits {
 		fileHits = fileHits[:maxFileHits]
@@ -175,7 +278,7 @@ func (m *Manager) SearchFiles(rootDir, query string) ([]SearchHit, error) {
 
 	// If user explicitly specified file:line and we found file matches, return file matches directly.
 	if pq.targetLine > 0 && len(hits) > 0 {
-		return hits, nil
+		return hits
 	}
 
 	// Tier 2: Content search (supports full query, multi-keyword lines, and hybrid path+content).
@@ -184,28 +287,29 @@ func (m *Manager) SearchFiles(rootDir, query string) ([]SearchHit, error) {
 		maxContentHits = 15
 	}
 	if maxContentHits <= 0 {
-		return hits, nil
+		return hits
 	}
 
+	// Each source (the work tree, Notion, …) has its own scan budget so a
+	// large repository never starves the others, and the reverse.
 	var contentHits []scoredFileHit
-	scanned := 0
-	for _, e := range entries {
-		if !e.searchable {
+	scanned := map[string]int{}
+	found := map[string]int{}
+	for i, e := range entries {
+		if !e.searchable || matched[i] {
 			continue
 		}
-		if _, already := matchedRel[e.rel]; already {
+		if scanned[e.source] >= maxContentScan || found[e.source] >= maxContentHits*2 {
 			continue
 		}
-		if scanned >= maxContentScan || len(contentHits) >= maxContentHits*2 {
-			break
-		}
-		info, infoErr := e.entry.Info()
-		if infoErr != nil || info.Size() >= maxContentSize {
+		text, ok := e.readText()
+		if !ok {
 			continue
 		}
-		scanned++
+		scanned[e.source]++
 
-		if hit, ok := matchFileContent(e, pq.raw, pq.tokens); ok {
+		if hit, ok := matchFileContent(e, text, pq.raw, pq.tokens); ok {
+			found[e.source]++
 			contentHits = append(contentHits, scoredFileHit{
 				hit:     hit,
 				relLen:  len([]rune(e.rel)),
@@ -214,15 +318,7 @@ func (m *Manager) SearchFiles(rootDir, query string) ([]SearchHit, error) {
 		}
 	}
 
-	sort.Slice(contentHits, func(i, j int) bool {
-		if contentHits[i].hit.Score != contentHits[j].hit.Score {
-			return contentHits[i].hit.Score > contentHits[j].hit.Score
-		}
-		if contentHits[i].relLen != contentHits[j].relLen {
-			return contentHits[i].relLen < contentHits[j].relLen
-		}
-		return contentHits[i].hit.Path < contentHits[j].hit.Path
-	})
+	sort.Slice(contentHits, func(i, j int) bool { return lessScored(contentHits[i], contentHits[j], false) })
 
 	if len(contentHits) > maxContentHits {
 		contentHits = contentHits[:maxContentHits]
@@ -231,7 +327,7 @@ func (m *Manager) SearchFiles(rootDir, query string) ([]SearchHit, error) {
 		hits = append(hits, ch.hit)
 	}
 
-	return hits, nil
+	return hits
 }
 
 // parseSearchQuery splits whitespace-delimited tokens, normalizes backslashes to slashes,
@@ -662,8 +758,8 @@ func maskToRanges(mask []bool, offset int) []MatchRange {
 	return ranges
 }
 
-// matchFileContent searches a file's text lines for the query or hybrid (path + content) tokens.
-func matchFileContent(e fileEntry, rawQuery string, tokens []string) (SearchHit, bool) {
+// matchFileContent searches a candidate's text lines for the query or hybrid (path + content) tokens.
+func matchFileContent(e fileEntry, text, rawQuery string, tokens []string) (SearchHit, bool) {
 	relOrig, relLow := toLowerRunes(e.rel)
 	relLowerStr := string(relLow)
 	nameLen := len([]rune(e.name))
@@ -690,11 +786,6 @@ func matchFileContent(e fileEntry, rawQuery string, tokens []string) (SearchHit,
 		pathTokens = nil
 	}
 
-	data, err := os.ReadFile(e.absPath)
-	if err != nil || len(data) >= maxContentSize {
-		return SearchHit{}, false
-	}
-
 	rawLower := strings.ToLower(rawQuery)
 	contentLowerTokens := make([]string, len(contentTokens))
 	for i, tok := range contentTokens {
@@ -702,7 +793,7 @@ func matchFileContent(e fileEntry, rawQuery string, tokens []string) (SearchHit,
 		contentLowerTokens[i] = string(tokLow)
 	}
 
-	lines := strings.Split(string(data), "\n")
+	lines := strings.Split(text, "\n")
 	for idx, rawLine := range lines {
 		lineLow := strings.ToLower(rawLine)
 		matchedAll := true
@@ -731,17 +822,15 @@ func matchFileContent(e fileEntry, rawQuery string, tokens []string) (SearchHit,
 			_, nameRanges, pathRanges, _ = matchFileTokens(e.rel, e.name, pathTokens)
 		}
 
-		return SearchHit{
-			Path:           e.rel,
-			Name:           e.name,
-			Line:           idx + 1,
-			Snippet:        snippet,
-			Score:          score,
-			MatchKind:      "content",
-			NameMatches:    nameRanges,
-			PathMatches:    pathRanges,
-			SnippetMatches: snippetMatches,
-		}, true
+		hit := e.hit()
+		hit.Line = idx + 1
+		hit.Snippet = snippet
+		hit.Score = score
+		hit.MatchKind = "content"
+		hit.NameMatches = nameRanges
+		hit.PathMatches = pathRanges
+		hit.SnippetMatches = snippetMatches
+		return hit, true
 	}
 
 	return SearchHit{}, false

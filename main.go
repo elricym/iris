@@ -285,6 +285,57 @@ func (s *AppService) SearchFiles(rootDir, query string) ([]workspace.SearchHit, 
 	return s.wm.SearchFiles(rootDir, query)
 }
 
+// SearchAll is the global search: files inside rootDir ("" for none) together with the
+// mounted Notion pages from the local cache (titles, breadcrumbs and cached page text), ranked
+// as one list. Notion hits carry source "notion", the page id in sourceId and the breadcrumb
+// as path. Not connected or nothing mounted leaves the local results unchanged.
+func (s *AppService) SearchAll(ctx context.Context, rootDir, query string) ([]workspace.SearchHit, error) {
+	docs, current := notionSearchDocs(ctx, s.notion)
+	hits, err := s.wm.SearchAll(rootDir, docs, query)
+	if err != nil {
+		return nil, err
+	}
+	return dropStaleNotionHits(hits, len(docs) > 0 && !current()), nil
+}
+
+// notionSearchSource tags Notion hits of the global search.
+const notionSearchSource = "notion"
+
+// notionSearchDocs adapts the mounted Notion pages for workspace.SearchAll; current reports
+// whether the connection they were listed under is still the active one.
+func notionSearchDocs(ctx context.Context, lib *notion.Library) ([]workspace.ExternalDoc, func() bool) {
+	if lib == nil {
+		return nil, func() bool { return true }
+	}
+	pages, current := lib.SearchDocs(ctx)
+	docs := make([]workspace.ExternalDoc, 0, len(pages))
+	for _, p := range pages {
+		docs = append(docs, workspace.ExternalDoc{
+			Source: notionSearchSource,
+			ID:     p.ID,
+			Name:   p.Title,
+			Dir:    strings.Join(p.Path, "/"),
+			Load:   p.Load,
+		})
+	}
+	return docs, current
+}
+
+// dropStaleNotionHits removes every Notion hit when the connection changed during the search,
+// so pages of a previous account never show up.
+func dropStaleNotionHits(hits []workspace.SearchHit, stale bool) []workspace.SearchHit {
+	if !stale {
+		return hits
+	}
+	out := hits[:0]
+	for _, h := range hits {
+		if h.Source != notionSearchSource {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
 // ResolveWikiLink resolves [[Target]] links to a file path inside rootDir.
 func (s *AppService) ResolveWikiLink(rootDir, target string) (string, error) {
 	return s.wm.ResolveWikiLink(rootDir, target)
