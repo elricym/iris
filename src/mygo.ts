@@ -31,6 +31,22 @@ export interface Annotation {
   createdAt: string;
 }
 
+export interface AuthInfo {
+  provider: string;
+  state: AuthState;
+  method?: string;
+  workspaceName?: string;
+  accountLabel?: string;
+  expiresAt?: string;
+  detail?: string;
+  backend?: Backend;
+  features?: Record<string, boolean>;
+}
+
+export type AuthState = string;
+
+export type Backend = string;
+
 export interface BatchCleanupResult {
   cleanedCount: number;
   failedCount: number;
@@ -79,6 +95,12 @@ export interface DefaultAppStatus {
   currentHandlerId: string;
   currentHandlerName: string;
   reason?: string;
+}
+
+export interface DisconnectResult {
+  localCleared: boolean;
+  remoteRevoked: boolean;
+  remoteDetail?: string;
 }
 
 export interface EnvStatus {
@@ -194,6 +216,28 @@ export interface RecentRepo {
   openedAt: string;
 }
 
+export interface RemoteItem {
+  id: string;
+  kind: string;
+  title: string;
+  url?: string;
+  parentId?: string;
+  path?: string[];
+  snippet?: string;
+  editedAt?: string;
+  editedLabel?: string;
+}
+
+export interface RemoteTree {
+  root: TreeNode | null;
+  nodeCount: number;
+  truncated: boolean;
+  inaccessibleCount: number;
+  maxDepth: number;
+  maxNodes: number;
+  method?: string;
+}
+
 export interface RepoInfo {
   path: string;
   name: string;
@@ -287,6 +331,14 @@ export interface ToolStatus {
   version: string;
 }
 
+export interface TreeNode {
+  item: RemoteItem;
+  readOnly?: boolean;
+  inaccessible?: boolean;
+  truncatedBy?: string;
+  children?: (TreeNode | null)[];
+}
+
 export interface WorktreeStatus {
   id: string;
   title: string;
@@ -338,6 +390,8 @@ export interface WorktreeStatusReport {
 
 /** AppService exposes repository, worktree task, file, and Agent merge operations to the frontend. */
 export const AppService = {
+  /** CancelSourceAuth stops a pending browser sign-in. It reports whether one was running. */
+  cancelSourceAuth: bind<[string], boolean>("AppService.CancelSourceAuth", (provider: string) => [provider]),
   /** CheckEnv inspects local git, gh, and AI coding CLI availability. */
   checkEnv: bind<[], EnvStatus>("AppService.CheckEnv", () => []),
   /** CheckForUpdates checks GitHub Releases for a newer signed Iris release. */
@@ -348,6 +402,12 @@ export const AppService = {
   cleanupWorktreesBatch: bind<[string, CleanupItem[]], BatchCleanupResult>("AppService.CleanupWorktreesBatch", (repoPath: string, items: CleanupItem[]) => [repoPath, items]),
   /** CommitMain commits uncommitted changes directly on the main branch and optionally pushes to origin. */
   commitMain: bind<[string, string, boolean], CommitMainResult>("AppService.CommitMain", (repoPath: string, message: string, push: boolean) => [repoPath, message, push]),
+  /**
+   * ConnectSource connects an external data source. mode "mcp-oauth" opens the browser sign-in
+   * and waits for it (CancelSourceAuth stops it); mode "rest-token" validates and stores token
+   * in the Keychain. The token is never logged or returned.
+   */
+  connectSource: bind<[string, string, string], AuthInfo>("AppService.ConnectSource", (provider: string, mode: string, token: string) => [provider, mode, token]),
   /** CopyText copies text to the native system clipboard. */
   copyText: bind<[string], void>("AppService.CopyText", (text: string) => [text]),
   /** CreateDemoRepo initializes or opens the built-in sample Git knowledge base. */
@@ -362,6 +422,8 @@ export const AppService = {
   discardMainChanges: bind<[string], MainBranchStatus>("AppService.DiscardMainChanges", (repoPath: string) => [repoPath]),
   /** DiscardTask deletes a user-managed worktree and its local branch. */
   discardTask: bind<[string, string], void>("AppService.DiscardTask", (repoPath: string, taskID: string) => [repoPath, taskID]),
+  /** DisconnectSource revokes (where supported) and deletes the source's stored credentials. */
+  disconnectSource: bind<[string], DisconnectResult>("AppService.DisconnectSource", (provider: string) => [provider]),
   /** GenerateMergePrompt returns an up-to-date structured Merge Prompt for taskID. */
   generateMergePrompt: bind<[string, string], string>("AppService.GenerateMergePrompt", (repoPath: string, taskID: string) => [repoPath, taskID]),
   /** GetActiveAgentCount reports how many local Agent CLI processes are currently running. */
@@ -376,6 +438,11 @@ export const AppService = {
   getRecentRepos: bind<[], RecentRepo[]>("AppService.GetRecentRepos", () => []),
   /** GetSessionMessages loads the most recent cleaned user/assistant messages for a discovered Agent session. */
   getSessionMessages: bind<[string, string, string, number], SessionMessage[]>("AppService.GetSessionMessages", (agentName: string, sessionID: string, workDir: string, limit: number) => [agentName, sessionID, workDir, limit]),
+  /**
+   * GetSourceAuthStatus reports whether an external data source (e.g. "notion") is connected,
+   * through which driver, and what that driver can and cannot do. Credentials are never returned.
+   */
+  getSourceAuthStatus: bind<[string], AuthInfo>("AppService.GetSourceAuthStatus", (provider: string) => [provider]),
   /** GetTaskDiff returns a unified diff for a file (or all files when relPath is empty) in a worktree. */
   getTaskDiff: bind<[string, string, string], string>("AppService.GetTaskDiff", (worktreePath: string, baseBranch: string, relPath: string) => [worktreePath, baseBranch, relPath]),
   /** GetUpdateState returns the latest snapshot of the in-app updater state. */
@@ -394,6 +461,11 @@ export const AppService = {
   ingestToProject: bind<[string, string, IngestInput], IngestResult>("AppService.IngestToProject", (repoPath: string, runnerName: string, input: IngestInput) => [repoPath, runnerName, input]),
   /** InitRepo initializes a Git repository (branch main + initial baseline commit) inside dir. */
   initRepo: bind<[string], RepoInfo>("AppService.InitRepo", (dir: string) => [dir]),
+  /**
+   * InspectRemoteTree previews the subtree under rootID (an id or link) down to maxDepth levels
+   * (default 6, at most 150 nodes), reporting truncation and inaccessible nodes.
+   */
+  inspectRemoteTree: bind<[string, string, number], RemoteTree>("AppService.InspectRemoteTree", (provider: string, rootID: string, maxDepth: number) => [provider, rootID, maxDepth]),
   /**
    * ListAgentSessions discovers local agy, claude, and codex CLI sessions related to repoPath and its Git worktrees.
    * Sessions bound to an active Git worktree are prioritized first.
@@ -442,6 +514,11 @@ export const AppService = {
   saveAnnotations: bind<[string, string, Annotation[]], void>("AppService.SaveAnnotations", (root: string, path: string, notes: Annotation[]) => [root, path, notes]),
   /** SearchFiles searches filenames and Markdown contents inside rootDir. */
   searchFiles: bind<[string, string], SearchHit[]>("AppService.SearchFiles", (rootDir: string, query: string) => [rootDir, query]),
+  /**
+   * SearchRemoteSource searches pages and databases of a connected source. A newer search
+   * for the same source cancels this one.
+   */
+  searchRemoteSource: bind<[string, string], RemoteItem[]>("AppService.SearchRemoteSource", (provider: string, query: string) => [provider, query]),
   /**
    * SetDefaultMarkdownApp sets Iris as the macOS default application for Markdown files
    * (at most one confirmation dialog; other declared types rely on Info.plist Owner rank).

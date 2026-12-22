@@ -92,7 +92,29 @@ type AuthInfo struct {
 	Detail        string    `json:"detail,omitempty"`
 	// Backend is where credentials are stored ("keychain" or "file").
 	Backend Backend `json:"backend,omitempty"`
+	// Features lists what the active driver can actually do (Feature*
+	// keys), so the UI never implies parity between drivers that differ.
+	Features map[string]bool `json:"features,omitempty"`
 }
+
+// Driver feature keys reported in AuthInfo.Features.
+const (
+	// FeatureSemanticSearch: search matches page content semantically, not only titles.
+	FeatureSemanticSearch = "semanticSearch"
+	// FeatureSearchSnippets: search hits carry a highlighted excerpt.
+	FeatureSearchSnippets = "searchSnippets"
+	// FeatureBreadcrumbs: search hits carry their ancestor path.
+	FeatureBreadcrumbs = "breadcrumbs"
+	// FeatureFetchMarkdown: page content can be fetched as Markdown.
+	FeatureFetchMarkdown = "fetchMarkdown"
+	// FeatureWorkspaceWide: one sign-in covers everything the user can see;
+	// false means only pages explicitly shared with an integration.
+	FeatureWorkspaceWide = "workspaceWide"
+	// FeatureRemoteRevocation: disconnecting revokes the credential remotely.
+	FeatureRemoteRevocation = "remoteRevocation"
+	// FeatureWorkspaceIdentity: the workspace / account name is known.
+	FeatureWorkspaceIdentity = "workspaceIdentity"
+)
 
 // ConnectOptions configures Connect.
 type ConnectOptions struct {
@@ -121,6 +143,9 @@ type RemoteItem struct {
 	Path     []string  `json:"path,omitempty"`
 	Snippet  string    `json:"snippet,omitempty"`
 	EditedAt time.Time `json:"editedAt,omitzero"`
+	// EditedLabel is the provider's own timestamp text when it is not a
+	// parseable date (e.g. a relative "2 days ago").
+	EditedLabel string `json:"editedLabel,omitempty"`
 }
 
 // SearchRequest is a Search query.
@@ -129,10 +154,13 @@ type SearchRequest struct {
 	Limit int    `json:"limit,omitempty"`
 }
 
-// TreeOptions bounds subtree exploration.
+// TreeOptions bounds subtree exploration. MaxDepth counts levels below the
+// root: nodes at MaxDepth are listed but not expanded.
 type TreeOptions struct {
-	MaxDepth         int  `json:"maxDepth"`
-	MaxNodes         int  `json:"maxNodes"`
+	MaxDepth int `json:"maxDepth"`
+	MaxNodes int `json:"maxNodes"`
+	// IncludeDatabases expands database entries. Not supported yet: databases
+	// are listed as read-only leaves.
 	IncludeDatabases bool `json:"includeDatabases"`
 }
 
@@ -157,14 +185,35 @@ func (o TreeOptions) Normalized() TreeOptions {
 type RemoteTree struct {
 	Root      *TreeNode `json:"root"`
 	NodeCount int       `json:"nodeCount"`
-	Truncated bool      `json:"truncated"`
+	// Truncated is true when any node's children are incomplete.
+	Truncated bool `json:"truncated"`
+	// InaccessibleCount counts nodes that could not be read.
+	InaccessibleCount int `json:"inaccessibleCount"`
+	// MaxDepth / MaxNodes are the limits actually applied.
+	MaxDepth int `json:"maxDepth"`
+	MaxNodes int `json:"maxNodes"`
+	// Method is the driver that produced the tree ("mcp-oauth" | "rest-token").
+	Method string `json:"method,omitempty"`
 }
+
+// Why a node's children are incomplete (TreeNode.TruncatedBy).
+const (
+	TruncatedMaxDepth  = "max-depth"  // not expanded: MaxDepth reached
+	TruncatedMaxNodes  = "max-nodes"  // some children dropped: MaxNodes reached
+	TruncatedRemote    = "remote"     // the provider cut the page content short
+	TruncatedScanLimit = "scan-limit" // nested blocks too deep or too many to scan
+)
 
 // TreeNode is one node of a RemoteTree.
 type TreeNode struct {
-	Item     RemoteItem  `json:"item"`
-	ReadOnly bool        `json:"readOnly,omitempty"`
-	Children []*TreeNode `json:"children,omitempty"`
+	Item     RemoteItem `json:"item"`
+	ReadOnly bool       `json:"readOnly,omitempty"`
+	// Inaccessible: the node is referenced by its parent but could not be
+	// read (deleted, or not shared with this connection).
+	Inaccessible bool `json:"inaccessible,omitempty"`
+	// TruncatedBy is set when this node's children are incomplete.
+	TruncatedBy string      `json:"truncatedBy,omitempty"`
+	Children    []*TreeNode `json:"children,omitempty"`
 }
 
 // RemotePageMeta identifies a remote page version.
