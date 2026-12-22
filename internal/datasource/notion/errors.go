@@ -94,7 +94,7 @@ var _ net.Error = (*netError)(nil)
 // constants of this program.
 var safeSentinels = []error{
 	context.Canceled, context.DeadlineExceeded,
-	ErrNotConnected, ErrReauthRequired, ErrInaccessible, ErrInvalidToken, ErrUnexpected, ErrMissingTools,
+	ErrNotConnected, ErrReauthRequired, ErrInaccessible, ErrInvalidToken, ErrUnexpected, ErrMissingTools, ErrNotAPage,
 	datasource.ErrUnsupported, datasource.ErrRateLimited, datasource.ErrAuthCancelled,
 	datasource.ErrCredentialNotFound, datasource.ErrKeychainUnavailable, datasource.ErrKeychainLocked,
 	datasource.ErrKeychainDenied, datasource.ErrKeychainCancelled, datasource.ErrNoSecureStore,
@@ -205,6 +205,8 @@ func friendly(err error) error {
 		return userErr(err, i18n.T("Notion 授权已失效，请重新连接"))
 	case errors.Is(err, ErrInvalidToken):
 		return userErr(err, i18n.T("Token 格式无效：应以 ntn_ 或 secret_ 开头"))
+	case errors.Is(err, ErrNotAPage):
+		return userErr(err, i18n.T("这是一个数据库，不是页面：请在侧栏中展开它查看其中的条目"))
 	case errors.Is(err, ErrInaccessible):
 		return userErr(err, i18n.T("无法访问该页面：它可能已被删除，或未授权给当前连接"))
 	case errors.Is(err, datasource.ErrUnsupported):

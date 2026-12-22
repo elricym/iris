@@ -277,6 +277,7 @@ func (l *Library) snapshotLocked() datasource.NotionSidebarState {
 		Syncing:         l.syncing,
 		LastError:       l.lastError,
 		RootIDs:         []string{},
+		Mounts:          []datasource.NotionMount{},
 		Nodes:           map[string]datasource.NotionNode{},
 		IntervalMinutes: int(l.opts.Interval / time.Minute),
 	}
@@ -288,8 +289,9 @@ func (l *Library) snapshotLocked() datasource.NotionSidebarState {
 	} else {
 		st.WorkspaceName, st.AccountLabel = l.idx.WorkspaceName, l.idx.AccountLabel
 	}
-	st.LastSyncedAt, st.RootsLoaded = l.idx.LastSyncedAt, l.idx.RootsLoaded
+	st.LastSyncedAt, st.RootsLoaded = l.idx.LastSyncedAt, true
 	st.RootIDs = append(st.RootIDs, l.visibleRoots()...)
+	st.Mounts = append([]datasource.NotionMount{}, l.idx.Mounts...)
 	for id, n := range l.idx.Nodes {
 		node := n.NotionNode
 		node.ChildIDs = append([]string(nil), n.ChildIDs...)
@@ -298,8 +300,8 @@ func (l *Library) snapshotLocked() datasource.NotionSidebarState {
 	return st
 }
 
-// visibleRoots drops roots that turned out to be nested under another loaded
-// node (MCP roots are inferred from search breadcrumbs).
+// visibleRoots drops mounts that are also shown inside another loaded node
+// (an entry mounted on its own whose whole database is mounted too).
 func (l *Library) visibleRoots() []string {
 	nested := map[string]bool{}
 	for _, n := range l.idx.Nodes {
@@ -385,9 +387,9 @@ func mergeMeta(n *cacheNode, it datasource.RemoteItem) {
 	if it.URL != "" {
 		n.URL = cleanURL(it.URL, n.ID)
 	}
-	if n.Kind == kindDatabase {
-		// Database entries are not listed: a database is a leaf.
-		n.HasChildren, n.ChildrenLoaded, n.ChildIDs = false, true, nil
+	if n.Kind == kindDatabase && !n.ChildrenLoaded {
+		// A database is a container: expanding it lists its entries.
+		n.HasChildren = true
 	}
 }
 
@@ -443,11 +445,17 @@ func (l *Library) apply(gen uint64, scope, id string, snap nodeSnapshot, storeCo
 		return "", fmt.Errorf("%w: too many cached Notion pages", ErrUnexpected)
 	}
 	mergeMeta(n, snap.Item)
-	if snap.ChildrenKnown && n.Kind != kindDatabase && (snap.Changed || !n.ChildrenLoaded) {
+	if snap.ChildrenKnown && (snap.Changed || !n.ChildrenLoaded) {
 		l.setChildren(n, snap.Children)
 	}
 	path := ""
-	if snap.Page != nil && (storeContent || (n.Cached && snap.Changed)) {
+	if n.Kind == kindDatabase {
+		// Never a page: drop anything an older version cached for it.
+		if n.Cached {
+			l.cache.deletePage(scope, id)
+			n.Cached = false
+		}
+	} else if snap.Page != nil && (storeContent || (n.Cached && snap.Changed)) {
 		p, err := l.cache.writePage(scope, id, pageMarkdown(n.Title, snap.Page.Markdown))
 		if err != nil {
 			l.lastError = cacheErrorText(err)
@@ -484,8 +492,8 @@ func (l *Library) markInaccessible(gen uint64, scope, id string) {
 	n.SyncedAt = l.opts.Now().UTC()
 }
 
-// gc drops nodes no longer reachable from the roots (or from a cached page
-// opened through search) and deletes their cached Markdown.
+// gc drops nodes no longer reachable from the mounts and deletes their
+// cached Markdown (pages opened through links are re-fetched when needed).
 func (l *Library) gcLocked() {
 	reach := map[string]bool{}
 	var walk func(id string)
@@ -503,11 +511,6 @@ func (l *Library) gcLocked() {
 	}
 	for _, id := range l.idx.RootIDs {
 		walk(id)
-	}
-	for id, n := range l.idx.Nodes {
-		if n.Cached && !n.Inaccessible && n.ParentID == "" {
-			walk(id)
-		}
 	}
 	for id, n := range l.idx.Nodes {
 		if reach[id] {
@@ -603,6 +606,10 @@ func (l *Library) Read(ctx context.Context, rawID string, forceRefresh bool) (da
 	}
 	l.mu.Lock()
 	gen, scope := l.gen, l.scope
+	if n := l.idx.Nodes[id]; n != nil && n.Kind == kindDatabase {
+		l.mu.Unlock()
+		return datasource.NotionPage{}, friendly(ErrNotAPage)
+	}
 	var cached *cacheNode
 	if n := l.idx.Nodes[id]; n != nil && n.Cached && !forceRefresh {
 		c := *n
@@ -627,7 +634,15 @@ func (l *Library) Read(ctx context.Context, rawID string, forceRefresh bool) (da
 		}
 		return datasource.NotionPage{}, err
 	}
-	if snap.Page == nil {
+	if snap.Item.Kind == kindDatabase || snap.Page == nil {
+		// Record that it is a database (so the sidebar treats it as one) but
+		// never cache or show its schema as a page.
+		if snap.Item.Kind == kindDatabase {
+			_, _ = l.apply(gen, scope, id, nodeSnapshot{Item: snap.Item}, false)
+			l.persist()
+			l.emit(datasource.NotionSyncUpdated)
+			return datasource.NotionPage{}, friendly(ErrNotAPage)
+		}
 		return datasource.NotionPage{}, friendly(ErrUnexpected)
 	}
 	path, err := l.apply(gen, scope, id, snap, true)
@@ -735,22 +750,8 @@ func (l *Library) runSync(ctx context.Context, gen uint64) error {
 		return errStale
 	}
 
-	roots, complete, sc, err := l.p.listRoots(ctx)
-	if err != nil {
-		return err
-	}
-	if sc != scope {
-		return errStale
-	}
-	listed, unlisted, err := l.applyRoots(gen, scope, roots, complete)
-	if err != nil {
-		return err
-	}
-	l.persist()
-	l.emit(datasource.NotionSyncUpdated)
-
 	var firstErr error
-	for _, t := range l.refreshTargets(gen, listed, unlisted) {
+	for _, t := range l.refreshTargets(gen) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -775,14 +776,8 @@ func (l *Library) runSync(ctx context.Context, gen uint64) error {
 	}
 	l.mu.Lock()
 	if gen == l.gen && scope == l.scope && l.idx != nil {
-		// Roots Notion no longer lets us read leave the tree (and the cache).
-		kept := l.idx.RootIDs[:0]
-		for _, id := range l.idx.RootIDs {
-			if n := l.idx.Nodes[id]; n != nil && !n.Inaccessible {
-				kept = append(kept, id)
-			}
-		}
-		l.idx.RootIDs = kept
+		// A mount Notion no longer lets us read stays listed (greyed, so the
+		// user can remove it) but its cached content is gone.
 		l.gcLocked()
 		if firstErr == nil {
 			l.idx.LastSyncedAt = l.opts.Now().UTC()
@@ -793,82 +788,41 @@ func (l *Library) runSync(ctx context.Context, gen uint64) error {
 	return firstErr
 }
 
-// applyRoots stores this pass's root listing. It returns the edit times the
-// listing reported (by id) and the earlier roots kept although this listing
-// did not include them; those must be re-verified, since a page that was
-// unshared or deleted simply stops appearing in a search sample.
-func (l *Library) applyRoots(gen uint64, scope string, roots []datasource.RemoteItem, complete bool) (map[string]time.Time, []string, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if gen != l.gen || scope != l.scope || l.idx == nil {
-		return nil, nil, errStale
-	}
-	ids := make([]string, 0, len(roots))
-	listed := map[string]time.Time{}
-	for _, r := range roots {
-		if _, dup := listed[r.ID]; dup {
-			continue
-		}
-		n := l.ensureNode(r.ID)
-		if n == nil {
-			break
-		}
-		listed[r.ID] = r.EditedAt
-		mergeMeta(n, r)
-		n.ParentID = ""
-		n.RemoteEditedAt = r.EditedAt
-		ids = append(ids, r.ID)
-	}
-	var unlisted []string
-	if !complete {
-		// A search sample: keep earlier roots until a re-read shows they
-		// became unreadable.
-		for _, id := range l.idx.RootIDs {
-			n := l.idx.Nodes[id]
-			if _, ok := listed[id]; ok || n == nil || n.Inaccessible {
-				continue
-			}
-			n.RemoteEditedAt = time.Time{} // an earlier listing's time proves nothing now
-			ids = append(ids, id)
-			unlisted = append(unlisted, id)
-		}
-	}
-	sort.SliceStable(ids, func(i, j int) bool {
-		a, b := strings.ToLower(l.idx.Nodes[ids[i]].Title), strings.ToLower(l.idx.Nodes[ids[j]].Title)
-		if a != b {
-			return a < b
-		}
-		return ids[i] < ids[j]
-	})
-	l.idx.RootIDs, l.idx.RootsLoaded = ids, true
-	l.idx.Method = l.method
-	if info, ok := l.p.knownInfo(scope); ok {
-		l.idx.WorkspaceName, l.idx.AccountLabel = info.WorkspaceName, info.AccountLabel
-	}
-	return listed, unlisted, nil
-}
-
-// refreshTargets lists what this pass re-reads: first the kept roots the
-// listing no longer included (to verify access), then nodes the user
-// expanded or read, least recently synced first, capped per run. A node is
-// skipped only when this pass's listing reported an edit time equal to the
-// cached version's.
-func (l *Library) refreshTargets(gen uint64, listed map[string]time.Time, unlisted []string) []syncTarget {
+// refreshTargets lists what a sync re-reads: every mount first (verifying
+// access; an expanded one re-lists its children), then the nodes the user
+// expanded or read, least recently synced first, capped per run. Nothing
+// else is crawled.
+func (l *Library) refreshTargets(gen uint64) []syncTarget {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if gen != l.gen || l.idx == nil {
 		return nil
 	}
 	target := func(id string, n *cacheNode) syncTarget {
-		return syncTarget{id: id, known: n.LastEditedAt, children: n.ChildrenLoaded && n.Kind != kindDatabase, content: n.Cached}
+		t := syncTarget{id: id, known: n.LastEditedAt, children: n.ChildrenLoaded, content: n.Cached && n.Kind != kindDatabase}
+		if n.Kind == kindDatabase {
+			// Adding an entry does not change the database's own edit time:
+			// an expanded database is always re-listed.
+			t.known = time.Time{}
+		}
+		return t
 	}
 	var out []syncTarget
-	verify := map[string]bool{}
-	for _, id := range unlisted {
-		if n := l.idx.Nodes[id]; n != nil && !n.Inaccessible {
-			out = append(out, target(id, n))
-			verify[id] = true
+	mounted := map[string]bool{}
+	for _, m := range l.idx.Mounts {
+		n := l.idx.Nodes[m.ID]
+		if n == nil {
+			n = l.ensureNode(m.ID)
 		}
+		if n == nil || mounted[m.ID] {
+			continue
+		}
+		mounted[m.ID] = true
+		t := target(m.ID, n)
+		if n.Inaccessible {
+			t.known = time.Time{}
+		}
+		out = append(out, t)
 	}
 	type cand struct {
 		syncTarget
@@ -876,10 +830,7 @@ func (l *Library) refreshTargets(gen uint64, listed map[string]time.Time, unlist
 	}
 	var cands []cand
 	for id, n := range l.idx.Nodes {
-		if verify[id] || n.Inaccessible || !(n.ChildrenLoaded && n.Kind != kindDatabase || n.Cached) {
-			continue
-		}
-		if edited, ok := listed[id]; ok && !edited.IsZero() && edited.Equal(n.LastEditedAt) && !n.SyncedAt.IsZero() {
+		if mounted[id] || n.Inaccessible || !(n.ChildrenLoaded || n.Cached) {
 			continue
 		}
 		cands = append(cands, cand{target(id, n), n.SyncedAt})
@@ -897,6 +848,93 @@ func (l *Library) refreshTargets(gen uint64, listed map[string]time.Time, unlist
 		out = append(out, c.syncTarget)
 	}
 	return out
+}
+
+// ---- mounts ----
+
+const maxMounts = 200
+
+// SetMounts replaces what the sidebar shows: pages (with their subpages),
+// whole databases (their entries), or single database entries. Content of
+// anything no longer mounted is deleted; new mounts are synced right away.
+func (l *Library) SetMounts(ctx context.Context, mounts []datasource.NotionMount) (datasource.NotionSidebarState, error) {
+	ctx, done := l.scoped(ctx, stateTimeout)
+	defer done()
+	if err := l.connected(ctx); err != nil {
+		return l.snapshot(), err
+	}
+	clean := make([]datasource.NotionMount, 0, len(mounts))
+	seen := map[string]bool{}
+	for _, m := range mounts {
+		id, ok := NormalizeID(m.ID)
+		if !ok || seen[id] {
+			continue
+		}
+		if len(clean) >= maxMounts {
+			break
+		}
+		seen[id] = true
+		kind := kindPage
+		if m.Kind == kindDatabase {
+			kind = kindDatabase
+		}
+		u := cleanURL(m.URL, id)
+		clean = append(clean, datasource.NotionMount{ID: id, Kind: kind, Title: strings.TrimSpace(m.Title), URL: u, ParentTitle: strings.TrimSpace(m.ParentTitle)})
+	}
+	l.mu.Lock()
+	if l.idx == nil {
+		l.mu.Unlock()
+		return l.snapshot(), staleErr()
+	}
+	l.idx.Mounts = clean
+	ids := make([]string, 0, len(clean))
+	for _, m := range clean {
+		n := l.ensureNode(m.ID)
+		if n == nil {
+			break
+		}
+		mergeMeta(n, datasource.RemoteItem{Kind: m.Kind, Title: m.Title, URL: m.URL})
+		if m.Kind == kindDatabase && n.Cached {
+			l.cache.deletePage(l.scope, m.ID)
+			n.Cached = false
+		}
+		ids = append(ids, m.ID)
+	}
+	sort.SliceStable(ids, func(i, j int) bool {
+		a, b := strings.ToLower(l.idx.Nodes[ids[i]].Title), strings.ToLower(l.idx.Nodes[ids[j]].Title)
+		if a != b {
+			return a < b
+		}
+		return ids[i] < ids[j]
+	})
+	l.idx.RootIDs, l.idx.RootsLoaded = ids, true
+	l.gcLocked()
+	l.mu.Unlock()
+	l.persist()
+	l.emit(datasource.NotionSyncUpdated)
+	l.Kick()
+	return l.snapshot(), nil
+}
+
+// Browse lists pages and databases to choose mounts from (see Provider.Browse).
+func (l *Library) Browse(ctx context.Context, query string) ([]datasource.RemoteItem, error) {
+	ctx, done := l.scoped(ctx, expandTimeout)
+	defer done()
+	if err := l.connected(ctx); err != nil {
+		return []datasource.RemoteItem{}, err
+	}
+	return l.p.Browse(ctx, query)
+}
+
+// DatabaseEntries lists a database's pages for choosing single entries.
+func (l *Library) DatabaseEntries(ctx context.Context, rawID string) ([]datasource.RemoteItem, error) {
+	ctx, done := l.scoped(ctx, expandTimeout)
+	defer done()
+	if err := l.connected(ctx); err != nil {
+		return []datasource.RemoteItem{}, err
+	}
+	items, _, err := l.p.DatabaseEntries(ctx, rawID)
+	return items, err
 }
 
 // ---- background loop ----

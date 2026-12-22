@@ -459,6 +459,9 @@ func (d *restDriver) fetchPage(ctx context.Context, id string) (datasource.Remot
 	if err != nil {
 		return datasource.RemotePage{}, err
 	}
+	if snap.Page == nil {
+		return datasource.RemotePage{}, ErrNotAPage
+	}
 	return *snap.Page, nil
 }
 

@@ -721,6 +721,24 @@ func (s *AppService) SyncNotionNow(ctx context.Context) (datasource.NotionSideba
 	return s.notion.SyncNow(ctx)
 }
 
+// SetNotionMounts replaces what the Notion sidebar shows: pages (with their subpages), whole
+// databases (their entries), or single database entries. Unmounted content is removed from
+// the local cache; new mounts sync right away.
+func (s *AppService) SetNotionMounts(ctx context.Context, mounts []datasource.NotionMount) (datasource.NotionSidebarState, error) {
+	return s.notion.SetMounts(ctx, mounts)
+}
+
+// BrowseNotion lists pages and databases to mount: matches for query, or (empty query) the
+// user's favorite, private and recent pages plus databases. Entries of a database carry parentId.
+func (s *AppService) BrowseNotion(ctx context.Context, query string) ([]datasource.RemoteItem, error) {
+	return s.notion.Browse(ctx, query)
+}
+
+// ListNotionDatabaseEntries lists the pages of a Notion database, to mount single entries.
+func (s *AppService) ListNotionDatabaseEntries(ctx context.Context, databaseID string) ([]datasource.RemoteItem, error) {
+	return s.notion.DatabaseEntries(ctx, databaseID)
+}
+
 // CopyText copies text to the native system clipboard.
 func (s *AppService) CopyText(text string) {
 	mygo.Clipboard.WriteText(text)

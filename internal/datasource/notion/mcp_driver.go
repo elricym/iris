@@ -167,6 +167,9 @@ func (d *mcpDriver) fetchPage(ctx context.Context, id string) (datasource.Remote
 	if err != nil {
 		return datasource.RemotePage{}, err
 	}
+	if f.Item.Kind == kindDatabase {
+		return datasource.RemotePage{}, ErrNotAPage
+	}
 	return mcpPage(id, f), nil
 }
 
@@ -526,6 +529,8 @@ type mcpFetched struct {
 	Children  []childRef
 	Assets    []datasource.RemoteAsset
 	Truncated bool
+	// DataSources of a database (collection:// URLs and title properties).
+	DataSources []mcpDataSource
 }
 
 var (
@@ -651,6 +656,10 @@ func parseMCPFetch(id string, res *mcpclient.CallToolResult) (mcpFetched, error)
 		}
 	}
 	f.Markdown = strings.TrimSpace(content)
+	if f.Item.Kind == kindDatabase {
+		f.DataSources = parseDataSources(text)
+		f.Markdown = "" // the schema text is for agents, not a page
+	}
 	f.Truncated = doc.Truncated || truncMark.MatchString(text)
 
 	seen := map[string]bool{id: true}

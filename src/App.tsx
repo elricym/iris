@@ -43,6 +43,7 @@ import {
   events,
   type AgentSession,
   type AuthInfo,
+  type NotionMount,
   type NotionSidebarState,
   type DefaultAppChangeEvent,
   type DefaultAppStatus,
@@ -108,6 +109,8 @@ import { InboxCapture, type InboxCaptureHandle, type InboxJob } from "./componen
 import { ExternalSourcesDialog, NOTION, isSourceConnected } from "./components/ExternalSourcesDialog";
 import { NotionSidebarTree } from "./components/NotionSidebarTree";
 import { NotionPageView } from "./components/NotionPageView";
+import { NotionMountPicker } from "./components/NotionMountPicker";
+import { removeMount } from "./lib/notionMounts";
 import { connectionChanged } from "./lib/notionTree";
 import { FilePreviewDialog } from "./components/FilePreviewDialog";
 import { FileDropOverlay } from "./components/FileDropOverlay";
@@ -480,6 +483,7 @@ export function App() {
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [notionStatus, setNotionStatus] = useState<AuthInfo | null>(null);
   const [notionSidebar, setNotionSidebar] = useState<NotionSidebarState | null>(null);
+  const [mountPicker, setMountPicker] = useState<{ open: boolean; query: string }>({ open: false, query: "" });
   const [notionOpen, setNotionOpenState] = useState(() => {
     try {
       return window.localStorage.getItem(NOTION_SECTION_OPEN_KEY) !== "0";
@@ -1995,10 +1999,41 @@ export function App() {
     setNotionView(null);
   }, [repo?.path]);
 
-  const handleOpenNotionPage = useCallback((id: string) => {
-    setOverviewOpenState(false);
-    setNotionView(id);
+  const notionSidebarRef = useRef(notionSidebar);
+  notionSidebarRef.current = notionSidebar;
+  const handleOpenNotionPage = useCallback(
+    (id: string) => {
+      // A database is a container, never a page: it is expanded in the sidebar.
+      if (notionSidebarRef.current?.nodes[id]?.kind === "database") {
+        notify(tr("这是一个数据库：请在侧栏中展开它查看其中的页面。"));
+        return;
+      }
+      setOverviewOpenState(false);
+      setNotionView(id);
+    },
+    [notify]
+  );
+
+  const handleOpenMountPicker = useCallback((query?: string) => {
+    setSourcesOpen(false);
+    setMountPicker({ open: true, query: query ?? "" });
   }, []);
+
+  const handleSaveMounts = useCallback(async (mounts: NotionMount[]) => {
+    const st = await AppService.setNotionMounts(mounts);
+    setNotionSidebar(st);
+    setNotionView((cur) => (cur && !st.nodes[cur] ? null : cur));
+  }, []);
+
+  const handleUnmount = useCallback(
+    (id: string) => {
+      const cur = notionSidebarRef.current?.mounts ?? [];
+      void handleSaveMounts(removeMount(cur, id)).catch((err) =>
+        notify(tr("无法保存挂载：{0}", err instanceof Error ? err.message : String(err)), "error")
+      );
+    },
+    [handleSaveMounts, notify]
+  );
 
   const handleExpandNotionNode = useCallback(
     async (id: string) => {
@@ -3538,6 +3573,8 @@ export function App() {
               onExpand={handleExpandNotionNode}
               onSync={handleSyncNotion}
               onOpenSettings={() => setSourcesOpen(true)}
+              onOpenPicker={handleOpenMountPicker}
+              onUnmount={handleUnmount}
             />
           </div>
 
@@ -4207,6 +4244,16 @@ export function App() {
         onStatusChange={setNotionStatus}
         sidebar={notionSidebar}
         onSyncNow={handleSyncNotion}
+        onOpenPicker={() => handleOpenMountPicker()}
+        onNotify={notify}
+      />
+
+      <NotionMountPicker
+        open={mountPicker.open}
+        onClose={() => setMountPicker((cur) => ({ ...cur, open: false }))}
+        initialQuery={mountPicker.query}
+        mounts={notionSidebar?.mounts ?? []}
+        onSave={handleSaveMounts}
         onNotify={notify}
       />
 

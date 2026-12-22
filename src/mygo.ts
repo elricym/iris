@@ -197,6 +197,14 @@ export interface MatchRange {
   end: number;
 }
 
+export interface NotionMount {
+  id: string;
+  kind: string;
+  title?: string;
+  url?: string;
+  parentTitle?: string;
+}
+
 export interface NotionNode {
   id: string;
   title: string;
@@ -235,6 +243,7 @@ export interface NotionSidebarState {
   syncing: boolean;
   lastSyncedAt?: string;
   lastError?: string;
+  mounts: NotionMount[];
   rootsLoaded: boolean;
   rootIds: string[];
   nodes: Record<string, NotionNode>;
@@ -447,6 +456,11 @@ export interface WorktreeStatusReport {
 
 /** AppService exposes repository, worktree task, file, and Agent merge operations to the frontend. */
 export const AppService = {
+  /**
+   * BrowseNotion lists pages and databases to mount: matches for query, or (empty query) the
+   * user's favorite, private and recent pages plus databases. Entries of a database carry parentId.
+   */
+  browseNotion: bind<[string], RemoteItem[]>("AppService.BrowseNotion", (query: string) => [query]),
   /** CancelSourceAuth stops a pending browser sign-in. It reports whether one was running. */
   cancelSourceAuth: bind<[string], boolean>("AppService.CancelSourceAuth", (provider: string) => [provider]),
   /** CheckEnv inspects local git, gh, and AI coding CLI availability. */
@@ -543,6 +557,8 @@ export const AppService = {
   listAgentSessions: bind<[string], AgentSession[]>("AppService.ListAgentSessions", (repoPath: string) => [repoPath]),
   /** ListFiles returns the file tree for rootDir (either main repo or an active worktree). */
   listFiles: bind<[string], FileNode[]>("AppService.ListFiles", (rootDir: string) => [rootDir]),
+  /** ListNotionDatabaseEntries lists the pages of a Notion database, to mount single entries. */
+  listNotionDatabaseEntries: bind<[string], RemoteItem[]>("AppService.ListNotionDatabaseEntries", (databaseID: string) => [databaseID]),
   /** ListTasks returns all user Tasks and external Agent worktrees for repoPath. */
   listTasks: bind<[string], TaskInfo[]>("AppService.ListTasks", (repoPath: string) => [repoPath]),
   /** MoveMainChangesToDraft moves uncommitted main-branch changes into a fresh isolated draft worktree. */
@@ -601,6 +617,12 @@ export const AppService = {
   setDefaultMarkdownApp: bind<[], DefaultAppStatus>("AppService.SetDefaultMarkdownApp", () => []),
   /** SetLocale keeps MyGo's menus and the WebView on the same language. */
   setLocale: bind<[string], void>("AppService.SetLocale", (language: string) => [language]),
+  /**
+   * SetNotionMounts replaces what the Notion sidebar shows: pages (with their subpages), whole
+   * databases (their entries), or single database entries. Unmounted content is removed from
+   * the local cache; new mounts sync right away.
+   */
+  setNotionMounts: bind<[NotionMount[]], NotionSidebarState>("AppService.SetNotionMounts", (mounts: NotionMount[]) => [mounts]),
   /** StartUpdateDownload downloads and verifies the discovered update in the background. */
   startUpdateDownload: bind<[], void>("AppService.StartUpdateDownload", () => []),
   /** StatFile inspects file extension, size, binary flag, and renderer kind inside rootDir. */

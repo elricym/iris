@@ -13,9 +13,17 @@ export interface NotionRow {
 
 const MAX_ROWS = 2000;
 
-/** Pages can be expanded until their children are known to be none; databases never. */
+/**
+ * Pages and databases can be expanded until their children are known to be
+ * none (a database's children are its entries).
+ */
 export function isExpandable(node: NotionNode): boolean {
-  return node.kind !== "database" && !node.inaccessible && (!node.childrenLoaded || (node.childIds?.length ?? 0) > 0);
+  return !node.inaccessible && (!node.childrenLoaded || (node.childIds?.length ?? 0) > 0);
+}
+
+/** What clicking a row does: a database is a container and only expands. */
+export function rowAction(node: Pick<NotionNode, "kind">): "toggle" | "open" {
+  return node.kind === "database" ? "toggle" : "open";
 }
 
 export function nodeTitle(node: Pick<NotionNode, "title"> | undefined | null): string {

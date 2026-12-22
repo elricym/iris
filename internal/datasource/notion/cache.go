@@ -25,7 +25,10 @@ import (
 // is deleted when one becomes active or Notion is disconnected. Nothing
 // secret is stored: no tokens, only page content the user can already read.
 
-const cacheIndexVersion = 1
+// cacheIndexVersion 2 added mounts. Older indexes (whose roots were guessed
+// from a search sample, and which could hold a database's schema cached as a
+// page) are discarded with their pages, so the user picks what to mount.
+const cacheIndexVersion = 2
 
 var scopePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -38,18 +41,19 @@ type cacheNode struct {
 }
 
 type cacheIndex struct {
-	Version       int                   `json:"version"`
-	Method        string                `json:"method,omitempty"`
-	WorkspaceName string                `json:"workspaceName,omitempty"`
-	AccountLabel  string                `json:"accountLabel,omitempty"`
-	LastSyncedAt  time.Time             `json:"lastSyncedAt,omitzero"`
-	RootsLoaded   bool                  `json:"rootsLoaded"`
-	RootIDs       []string              `json:"rootIds"`
-	Nodes         map[string]*cacheNode `json:"nodes"`
+	Version       int                      `json:"version"`
+	Method        string                   `json:"method,omitempty"`
+	WorkspaceName string                   `json:"workspaceName,omitempty"`
+	AccountLabel  string                   `json:"accountLabel,omitempty"`
+	LastSyncedAt  time.Time                `json:"lastSyncedAt,omitzero"`
+	RootsLoaded   bool                     `json:"rootsLoaded"`
+	RootIDs       []string                 `json:"rootIds"`
+	Mounts        []datasource.NotionMount `json:"mounts"`
+	Nodes         map[string]*cacheNode    `json:"nodes"`
 }
 
 func newCacheIndex() *cacheIndex {
-	return &cacheIndex{Version: cacheIndexVersion, RootIDs: []string{}, Nodes: map[string]*cacheNode{}}
+	return &cacheIndex{Version: cacheIndexVersion, RootIDs: []string{}, Mounts: []datasource.NotionMount{}, Nodes: map[string]*cacheNode{}}
 }
 
 // diskCache stores cache scopes under root.
@@ -107,6 +111,12 @@ func (c *diskCache) load(scope string) (*cacheIndex, error) {
 	}
 	var idx cacheIndex
 	if json.Unmarshal(data, &idx) != nil || idx.Version != cacheIndexVersion {
+		// Unreadable or from an older version: start over, pages included.
+		pages := filepath.Join(dir, "pages")
+		_ = os.RemoveAll(pages)
+		if _, err := securefs.PrepareDir(pages); err != nil {
+			return newCacheIndex(), err
+		}
 		return newCacheIndex(), nil
 	}
 	return sanitizeIndex(&idx), nil
@@ -137,10 +147,24 @@ func sanitizeIndex(idx *cacheIndex) *cacheIndex {
 		if n.Kind != kindDatabase {
 			n.Kind = kindPage
 		}
+		if n.Kind == kindDatabase {
+			n.Cached = false // a database is never a cached page
+		}
 		out.Nodes[id] = n
 	}
+	seen := map[string]bool{}
+	for _, m := range idx.Mounts {
+		if !valid(m.ID) || seen[m.ID] {
+			continue
+		}
+		seen[m.ID] = true
+		if m.Kind != kindDatabase {
+			m.Kind = kindPage
+		}
+		out.Mounts = append(out.Mounts, m)
+	}
 	for _, id := range idx.RootIDs {
-		if valid(id) && out.Nodes[id] != nil {
+		if valid(id) && out.Nodes[id] != nil && seen[id] {
 			out.RootIDs = append(out.RootIDs, id)
 		}
 	}

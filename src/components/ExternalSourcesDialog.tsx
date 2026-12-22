@@ -26,6 +26,8 @@ interface ExternalSourcesDialogProps {
   /** The sidebar mirror: sync time, errors and the sync interval. */
   sidebar: NotionSidebarState | null;
   onSyncNow: () => void;
+  /** Opens the mount picker (also right after a new connection). */
+  onOpenPicker: () => void;
   onNotify: Notify;
 }
 
@@ -35,7 +37,7 @@ interface ExternalSourcesDialogProps {
  * status with a manual sync, and disconnecting. Browsing happens in the
  * sidebar, not here.
  */
-export function ExternalSourcesDialog({ open, onClose, status, onStatusChange, sidebar, onSyncNow, onNotify }: ExternalSourcesDialogProps) {
+export function ExternalSourcesDialog({ open, onClose, status, onStatusChange, sidebar, onSyncNow, onOpenPicker, onNotify }: ExternalSourcesDialogProps) {
   useLocale();
   const statusReq = useRef(new LatestRequest()).current;
   const [checking, setChecking] = useState(false);
@@ -77,9 +79,9 @@ export function ExternalSourcesDialog({ open, onClose, status, onStatusChange, s
           {tr("正在检查连接…")}
         </div>
       ) : connected && status ? (
-        <ConnectedView open={open} status={status} sidebar={sidebar} onSyncNow={onSyncNow} onStatusChange={onStatusChange} onRefreshStatus={refreshStatus} onNotify={onNotify} />
+        <ConnectedView open={open} status={status} sidebar={sidebar} onSyncNow={onSyncNow} onOpenPicker={onOpenPicker} onStatusChange={onStatusChange} onRefreshStatus={refreshStatus} onNotify={onNotify} />
       ) : (
-        <ConnectPanel open={open} status={status} onStatusChange={onStatusChange} onNotify={onNotify} />
+        <ConnectPanel open={open} status={status} onStatusChange={onStatusChange} onConnected={onOpenPicker} onNotify={onNotify} />
       )}
     </NativeDialog>
   );
@@ -91,10 +93,12 @@ interface ConnectPanelProps {
   open: boolean;
   status: AuthInfo | null;
   onStatusChange: (status: AuthInfo) => void;
+  /** A new connection: next, choose what to mount. */
+  onConnected: () => void;
   onNotify: Notify;
 }
 
-function ConnectPanel({ open, status, onStatusChange, onNotify }: ConnectPanelProps) {
+function ConnectPanel({ open, status, onStatusChange, onConnected, onNotify }: ConnectPanelProps) {
   useLocale();
   const [phase, setPhase] = useState<"idle" | "oauth" | "token">("idle");
   const [error, setError] = useState("");
@@ -126,6 +130,7 @@ function ConnectPanel({ open, status, onStatusChange, onNotify }: ConnectPanelPr
     onStatusChange(info);
     onNotify(info.workspaceName ? tr("已连接 Notion：{0}", info.workspaceName) : tr("已连接 Notion"), "success");
     for (const w of info.warnings ?? []) onNotify(w.message, "warning");
+    onConnected();
   };
 
   const connect = async (mode: "mcp-oauth" | "rest-token", secret: string, onError: (text: string) => void) => {
@@ -294,12 +299,13 @@ interface ConnectedViewProps {
   status: AuthInfo;
   sidebar: NotionSidebarState | null;
   onSyncNow: () => void;
+  onOpenPicker: () => void;
   onStatusChange: (status: AuthInfo) => void;
   onRefreshStatus: () => Promise<void>;
   onNotify: Notify;
 }
 
-function ConnectedView({ open, status, sidebar, onSyncNow, onStatusChange, onRefreshStatus, onNotify }: ConnectedViewProps) {
+function ConnectedView({ open, status, sidebar, onSyncNow, onOpenPicker, onStatusChange, onRefreshStatus, onNotify }: ConnectedViewProps) {
   useLocale();
   const [confirming, setConfirming] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
@@ -385,7 +391,7 @@ function ConnectedView({ open, status, sidebar, onSyncNow, onStatusChange, onRef
             </span>
           </div>
           <p className="src-connect-copy">
-            {tr("每 {0} 分钟自动增量同步：只刷新已展开或已阅读过的页面，不会遍历整个工作区。页面缓存在 ~/.iris/sources/notion/，断开连接时一并删除。", sidebar?.intervalMinutes || 15)}
+            {tr("已挂载 {0} 项。每 {1} 分钟自动增量同步已挂载的内容，不会遍历整个工作区。页面缓存在 ~/.iris/sources/notion/，断开连接时一并删除。", sidebar?.mounts?.length ?? 0, sidebar?.intervalMinutes || 15)}
           </p>
           {sidebar?.lastError ? (
             <p className="src-field-error" role="alert">
@@ -393,10 +399,15 @@ function ConnectedView({ open, status, sidebar, onSyncNow, onStatusChange, onRef
             </p>
           ) : null}
         </div>
-        <button type="button" className="btn btn-sm" data-autofocus onClick={onSyncNow} disabled={syncing}>
-          <RefreshCw size={12} className={syncing ? "icon-spin" : ""} aria-hidden="true" />
-          {syncing ? tr("正在同步…") : tr("立即同步")}
-        </button>
+        <div className="src-sync-actions">
+          <button type="button" className="btn btn-sm btn-primary" data-autofocus onClick={onOpenPicker}>
+            {tr("选择挂载内容…")}
+          </button>
+          <button type="button" className="btn btn-sm" onClick={onSyncNow} disabled={syncing}>
+            <RefreshCw size={12} className={syncing ? "icon-spin" : ""} aria-hidden="true" />
+            {syncing ? tr("正在同步…") : tr("立即同步")}
+          </button>
+        </div>
       </div>
     </div>
   );

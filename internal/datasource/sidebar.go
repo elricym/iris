@@ -6,7 +6,21 @@ import "time"
 // expanded tree and cached Markdown pages kept outside every Git repository,
 // refreshed by a periodic incremental sync. These are the shapes the UI sees.
 
-// NotionNode is one page or database of the sidebar tree.
+// NotionMount is something the user chose to show in the sidebar: a page
+// (with its subpages), a whole database (its entries are the children), or
+// a single database entry mounted on its own.
+type NotionMount struct {
+	ID    string `json:"id"`
+	Kind  string `json:"kind"` // "page" | "database"
+	Title string `json:"title,omitempty"`
+	URL   string `json:"url,omitempty"`
+	// ParentTitle names the database an individually mounted entry comes
+	// from (display only).
+	ParentTitle string `json:"parentTitle,omitempty"`
+}
+
+// NotionNode is one page or database of the sidebar tree. A database is a
+// container: its children are its entries, and it never opens as a page.
 type NotionNode struct {
 	ID       string `json:"id"`
 	Title    string `json:"title"`
@@ -43,7 +57,9 @@ type NotionSidebarState struct {
 	Syncing       bool      `json:"syncing"`
 	LastSyncedAt  time.Time `json:"lastSyncedAt,omitzero"`
 	LastError     string    `json:"lastError,omitempty"`
-	// RootsLoaded: RootIDs reflects a completed root listing.
+	// Mounts is what the user chose to show; RootIDs are their nodes.
+	Mounts []NotionMount `json:"mounts"`
+	// RootsLoaded: the mount list is known (the cache index was read).
 	RootsLoaded bool                  `json:"rootsLoaded"`
 	RootIDs     []string              `json:"rootIds"`
 	Nodes       map[string]NotionNode `json:"nodes"`

@@ -215,7 +215,13 @@ func TestNotionHref(t *testing.T) {
 func TestMCPListRootsPrefersListPages(t *testing.T) {
 	f := newFakeNotion(t)
 	f.defaultTools()
-	f.tool(toolListPages, func(map[string]any) map[string]any {
+	var srcMu sync.Mutex
+	var listSources []string
+	f.toolSchema(toolListPages, "source", "limit", "cursor") // the live schema: source is required
+	f.tool(toolListPages, func(args map[string]any) map[string]any {
+		srcMu.Lock()
+		listSources = append(listSources, fmt.Sprint(args["source"]))
+		srcMu.Unlock()
 		return toolResult(map[string]any{"results": []any{
 			map[string]any{"id": nid(1), "title": "Product", "type": "page", "url": "https://www.notion.so/" + nid(1), "parent": map[string]any{"type": "workspace", "workspace": true}, "last_edited_time": "2026-12-20T10:00:00.000Z"},
 			map[string]any{"id": nid(2), "title": "Specs", "type": "page", "parent": map[string]any{"type": "page_id", "page_id": dashedID(nid(1))}},
@@ -233,9 +239,11 @@ func TestMCPListRootsPrefersListPages(t *testing.T) {
 	if itemTitles(roots) != "Handbook|Product" || !roots[1].EditedAt.Equal(time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)) {
 		t.Errorf("roots = %+v", roots)
 	}
-	if f.count(toolListPages) != 1 || f.count(toolSearch) != 0 {
-		t.Errorf("list-pages %d, search %d: list-pages must be preferred", f.count(toolListPages), f.count(toolSearch))
+	srcMu.Lock()
+	if strings.Join(listSources, ",") != "private,favorites" || f.count(toolSearch) != 0 {
+		t.Errorf("list-pages sources %v, search %d: list-pages must be preferred", listSources, f.count(toolSearch))
 	}
+	srcMu.Unlock()
 
 	// Without parent information the breadcrumbs decide; an empty listing
 	// falls back to search.

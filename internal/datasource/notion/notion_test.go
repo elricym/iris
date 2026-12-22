@@ -112,6 +112,7 @@ type fakeNotion struct {
 
 	mu       sync.Mutex
 	tools    map[string]toolHandler
+	schemas  map[string][]string // tool → input property names (default query, query_type)
 	calls    map[string]int
 	revoked  atomic.Int32
 	override atomic.Pointer[http.HandlerFunc]
@@ -180,6 +181,16 @@ func (f *fakeNotion) tool(name string, h toolHandler) {
 	f.tools[name] = h
 }
 
+// toolSchema sets the input properties a tool advertises.
+func (f *fakeNotion) toolSchema(name string, props ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.schemas == nil {
+		f.schemas = map[string][]string{}
+	}
+	f.schemas[name] = props
+}
+
 func (f *fakeNotion) count(name string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -219,7 +230,14 @@ func (f *fakeNotion) serveMCP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		var tools []map[string]any
 		for name := range f.tools {
-			tools = append(tools, map[string]any{"name": name, "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}, "query_type": map[string]any{"type": "string"}}}})
+			props := map[string]any{"query": map[string]any{"type": "string"}, "query_type": map[string]any{"type": "string"}}
+			if names, ok := f.schemas[name]; ok {
+				props = map[string]any{}
+				for _, n := range names {
+					props[n] = map[string]any{"type": "string"}
+				}
+			}
+			tools = append(tools, map[string]any{"name": name, "inputSchema": map[string]any{"type": "object", "properties": props}})
 		}
 		f.calls["tools/list"]++
 		f.mu.Unlock()

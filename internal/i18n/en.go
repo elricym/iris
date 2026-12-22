@@ -314,5 +314,6 @@ var en = map[string]string{
 	"Notion 授权已在其他窗口中更换，请重试":                                                  "The Notion authorization was replaced in another window. Try again.",
 	"无法使用 Notion 本地缓存：%v":                                                     "Cannot use the local Notion cache: %v",
 	"无法安全保存 Notion 凭证：~/.iris/credentials 是符号链接、权限不安全或位于 Git 仓库中":             "Cannot store Notion credentials safely: ~/.iris/credentials is a symlink, has unsafe permissions, or is inside a Git repository",
+	"这是一个数据库，不是页面：请在侧栏中展开它查看其中的条目":                                            "This is a database, not a page. Expand it in the sidebar to see its entries.",
 	"Notion 连接已更换，请重试":                                                        "The Notion connection changed. Try again.",
 }

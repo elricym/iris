@@ -49,6 +49,10 @@ type browser interface {
 	// listing is exhaustive (REST) or a best-effort sample (MCP search).
 	listRoots(ctx context.Context, workspace string) (roots []datasource.RemoteItem, complete bool, err error)
 	refresh(ctx context.Context, id string, known time.Time, want refreshWant) (nodeSnapshot, error)
+	// browse lists mountable pages and databases (query "" = a default list).
+	browse(ctx context.Context, query string) ([]datasource.RemoteItem, error)
+	// entries lists a database's pages.
+	entries(ctx context.Context, dbID string) ([]datasource.RemoteItem, bool, error)
 }
 
 // cacheScope derives the local cache directory name for one stored
@@ -134,6 +138,41 @@ func (p *Provider) refreshNode(ctx context.Context, rawID string, known time.Tim
 		snap.Item.ID = id
 	}
 	return snap, scope, err
+}
+
+// Browse lists pages and databases the user can mount: matches for query,
+// or (query "") a default list of favorite, private and recent pages plus
+// databases. Database entries are included, marked by ParentID.
+func (p *Provider) Browse(ctx context.Context, query string) ([]datasource.RemoteItem, error) {
+	var items []datasource.RemoteItem
+	_, err := p.browse(ctx, func(d driver, _ datasource.AuthInfo) error {
+		var err error
+		items, err = d.browse(ctx, query)
+		return err
+	})
+	if items == nil {
+		items = []datasource.RemoteItem{}
+	}
+	return items, err
+}
+
+// DatabaseEntries lists the pages of a database (or data source).
+func (p *Provider) DatabaseEntries(ctx context.Context, rawID string) ([]datasource.RemoteItem, bool, error) {
+	id, ok := NormalizeID(rawID)
+	if !ok {
+		return nil, false, userErr(ErrInaccessible, i18n.T("无效的 Notion 页面 ID 或链接"))
+	}
+	var items []datasource.RemoteItem
+	var truncated bool
+	_, err := p.browse(ctx, func(d driver, _ datasource.AuthInfo) error {
+		var err error
+		items, truncated, err = d.entries(ctx, id)
+		return err
+	})
+	if items == nil {
+		items = []datasource.RemoteItem{}
+	}
+	return items, truncated, err
 }
 
 // ListRoots returns the top-level pages and databases of the workspace.
@@ -396,6 +435,32 @@ func (p mcpListedPage) parent() (kind, id string) {
 	return "page", pid
 }
 
+// item converts a listed page (live results carry url, title, type and,
+// for database entries, parent_data_source_url, but no id or edit time).
+func (p mcpListedPage) item() (datasource.RemoteItem, bool) {
+	id, ok := NormalizeID(p.ID)
+	if !ok {
+		id, ok = NormalizeID(p.URL)
+	}
+	if !ok {
+		return datasource.RemoteItem{}, false
+	}
+	kind := kindPage
+	switch strings.ToLower(firstNonEmpty(p.Type, p.Object)) {
+	case "database", "data_source", "data-source", "collection":
+		kind = kindDatabase
+	}
+	it := datasource.RemoteItem{ID: id, Kind: kind, Title: strings.TrimSpace(p.Title), URL: cleanURL(p.URL, id), Path: parsePath(p.Path, p.Title)}
+	it.EditedAt, it.EditedLabel = parseTimestamp(p.Timestamp)
+	if it.EditedAt.IsZero() && len(p.LastEditedTime) > 0 {
+		it.EditedAt, it.EditedLabel = parseTimestamp(p.LastEditedTime)
+	}
+	if ds, ok := NormalizeID(p.ParentDataSourceURL); ok {
+		it.ParentID = ds
+	}
+	return it, true
+}
+
 func parseMCPListPages(res *mcpclient.CallToolResult) ([]mcpListedPage, string, error) {
 	for _, p := range toolPayloads(res) {
 		var doc map[string]json.RawMessage
@@ -412,7 +477,7 @@ func parseMCPListPages(res *mcpclient.CallToolResult) ([]mcpListedPage, string, 
 				continue
 			}
 			var next string
-			for _, k := range []string{"next_cursor", "nextCursor", "cursor"} {
+			for _, k := range []string{"nextCursor", "next_cursor", "cursor"} {
 				if json.Unmarshal(doc[k], &next) == nil && next != "" {
 					break
 				}
@@ -441,28 +506,42 @@ func (d *mcpDriver) listPages(ctx context.Context, workspace string) ([]datasour
 		}
 	}
 	var pages []mcpListedPage
-	cursor := ""
-	for run := 0; run < mcpListPagesMaxRuns; run++ {
-		args := map[string]any{}
-		if schemaHasProperty(schema, "page_size") {
-			args["page_size"] = mcpRootSearchLimit
+	// The live tool requires a "source"; the private section holds the
+	// user's own top-level pages, favorites the pages they care about.
+	sources := []string{""}
+	if schemaHasProperty(schema, "source") {
+		sources = []string{"private", "favorites"}
+	}
+	for _, source := range sources {
+		cursor := ""
+		for run := 0; run < mcpListPagesMaxRuns; run++ {
+			args := map[string]any{}
+			if source != "" {
+				args["source"] = source
+			}
+			switch {
+			case schemaHasProperty(schema, "limit"):
+				args["limit"] = mcpRootSearchLimit
+			case schemaHasProperty(schema, "page_size"):
+				args["page_size"] = mcpRootSearchLimit
+			}
+			if cursor != "" && cursorArg != "" {
+				args[cursorArg] = cursor
+			}
+			res, err := d.call(ctx, toolListPages, args)
+			if err != nil {
+				return nil, err
+			}
+			batch, next, err := parseMCPListPages(res)
+			if err != nil {
+				return nil, err
+			}
+			pages = append(pages, batch...)
+			if next == "" || cursorArg == "" || next == cursor {
+				break
+			}
+			cursor = next
 		}
-		if cursor != "" && cursorArg != "" {
-			args[cursorArg] = cursor
-		}
-		res, err := d.call(ctx, toolListPages, args)
-		if err != nil {
-			return nil, err
-		}
-		batch, next, err := parseMCPListPages(res)
-		if err != nil {
-			return nil, err
-		}
-		pages = append(pages, batch...)
-		if next == "" || cursorArg == "" || next == cursor {
-			break
-		}
-		cursor = next
 	}
 
 	type entry struct {
@@ -540,10 +619,23 @@ func (d *mcpDriver) fetchParsed(ctx context.Context, id string) (mcpFetched, err
 
 // refresh fetches the page: with MCP one notion-fetch returns metadata,
 // children and content together, so all of it is returned.
-func (d *mcpDriver) refresh(ctx context.Context, id string, known time.Time, _ refreshWant) (nodeSnapshot, error) {
+func (d *mcpDriver) refresh(ctx context.Context, id string, known time.Time, want refreshWant) (nodeSnapshot, error) {
 	f, err := d.fetchParsed(ctx, id)
 	if err != nil {
 		return nodeSnapshot{}, err
+	}
+	if f.Item.Kind == kindDatabase {
+		// A database is a container: its children are its entries and it
+		// has no page content.
+		snap := nodeSnapshot{Item: f.Item, Changed: true}
+		if want.children {
+			entries, truncated, err := d.databaseEntries(ctx, id, f.DataSources)
+			if err != nil {
+				return nodeSnapshot{}, err
+			}
+			snap.ChildrenKnown, snap.Children, snap.Truncated = true, entries, truncated
+		}
+		return snap, nil
 	}
 	page := mcpPage(id, f)
 	return nodeSnapshot{
@@ -645,10 +737,14 @@ func (d *restDriver) refresh(ctx context.Context, id string, known time.Time, wa
 		return snap, nil
 	}
 	if item.Kind == kindDatabase {
-		// Database entries are not listed yet: the database is a leaf.
-		snap.ChildrenKnown = true
-		if want.content {
-			snap.Page = &datasource.RemotePage{Meta: datasource.RemotePageMeta{ID: id, Title: item.Title, URL: item.URL, EditedAt: item.EditedAt}}
+		// A database is a container: its children are its entries and it
+		// has no page content.
+		if want.children {
+			entries, truncated, err := d.databaseEntries(ctx, id)
+			if err != nil {
+				return nodeSnapshot{}, err
+			}
+			snap.ChildrenKnown, snap.Children, snap.Truncated = true, entries, truncated
 		}
 		return snap, nil
 	}

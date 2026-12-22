@@ -1,8 +1,7 @@
 import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Database, FileText, Lock, Plug, RefreshCw, Search, Settings2, X } from "lucide-react";
-import { AppService, type NotionNode, type NotionSidebarState } from "../mygo";
-import { DebouncedSearch, EMPTY_SEARCH, type SearchState } from "../lib/sourceSearch";
+import { ChevronRight, Database, FileText, Lock, Plug, Plus, RefreshCw, Search, Settings2, X } from "lucide-react";
+import type { NotionNode, NotionSidebarState } from "../mygo";
 import {
   ancestorsOf,
   connectionChanged,
@@ -10,14 +9,12 @@ import {
   isExpandable,
   loadExpanded,
   nodeTitle,
+  rowAction,
   saveExpanded,
   syncStatusText,
   visibleRows,
   type NotionRow,
 } from "../lib/notionTree";
-
-const REMOTE_SEARCH_DEBOUNCE_MS = 400;
-const REMOTE_SEARCH_MIN_CHARS = 2;
 
 export interface NotionSidebarTreeProps {
   state: NotionSidebarState | null;
@@ -30,21 +27,25 @@ export interface NotionSidebarTreeProps {
   onExpand: (id: string) => Promise<void>;
   onSync: () => void;
   onOpenSettings: () => void;
+  /** Opens the mount picker (optionally searching for query). */
+  onOpenPicker: (query?: string) => void;
+  /** Removes a mounted root from the sidebar. */
+  onUnmount: (id: string) => void;
 }
 
 /**
- * The sidebar's Notion section: the connected workspace as a lazily expanded,
- * read-only tree served from the local cache, with a quick filter (cached
- * titles first, then a Notion search) and a manual sync button.
+ * The sidebar's Notion section: what the user mounted (pages, whole
+ * databases, single entries) as a lazily expanded, read-only tree served from
+ * the local cache, with a quick filter over it, a manual sync button and the
+ * way into the mount picker.
  */
-export function NotionSidebarTree({ state, activeId, open, onOpenChange, onOpenPage, onExpand, onSync, onOpenSettings }: NotionSidebarTreeProps) {
+export function NotionSidebarTree({ state, activeId, open, onOpenChange, onOpenPage, onExpand, onSync, onOpenSettings, onOpenPicker, onUnmount }: NotionSidebarTreeProps) {
   useLocale();
   const connected = Boolean(state?.connected);
   const syncing = Boolean(state?.syncing);
   const [expanded, setExpanded] = useState<Set<string>>(() => loadExpanded());
   const [loading, setLoading] = useState<Set<string>>(() => new Set());
   const [filter, setFilter] = useState("");
-  const [remote, setRemote] = useState<SearchState>(EMPTY_SEARCH);
   const [now, setNow] = useState(() => Date.now());
   // Expanded nodes whose children were requested automatically (once each).
   const attempted = useRef(new Set<string>());
@@ -56,32 +57,18 @@ export function NotionSidebarTree({ state, activeId, open, onOpenChange, onOpenP
   }, []);
   useEffect(() => setNow(Date.now()), [state?.lastSyncedAt, state?.syncing]);
 
-  const searcherRef = useRef<DebouncedSearch | null>(null);
-  if (!searcherRef.current) {
-    searcherRef.current = new DebouncedSearch({
-      delayMs: REMOTE_SEARCH_DEBOUNCE_MS,
-      run: (q, signal) => AppService.searchRemoteSource.with({ signal })("notion", q),
-      onChange: (patch) => setRemote((cur) => ({ ...cur, ...patch })),
-      errorText: (err) => (err instanceof Error ? err.message : String(err)),
-    });
-  }
-  const searcher = searcherRef.current;
-  useEffect(() => () => searcher.cancel(), [searcher]);
-
   // Disconnecting or switching accounts (even while `connected` stays true)
-  // aborts the search in flight and forgets the query and its results.
+  // forgets the query and pending loads.
   const scopeKey = connected ? state?.scopeKey ?? "" : "";
   const scopeRef = useRef<string | null>(null);
   useEffect(() => {
     const changed = connectionChanged(scopeRef.current, scopeKey);
     scopeRef.current = scopeKey;
     if (!changed && connected) return;
-    searcher.cancel();
     setFilter("");
-    setRemote(EMPTY_SEARCH);
     setLoading(new Set());
     attempted.current.clear();
-  }, [connected, scopeKey, searcher]);
+  }, [connected, scopeKey]);
 
   const updateExpanded = useCallback((fn: (cur: Set<string>) => Set<string>) => {
     setExpanded((cur) => {
@@ -151,17 +138,8 @@ export function NotionSidebarTree({ state, activeId, open, onOpenChange, onOpenP
     }
   }, [connected, filter, rows, loading, load]);
 
-  const changeFilter = (value: string) => {
-    setFilter(value);
-    if (value.trim().length >= REMOTE_SEARCH_MIN_CHARS) searcher.input(value);
-    else {
-      searcher.cancel();
-      setRemote(EMPTY_SEARCH);
-    }
-  };
-
-  const localIds = useMemo(() => new Set(rows.map((r) => r.node.id)), [rows]);
-  const remoteHits = filter.trim() ? remote.results.filter((r) => !localIds.has(r.id)) : [];
+  const mountedIds = useMemo(() => new Set((state?.mounts ?? []).map((m) => m.id)), [state?.mounts]);
+  const hasMounts = mountedIds.size > 0;
   const workspace = state?.workspaceName || state?.accountLabel || "";
   const statusText = connected ? syncStatusText(state, now) : "";
 
@@ -188,6 +166,18 @@ export function NotionSidebarTree({ state, activeId, open, onOpenChange, onOpenP
           </span>
         ) : null}
         <div className="file-tree-actions">
+          {connected ? (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => onOpenPicker()}
+              title={tr("选择要挂载的页面或数据库")}
+              aria-label={tr("选择要挂载的页面或数据库")}
+              aria-haspopup="dialog"
+            >
+              <Plus size={13} />
+            </button>
+          ) : null}
           {connected ? (
             <button
               type="button"
@@ -233,75 +223,63 @@ export function NotionSidebarTree({ state, activeId, open, onOpenChange, onOpenP
               </div>
             ) : null}
 
-            <div className="notion-filter">
-              <Search size={12} className="notion-filter-icon" aria-hidden="true" />
-              <input
-                className="notion-filter-input"
-                type="search"
-                value={filter}
-                placeholder={tr("筛选 Notion 页面")}
-                aria-label={tr("筛选 Notion 页面")}
-                spellCheck={false}
-                onChange={(e) => changeFilter(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape" && filter) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    changeFilter("");
-                  } else if (e.key === "Enter" && filter.trim().length >= REMOTE_SEARCH_MIN_CHARS) {
-                    e.preventDefault();
-                    void searcher.submit(filter);
-                  }
-                }}
-              />
-              {filter ? (
-                <button type="button" className="notion-filter-clear" onClick={() => changeFilter("")} aria-label={tr("清空筛选词")}>
-                  <X size={11} />
+            {!hasMounts ? (
+              <div className="sidebar-init-card notion-connect-card">
+                <p>{tr("还没有挂载 Notion 内容。挂载页面、整个数据库，或数据库里的几条页面后，它们会出现在这里并定时同步。")}</p>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => onOpenPicker()}>
+                  <Plus size={12} aria-hidden="true" />
+                  {tr("选择要挂载的页面或数据库")}
                 </button>
-              ) : null}
-            </div>
-
-            <div className="notion-tree" role="tree" aria-label={tr("Notion 页面")} aria-busy={syncing}>
-              {rows.map((row) => (
-                <NotionTreeRow
-                  key={row.node.id}
-                  row={row}
-                  active={row.node.id === activeId}
-                  loading={loading.has(row.node.id)}
-                  onToggle={toggle}
-                  onOpen={onOpenPage}
-                />
-              ))}
-              {rows.length === 0 ? <TreeEmpty state={state} filter={filter} /> : null}
-            </div>
-
-            {filter.trim().length >= REMOTE_SEARCH_MIN_CHARS ? (
-              <div className="notion-remote" aria-label={tr("在 Notion 中搜索")} aria-busy={remote.loading}>
-                <div className="notion-remote-head">
-                  <span>{tr("在 Notion 中搜索")}</span>
-                  {remote.loading ? <RefreshCw size={11} className="icon-spin" aria-label={tr("正在搜索…")} /> : null}
-                </div>
-                {remote.error ? (
-                  <p className="notion-tree-hint is-error">{remote.error}</p>
-                ) : remoteHits.length > 0 ? (
-                  remoteHits.map((hit) => (
-                    <button
-                      key={hit.id}
-                      type="button"
-                      className="notion-remote-hit"
-                      onClick={() => onOpenPage(hit.id)}
-                      title={hit.path?.length ? `${hit.path.join(" › ")} › ${hit.title}` : hit.title}
-                    >
-                      {hit.kind === "database" ? <Database size={13} aria-hidden="true" /> : <FileText size={13} aria-hidden="true" />}
-                      <span className="nav-item-label">{hit.title || tr("无标题")}</span>
-                      {hit.path?.length ? <span className="notion-remote-path">{hit.path[hit.path.length - 1]}</span> : null}
-                    </button>
-                  ))
-                ) : !remote.loading && remote.query ? (
-                  <p className="notion-tree-hint">{tr("没有更多匹配的页面")}</p>
-                ) : null}
               </div>
-            ) : null}
+            ) : (
+              <>
+                <div className="notion-filter">
+                  <Search size={12} className="notion-filter-icon" aria-hidden="true" />
+                  <input
+                    className="notion-filter-input"
+                    type="search"
+                    value={filter}
+                    placeholder={tr("筛选已挂载的页面")}
+                    aria-label={tr("筛选已挂载的页面")}
+                    spellCheck={false}
+                    onChange={(e) => setFilter(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape" && filter) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setFilter("");
+                      }
+                    }}
+                  />
+                  {filter ? (
+                    <button type="button" className="notion-filter-clear" onClick={() => setFilter("")} aria-label={tr("清空筛选词")}>
+                      <X size={11} />
+                    </button>
+                  ) : null}
+                </div>
+
+                <div className="notion-tree" role="tree" aria-label={tr("Notion 页面")} aria-busy={syncing}>
+                  {rows.map((row) => (
+                    <NotionTreeRow
+                      key={row.node.id}
+                      row={row}
+                      active={row.node.id === activeId}
+                      loading={loading.has(row.node.id)}
+                      mounted={row.depth === 0 && mountedIds.has(row.node.id)}
+                      onToggle={toggle}
+                      onOpen={onOpenPage}
+                      onUnmount={onUnmount}
+                    />
+                  ))}
+                  {rows.length === 0 ? <p className="notion-tree-hint">{filter.trim() ? tr("已挂载的页面中没有匹配项") : tr("没有可访问的页面")}</p> : null}
+                </div>
+
+                <button type="button" className="notion-more" onClick={() => onOpenPicker(filter.trim() || undefined)}>
+                  <Plus size={12} aria-hidden="true" />
+                  <span className="nav-item-label">{filter.trim() ? tr("在 Notion 中查找「{0}」并挂载…", filter.trim()) : tr("挂载更多 Notion 内容…")}</span>
+                </button>
+              </>
+            )}
           </>
         )}
       </div>
@@ -309,33 +287,18 @@ export function NotionSidebarTree({ state, activeId, open, onOpenChange, onOpenP
   );
 }
 
-function TreeEmpty({ state, filter }: { state: NotionSidebarState | null; filter: string }) {
-  if (filter.trim()) return <p className="notion-tree-hint">{tr("已缓存的页面中没有匹配项")}</p>;
-  if (!state?.rootsLoaded) {
-    return (
-      <p className="notion-tree-hint" role="status">
-        {state?.syncing ? (
-          <>
-            <RefreshCw size={11} className="icon-spin" aria-hidden="true" /> {tr("正在加载 Notion 页面…")}
-          </>
-        ) : (
-          tr("尚未同步。点击同步按钮加载页面。")
-        )}
-      </p>
-    );
-  }
-  return <p className="notion-tree-hint">{tr("没有可访问的页面")}</p>;
-}
-
 interface NotionTreeRowProps {
   row: NotionRow;
   active: boolean;
   loading: boolean;
+  /** A mounted root: offers "remove from sidebar". */
+  mounted: boolean;
   onToggle: (node: NotionNode) => void;
   onOpen: (id: string) => void;
+  onUnmount: (id: string) => void;
 }
 
-function NotionTreeRow({ row, active, loading, onToggle, onOpen }: NotionTreeRowProps) {
+function NotionTreeRow({ row, active, loading, mounted, onToggle, onOpen, onUnmount }: NotionTreeRowProps) {
   const { node, depth, expanded } = row;
   const title = nodeTitle(node);
   const expandable = isExpandable(node);
@@ -370,7 +333,8 @@ function NotionTreeRow({ row, active, loading, onToggle, onOpen }: NotionTreeRow
       <button
         type="button"
         className="notion-row-main"
-        onClick={() => onOpen(node.id)}
+        // A database is a container: clicking it expands it, it never opens as a page.
+        onClick={() => (rowAction(node) === "toggle" ? onToggle(node) : onOpen(node.id))}
         onKeyDown={(e) => {
           if (e.key === "ArrowRight" && expandable && !expanded) {
             e.preventDefault();
@@ -381,7 +345,8 @@ function NotionTreeRow({ row, active, loading, onToggle, onOpen }: NotionTreeRow
           }
         }}
         aria-current={active ? "page" : undefined}
-        title={node.inaccessible ? tr("{0}（无法访问）", title) : title}
+        aria-expanded={isDatabase && expandable ? expanded : undefined}
+        title={node.inaccessible ? tr("{0}（无法访问）", title) : isDatabase ? tr("{0}（数据库，展开查看条目）", title) : title}
       >
         {node.inaccessible ? (
           <Lock size={13} className="notion-row-icon" aria-hidden="true" />
@@ -392,6 +357,11 @@ function NotionTreeRow({ row, active, loading, onToggle, onOpen }: NotionTreeRow
         )}
         <span className="nav-item-label">{title}</span>
       </button>
+      {mounted ? (
+        <button type="button" className="notion-unmount" onClick={() => onUnmount(node.id)} title={tr("从侧栏移除（取消挂载）")} aria-label={tr("取消挂载 {0}", title)}>
+          <X size={11} />
+        </button>
+      ) : null}
     </div>
   );
 }
