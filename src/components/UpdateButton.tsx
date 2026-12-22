@@ -46,7 +46,7 @@ export function UpdateButton({
   );
 
   if (status === "available" && latestVersion) {
-    const title = tr("Iris {0} 已发布{1}。选择此项可在后台下载更新。", versionTag, currentTag ? tr("（当前版本：{0}）", currentTag) : "");
+    const title = tr("Iris {0} 已发布{1}。选择此项将下载更新，完成后自动保存草稿并重启。", versionTag, currentTag ? tr("（当前版本：{0}）", currentTag) : "");
     return (
       <button type="button" className={`${base} update-btn-available`} onClick={onDownload} title={title} aria-label={title}>
         <ArrowUpCircle size={13} aria-hidden="true" />

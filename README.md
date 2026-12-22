@@ -91,7 +91,7 @@ Each **draft** has a separate branch (`task/<time>-<title>`) and Git worktree un
 
 - Immersive macOS title bar, light and dark themes, and left and right sidebars you can resize (widths are remembered).
 - In a narrow window, opening the right panel collapses the left sidebar so the text keeps a comfortable width.
-- In-app updates, verified with Ed25519 signatures, with delta patches.
+- In-app updates, verified with Ed25519 signatures, with delta patches. Iris checks every 30 minutes; one click downloads the update and restarts.
 
 ---
 

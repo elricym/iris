@@ -626,7 +626,7 @@
   "等待同步": "Waiting to sync",
   "从远程仓库同步最新正式版": "Sync the latest version from the remote repository",
   "关闭提示": "Dismiss notification",
-  "Iris {0} 已发布{1}。选择此项可在后台下载更新。": "Iris {0} is available{1}. Select to download the update in the background.",
+  "Iris {0} 已发布{1}。选择此项将下载更新，完成后自动保存草稿并重启。": "Iris {0} is available{1}. Select to download it, then save drafts and restart automatically.",
   "（当前版本：{0}）": " (current version: {0})",
   "更新到 {0}": "Update to {0}",
   "更新": "Update",

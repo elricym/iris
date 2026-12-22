@@ -274,3 +274,37 @@ func TestManagerBackgroundLoopTriggersCheck(t *testing.T) {
 	}
 	t.Fatal("background loop did not trigger initial update check")
 }
+
+func TestManagerChecksEveryHalfHourByDefault(t *testing.T) {
+	m := NewManager(Options{Backend: &fakeBackend{enabled: true, currentVersion: "0.1.10"}})
+	if m.checkInterval != 30*time.Minute {
+		t.Fatalf("expected a 30m default check interval, got %s", m.checkInterval)
+	}
+}
+
+func TestManagerBackgroundLoopFindsReleasePublishedLater(t *testing.T) {
+	var calls atomic.Int32
+	fb := &fakeBackend{
+		enabled:        true,
+		currentVersion: "0.1.10",
+		checkFn: func(ctx context.Context) (Release, error) {
+			if calls.Add(1) < 3 {
+				return nil, nil
+			}
+			return &fakeRelease{version: "0.1.11"}, nil
+		},
+	}
+	m := NewManager(Options{Backend: fb, InitialDelay: time.Millisecond, CheckInterval: 5 * time.Millisecond})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.StartBackgroundLoop(ctx)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if st := m.State(); st.Status == StatusAvailable && st.LatestVersion == "0.1.11" {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("background loop did not surface the later release, state %+v", m.State())
+}

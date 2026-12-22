@@ -125,6 +125,9 @@ func (mygoBackend) Relaunch() {
 	})
 }
 
+// DefaultCheckInterval is how often a running app silently looks for a newer release.
+const DefaultCheckInterval = 30 * time.Minute
+
 // Options configures a Manager instance.
 type Options struct {
 	Backend          Backend
@@ -164,7 +167,7 @@ func NewManager(opts Options) *Manager {
 	}
 	checkInterval := opts.CheckInterval
 	if checkInterval <= 0 {
-		checkInterval = 6 * time.Hour
+		checkInterval = DefaultCheckInterval
 	}
 	progressInterval := opts.ProgressInterval
 	if progressInterval <= 0 {
