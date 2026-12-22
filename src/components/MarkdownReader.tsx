@@ -1,9 +1,11 @@
 import { readerLineTarget } from "../lib/readerNotes";
 import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
-import React, { useEffect, useImperativeHandle, useMemo, useRef } from "react";
+import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { marked, Renderer, type Token, type Tokens, type TokensList } from "marked";
 import DOMPurify from "dompurify";
 import { MarkdownCodeBlock } from "./CodeBlock";
+import { ImageLightbox } from "./ImageLightbox";
+import { constrainReaderImage, readerImageFromTarget, type ReaderImage } from "../lib/readerImages";
 import type { OutlineHeading, OutlineSymbolKind } from "../lib/codeOutline";
 
 export type { OutlineHeading, OutlineSymbolKind };
@@ -82,8 +84,21 @@ function tokenHasCodeBlock(token: Token): boolean {
   return false;
 }
 
+// The reader's own sanitizer instance, so its image hook never affects other
+// DOMPurify users.
+let readerPurifier: ReturnType<typeof DOMPurify> | null = null;
+function purifier(): ReturnType<typeof DOMPurify> {
+  if (!readerPurifier) {
+    readerPurifier = DOMPurify(window);
+    readerPurifier.addHook("afterSanitizeAttributes", (node) => {
+      if (node.nodeName === "IMG") constrainReaderImage(node as Element);
+    });
+  }
+  return readerPurifier;
+}
+
 function sanitizeHtml(raw: string): string {
-  return DOMPurify.sanitize(raw, {
+  return purifier().sanitize(raw, {
     ADD_TAGS: ["button"],
     ADD_ATTR: ["data-wikilink", "data-file-href", "type", "class", "id", "target", "rel"],
   });
@@ -189,6 +204,7 @@ function renderSegments(segments: RenderedSegment[], keyPrefix = "seg"): React.R
 export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownReaderProps>(
   function MarkdownReader({ annotationProps, content, onWikiLink, onOpenExternalURL, onRelativeLink }, ref) {
     const scrollRef = useRef<HTMLDivElement>(null);
+    const [lightbox, setLightbox] = useState<ReaderImage | null>(null);
 
     const scrollToElement = (el: HTMLElement) => {
       const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -318,6 +334,12 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
 
     const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
       const targetEl = e.target as HTMLElement;
+      const image = readerImageFromTarget(targetEl);
+      if (image) {
+        e.preventDefault();
+        setLightbox(image);
+        return;
+      }
       const wikiBtn = targetEl.closest<HTMLButtonElement>("[data-wikilink]");
       if (wikiBtn?.dataset.wikilink) {
         e.preventDefault();
@@ -353,16 +375,25 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
       }
     };
 
+    const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const image = (e.target as HTMLElement).tagName === "IMG" ? readerImageFromTarget(e.target) : null;
+      if (!image) return;
+      e.preventDefault();
+      setLightbox(image);
+    };
+
     return (
       <>
         <div ref={scrollRef} className="document-scroll scroller doc-enter">
           <div className="document-measure">
-            <article className="markdown-prose" onClick={handleClick}>
+            <article className="markdown-prose" onClick={handleClick} onKeyDown={handleKeyDown}>
               {renderSegments(segments)}
             </article>
           </div>
         </div>
         {annotationProps && <SelectionToolbar host={scrollRef} {...annotationProps} />}
+        {lightbox ? <ImageLightbox image={lightbox} onClose={() => setLightbox(null)} /> : null}
       </>
     );
   }

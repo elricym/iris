@@ -6,12 +6,38 @@ import { NativeDialog } from "./NativeDialog";
 import { getCodeLanguageIcon } from "../lib/codeIcons";
 import { cleanSearchSnippet, isMarkdownPath } from "../lib/searchSnippet";
 
+/** Source tag of Notion hits (`SearchHit.source`, see AppService.SearchAll). */
+export const NOTION_SEARCH_SOURCE = "notion";
+
 interface SearchModalProps {
   open: boolean;
   onClose: () => void;
+  /** The local folder searched; "" searches only the mounted Notion pages. */
   rootDir: string;
   scopeLabel: string;
+  /** Mounted Notion pages are searched too (adjusts the hint text). */
+  includesNotion?: boolean;
   onSelectFile: (relPath: string, line?: number) => void;
+  /** Opens a mounted Notion page in the main pane, optionally at a line of its cached Markdown. */
+  onSelectNotionPage: (pageId: string, line?: number) => void;
+}
+
+export function isNotionHit(hit: Pick<SearchHit, "source" | "sourceId">): boolean {
+  return hit.source === NOTION_SEARCH_SOURCE && Boolean(hit.sourceId);
+}
+
+/** Routes a chosen hit: a Notion page opens in the reader, anything else as a local file. */
+export function selectSearchHit(
+  hit: SearchHit,
+  handlers: Pick<SearchModalProps, "onSelectFile" | "onSelectNotionPage">
+): void {
+  const line = hit.line > 0 ? hit.line : undefined;
+  if (isNotionHit(hit)) handlers.onSelectNotionPage(hit.sourceId!, line);
+  else handlers.onSelectFile(hit.path, line);
+}
+
+export function searchHitKey(hit: SearchHit): string {
+  return `${hit.source ?? ""}:${hit.sourceId ?? ""}:${hit.path}:${hit.line}:${hit.matchKind ?? ""}`;
 }
 
 function clipRanges(ranges: MatchRange[] | undefined, maxLen: number): MatchRange[] {
@@ -66,11 +92,124 @@ function HighlightedText({
   return <>{parts}</>;
 }
 
-function splitDirFromPath(relPath: string): { dir: string; dirRuneLen: number } {
-  const slashIdx = relPath.lastIndexOf("/");
+/**
+ * The parent part of a hit's path: the folder of a file, or the breadcrumb of
+ * a Notion page (whose title may itself contain "/"). Path is always
+ * "<dir>/<name>" or just "<name>".
+ */
+export function splitDirFromPath(relPath: string, name?: string): { dir: string; dirRuneLen: number } {
+  if (name && relPath === name) return { dir: "", dirRuneLen: 0 };
+  let slashIdx = relPath.lastIndexOf("/");
+  if (name && relPath.length > name.length && relPath.endsWith("/" + name)) {
+    slashIdx = relPath.length - name.length - 1;
+  }
   if (slashIdx <= 0) return { dir: "", dirRuneLen: 0 };
   const dir = relPath.slice(0, slashIdx);
   return { dir, dirRuneLen: Array.from(dir).length };
+}
+
+interface SearchResultsListProps {
+  id: string;
+  hits: SearchHit[];
+  activeIndex: number;
+  onHover: (idx: number) => void;
+  onSelect: (hit: SearchHit) => void;
+  optionRef?: (idx: number, el: HTMLButtonElement | null) => void;
+}
+
+/** The result rows: local files and Notion pages in one ranked list. */
+export function SearchResultsList({ id, hits, activeIndex, onHover, onSelect, optionRef }: SearchResultsListProps) {
+  const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
+  const hasFileHits = hits.some((h) => h.matchKind === "file");
+  const hasNotionHits = hits.some(isNotionHit);
+  const firstContentIdx = hits.findIndex((h) => h.matchKind === "content");
+
+  return (
+    <div id={id} className="search-results-list scroller" role="listbox">
+      {hits.length === 0 ? (
+        <div className="search-empty">
+          {tr("未找到匹配的文档。可用空格分隔文件夹名和文件名。")}
+        </div>
+      ) : (
+        hits.map((h, idx) => {
+          const notion = isNotionHit(h);
+          const HitIcon = notion ? null : getCodeLanguageIcon(h.path);
+          const { dir, dirRuneLen } = splitDirFromPath(h.path, h.name);
+          const dirRanges = clipRanges(h.pathMatches, dirRuneLen);
+          const showFileHeader = hasFileHits && idx === 0 && h.matchKind === "file";
+          const showContentDivider = idx === firstContentIdx;
+          const cleaned = !h.snippet
+            ? null
+            : notion || isMarkdownPath(h.path)
+            ? cleanSearchSnippet(h.snippet, h.snippetMatches)
+            : { text: h.snippet, ranges: h.snippetMatches ?? [] };
+          const isContentHit = h.matchKind === "content" || (h.line > 0 && Boolean(h.snippet));
+
+          return (
+            <React.Fragment key={searchHitKey(h)}>
+              {showFileHeader ? (
+                <div className="search-section-label" role="presentation">
+                  {hasNotionHits ? tr("文件与页面标题") : tr("文件名称")}
+                </div>
+              ) : null}
+              {showContentDivider ? (
+                <div className="search-section-label" role="presentation">
+                  {tr("正文")}
+                </div>
+              ) : null}
+              <button
+                ref={(el) => optionRef?.(idx, el)}
+                id={`${id}-opt-${idx}`}
+                type="button"
+                role="option"
+                aria-selected={idx === activeIndex}
+                className={`search-hit-row ${idx === activeIndex ? "selected" : ""}${notion ? " is-notion" : ""}`}
+                onMouseMove={(e) => {
+                  const last = lastPointerPosRef.current;
+                  if (last && last.x === e.clientX && last.y === e.clientY) return;
+                  lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
+                  if (activeIndex !== idx) onHover(idx);
+                }}
+                onClick={() => onSelect(h)}
+              >
+                {HitIcon ? (
+                  <HitIcon size={15} aria-hidden="true" className="search-hit-icon" />
+                ) : (
+                  <span className="notion-mark search-hit-notion-mark" aria-hidden="true">
+                    N
+                  </span>
+                )}
+                <div className="search-hit-body">
+                  <div className="search-hit-primary">
+                    <span className="search-hit-name">
+                      <HighlightedText text={h.name} ranges={h.nameMatches} />
+                    </span>
+                    {notion ? <span className="search-hit-source">Notion</span> : null}
+                    {h.matchKind === "file" && h.line > 0 ? (
+                      <span className="search-hit-line-badge">:{h.line}</span>
+                    ) : null}
+                    {dir ? (
+                      <span className="search-hit-dir" title={h.path}>
+                        <HighlightedText text={dir} ranges={dirRanges} />
+                      </span>
+                    ) : null}
+                  </div>
+                  {isContentHit && cleaned && cleaned.text ? (
+                    <div className="search-hit-snippet">
+                      {h.line > 0 ? (
+                        <span className="search-hit-line-num">{tr("第 {0} 行 ·", h.line)} </span>
+                      ) : null}
+                      <HighlightedText text={cleaned.text} ranges={cleaned.ranges} />
+                    </div>
+                  ) : null}
+                </div>
+              </button>
+            </React.Fragment>
+          );
+        })
+      )}
+    </div>
+  );
 }
 
 export function SearchModal({
@@ -78,7 +217,9 @@ export function SearchModal({
   onClose,
   rootDir,
   scopeLabel,
+  includesNotion = false,
   onSelectFile,
+  onSelectNotionPage,
 }: SearchModalProps) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -86,15 +227,14 @@ export function SearchModal({
   const inputRef = useRef<HTMLInputElement>(null);
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const navViaKeyboardRef = useRef(false);
-  const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
   const listboxId = useId();
 
   useEffect(() => {
-    if (!open || !rootDir) return;
+    if (!open) return;
     let cancelled = false;
     const delay = query.trim() === "" ? 0 : 55;
     const timer = setTimeout(() => {
-      AppService.searchFiles(rootDir, query)
+      AppService.searchAll(rootDir, query)
         .then((res) => {
           if (cancelled) return;
           setHits(res ?? []);
@@ -126,7 +266,7 @@ export function SearchModal({
   }, [activeIndex, hits]);
 
   const selectHit = (hit: SearchHit) => {
-    onSelectFile(hit.path, hit.line > 0 ? hit.line : undefined);
+    selectSearchHit(hit, { onSelectFile, onSelectNotionPage });
     onClose();
   };
 
@@ -152,8 +292,6 @@ export function SearchModal({
     }
   };
 
-  const hasFileHits = hits.some((h) => h.matchKind === "file");
-  const firstContentIdx = hits.findIndex((h) => h.matchKind === "content");
   const activeOptionId = hits[activeIndex] ? `${listboxId}-opt-${activeIndex}` : undefined;
 
   return (
@@ -177,7 +315,13 @@ export function SearchModal({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={tr("搜索文件名、路径或正文，支持空格分词和「文件:行号」定位")}
+          placeholder={
+            !rootDir
+              ? tr("搜索已挂载的 Notion 页面标题或正文")
+              : includesNotion
+              ? tr("搜索文件、Notion 页面或正文，支持空格分词和「文件:行号」定位")
+              : tr("搜索文件名、路径或正文，支持空格分词和「文件:行号」定位")
+          }
           role="combobox"
           aria-expanded={open}
           aria-controls={listboxId}
@@ -201,84 +345,16 @@ export function SearchModal({
         ) : null}
       </div>
 
-      <div id={listboxId} className="search-results-list scroller" role="listbox">
-        {hits.length === 0 ? (
-          <div className="search-empty">
-            {tr("未找到匹配的文档。可用空格分隔文件夹名和文件名。")}
-          </div>
-        ) : (
-          hits.map((h, idx) => {
-            const HitIcon = getCodeLanguageIcon(h.path);
-            const { dir, dirRuneLen } = splitDirFromPath(h.path);
-            const dirRanges = clipRanges(h.pathMatches, dirRuneLen);
-            const showFileHeader = hasFileHits && idx === 0 && h.matchKind === "file";
-            const showContentDivider = idx === firstContentIdx;
-            const cleaned = !h.snippet
-              ? null
-              : isMarkdownPath(h.path)
-              ? cleanSearchSnippet(h.snippet, h.snippetMatches)
-              : { text: h.snippet, ranges: h.snippetMatches ?? [] };
-            const isContentHit = h.matchKind === "content" || (h.line > 0 && Boolean(h.snippet));
-
-            return (
-              <React.Fragment key={`${h.path}:${h.line}:${h.matchKind ?? ""}`}>
-                {showFileHeader ? (
-                  <div className="search-section-label" role="presentation">
-                    {tr("文件名称")}
-                  </div>
-                ) : null}
-                {showContentDivider ? (
-                  <div className="search-section-label" role="presentation">
-                    {tr("正文")}
-                  </div>
-                ) : null}
-                <button
-                  ref={(el) => {
-                    optionRefs.current[idx] = el;
-                  }}
-                  id={`${listboxId}-opt-${idx}`}
-                  type="button"
-                  role="option"
-                  aria-selected={idx === activeIndex}
-                  className={`search-hit-row ${idx === activeIndex ? "selected" : ""}`}
-                  onMouseMove={(e) => {
-                    const last = lastPointerPosRef.current;
-                    if (last && last.x === e.clientX && last.y === e.clientY) return;
-                    lastPointerPosRef.current = { x: e.clientX, y: e.clientY };
-                    if (activeIndex !== idx) setActiveIndex(idx);
-                  }}
-                  onClick={() => selectHit(h)}
-                >
-                  <HitIcon size={15} aria-hidden="true" className="search-hit-icon" />
-                  <div className="search-hit-body">
-                    <div className="search-hit-primary">
-                      <span className="search-hit-name">
-                        <HighlightedText text={h.name} ranges={h.nameMatches} />
-                      </span>
-                      {h.matchKind === "file" && h.line > 0 ? (
-                        <span className="search-hit-line-badge">:{h.line}</span>
-                      ) : null}
-                      {dir ? (
-                        <span className="search-hit-dir" title={h.path}>
-                          <HighlightedText text={dir} ranges={dirRanges} />
-                        </span>
-                      ) : null}
-                    </div>
-                    {isContentHit && cleaned && cleaned.text ? (
-                      <div className="search-hit-snippet">
-                        {h.line > 0 ? (
-                          <span className="search-hit-line-num">{tr("第 {0} 行 ·", h.line)} </span>
-                        ) : null}
-                        <HighlightedText text={cleaned.text} ranges={cleaned.ranges} />
-                      </div>
-                    ) : null}
-                  </div>
-                </button>
-              </React.Fragment>
-            );
-          })
-        )}
-      </div>
+      <SearchResultsList
+        id={listboxId}
+        hits={hits}
+        activeIndex={activeIndex}
+        onHover={setActiveIndex}
+        onSelect={selectHit}
+        optionRef={(idx, el) => {
+          optionRefs.current[idx] = el;
+        }}
+      />
       <div className="search-key-hints" aria-hidden="true">
         <span>
           <kbd>↑</kbd>

@@ -1,6 +1,7 @@
 package i18n
 
 var en = map[string]string{
+	"无标题":      "Untitled",
 	"选择知识库文件夹": "Choose workspace folder",
 	"打开文件夹":    "Open folder",
 	"当前文件夹中有 AI 任务正在运行。请先停止任务，再清理草稿。": "Stop active AI tasks in this folder before removing the draft.",

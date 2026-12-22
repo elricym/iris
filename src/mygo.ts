@@ -328,6 +328,8 @@ export interface SearchHit {
   nameMatches?: MatchRange[];
   pathMatches?: MatchRange[];
   snippetMatches?: MatchRange[];
+  source?: string;
+  sourceId?: string;
 }
 
 export interface SessionMessage {
@@ -603,6 +605,13 @@ export const AppService = {
   /** RunMergeAgent launches a local AI Agent CLI (agy, claude, codex, gemini) to execute the merge prompt. */
   runMergeAgent: bind<[string, string, string, string], void>("AppService.RunMergeAgent", (taskID: string, runnerName: string, workDir: string, prompt: string) => [taskID, runnerName, workDir, prompt]),
   saveAnnotations: bind<[string, string, Annotation[]], void>("AppService.SaveAnnotations", (root: string, path: string, notes: Annotation[]) => [root, path, notes]),
+  /**
+   * SearchAll is the global search: files inside rootDir ("" for none) together with the
+   * mounted Notion pages from the local cache (titles, breadcrumbs and cached page text), ranked
+   * as one list. Notion hits carry source "notion", the page id in sourceId and the breadcrumb
+   * as path. Not connected or nothing mounted leaves the local results unchanged.
+   */
+  searchAll: bind<[string, string], SearchHit[]>("AppService.SearchAll", (rootDir: string, query: string) => [rootDir, query]),
   /** SearchFiles searches filenames and Markdown contents inside rootDir. */
   searchFiles: bind<[string, string], SearchHit[]>("AppService.SearchFiles", (rootDir: string, query: string) => [rootDir, query]),
   /**

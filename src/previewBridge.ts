@@ -1864,6 +1864,52 @@ func (s *Server) Search(query string) ([]string, error) {
       contentHits.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || a.path.localeCompare(b.path));
       return [...fileHits, ...contentHits];
     },
+    "AppService.SearchAll": (rootDir: string, query: string): SearchHit[] => {
+      const local = rootDir ? (handlers["AppService.SearchFiles"]!(rootDir, query) as SearchHit[]) : [];
+      // Mounted Notion pages: title (file tier) and cached body (content tier) substring matches.
+      const st = mockSidebar();
+      if (!st.connected) return local;
+      const docs: { id: string; title: string; dir: string; body: string | null }[] = [];
+      const seen = new Set<string>();
+      const walk = (id: string, path: string[]) => {
+        const node = st.nodes[id];
+        if (!node || seen.has(id) || node.inaccessible) return;
+        seen.add(id);
+        const title = node.title.trim() || tr("无标题");
+        if (node.kind !== "database") docs.push({ id, title, dir: path.join("/"), body: node.cached ? mockPageBody(numOf(id)) : null });
+        if (node.childrenLoaded) for (const c of node.childIds ?? []) walk(c, [...path, title]);
+      };
+      for (const id of st.rootIds) walk(id, []);
+      const q = query.trim().toLowerCase();
+      const hitOf = (d: (typeof docs)[number]): SearchHit => ({
+        path: d.dir ? `${d.dir}/${d.title}` : d.title,
+        name: d.title,
+        line: 0,
+        snippet: "",
+        source: "notion",
+        sourceId: d.id,
+      });
+      if (!q) return [...local, ...docs.slice(0, 15).map(hitOf)].slice(0, 50);
+      const titleHits: SearchHit[] = [];
+      const contentHits: SearchHit[] = [];
+      for (const d of docs) {
+        const at = d.title.toLowerCase().indexOf(q);
+        if (at >= 0) {
+          const start = Array.from(d.title.toLowerCase().slice(0, at)).length;
+          titleHits.push({ ...hitOf(d), matchKind: "file", score: 100, nameMatches: [{ start, end: start + Array.from(q).length }] });
+          continue;
+        }
+        const lines = (d.body ?? "").split("\n");
+        const idx = lines.findIndex((l) => l.toLowerCase().includes(q));
+        if (idx < 0) continue;
+        const text = (lines[idx] ?? "").trim();
+        const start = Array.from(text.toLowerCase().slice(0, text.toLowerCase().indexOf(q))).length;
+        contentHits.push({ ...hitOf(d), line: idx + 1, snippet: text, matchKind: "content", score: 25, snippetMatches: [{ start, end: start + Array.from(q).length }] });
+      }
+      const files = local.filter((h) => h.matchKind === "file");
+      const content = local.filter((h) => h.matchKind !== "file");
+      return [...files, ...titleHits, ...content, ...contentHits].slice(0, 50);
+    },
     "AppService.ResolveWikiLink": (rootDir: string, target: string) => {
       const map = filesByRoot[rootDir] ?? baseFiles;
       const t = target.toLowerCase();

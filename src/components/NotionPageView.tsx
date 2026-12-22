@@ -1,8 +1,8 @@
 import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ExternalLink, RefreshCw } from "lucide-react";
+import { ArrowLeft, ExternalLink, RefreshCw } from "lucide-react";
 import { AppService, type NotionPage, type NotionSidebarState } from "../mygo";
-import { MarkdownReader } from "./MarkdownReader";
+import { MarkdownReader, type DocumentScrollHandle } from "./MarkdownReader";
 import type { Notify } from "../lib/notify";
 import { nodeTitle, notionPageId, syncedAgo } from "../lib/notionTree";
 import { LatestRequest, isSafeNotionURL, runLatest } from "../lib/sourceSearch";
@@ -15,6 +15,13 @@ export interface NotionPageViewProps {
   /** Opens any other link in the browser. */
   onOpenExternalURL: (url: string) => void;
   onNotify: Notify;
+  /**
+   * Scrolls to a line of the page's Markdown once it is shown (a search hit
+   * in its text). A new `seq` repeats the jump on the same page.
+   */
+  jump?: { line: number; seq: number } | null;
+  /** Shows a back button (the page is open without a knowledge base around it). */
+  onClose?: () => void;
 }
 
 function errorText(err: unknown): string {
@@ -27,8 +34,10 @@ function errorText(err: unknown): string {
  * and a link to the page in Notion. Only the latest request for the latest
  * page may land, so switching pages (or leaving) never shows a stale page.
  */
-export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL, onNotify }: NotionPageViewProps) {
+export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL, onNotify, jump, onClose }: NotionPageViewProps) {
   useLocale();
+  const readerRef = useRef<DocumentScrollHandle>(null);
+  const appliedJump = useRef(0);
   const req = useRef(new LatestRequest()).current;
   const [page, setPage] = useState<NotionPage | null>(null);
   const [loading, setLoading] = useState(true);
@@ -78,6 +87,15 @@ export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL,
     void cur.load(false);
   }, [syncedEdit]);
 
+  // Jump to the matched line once the page is rendered.
+  const pageReady = Boolean(page);
+  useEffect(() => {
+    if (!pageReady || !jump || jump.line <= 0 || appliedJump.current === jump.seq) return;
+    appliedJump.current = jump.seq;
+    const frame = window.requestAnimationFrame(() => readerRef.current?.scrollToLine?.(jump.line));
+    return () => window.cancelAnimationFrame(frame);
+  }, [pageReady, jump]);
+
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
@@ -100,6 +118,12 @@ export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL,
   return (
     <section className="notion-view" aria-label={tr("Notion 页面：{0}", title)}>
       <div className="notion-view-bar">
+        {onClose ? (
+          <button type="button" className="btn btn-sm btn-ghost notion-view-back" onClick={onClose}>
+            <ArrowLeft size={13} aria-hidden="true" />
+            {tr("返回")}
+          </button>
+        ) : null}
         <span className="notion-mark" aria-hidden="true">
           N
         </span>
@@ -139,7 +163,7 @@ export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL,
 
       <div className="notion-view-body">
         {page ? (
-          <MarkdownReader key={page.id} content={page.markdown} onWikiLink={() => {}} onOpenExternalURL={handleLink} onRelativeLink={() => {}} />
+          <MarkdownReader ref={readerRef} key={page.id} content={page.markdown} onWikiLink={() => {}} onOpenExternalURL={handleLink} onRelativeLink={() => {}} />
         ) : loading ? (
           <div className="document-scroll notion-view-status" role="status">
             <RefreshCw size={14} className="icon-spin" aria-hidden="true" />
