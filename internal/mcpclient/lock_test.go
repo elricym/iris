@@ -256,3 +256,75 @@ func TestFileLockerRetriesWhenLockFileReplaced(t *testing.T) {
 		t.Fatalf("replacement lock file is not held (ok=%v err=%v)", ok, err)
 	}
 }
+
+// TestFileLockerRetriesWhenLockDirectoryReplaced: while we wait on a lock
+// held by another process, the whole lock directory is renamed away and
+// recreated. After the OS lock is granted on the file in the orphaned
+// directory, Lock must notice and lock the file in the replacement directory.
+func TestFileLockerRetriesWhenLockDirectoryReplaced(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cannot rename a directory with open files on Windows")
+	}
+	base := realTempDir(t)
+	dir := filepath.Join(base, "locks")
+	path := filepath.Join(dir, "d.lock")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestFileLockerHelperProcess$")
+	cmd.Env = append(os.Environ(), "IRIS_LOCK_HELPER_PATH="+path)
+	stdin, _ := cmd.StdinPipe()
+	stdout, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || line != "locked\n" {
+		t.Fatalf("helper did not lock: %q %v", line, err)
+	}
+
+	polling := make(chan struct{}, 1)
+	testLockPollHook = func(string) {
+		select {
+		case polling <- struct{}{}:
+		default:
+		}
+	}
+	t.Cleanup(func() { testLockPollHook = nil })
+
+	l, _ := NewFileLocker(path)
+	type result struct {
+		unlock func()
+		err    error
+	}
+	got := make(chan result, 1)
+	go func() {
+		u, err := l.Lock(context.Background())
+		got <- result{u, err}
+	}()
+	<-polling // pinned the original directory and waiting for its lock file
+
+	if err := os.Rename(dir, filepath.Join(base, "locks.old")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	replacement, _ := os.Stat(dir)
+	stdin.Close() // helper releases the lock inside the orphaned directory
+
+	r := <-got
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	defer r.unlock()
+	if cur, _ := os.Stat(dir); !os.SameFile(cur, replacement) {
+		t.Fatal("unexpected directory at lock path")
+	}
+	// The waiter must hold the lock file in the replacement directory.
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatalf("no lock file in the replacement directory: %v", err)
+	}
+	defer f.Close()
+	if ok, err := tryLockFile(f); err != nil || ok {
+		t.Fatalf("lock in the replacement directory is not held (ok=%v err=%v)", ok, err)
+	}
+}

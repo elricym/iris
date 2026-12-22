@@ -63,6 +63,16 @@ func TestCanonicalResource(t *testing.T) {
 			t.Errorf("CanonicalResource(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
+	// Escaped separators stay escaped and distinct; escape case is normalized.
+	escaped, _ := CanonicalResource("https://mcp.example/tenant%2Fadmin/mcp")
+	plain, _ := CanonicalResource("https://mcp.example/tenant/admin/mcp")
+	lower, _ := CanonicalResource("https://MCP.example/tenant%2fadmin/mcp/")
+	if escaped == plain {
+		t.Fatalf("%%2F and / canonicalize alike: %q", escaped)
+	}
+	if escaped != "https://mcp.example/tenant%2Fadmin/mcp" || lower != escaped {
+		t.Fatalf("escaped = %q, lower-hex = %q", escaped, lower)
+	}
 }
 
 func TestValidateEndpoint(t *testing.T) {

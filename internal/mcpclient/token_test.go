@@ -718,3 +718,60 @@ func TestRevokeWithUnreadableStoreNeverClaimsRemoteSuccess(t *testing.T) {
 		t.Fatalf("result %+v", res)
 	}
 }
+
+// Escaped and unescaped path separators name different MCP servers.
+func TestEscapedSeparatorResourcesAreDistinct(t *testing.T) {
+	fa := newFakeAS(t)
+	plain := fa.srv.URL + "/tenant/admin/mcp"
+	escaped := fa.srv.URL + "/tenant%2Fadmin/mcp"
+
+	g := fa.login(t)
+	g.Resource = plain
+	if !g.BoundTo(plain) || g.BoundTo(escaped) {
+		t.Fatal("BoundTo conflates /tenant/admin and /tenant%2Fadmin")
+	}
+
+	st := &recordingStore{}
+	_ = st.MemoryTokenStore.Save(context.Background(), g)
+	m, err := NewTokenManager(st, TokenManagerOptions{Resource: plain, HTTPClient: fa.srv.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// NewClient: tokens for the plain path are never sent to the escaped one.
+	var hits atomic.Int32
+	other := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer other.Close()
+	if _, err := NewClient(strings.Replace(escaped, fa.srv.URL, other.URL, 1), ClientOptions{TokenSource: m}); !errors.Is(err, ErrResourceMismatch) {
+		t.Fatalf("NewClient = %v", err)
+	}
+	if _, err := NewClient(escaped, ClientOptions{TokenSource: m}); !errors.Is(err, ErrResourceMismatch) {
+		t.Fatalf("NewClient same host = %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatal("mismatched endpoint was contacted")
+	}
+
+	// Revoke: a grant for the escaped path is foreign and left untouched.
+	if _, err := m.Info(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	foreign := g.clone()
+	foreign.Resource = escaped
+	foreign.AccessToken, foreign.RefreshToken = "esc-access", "esc-refresh"
+	_ = st.MemoryTokenStore.Save(context.Background(), foreign)
+	res, err := m.Revoke(context.Background())
+	if !errors.Is(err, ErrResourceMismatch) || !res.ForeignGrantKept {
+		t.Fatalf("revoke = %+v, %v", res, err)
+	}
+	if s := storedGrant(t, st); s.Resource != escaped || s.RefreshToken != "esc-refresh" {
+		t.Fatalf("escaped-path grant was modified: %+v", s)
+	}
+	fa.mu.Lock()
+	defer fa.mu.Unlock()
+	for _, tok := range fa.revokedTokens {
+		if strings.HasPrefix(tok, "esc-") {
+			t.Fatalf("escaped-path token %q was revoked", tok)
+		}
+	}
+}

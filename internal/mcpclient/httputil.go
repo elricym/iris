@@ -80,8 +80,12 @@ func validateEndpoint(raw string, allowHTTPLoopback bool) (*url.URL, error) {
 }
 
 // CanonicalResource returns the RFC 8707 canonical resource identifier for an
-// MCP server URL: lower-case scheme and host, no fragment, no default port and
-// no trailing slash (except for the bare origin).
+// MCP server URL: lower-case scheme and host, no default port, no userinfo,
+// no fragment and no trailing slash (except for the bare origin).
+//
+// The path is kept in its escaped form (percent-escapes normalized to upper
+// case hex), so an escaped separator stays distinct: /tenant%2Fadmin/mcp and
+// /tenant/admin/mcp are different resources and never canonicalize alike.
 func CanonicalResource(serverURL string) (string, error) {
 	u, err := url.Parse(serverURL)
 	if err != nil {
@@ -90,25 +94,43 @@ func CanonicalResource(serverURL string) (string, error) {
 	if !u.IsAbs() || u.Host == "" {
 		return "", fmt.Errorf("MCP server URL %q must be absolute", serverURL)
 	}
-	u.Scheme = strings.ToLower(u.Scheme)
+	scheme := strings.ToLower(u.Scheme)
 	host := strings.ToLower(u.Hostname())
 	port := u.Port()
-	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
 		port = ""
 	}
-	if port != "" {
-		u.Host = net.JoinHostPort(host, port)
-	} else if strings.Contains(host, ":") {
-		u.Host = "[" + host + "]"
-	} else {
-		u.Host = host
+	switch {
+	case port != "":
+		host = net.JoinHostPort(host, port)
+	case strings.Contains(host, ":"):
+		host = "[" + host + "]"
 	}
-	u.Fragment = ""
-	u.RawFragment = ""
-	u.User = nil
-	u.Path = strings.TrimSuffix(u.Path, "/")
-	u.RawPath = ""
-	return u.String(), nil
+	out := scheme + "://" + host + strings.TrimSuffix(upperEscapes(u.EscapedPath()), "/")
+	if u.RawQuery != "" {
+		out += "?" + u.RawQuery
+	}
+	return out, nil
+}
+
+// upperEscapes rewrites percent-escapes with upper-case hex (RFC 3986 §6.2.2.1).
+func upperEscapes(p string) string {
+	b := []byte(p)
+	for i := 0; i+2 < len(b); i++ {
+		if b[i] == '%' {
+			b[i+1] = toUpperHex(b[i+1])
+			b[i+2] = toUpperHex(b[i+2])
+			i += 2
+		}
+	}
+	return string(b)
+}
+
+func toUpperHex(c byte) byte {
+	if c >= 'a' && c <= 'f' {
+		return c - 'a' + 'A'
+	}
+	return c
 }
 
 // readBounded reads at most limit bytes and reports an error if the body is larger.

@@ -77,7 +77,7 @@ const lockPollInterval = 15 * time.Millisecond
 // testLockPollHook, when set by tests, runs on each wait for a busy OS lock.
 var testLockPollHook func(path string)
 
-// errLockFileReplaced makes Lock retry on the file that is now in place.
+// errLockFileReplaced makes Lock retry on the file/directory now in place.
 var errLockFileReplaced = errors.New("lock file replaced")
 
 func (l *FileLocker) Lock(ctx context.Context) (func(), error) {
@@ -86,31 +86,19 @@ func (l *FileLocker) Lock(ctx context.Context) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	dir, err := securefs.PrepareDir(filepath.Dir(l.path))
-	if err != nil {
-		unlockLocal()
-		return nil, fmt.Errorf("mcpclient: lock directory: %w", err)
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		unlockLocal()
-		return nil, fmt.Errorf("mcpclient: lock directory: %w", err)
-	}
 	name := filepath.Base(l.path)
 	for {
-		f, err := l.acquire(ctx, root, name)
-		if errors.Is(err, errLockFileReplaced) && ctx.Err() == nil {
-			continue
+		f, err := l.lockOnce(ctx, name)
+		if errors.Is(err, errLockFileReplaced) {
+			if ctx.Err() == nil {
+				continue // the file or directory moved: lock what is there now
+			}
+			err = ctx.Err()
 		}
 		if err != nil {
-			root.Close()
 			unlockLocal()
-			if errors.Is(err, errLockFileReplaced) {
-				err = ctx.Err()
-			}
 			return nil, err
 		}
-		root.Close()
 		var once sync.Once
 		return func() {
 			once.Do(func() {
@@ -120,6 +108,46 @@ func (l *FileLocker) Lock(ctx context.Context) (func(), error) {
 			})
 		}, nil
 	}
+}
+
+// lockOnce validates and pins the lock directory, takes the OS lock on the
+// file inside it, and then re-verifies that the directory path still names
+// the pinned directory. If the directory was renamed or recreated while we
+// waited, the lock is released and errLockFileReplaced asks for a retry, so a
+// waiter can never end up holding a lock in an orphaned directory.
+func (l *FileLocker) lockOnce(ctx context.Context, name string) (*os.File, error) {
+	dir, err := securefs.PrepareDir(filepath.Dir(l.path))
+	if err != nil {
+		return nil, fmt.Errorf("mcpclient: lock directory: %w", err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("mcpclient: lock directory: %w", err)
+	}
+	defer root.Close()
+	pinned, err := root.Stat(".")
+	if err != nil {
+		return nil, fmt.Errorf("mcpclient: lock directory: %w", err)
+	}
+	if !sameDir(dir, pinned) {
+		return nil, errLockFileReplaced
+	}
+	f, err := l.acquire(ctx, root, name)
+	if err != nil {
+		return nil, err
+	}
+	if !sameDir(dir, pinned) {
+		unlockFile(f)
+		f.Close()
+		return nil, errLockFileReplaced
+	}
+	return f, nil
+}
+
+// sameDir reports whether path is still (not a symlink to) the pinned directory.
+func sameDir(path string, pinned os.FileInfo) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.Mode()&os.ModeSymlink == 0 && fi.IsDir() && os.SameFile(fi, pinned)
 }
 
 // acquire opens the lock file, takes the OS lock and verifies the directory
