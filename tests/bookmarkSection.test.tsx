@@ -7,8 +7,8 @@ import type { BookmarkFolder } from "../src/lib/reading";
 afterEach(() => setLocale("zh-CN"));
 
 const render = (bookmarks: string[], folders: BookmarkFolder[], open = true) => renderToStaticMarkup(
-  <BookmarkSection root="main" bookmarks={bookmarks} folders={folders} activePath="" open={open}
-    onOpenChange={() => {}} onSelect={() => {}} onRemove={() => {}} onChanged={() => {}} />
+  <BookmarkSection root="main" bookmarks={bookmarks} folders={folders} activePath="" dropTarget={null} open={open}
+    onOpenChange={() => {}} onSelect={() => {}} onBookmarkPointerDown={() => {}} onRemove={() => {}} onChanged={() => {}} />
 );
 
 test("filed bookmarks appear once, inside their folder, before unfiled ones", () => {

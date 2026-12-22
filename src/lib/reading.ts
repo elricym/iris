@@ -50,6 +50,11 @@ export function readingStore(storage: () => Pick<Storage, "getItem" | "setItem" 
   return {
     bookmarks,
     folders,
+    /** Whether dropping the file there would add a bookmark or change its folder. */
+    canFile(root: string, path: string, folder: string | null) {
+      if (!bookmarks(root).includes(path)) return true;
+      return (folders(root).find(f => f.paths.includes(path))?.name ?? null) !== folder;
+    },
     toggle(root: string, path: string) {
       const paths = bookmarks(root);
       const removing = paths.includes(path);

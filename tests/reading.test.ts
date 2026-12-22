@@ -114,3 +114,15 @@ test("damaged folder data is ignored without affecting bookmarks", () => {
   expect(store.folders("main")).toEqual([]);
   expect(store.bookmarks("main")).toEqual(["a.md"]);
 });
+
+test("dropping a file is only useful when it adds a bookmark or changes its folder", () => {
+  const { store } = fixture();
+  store.createFolder("main", "One");
+  expect(store.canFile("main", "a.md", null)).toBe(true);
+  expect(store.canFile("main", "a.md", "One")).toBe(true);
+  store.toggle("main", "a.md");
+  expect(store.canFile("main", "a.md", null)).toBe(false);
+  store.moveToFolder("main", "a.md", "One");
+  expect(store.canFile("main", "a.md", "One")).toBe(false);
+  expect(store.canFile("main", "a.md", null)).toBe(true);
+});

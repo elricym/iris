@@ -68,7 +68,8 @@ import {
   recentDrafts,
 } from "./lib/drafts";
 import { WorktreeStatusPage } from "./components/WorktreeStatusPage";
-import { BookmarkSection } from "./components/BookmarkSection";
+import { anchorBelow, BookmarkFolderPicker, type MenuAnchor } from "./components/BookmarkFolderPicker";
+import { BOOKMARK_DROP_ATTR, BookmarkSection } from "./components/BookmarkSection";
 import { FileTree, type InlineCreateState } from "./components/FileTree";
 import { IrisLogo } from "./components/IrisLogo";
 import {
@@ -380,6 +381,8 @@ export function App() {
   }, []);
 
   const [files, setFiles] = useState<FileNode[]>([]);
+  const filesRef = useRef(files);
+  filesRef.current = files;
   const [splitState, setSplitState] = useState<SplitState>(() => initialSplitState());
   const splitStateRef = useRef(splitState);
   splitStateRef.current = splitState;
@@ -404,6 +407,7 @@ export function App() {
     x: number;
     y: number;
     hoverSide: PaneSide | null;
+    bookmarkFolder: string | null;
   } | null>(null);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -557,11 +561,20 @@ export function App() {
   const bookmarks = useMemo(() => reading.bookmarks(activeRootDir), [activeRootDir, bookmarkVersion]);
   const bookmarkFolders = useMemo(() => reading.folders(activeRootDir), [activeRootDir, bookmarkVersion]);
   const bookmarked = bookmarks.includes(activeFile);
+  const [folderPicker, setFolderPicker] = useState<{ root: string; path: string; anchor: MenuAnchor } | null>(null);
   function toggleBookmark(path: string) {
     if (!bookmarks.includes(path)) setBookmarksOpen(true);
     reading.toggle(activeRootDir, path);
     setBookmarkVersion(v => v + 1);
   }
+  const fileBookmark = useCallback((path: string, folder: string | null) => {
+    const root = activeRootDirRef.current;
+    if (!reading.canFile(root, path, folder)) return;
+    if (!reading.bookmarks(root).includes(path)) reading.toggle(root, path);
+    reading.moveToFolder(root, path, folder);
+    setBookmarksOpen(true);
+    setBookmarkVersion(v => v + 1);
+  }, []);
 
   const currentFile = useRef({ activeRootDir, activeFile });
   currentFile.current = { activeRootDir, activeFile };
@@ -2727,6 +2740,10 @@ export function App() {
       const startY = e.clientY;
       let active = false;
       let latestHover: PaneSide | null = null;
+      // Bookmark folder under the pointer: "" is unfiled, null is no folder.
+      let latestFolder: string | null = null;
+      let pointer = { x: startX, y: startY };
+      let scrollTimer: number | undefined;
 
       const suppressClick = (ev: MouseEvent) => {
         ev.preventDefault();
@@ -2739,6 +2756,7 @@ export function App() {
         window.removeEventListener("pointercancel", onCancel, true);
         window.removeEventListener("keydown", onKeyDown, true);
         window.removeEventListener("blur", onBlur);
+        window.clearInterval(scrollTimer);
         internalDragCleanupRef.current = null;
         document.documentElement.classList.remove("is-file-dragging");
 
@@ -2748,14 +2766,45 @@ export function App() {
           window.setTimeout(() => {
             window.removeEventListener("click", suppressClick, true);
           }, 200);
-          if (!cancelled && latestHover) {
-            if (payload.kind === "tree-file") {
+          if (!cancelled && payload.kind === "tree-file" && latestFolder !== null) {
+            fileBookmark(payload.path, latestFolder || null);
+          } else if (!cancelled && latestHover) {
+            if (payload.kind === "tree-file" && !treeContainsPath(filesRef.current, payload.path)) {
+              // Bookmarks can outlive their file.
+              notify(tr("文件已移动或删除：{0}", payload.path), "error");
+            } else if (payload.kind === "tree-file") {
               void handleOpenInSide(payload.path, latestHover);
             } else if (payload.kind === "pane-header" && latestHover !== payload.fromSide) {
               void handleSwapPanes();
             }
           }
         }
+      };
+
+      const updateHover = () => {
+        const { x, y } = pointer;
+        const zone = payload.kind === "tree-file"
+          ? document.elementFromPoint(x, y)?.closest(`[${BOOKMARK_DROP_ATTR}]`)
+          : null;
+        const folder = zone?.getAttribute(BOOKMARK_DROP_ATTR) ?? null;
+        latestFolder = folder !== null && reading.canFile(activeRootDirRef.current, payload.path, folder || null)
+          ? folder
+          : null;
+        const rect = splitStageRef.current?.getBoundingClientRect() ?? null;
+        latestHover = resolveDropSide(x, y, rect, splitStateRef.current.split, splitRatioRef.current);
+        setInternalDrag({ payload, x, y, hoverSide: latestHover, bookmarkFolder: latestFolder });
+      };
+
+      // Holding a file near the sidebar's top or bottom edge scrolls it, so folders far from the file stay reachable.
+      const scrollSidebar = () => {
+        const list = sidebarRef.current?.querySelector(".sidebar-scroll");
+        if (!list) return;
+        const rect = list.getBoundingClientRect();
+        if (pointer.x < rect.left || pointer.x > rect.right) return;
+        const step = pointer.y < rect.top + 28 ? -8 : pointer.y > rect.bottom - 28 ? 8 : 0;
+        const before = list.scrollTop;
+        if (step) list.scrollTop += step;
+        if (list.scrollTop !== before) updateHover();
       };
 
       const onMove = (ev: PointerEvent) => {
@@ -2765,22 +2814,11 @@ export function App() {
           active = true;
           setOverviewOpen(false);
           document.documentElement.classList.add("is-file-dragging");
+          if (payload.kind === "tree-file") scrollTimer = window.setInterval(scrollSidebar, 16);
         }
         ev.preventDefault();
-        const rect = splitStageRef.current?.getBoundingClientRect() ?? null;
-        latestHover = resolveDropSide(
-          ev.clientX,
-          ev.clientY,
-          rect,
-          splitStateRef.current.split,
-          splitRatioRef.current
-        );
-        setInternalDrag({
-          payload,
-          x: ev.clientX,
-          y: ev.clientY,
-          hoverSide: latestHover,
-        });
+        pointer = { x: ev.clientX, y: ev.clientY };
+        updateHover();
       };
 
       const onUp = (ev: PointerEvent) => {
@@ -2809,7 +2847,7 @@ export function App() {
       window.addEventListener("blur", onBlur);
       internalDragCleanupRef.current = () => cleanup(true);
     },
-    [handleOpenInSide, handleSwapPanes]
+    [fileBookmark, handleOpenInSide, handleSwapPanes]
   );
 
   const handleTreeFilePointerDown = useCallback(
@@ -3278,12 +3316,14 @@ export function App() {
               bookmarks={bookmarks}
               folders={bookmarkFolders}
               activePath={overviewOpen ? "" : activeFile}
+              dropTarget={internalDrag?.bookmarkFolder ?? null}
               open={bookmarksOpen}
               onOpenChange={setBookmarksOpen}
               onSelect={(path) => {
                 if (treeContainsPath(files, path)) handleSelectFileClick(path);
                 else notify(tr("文件已移动或删除：{0}", path), "error");
               }}
+              onBookmarkPointerDown={(path, e) => startInternalDrag({ kind: "tree-file", path, name: fileBaseName(path) }, e)}
               onRemove={toggleBookmark}
               onChanged={() => setBookmarkVersion(v => v + 1)}
             />
@@ -3423,10 +3463,26 @@ export function App() {
                   <button className={`icon-btn no-drag bookmark-toggle ${bookmarked ? "is-active" : ""}`}
                     aria-label={tr("书签")} aria-pressed={bookmarked}
                     title={bookmarked ? tr("取消书签") : tr("添加书签")}
-                    onClick={() => toggleBookmark(activeFile)}>
+                    aria-haspopup="menu"
+                    onClick={(e) => {
+                      toggleBookmark(activeFile);
+                      setFolderPicker(bookmarked ? null
+                        : { root: activeRootDir, path: activeFile, anchor: anchorBelow(e.currentTarget) });
+                    }}>
                     <Bookmark size={16} fill={bookmarked ? "currentColor" : "none"} />
                     {bookmarked && <BookmarkMinus size={16} aria-hidden="true" />}
                   </button>
+                )}
+                {folderPicker && bookmarked && folderPicker.root === activeRootDir && folderPicker.path === activeFile && (
+                  <BookmarkFolderPicker
+                    root={folderPicker.root}
+                    path={folderPicker.path}
+                    folders={bookmarkFolders}
+                    anchor={folderPicker.anchor}
+                    heading={tr("已添加书签，选择文件夹")}
+                    onClose={() => setFolderPicker(null)}
+                    onChanged={() => setBookmarkVersion(v => v + 1)}
+                  />
                 )}
                 <div className="breadcrumb" title={activeFile}>
                   <strong>{activeFile ? fileBaseName(activeFile) : tr("未打开文件")}</strong>
@@ -3841,6 +3897,7 @@ export function App() {
               <SplitDropOverlay
                 drag={internalDrag.payload}
                 hoverSide={internalDrag.hoverSide}
+                bookmarkLabel={internalDrag.bookmarkFolder === null ? undefined : internalDrag.bookmarkFolder || tr("未分类")}
                 pointer={{ x: internalDrag.x, y: internalDrag.y }}
                 split={splitState.split}
                 splitRatio={splitRatio}

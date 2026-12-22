@@ -11,6 +11,8 @@ export type InternalDragPayload =
 interface SplitDropOverlayProps {
   drag: InternalDragPayload;
   hoverSide: PaneSide | null;
+  /** Bookmark folder under the pointer, shown next to the dragged file name. */
+  bookmarkLabel?: string;
   pointer: { x: number; y: number };
   split: boolean;
   splitRatio: number;
@@ -25,6 +27,7 @@ function shortName(path: string): string {
 export function SplitDropOverlay({
   drag,
   hoverSide,
+  bookmarkLabel,
   pointer,
   split,
   splitRatio,
@@ -108,6 +111,7 @@ export function SplitDropOverlay({
         >
           <FileText size={13} />
           <span className="drag-file-ghost-name">{drag.name}</span>
+          {bookmarkLabel ? <span className="drag-file-ghost-side">{bookmarkLabel}</span> : null}
           {hoverSide && !(isSwap && drag.fromSide === hoverSide) ? (
             <span className="drag-file-ghost-side">
               {isSwap ? tr("交换") : hoverSide === "left" ? tr("左栏") : tr("右栏")}
