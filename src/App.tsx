@@ -116,6 +116,7 @@ import { Toaster } from "./components/Toaster";
 import { SettingsMenu } from "./components/SettingsMenu";
 import { loadSettings, PROSE_SIZE_VALUE, PROSE_WIDTH_VALUE, saveSettings, type Settings } from "./lib/settings";
 import { pushNotice, toNotice, type Notice, type Notify } from "./lib/notify";
+import { updateFollowUp } from "./lib/updateFlow";
 
 type ActiveContext =
   | { kind: "main" }
@@ -452,6 +453,9 @@ export function App() {
   const [relaunchingUpdate, setRelaunchingUpdate] = useState(false);
   const [relaunchConfirmCount, setRelaunchConfirmCount] = useState<number | null>(null);
   const prevUpdateStatusRef = useRef<string | null>(null);
+  /** Set by the update button: restart as soon as the download it started is ready. */
+  const relaunchWhenReadyRef = useRef(false);
+  const requestRelaunchRef = useRef<() => Promise<void>>(async () => {});
   const [defaultAppStatus, setDefaultAppStatus] = useState<DefaultAppStatus | null>(null);
   const [togglingDefaultApp, setTogglingDefaultApp] = useState(false);
 
@@ -1857,7 +1861,14 @@ export function App() {
       prevUpdateStatusRef.current = next.status;
       setUpdateState(next);
 
-      if (next.status === "ready" && prev === "downloading") {
+      const followUp = updateFollowUp(prev, next, relaunchWhenReadyRef.current);
+      if (followUp === "relaunch") {
+        relaunchWhenReadyRef.current = false;
+        void requestRelaunchRef.current();
+        return;
+      }
+
+      if (followUp === "ready") {
         const tag = next.latestVersion
           ? next.latestVersion.startsWith("v")
             ? next.latestVersion
@@ -1867,7 +1878,8 @@ export function App() {
         return;
       }
 
-      if (next.status === "error" && prev === "downloading") {
+      if (followUp === "download-failed") {
+        relaunchWhenReadyRef.current = false;
         notify(tr("更新下载失败：{0}", next.error || tr("请检查网络连接后重试")), "error");
         return;
       }
@@ -2007,9 +2019,11 @@ export function App() {
   }, []);
 
   const handleStartUpdateDownload = useCallback(async () => {
+    relaunchWhenReadyRef.current = true;
     try {
       await AppService.startUpdateDownload();
     } catch (err) {
+      relaunchWhenReadyRef.current = false;
       notify(tr("无法开始下载更新：{0}", err instanceof Error ? err.message : String(err)), "error");
     }
   }, [notify]);
@@ -2048,6 +2062,7 @@ export function App() {
     }
     await executeRelaunchToUpdate();
   }, [executeRelaunchToUpdate, runningSessionKeys.length, runningTaskIds.length]);
+  requestRelaunchRef.current = handleRequestRelaunchUpdate;
 
   // --- Global inbox agent (drag & drop / paste → organized into a fresh draft) ---
   const handleIngestStarted = useCallback(
