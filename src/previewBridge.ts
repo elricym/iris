@@ -1190,6 +1190,7 @@ func (s *Server) Search(query string) ([]string, error) {
     if (connected) for (const n of Object.keys(mockTreeDef)) nodes[nid(Number(n))] = mockNode(Number(n));
     return {
       connected,
+      scopeKey: connected ? `mock-${mockNotion.method}-${mockSidebarScope}` : undefined,
       needsReauth: mockNotion.state === "reauth-required",
       method: mockNotion.method,
       workspaceName: connected ? mockNotion.workspaceName : undefined,
@@ -1202,7 +1203,10 @@ func (s *Server) Search(query string) ([]string, error) {
       intervalMinutes: 15,
     };
   };
-  const emitNotion = (kind: string) => emit("notion:sync", { kind, state: mockSidebar() });
+  const emitNotion = (kind: string) => {
+    const state = mockSidebar();
+    emit("notion:sync", { kind, scopeKey: state.scopeKey, state });
+  };
   const mockPageBody = (n: number): string => {
     const en = getLocale() === "en";
     const def = mockTreeDef[n]!;

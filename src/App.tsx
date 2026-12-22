@@ -108,6 +108,7 @@ import { InboxCapture, type InboxCaptureHandle, type InboxJob } from "./componen
 import { ExternalSourcesDialog, NOTION, isSourceConnected } from "./components/ExternalSourcesDialog";
 import { NotionSidebarTree } from "./components/NotionSidebarTree";
 import { NotionPageView } from "./components/NotionPageView";
+import { connectionChanged } from "./lib/notionTree";
 import { FilePreviewDialog } from "./components/FilePreviewDialog";
 import { FileDropOverlay } from "./components/FileDropOverlay";
 import { decideDropAction, isInInboxDropZone, payloadFromDrop, resolveDroppedFile, splitPath, INBOX_DROP_ZONE_ATTR, type DropZone } from "./lib/inbox";
@@ -1979,10 +1980,16 @@ export function App() {
   useEffect(() => {
     if (notionStatus) refreshNotionSidebar();
   }, [notionStatus?.state, notionStatus?.method, refreshNotionSidebar]);
-  // A disconnected mirror has no pages to show.
+  // A disconnected mirror has no pages to show, and another connection (a
+  // re-login into a different account keeps `connected` true) must not keep
+  // showing the previous account's page.
+  const notionScopeRef = useRef<string | null>(null);
+  const notionScopeKey = notionSidebar?.scopeKey ?? "";
   useEffect(() => {
-    if (notionSidebar && !notionSidebar.connected) setNotionView(null);
-  }, [notionSidebar]);
+    if (!notionSidebar) return;
+    if (!notionSidebar.connected || connectionChanged(notionScopeRef.current, notionScopeKey)) setNotionView(null);
+    notionScopeRef.current = notionScopeKey;
+  }, [notionSidebar, notionScopeKey]);
   // Another knowledge base starts on its own documents.
   useEffect(() => {
     setNotionView(null);
@@ -3914,6 +3921,7 @@ export function App() {
 
         {notionView ? (
           <NotionPageView
+            key={`${notionScopeKey}:${notionView}`}
             pageId={notionView}
             sidebar={notionSidebar}
             onOpenPage={handleOpenNotionPage}

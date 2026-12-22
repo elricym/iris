@@ -7,6 +7,7 @@ import { NotionPageView } from "../src/components/NotionPageView";
 import { featureNotes } from "../src/components/ExternalSourcesDialog";
 import {
   ancestorsOf,
+  connectionChanged,
   filterRows,
   isExpandable,
   loadExpanded,
@@ -99,6 +100,17 @@ describe("tree rows", () => {
   test("ancestors follow parent ids", () => {
     expect(ancestorsOf(sample(), id(5))).toEqual([id(2), id(1)]);
     expect(ancestorsOf(sample(), id(6))).toEqual([]);
+  });
+});
+
+describe("connection changes", () => {
+  test("a different account resets the view even while still connected", () => {
+    expect(connectionChanged(null, "a1")).toBe(false); // first observation
+    expect(connectionChanged("a1", "a1")).toBe(false);
+    expect(connectionChanged("a1", "b2")).toBe(true); // re-login into another account
+    expect(connectionChanged("a1", undefined)).toBe(true); // disconnected
+    expect(connectionChanged("", "a1")).toBe(true); // connected after a disconnect
+    expect(connectionChanged("", "")).toBe(false);
   });
 });
 

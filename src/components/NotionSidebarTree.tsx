@@ -5,6 +5,7 @@ import { AppService, type NotionNode, type NotionSidebarState } from "../mygo";
 import { DebouncedSearch, EMPTY_SEARCH, type SearchState } from "../lib/sourceSearch";
 import {
   ancestorsOf,
+  connectionChanged,
   filterRows,
   isExpandable,
   loadExpanded,
@@ -45,6 +46,8 @@ export function NotionSidebarTree({ state, activeId, open, onOpenChange, onOpenP
   const [filter, setFilter] = useState("");
   const [remote, setRemote] = useState<SearchState>(EMPTY_SEARCH);
   const [now, setNow] = useState(() => Date.now());
+  // Expanded nodes whose children were requested automatically (once each).
+  const attempted = useRef(new Set<string>());
 
   // Relative sync time ("5 分钟前同步") stays current.
   useEffect(() => {
@@ -65,14 +68,20 @@ export function NotionSidebarTree({ state, activeId, open, onOpenChange, onOpenP
   const searcher = searcherRef.current;
   useEffect(() => () => searcher.cancel(), [searcher]);
 
-  // Disconnecting (or switching accounts) forgets the query and its results.
+  // Disconnecting or switching accounts (even while `connected` stays true)
+  // aborts the search in flight and forgets the query and its results.
+  const scopeKey = connected ? state?.scopeKey ?? "" : "";
+  const scopeRef = useRef<string | null>(null);
   useEffect(() => {
-    if (connected) return;
+    const changed = connectionChanged(scopeRef.current, scopeKey);
+    scopeRef.current = scopeKey;
+    if (!changed && connected) return;
     searcher.cancel();
     setFilter("");
     setRemote(EMPTY_SEARCH);
     setLoading(new Set());
-  }, [connected, searcher]);
+    attempted.current.clear();
+  }, [connected, scopeKey, searcher]);
 
   const updateExpanded = useCallback((fn: (cur: Set<string>) => Set<string>) => {
     setExpanded((cur) => {
@@ -131,7 +140,6 @@ export function NotionSidebarTree({ state, activeId, open, onOpenChange, onOpenP
 
   // Nodes remembered as expanded whose children are not cached (e.g. after a
   // reconnect) are loaded once.
-  const attempted = useRef(new Set<string>());
   useEffect(() => {
     if (!connected || filter.trim()) return;
     for (const row of rows) {

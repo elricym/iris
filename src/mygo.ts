@@ -227,6 +227,7 @@ export interface NotionPage {
 
 export interface NotionSidebarState {
   connected: boolean;
+  scopeKey?: string;
   needsReauth?: boolean;
   method?: string;
   workspaceName?: string;
@@ -242,6 +243,7 @@ export interface NotionSidebarState {
 
 export interface NotionSyncEvent {
   kind: string;
+  scopeKey?: string;
   state: NotionSidebarState;
 }
 

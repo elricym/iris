@@ -211,3 +211,83 @@ func TestNotionHref(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPListRootsPrefersListPages(t *testing.T) {
+	f := newFakeNotion(t)
+	f.defaultTools()
+	f.tool(toolListPages, func(map[string]any) map[string]any {
+		return toolResult(map[string]any{"results": []any{
+			map[string]any{"id": nid(1), "title": "Product", "type": "page", "url": "https://www.notion.so/" + nid(1), "parent": map[string]any{"type": "workspace", "workspace": true}, "last_edited_time": "2026-12-20T10:00:00.000Z"},
+			map[string]any{"id": nid(2), "title": "Specs", "type": "page", "parent": map[string]any{"type": "page_id", "page_id": dashedID(nid(1))}},
+			map[string]any{"id": nid(3), "title": "Handbook", "type": "page", "parent": map[string]any{"type": "workspace", "workspace": true}},
+			map[string]any{"id": nid(4), "title": "Row", "type": "page", "parent": map[string]any{"type": "data_source_id", "data_source_id": nid(40)}},
+		}, "has_more": false})
+	})
+	store := newMemStore()
+	f.connectedMCP(t, store)
+	p := f.provider(t, store)
+	roots, err := p.ListRoots(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if itemTitles(roots) != "Handbook|Product" || !roots[1].EditedAt.Equal(time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)) {
+		t.Errorf("roots = %+v", roots)
+	}
+	if f.count(toolListPages) != 1 || f.count(toolSearch) != 0 {
+		t.Errorf("list-pages %d, search %d: list-pages must be preferred", f.count(toolListPages), f.count(toolSearch))
+	}
+
+	// Without parent information the breadcrumbs decide; an empty listing
+	// falls back to search.
+	f.tool(toolListPages, func(map[string]any) map[string]any {
+		return toolResult(map[string]any{"pages": []any{
+			map[string]any{"id": nid(5), "title": "Plan", "path": "Acme › Plan"},
+			map[string]any{"id": nid(6), "title": "Q3", "path": "Acme › Plan › Q3"},
+		}})
+	})
+	if roots, err := p.ListRoots(context.Background()); err != nil || itemTitles(roots) != "Plan" {
+		t.Errorf("breadcrumb roots = %+v, %v", roots, err)
+	}
+	f.tool(toolListPages, func(map[string]any) map[string]any { return toolResult(map[string]any{"results": []any{}}) })
+	f.tool(toolSearch, func(map[string]any) map[string]any {
+		return toolResult(map[string]any{"results": []any{map[string]any{"id": nid(7), "title": "From search", "type": "page"}}})
+	})
+	if roots, err := p.ListRoots(context.Background()); err != nil || itemTitles(roots) != "From search" {
+		t.Errorf("fallback roots = %+v, %v", roots, err)
+	}
+}
+
+func TestMCPListRootsTreatsEmptySearchAsNextQuery(t *testing.T) {
+	f := newFakeNotion(t)
+	f.defaultTools()
+	var mu sync.Mutex
+	var queries []string
+	f.tool(toolSearch, func(args map[string]any) map[string]any {
+		q := fmt.Sprint(args["query"])
+		mu.Lock()
+		queries = append(queries, q)
+		mu.Unlock()
+		if q != "notion" {
+			return toolResult(map[string]any{"results": []any{}})
+		}
+		return toolResult(map[string]any{"results": []any{map[string]any{"id": nid(1), "title": "Planning", "type": "page"}}})
+	})
+	store := newMemStore()
+	f.connectedMCP(t, store)
+	p := f.provider(t, store)
+	roots, err := p.ListRoots(context.Background())
+	if err != nil || itemTitles(roots) != "Planning" {
+		t.Fatalf("roots = %+v, %v", roots, err)
+	}
+	mu.Lock()
+	if strings.Join(queries, "|") != "| |notion" {
+		t.Errorf("queries = %q", queries)
+	}
+	mu.Unlock()
+
+	// Every query empty: an empty workspace, not an error.
+	f.tool(toolSearch, func(map[string]any) map[string]any { return toolResult(map[string]any{"results": []any{}}) })
+	if roots, err := p.ListRoots(context.Background()); err != nil || len(roots) != 0 {
+		t.Errorf("all empty = %+v, %v", roots, err)
+	}
+}

@@ -271,6 +271,7 @@ func (l *Library) snapshot() datasource.NotionSidebarState {
 func (l *Library) snapshotLocked() datasource.NotionSidebarState {
 	st := datasource.NotionSidebarState{
 		Connected:       l.scope != "",
+		ScopeKey:        uiScopeKey(l.scope),
 		NeedsReauth:     l.needsReauth,
 		Method:          l.method,
 		Syncing:         l.syncing,
@@ -321,7 +322,18 @@ func (l *Library) emit(kind string) {
 	if l.opts.OnChange == nil {
 		return
 	}
-	l.opts.OnChange(datasource.NotionSyncEvent{Kind: kind, State: l.snapshot()})
+	st := l.snapshot()
+	l.opts.OnChange(datasource.NotionSyncEvent{Kind: kind, ScopeKey: st.ScopeKey, State: st})
+}
+
+// uiScopeKey is the opaque connection key shown to the UI: derived from the
+// cache scope (itself a hash of the credential fingerprint), never reversible
+// to a credential.
+func uiScopeKey(scope string) string {
+	if scope == "" {
+		return ""
+	}
+	return fingerprint("iris-sidebar-ui", scope)[:16]
 }
 
 // persist writes the index. Marshal and write happen under persistMu so
@@ -730,14 +742,15 @@ func (l *Library) runSync(ctx context.Context, gen uint64) error {
 	if sc != scope {
 		return errStale
 	}
-	if err := l.applyRoots(gen, scope, roots, complete); err != nil {
+	listed, unlisted, err := l.applyRoots(gen, scope, roots, complete)
+	if err != nil {
 		return err
 	}
 	l.persist()
 	l.emit(datasource.NotionSyncUpdated)
 
 	var firstErr error
-	for _, t := range l.refreshTargets(gen) {
+	for _, t := range l.refreshTargets(gen, listed, unlisted) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -762,6 +775,14 @@ func (l *Library) runSync(ctx context.Context, gen uint64) error {
 	}
 	l.mu.Lock()
 	if gen == l.gen && scope == l.scope && l.idx != nil {
+		// Roots Notion no longer lets us read leave the tree (and the cache).
+		kept := l.idx.RootIDs[:0]
+		for _, id := range l.idx.RootIDs {
+			if n := l.idx.Nodes[id]; n != nil && !n.Inaccessible {
+				kept = append(kept, id)
+			}
+		}
+		l.idx.RootIDs = kept
 		l.gcLocked()
 		if firstErr == nil {
 			l.idx.LastSyncedAt = l.opts.Now().UTC()
@@ -772,35 +793,44 @@ func (l *Library) runSync(ctx context.Context, gen uint64) error {
 	return firstErr
 }
 
-func (l *Library) applyRoots(gen uint64, scope string, roots []datasource.RemoteItem, complete bool) error {
+// applyRoots stores this pass's root listing. It returns the edit times the
+// listing reported (by id) and the earlier roots kept although this listing
+// did not include them; those must be re-verified, since a page that was
+// unshared or deleted simply stops appearing in a search sample.
+func (l *Library) applyRoots(gen uint64, scope string, roots []datasource.RemoteItem, complete bool) (map[string]time.Time, []string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if gen != l.gen || scope != l.scope || l.idx == nil {
-		return errStale
+		return nil, nil, errStale
 	}
 	ids := make([]string, 0, len(roots))
-	fresh := map[string]bool{}
+	listed := map[string]time.Time{}
 	for _, r := range roots {
-		if fresh[r.ID] {
+		if _, dup := listed[r.ID]; dup {
 			continue
 		}
 		n := l.ensureNode(r.ID)
 		if n == nil {
 			break
 		}
-		fresh[r.ID] = true
+		listed[r.ID] = r.EditedAt
 		mergeMeta(n, r)
 		n.ParentID = ""
 		n.RemoteEditedAt = r.EditedAt
 		ids = append(ids, r.ID)
 	}
+	var unlisted []string
 	if !complete {
-		// A search sample: keep earlier roots unless they became unreadable.
+		// A search sample: keep earlier roots until a re-read shows they
+		// became unreadable.
 		for _, id := range l.idx.RootIDs {
-			if n := l.idx.Nodes[id]; n != nil && !fresh[id] && !n.Inaccessible {
-				ids = append(ids, id)
-				fresh[id] = true
+			n := l.idx.Nodes[id]
+			if _, ok := listed[id]; ok || n == nil || n.Inaccessible {
+				continue
 			}
+			n.RemoteEditedAt = time.Time{} // an earlier listing's time proves nothing now
+			ids = append(ids, id)
+			unlisted = append(unlisted, id)
 		}
 	}
 	sort.SliceStable(ids, func(i, j int) bool {
@@ -815,17 +845,30 @@ func (l *Library) applyRoots(gen uint64, scope string, roots []datasource.Remote
 	if info, ok := l.p.knownInfo(scope); ok {
 		l.idx.WorkspaceName, l.idx.AccountLabel = info.WorkspaceName, info.AccountLabel
 	}
-	return nil
+	return listed, unlisted, nil
 }
 
-// refreshTargets lists nodes the user expanded or read, least recently
-// synced first, capped per run. Roots whose listed edit time matches the
-// cached version are skipped.
-func (l *Library) refreshTargets(gen uint64) []syncTarget {
+// refreshTargets lists what this pass re-reads: first the kept roots the
+// listing no longer included (to verify access), then nodes the user
+// expanded or read, least recently synced first, capped per run. A node is
+// skipped only when this pass's listing reported an edit time equal to the
+// cached version's.
+func (l *Library) refreshTargets(gen uint64, listed map[string]time.Time, unlisted []string) []syncTarget {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if gen != l.gen || l.idx == nil {
 		return nil
+	}
+	target := func(id string, n *cacheNode) syncTarget {
+		return syncTarget{id: id, known: n.LastEditedAt, children: n.ChildrenLoaded && n.Kind != kindDatabase, content: n.Cached}
+	}
+	var out []syncTarget
+	verify := map[string]bool{}
+	for _, id := range unlisted {
+		if n := l.idx.Nodes[id]; n != nil && !n.Inaccessible {
+			out = append(out, target(id, n))
+			verify[id] = true
+		}
 	}
 	type cand struct {
 		syncTarget
@@ -833,13 +876,13 @@ func (l *Library) refreshTargets(gen uint64) []syncTarget {
 	}
 	var cands []cand
 	for id, n := range l.idx.Nodes {
-		if n.Inaccessible || !(n.ChildrenLoaded && n.Kind != kindDatabase || n.Cached) {
+		if verify[id] || n.Inaccessible || !(n.ChildrenLoaded && n.Kind != kindDatabase || n.Cached) {
 			continue
 		}
-		if !n.RemoteEditedAt.IsZero() && n.RemoteEditedAt.Equal(n.LastEditedAt) && !n.SyncedAt.IsZero() {
+		if edited, ok := listed[id]; ok && !edited.IsZero() && edited.Equal(n.LastEditedAt) && !n.SyncedAt.IsZero() {
 			continue
 		}
-		cands = append(cands, cand{syncTarget{id: id, known: n.LastEditedAt, children: n.ChildrenLoaded, content: n.Cached}, n.SyncedAt})
+		cands = append(cands, cand{target(id, n), n.SyncedAt})
 	}
 	sort.Slice(cands, func(i, j int) bool {
 		if !cands[i].synced.Equal(cands[j].synced) {
@@ -847,12 +890,11 @@ func (l *Library) refreshTargets(gen uint64) []syncTarget {
 		}
 		return cands[i].id < cands[j].id
 	})
-	if len(cands) > l.opts.MaxRefreshPerSync {
-		cands = cands[:l.opts.MaxRefreshPerSync]
-	}
-	out := make([]syncTarget, len(cands))
-	for i, c := range cands {
-		out[i] = c.syncTarget
+	for _, c := range cands {
+		if len(out) >= l.opts.MaxRefreshPerSync {
+			break
+		}
+		out = append(out, c.syncTarget)
 	}
 	return out
 }

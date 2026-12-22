@@ -30,6 +30,11 @@ type NotionNode struct {
 // NotionSidebarState is everything the sidebar renders.
 type NotionSidebarState struct {
 	Connected bool `json:"connected"`
+	// ScopeKey identifies the connection the tree belongs to (an opaque
+	// hash, never a credential). It changes with every new sign-in, account
+	// or token, even while Connected stays true, so the UI can drop pages
+	// and results of the previous connection. "" when disconnected.
+	ScopeKey string `json:"scopeKey,omitempty"`
 	// NeedsReauth: the stored authorization was rejected by Notion.
 	NeedsReauth   bool      `json:"needsReauth,omitempty"`
 	Method        string    `json:"method,omitempty"`
@@ -74,6 +79,8 @@ const (
 // NotionSyncEvent reports a sync transition or a cache change, with the
 // resulting sidebar state so the UI never has to poll.
 type NotionSyncEvent struct {
-	Kind  string             `json:"kind"`
-	State NotionSidebarState `json:"state"`
+	Kind string `json:"kind"`
+	// ScopeKey is State.ScopeKey: the connection this event belongs to.
+	ScopeKey string             `json:"scopeKey,omitempty"`
+	State    NotionSidebarState `json:"state"`
 }

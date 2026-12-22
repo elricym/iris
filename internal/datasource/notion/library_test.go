@@ -75,14 +75,30 @@ func (w *workspaceFake) set(id, title, content, edited string) {
 }
 
 type eventLog struct {
-	mu    sync.Mutex
-	kinds []string
+	mu     sync.Mutex
+	kinds  []string
+	scopes []string
 }
 
 func (e *eventLog) add(ev datasource.NotionSyncEvent) {
 	e.mu.Lock()
 	e.kinds = append(e.kinds, ev.Kind)
+	if ev.ScopeKey != ev.State.ScopeKey {
+		e.scopes = append(e.scopes, "MISMATCH")
+	}
+	e.scopes = append(e.scopes, ev.ScopeKey)
 	e.mu.Unlock()
+}
+
+func (e *eventLog) hasScope(key string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, k := range e.scopes {
+		if k == key {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *eventLog) has(kind string) bool {
@@ -288,6 +304,13 @@ func TestLibraryDisconnectAndAccountSwitchNeverShowStalePages(t *testing.T) {
 		t.Fatalf("scopes = %v", got)
 	}
 	first := scopeDirs(t, dir)[0]
+	st0, _ := lib.State(ctx)
+	if st0.ScopeKey == "" || strings.Contains(first, st0.ScopeKey) || strings.Contains(st0.ScopeKey, first) {
+		t.Errorf("scope key %q must be opaque and set (scope dir %s)", st0.ScopeKey, first)
+	}
+	if again, _ := lib.State(ctx); again.ScopeKey != st0.ScopeKey {
+		t.Errorf("scope key changed without a new connection: %q → %q", st0.ScopeKey, again.ScopeKey)
+	}
 
 	// Another sign-in (new authorization) gets a fresh, empty scope.
 	g := w.f.testGrant()
@@ -299,6 +322,12 @@ func TestLibraryDisconnectAndAccountSwitchNeverShowStalePages(t *testing.T) {
 	st, err := lib.State(ctx)
 	if err != nil || !st.Connected || len(st.Nodes) != 0 || st.RootsLoaded {
 		t.Fatalf("new account must start empty: %+v, %v", st, err)
+	}
+	if st.ScopeKey == "" || st.ScopeKey == st0.ScopeKey {
+		t.Errorf("re-login into another account must change the scope key while connected: %q → %q", st0.ScopeKey, st.ScopeKey)
+	}
+	if !events.hasScope(st.ScopeKey) {
+		t.Error("sync events must carry the new scope key")
 	}
 	if got := scopeDirs(t, dir); len(got) != 1 || got[0] == first {
 		t.Errorf("old account's cache kept: %v", got)
@@ -329,7 +358,7 @@ func TestLibraryDisconnectAndAccountSwitchNeverShowStalePages(t *testing.T) {
 		t.Errorf("cache left after disconnect: %v", got)
 	}
 	st, _ = lib.State(ctx)
-	if st.Connected || len(st.Nodes) != 0 || len(st.RootIDs) != 0 {
+	if st.Connected || len(st.Nodes) != 0 || len(st.RootIDs) != 0 || st.ScopeKey != "" {
 		t.Errorf("state after disconnect = %+v", st)
 	}
 	if !events.has(datasource.NotionSyncDisconnected) {
@@ -452,5 +481,65 @@ func TestPageMarkdown(t *testing.T) {
 		if got := pageMarkdown(c[0], c[1]); got != c[2] {
 			t.Errorf("pageMarkdown(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
 		}
+	}
+}
+
+// Regression: a cached root that stops appearing in the (sampled) root
+// listing is re-verified instead of being skipped on an earlier listing's
+// timestamp, so an unshared page loses its cached copy.
+func TestLibraryReverifiesRootsMissingFromListing(t *testing.T) {
+	w := newWorkspaceFake(t)
+	product, handbook, notes := nid(1), nid(2), nid(3)
+	w.set(product, "Product", "p", t1)
+	w.set(handbook, "Handbook", "secret handbook", t1)
+	w.set(notes, "Notes", "n", t1)
+	w.roots = []string{product, handbook, notes}
+	store := newMemStore()
+	w.f.connectedMCP(t, store)
+	p := w.f.provider(t, store)
+	lib, _, _ := newTestLibrary(t, p)
+	ctx := context.Background()
+
+	if _, err := lib.SyncNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	page, err := lib.Read(ctx, handbook, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lib.Read(ctx, notes, false); err != nil {
+		t.Fatal(err)
+	}
+	// Listed with an unchanged edit time: skipped, as before.
+	before := w.f.count(toolFetch)
+	if _, err := lib.SyncNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.f.count(toolFetch) - before; got != 0 {
+		t.Errorf("unchanged listed roots were re-read %d times", got)
+	}
+
+	// Handbook is unshared (gone from the listing, 404 on fetch); notes only
+	// drops out of the sample but is still readable.
+	w.mu.Lock()
+	w.roots = []string{product}
+	w.hidden[handbook] = true
+	w.mu.Unlock()
+	before = w.f.count(toolFetch)
+	st, err := lib.SyncNow(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := w.f.count(toolFetch) - before; got != 2 {
+		t.Errorf("unlisted roots verified with %d fetches, want 2", got)
+	}
+	if _, ok := st.Nodes[handbook]; ok || strings.Contains(strings.Join(st.RootIDs, ","), handbook) {
+		t.Errorf("unshared root still in the tree: %+v", st.RootIDs)
+	}
+	if _, err := os.Stat(page.CachePath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("unshared root still cached: %v", err)
+	}
+	if n, ok := st.Nodes[notes]; !ok || !n.Cached || !strings.Contains(strings.Join(st.RootIDs, ","), notes) {
+		t.Errorf("a readable root that left the sample must stay: %+v", st.RootIDs)
 	}
 }

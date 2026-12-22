@@ -2,7 +2,9 @@ package notion
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
@@ -276,13 +278,19 @@ func changedSince(known, remote time.Time) bool {
 
 // ---- MCP driver ----
 
-// Notion's notion-search tool needs a query. Iris first asks for everything
-// (an empty query); if the server rejects that, it falls back to broader
-// probes. Results are a sample (search is semantic and capped), so the
-// listing is never treated as exhaustive.
+// Root listing over MCP. When the server offers notion-list-pages it is used
+// first (it lists pages without needing a query). Otherwise, or when it
+// returns nothing, notion-search is asked for everything (an empty query)
+// and then for broader probes; a query the server rejects or that returns no
+// results moves on to the next one. Results are a sample (search is semantic
+// and capped), so the listing is never treated as exhaustive.
 var mcpRootQueries = []string{"", " ", "notion"}
 
-const mcpRootSearchLimit = 100
+const (
+	toolListPages       = "notion-list-pages"
+	mcpRootSearchLimit  = 100
+	mcpListPagesMaxRuns = 5
+)
 
 // queryRejected reports a search refused for its arguments (as opposed to
 // auth, rate limits, network failures or cancellation).
@@ -303,17 +311,223 @@ func queryRejected(err error) bool {
 
 func (d *mcpDriver) listRoots(ctx context.Context, workspace string) ([]datasource.RemoteItem, bool, error) {
 	var lastErr error
+	if d.has(toolListPages) {
+		roots, err := d.listPages(ctx, workspace)
+		switch {
+		case err == nil && len(roots) > 0:
+			return roots, false, nil
+		case err != nil && !queryRejected(err):
+			return nil, false, err
+		case err != nil:
+			lastErr = err
+		}
+	}
 	for _, q := range mcpRootQueries {
 		hits, err := d.search(ctx, q, mcpRootSearchLimit)
-		if err == nil {
-			return organizeRoots(hits, workspace), false, nil
+		if err != nil {
+			if !queryRejected(err) {
+				return nil, false, err
+			}
+			lastErr = err
+			continue
 		}
-		if !queryRejected(err) {
-			return nil, false, err
+		if roots := organizeRoots(hits, workspace); len(roots) > 0 {
+			return roots, false, nil
 		}
-		lastErr = err
+		// An empty answer is not proof that the workspace is empty: try the
+		// next query before giving up.
+		lastErr = nil
 	}
-	return nil, false, lastErr
+	if lastErr != nil {
+		return nil, false, lastErr
+	}
+	return []datasource.RemoteItem{}, false, nil
+}
+
+// mcpListedPage is one page of a notion-list-pages result. The parent may be
+// an object ({"type":"workspace"} / {"type":"page_id","page_id":…}) or an id
+// or URL string.
+type mcpListedPage struct {
+	mcpSearchHit
+	Object         string          `json:"object"`
+	Parent         json.RawMessage `json:"parent"`
+	ParentID       string          `json:"parent_id"`
+	ParentURL      string          `json:"parent_url"`
+	LastEditedTime json.RawMessage `json:"last_edited_time"`
+}
+
+// parent returns the parent kind ("workspace", "page", "database", "") and id.
+func (p mcpListedPage) parent() (kind, id string) {
+	if ref := firstNonEmpty(p.ParentID, p.ParentURL); ref != "" {
+		pid, _ := NormalizeID(ref)
+		return "page", pid
+	}
+	if len(p.Parent) == 0 {
+		return "", ""
+	}
+	var s string
+	if json.Unmarshal(p.Parent, &s) == nil {
+		if strings.EqualFold(strings.TrimSpace(s), "workspace") {
+			return "workspace", ""
+		}
+		pid, _ := NormalizeID(s)
+		return "page", pid
+	}
+	var rp restParent
+	var obj struct {
+		Workspace bool   `json:"workspace"`
+		URL       string `json:"url"`
+		ID        string `json:"id"`
+	}
+	_ = json.Unmarshal(p.Parent, &obj)
+	if json.Unmarshal(p.Parent, &rp) != nil {
+		return "", ""
+	}
+	switch {
+	case rp.Type == "workspace" || obj.Workspace:
+		return "workspace", ""
+	case rp.Type == "data_source_id" || rp.Type == "database_id":
+		return "database", rp.id()
+	}
+	if id := rp.id(); id != "" {
+		return "page", id
+	}
+	pid, _ := NormalizeID(firstNonEmpty(obj.URL, obj.ID))
+	return "page", pid
+}
+
+func parseMCPListPages(res *mcpclient.CallToolResult) ([]mcpListedPage, string, error) {
+	for _, p := range toolPayloads(res) {
+		var doc map[string]json.RawMessage
+		if json.Unmarshal(p, &doc) != nil {
+			continue
+		}
+		for _, key := range []string{"results", "pages", "items"} {
+			raw, ok := doc[key]
+			if !ok {
+				continue
+			}
+			var pages []mcpListedPage
+			if json.Unmarshal(raw, &pages) != nil {
+				continue
+			}
+			var next string
+			for _, k := range []string{"next_cursor", "nextCursor", "cursor"} {
+				if json.Unmarshal(doc[k], &next) == nil && next != "" {
+					break
+				}
+			}
+			var hasMore bool
+			if raw, ok := doc["has_more"]; ok && json.Unmarshal(raw, &hasMore) == nil && !hasMore {
+				next = ""
+			}
+			return pages, next, nil
+		}
+	}
+	return nil, "", fmt.Errorf("%w: notion-list-pages result has no page list", ErrUnexpected)
+}
+
+// listPages lists pages with notion-list-pages (following its cursor a few
+// times) and picks the top-level ones: pages whose parent is the workspace,
+// else pages whose parent is not listed, else (no parent information) the
+// breadcrumb rules of organizeRoots.
+func (d *mcpDriver) listPages(ctx context.Context, workspace string) ([]datasource.RemoteItem, error) {
+	schema := d.tools[toolListPages].InputSchema
+	cursorArg := ""
+	for _, k := range []string{"start_cursor", "cursor"} {
+		if schemaHasProperty(schema, k) {
+			cursorArg = k
+			break
+		}
+	}
+	var pages []mcpListedPage
+	cursor := ""
+	for run := 0; run < mcpListPagesMaxRuns; run++ {
+		args := map[string]any{}
+		if schemaHasProperty(schema, "page_size") {
+			args["page_size"] = mcpRootSearchLimit
+		}
+		if cursor != "" && cursorArg != "" {
+			args[cursorArg] = cursor
+		}
+		res, err := d.call(ctx, toolListPages, args)
+		if err != nil {
+			return nil, err
+		}
+		batch, next, err := parseMCPListPages(res)
+		if err != nil {
+			return nil, err
+		}
+		pages = append(pages, batch...)
+		if next == "" || cursorArg == "" || next == cursor {
+			break
+		}
+		cursor = next
+	}
+
+	type entry struct {
+		item       datasource.RemoteItem
+		parentKind string
+		parentID   string
+	}
+	var entries []entry
+	ids := map[string]bool{}
+	hasParentInfo := false
+	for _, p := range pages {
+		id, ok := NormalizeID(p.ID)
+		if !ok {
+			id, ok = NormalizeID(p.URL)
+		}
+		if !ok || ids[id] {
+			continue
+		}
+		ids[id] = true
+		kind := kindPage
+		switch strings.ToLower(firstNonEmpty(p.Type, p.Object)) {
+		case "database", "data_source", "data-source", "collection":
+			kind = kindDatabase
+		}
+		it := datasource.RemoteItem{ID: id, Kind: kind, Title: strings.TrimSpace(p.Title), URL: cleanURL(p.URL, id), Path: parsePath(p.Path, p.Title)}
+		it.EditedAt, it.EditedLabel = parseTimestamp(p.Timestamp)
+		if it.EditedAt.IsZero() && len(p.LastEditedTime) > 0 {
+			it.EditedAt, it.EditedLabel = parseTimestamp(p.LastEditedTime)
+		}
+		pk, pid := p.parent()
+		if pk != "" {
+			hasParentInfo = true
+		}
+		if dsID, ok := NormalizeID(p.ParentDataSourceURL); ok {
+			// A database row; organizeRoots skips items with a ParentID.
+			pk, pid, it.ParentID = "database", dsID, dsID
+		}
+		entries = append(entries, entry{item: it, parentKind: pk, parentID: pid})
+	}
+	if !hasParentInfo {
+		items := make([]datasource.RemoteItem, len(entries))
+		for i, e := range entries {
+			items[i] = e.item
+		}
+		return organizeRoots(items, workspace), nil
+	}
+	var workspaceRoots, topmost []datasource.RemoteItem
+	for _, e := range entries {
+		it := e.item
+		it.Path, it.ParentID = nil, ""
+		switch {
+		case e.parentKind == "workspace":
+			workspaceRoots = append(workspaceRoots, it)
+		case e.parentKind == "database":
+			// A database row: shown inside its database, never as a root.
+		case e.parentID == "" || !ids[e.parentID]:
+			topmost = append(topmost, it)
+		}
+	}
+	roots := workspaceRoots
+	if len(roots) == 0 {
+		roots = topmost
+	}
+	sortItems(roots)
+	return roots, nil
 }
 
 func (d *mcpDriver) fetchParsed(ctx context.Context, id string) (mcpFetched, error) {

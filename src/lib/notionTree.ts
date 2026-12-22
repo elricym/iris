@@ -140,6 +140,15 @@ export function saveExpanded(ids: ReadonlySet<string>): void {
   }
 }
 
+/**
+ * True when the Notion connection changed (another account, a new sign-in or
+ * a disconnect) since prev was observed; null means nothing observed yet.
+ * Pages and search results of the previous connection must not stay visible.
+ */
+export function connectionChanged(prev: string | null, next: string | undefined | null): boolean {
+  return prev !== null && prev !== (next ?? "");
+}
+
 /** Ancestors of id (nearest first), following parentId. */
 export function ancestorsOf(state: NotionSidebarState | null, id: string): string[] {
   const out: string[] = [];
