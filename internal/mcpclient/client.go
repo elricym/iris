@@ -142,10 +142,21 @@ type Client struct {
 	initResult  *InitializeResult
 }
 
-// NewClient validates endpoint (https, or http on a loopback host) and returns a client.
+// NewClient validates endpoint (https, or http on a loopback host) and returns
+// a client. With a TokenSource, the endpoint must be exactly the resource the
+// tokens are bound to; otherwise no request is ever made.
 func NewClient(endpoint string, opts ClientOptions) (*Client, error) {
 	if _, err := validateEndpoint(endpoint, true); err != nil {
 		return nil, err
+	}
+	if opts.TokenSource != nil {
+		resource, err := CanonicalResource(endpoint)
+		if err != nil {
+			return nil, err
+		}
+		if resource != opts.TokenSource.Resource() {
+			return nil, fmt.Errorf("%w: tokens are for %q, endpoint is %q", ErrResourceMismatch, opts.TokenSource.Resource(), resource)
+		}
 	}
 	if opts.ClientInfo.Name == "" {
 		opts.ClientInfo = Implementation{Name: "iris", Version: "0.1"}
@@ -194,10 +205,24 @@ func (c *Client) ServerInfo() *InitializeResult {
 	return c.initResult
 }
 
-func (c *Client) snapshot() (initialized bool, sid, version string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.initialized, c.sessionID, c.version
+// session returns a consistent (session id, protocol version) pair of an
+// initialized session, initializing as needed. Another caller may reset the
+// session concurrently (404 recovery), so the snapshot is taken under the
+// same lock that guards initialized and re-checked in a loop.
+func (c *Client) session(ctx context.Context) (sid, version string, err error) {
+	for attempt := 0; attempt < 3; attempt++ {
+		c.mu.Lock()
+		if c.initialized {
+			sid, version = c.sessionID, c.version
+			c.mu.Unlock()
+			return sid, version, nil
+		}
+		c.mu.Unlock()
+		if _, err := c.Initialize(ctx); err != nil {
+			return "", "", err
+		}
+	}
+	return "", "", ErrSessionExpired
 }
 
 // Initialize performs initialize + notifications/initialized if needed.
@@ -267,10 +292,10 @@ func (c *Client) resetSession(expired string) {
 // be *json.RawMessage). JSON-RPC errors are returned as *RPCError.
 func (c *Client) Call(ctx context.Context, method string, params, out any) error {
 	for attempt := 0; ; attempt++ {
-		if _, err := c.Initialize(ctx); err != nil {
+		sid, version, err := c.session(ctx)
+		if err != nil {
 			return err
 		}
-		_, sid, version := c.snapshot()
 		id := c.nextID.Add(1)
 		msg, _, err := c.exchange(ctx, rpcRequest{JSONRPC: "2.0", ID: &id, Method: method, Params: params}, id, sid, version)
 		if errors.Is(err, ErrSessionExpired) {
@@ -535,6 +560,9 @@ func (c *Client) findResponse(ctx context.Context, data []byte, wantID []byte, s
 	var found *rpcMessage
 	for i := range msgs {
 		m := &msgs[i]
+		if m.JSONRPC != "2.0" {
+			return nil, fmt.Errorf("invalid JSON-RPC version %q", m.JSONRPC)
+		}
 		switch {
 		case m.Method != "" && len(m.ID) > 0:
 			if err := c.answerServerRequest(ctx, m, sid, version); err != nil {
@@ -545,8 +573,8 @@ func (c *Client) findResponse(ctx context.Context, data []byte, wantID []byte, s
 				c.opts.OnNotification(m.Method, m.Params)
 			}
 		case bytes.Equal(bytes.TrimSpace(m.ID), wantID):
-			if m.Result == nil && m.Error == nil {
-				return nil, errors.New("JSON-RPC response has neither result nor error")
+			if (m.Result == nil) == (m.Error == nil) {
+				return nil, errors.New("JSON-RPC response must carry exactly one of result or error")
 			}
 			found = m
 		}

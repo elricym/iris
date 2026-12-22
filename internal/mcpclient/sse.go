@@ -27,8 +27,11 @@ type sseReader struct {
 	r        *bufio.Reader
 	maxEvent int
 	skipLF   bool // previous line ended with CR; swallow an immediate LF
+	started  bool // the leading BOM check has run
 	line     bytes.Buffer
 }
+
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
 func newSSEReader(r io.Reader, maxEvent int) *sseReader {
 	return &sseReader{r: bufio.NewReaderSize(r, 32<<10), maxEvent: maxEvent}
@@ -63,6 +66,13 @@ func (s *sseReader) readLine() ([]byte, error) {
 
 // next returns the next event that carries data.
 func (s *sseReader) next() (*sseEvent, error) {
+	if !s.started {
+		s.started = true
+		// WHATWG: a single UTF-8 BOM at the start of the stream is ignored.
+		if b, err := s.r.Peek(len(utf8BOM)); err == nil && bytes.Equal(b, utf8BOM) {
+			_, _ = s.r.Discard(len(utf8BOM))
+		}
+	}
 	var (
 		data    bytes.Buffer
 		hasData bool

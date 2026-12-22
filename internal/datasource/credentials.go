@@ -1,6 +1,7 @@
 package datasource
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -188,11 +189,20 @@ func checkSecret(secret []byte) error {
 }
 
 // fileStore keeps each secret in its own 0600 file inside a 0700 directory
-// owned by the current user, outside any Git work tree. Writes go through a
-// temp file + rename so a reader never sees a half-written secret.
+// owned by the current user, outside any Git work tree.
+//
+// Path safety: no component of the directory path may be a symlink, and the
+// Git check runs on both the lexical and the resolved real path, so a
+// symlinked ancestor (e.g. ~/.iris -> some repo) cannot smuggle secrets into
+// a repository. All file operations go through an os.Root opened on that
+// directory (openat/renameat/unlinkat relative to a held descriptor), every
+// operation re-validates the directory against the identity captured at open
+// time, and reads compare Lstat with fstat so a swapped-in symlink is refused.
 type fileStore struct {
-	dir string
-	mu  sync.Mutex
+	dir     string
+	root    *os.Root
+	dirInfo os.FileInfo
+	mu      sync.Mutex
 }
 
 type fileRecord struct {
@@ -226,16 +236,65 @@ func NewFileCredentialStore(dir string) (CredentialStore, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := rejectSymlinkComponents(abs); err != nil {
+		return nil, err
+	}
 	if repo := enclosingGitRepo(abs); repo != "" {
 		return nil, fmt.Errorf("%w: %s is inside the Git work tree %s", ErrInsecureCredentialPath, abs, repo)
 	}
 	if err := ensurePrivateDir(abs); err != nil {
 		return nil, err
 	}
-	return &fileStore{dir: abs}, nil
+	real, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return nil, err
+	}
+	if real != abs {
+		return nil, fmt.Errorf("%w: %s resolves to %s", ErrInsecureCredentialPath, abs, real)
+	}
+	if repo := enclosingGitRepo(real); repo != "" {
+		return nil, fmt.Errorf("%w: %s is inside the Git work tree %s", ErrInsecureCredentialPath, real, repo)
+	}
+	root, err := os.OpenRoot(abs)
+	if err != nil {
+		return nil, err
+	}
+	info, err := root.Stat(".")
+	if err == nil {
+		var lst os.FileInfo
+		if lst, err = os.Lstat(abs); err == nil && !os.SameFile(info, lst) {
+			err = fmt.Errorf("%w: %s changed while opening", ErrInsecureCredentialPath, abs)
+		}
+	}
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
+	return &fileStore{dir: abs, root: root, dirInfo: info}, nil
 }
 
 func (s *fileStore) Backend() Backend { return BackendFile }
+
+// Close releases the directory descriptor.
+func (s *fileStore) Close() error { return s.root.Close() }
+
+// rejectSymlinkComponents refuses a path any existing component of which is a symlink.
+func rejectSymlinkComponents(abs string) error {
+	for p := abs; ; {
+		fi, err := os.Lstat(p)
+		switch {
+		case err == nil && fi.Mode()&os.ModeSymlink != 0:
+			return fmt.Errorf("%w: %s is a symlink", ErrInsecureCredentialPath, p)
+		case err != nil && !errors.Is(err, os.ErrNotExist):
+			return err
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return nil
+		}
+		p = parent
+	}
+}
 
 // enclosingGitRepo returns the first directory at or above dir containing a
 // .git entry (directory or worktree file), or "".
@@ -289,10 +348,38 @@ func ensurePrivateDir(dir string) error {
 	return nil
 }
 
-func (s *fileStore) path(key CredentialKey) string {
-	sum := sha256.Sum256([]byte(key.Service + "\x00" + key.Account))
-	return filepath.Join(s.dir, hex.EncodeToString(sum[:16])+".cred")
+// check re-validates the store directory before every operation: the path
+// must still be the very directory the descriptor was opened on, owned by us
+// and private.
+func (s *fileStore) check() error {
+	fi, err := os.Lstat(s.dir)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInsecureCredentialPath, err)
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() || !os.SameFile(fi, s.dirInfo) {
+		return fmt.Errorf("%w: %s was replaced", ErrInsecureCredentialPath, s.dir)
+	}
+	held, err := s.root.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !ownedByCurrentUser(held) {
+		return fmt.Errorf("%w: %s is not owned by the current user", ErrInsecureCredentialPath, s.dir)
+	}
+	if held.Mode().Perm()&0o077 != 0 {
+		if err := s.root.Chmod(".", 0o700); err != nil {
+			return fmt.Errorf("%w: tighten %s: %v", ErrInsecureCredentialPath, s.dir, err)
+		}
+	}
+	return nil
 }
+
+func (s *fileStore) name(key CredentialKey) string {
+	sum := sha256.Sum256([]byte(key.Service + "\x00" + key.Account))
+	return hex.EncodeToString(sum[:16]) + ".cred"
+}
+
+func (s *fileStore) path(key CredentialKey) string { return filepath.Join(s.dir, s.name(key)) }
 
 func (s *fileStore) Get(key CredentialKey) ([]byte, error) {
 	if err := key.validate(); err != nil {
@@ -300,17 +387,22 @@ func (s *fileStore) Get(key CredentialKey) ([]byte, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := ensurePrivateDir(s.dir); err != nil {
+	if err := s.check(); err != nil {
 		return nil, err
 	}
-	f, err := openNoFollow(s.path(key))
+	name := s.name(key)
+	lfi, err := s.root.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrCredentialNotFound
 	}
 	if err != nil {
-		if isSymlinkLoop(err) {
-			return nil, fmt.Errorf("%w: credential file is a symlink", ErrInsecureCredentialPath)
-		}
+		return nil, err
+	}
+	if lfi.Mode()&os.ModeSymlink != 0 || !lfi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: credential file is not a regular file", ErrInsecureCredentialPath)
+	}
+	f, err := s.root.OpenFile(name, os.O_RDONLY, 0)
+	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
@@ -318,7 +410,7 @@ func (s *fileStore) Get(key CredentialKey) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !fi.Mode().IsRegular() || !ownedByCurrentUser(fi) || fi.Mode().Perm()&0o077 != 0 {
+	if !os.SameFile(lfi, fi) || !fi.Mode().IsRegular() || !ownedByCurrentUser(fi) || fi.Mode().Perm()&0o077 != 0 {
 		return nil, fmt.Errorf("%w: credential file must be a 0600 regular file owned by the current user", ErrInsecureCredentialPath)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, 4*MaxSecretBytes))
@@ -346,20 +438,26 @@ func (s *fileStore) Set(key CredentialKey, secret []byte) error {
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := ensurePrivateDir(s.dir); err != nil {
+	var nonce [12]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(s.dir, ".cred-*.tmp") // created 0600
+	tmpName := ".cred-" + hex.EncodeToString(nonce[:]) + ".tmp"
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.check(); err != nil {
+		return err
+	}
+	// O_CREATE|O_EXCL never follows a symlink, even inside the root.
+	tmp, err := s.root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	tmpName := tmp.Name()
 	committed := false
 	defer func() {
 		if !committed {
-			_ = os.Remove(tmpName)
+			_ = s.root.Remove(tmpName)
 		}
 	}()
 	if err := tmp.Chmod(0o600); err != nil {
@@ -377,12 +475,15 @@ func (s *fileStore) Set(key CredentialKey, secret []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	// rename(2) replaces a symlink at the destination rather than following it.
-	if err := os.Rename(tmpName, s.path(key)); err != nil {
+	if fi, err := s.root.Lstat(s.name(key)); err == nil && fi.IsDir() {
+		return fmt.Errorf("%w: credential path is a directory", ErrInsecureCredentialPath)
+	}
+	// renameat replaces a symlink at the destination rather than following it.
+	if err := s.root.Rename(tmpName, s.name(key)); err != nil {
 		return err
 	}
 	committed = true
-	syncDir(s.dir)
+	s.syncDir()
 	return nil
 }
 
@@ -392,16 +493,30 @@ func (s *fileStore) Delete(key CredentialKey) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	err := os.Remove(s.path(key))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := s.check(); err != nil {
 		return err
 	}
-	syncDir(s.dir)
+	name := s.name(key)
+	fi, err := s.root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if fi.IsDir() {
+		return fmt.Errorf("%w: credential path is a directory", ErrInsecureCredentialPath)
+	}
+	// unlinkat removes a symlink itself, never its target.
+	if err := s.root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	s.syncDir()
 	return nil
 }
 
-func syncDir(dir string) {
-	if d, err := os.Open(dir); err == nil {
+func (s *fileStore) syncDir() {
+	if d, err := s.root.Open("."); err == nil {
 		_ = d.Sync()
 		d.Close()
 	}

@@ -32,9 +32,13 @@ import (
 	"iris/internal/mcpclient"
 )
 
+// scrub is shared by every log line and fixture so placeholder ids stay
+// consistent across files and every secret seen so far is redacted everywhere.
+var scrub = NewScrubber()
+
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, "error:", scrub.String(err.Error()))
 		os.Exit(1)
 	}
 }
@@ -52,12 +56,12 @@ func parseFlags() options {
 	flag.StringVar(&o.store, "store", "memory", "credential store: memory | keychain | file")
 	flag.BoolVar(&o.allowPlaintext, "allow-plaintext", false, "required with -store file (0600 file under ~/.iris/credentials)")
 	flag.StringVar(&o.profile, "profile", "poc", "credential profile (Keychain account) for keychain/file stores")
-	flag.BoolVar(&o.reuse, "reuse", false, "reuse a stored grant instead of signing in again (keychain/file)")
+	flag.BoolVar(&o.reuse, "reuse", false, "reuse a stored grant for -server instead of signing in again (keychain/file)")
 	flag.BoolVar(&o.keep, "keep", false, "stay connected on exit (default: revoke and delete credentials)")
 	flag.StringVar(&o.search, "search", "", "run notion-search with this query")
 	flag.StringVar(&o.fetch, "fetch", "", "run notion-fetch for this page id or URL")
-	flag.StringVar(&o.out, "out", "", "directory for scrubbed golden fixture JSON files")
-	flag.BoolVar(&o.noBrowser, "no-browser", false, "print the sign-in URL instead of opening a browser")
+	flag.StringVar(&o.out, "out", "", "directory for scrubbed golden fixture JSON files (written 0600)")
+	flag.BoolVar(&o.noBrowser, "no-browser", false, "manual mode: print the sign-in URL (it contains the one-time state) instead of opening a browser")
 	flag.BoolVar(&o.discoverOnly, "discover-only", false, "only run and print OAuth discovery (no sign-in, no registration)")
 	flag.DurationVar(&o.timeout, "timeout", 5*time.Minute, "how long to wait for the browser sign-in")
 	flag.Parse()
@@ -79,35 +83,45 @@ func run() error {
 		return nil
 	}
 
+	resource, err := mcpclient.CanonicalResource(o.server)
+	if err != nil {
+		return err
+	}
 	store, storeDesc, err := openStore(o)
 	if err != nil {
 		return err
 	}
 	logf("credential store: %s", storeDesc)
 
-	tm := mcpclient.NewTokenManager(store, mcpclient.TokenManagerOptions{})
-	scrub := NewScrubber()
-	secrets := func() {
+	tm, err := mcpclient.NewTokenManager(store, mcpclient.TokenManagerOptions{Resource: resource})
+	if err != nil {
+		return err
+	}
+	learnSecrets := func() {
 		if g, err := store.Load(context.Background()); err == nil {
-			scrub = NewScrubber(append(scrub.secrets, g.AccessToken, g.RefreshToken, g.ClientID)...)
+			scrub.AddSecrets(g.AccessToken, g.RefreshToken, g.ClientID)
 		}
 	}
 
 	haveGrant := false
 	if o.reuse {
-		if _, err := store.Load(ctx); err == nil {
+		g, err := store.Load(ctx)
+		switch {
+		case err == nil && !g.BoundTo(resource):
+			return fmt.Errorf("stored grant for profile %q belongs to a different MCP server; refusing to send it to %s", o.profile, resource)
+		case err == nil:
 			haveGrant = true
 			logf("reusing stored grant")
-		} else if !errors.Is(err, mcpclient.ErrNoGrant) {
+		case !errors.Is(err, mcpclient.ErrNoGrant):
 			return fmt.Errorf("load stored grant: %w", err)
 		}
 	}
 	if !haveGrant {
-		if err := login(ctx, o, store); err != nil {
+		if err := login(ctx, o, tm); err != nil {
 			return err
 		}
 	}
-	secrets()
+	learnSecrets()
 
 	if !o.keep {
 		defer func() {
@@ -120,7 +134,7 @@ func run() error {
 			case res.RemoteRevoked:
 				logf("disconnected: local credentials cleared, tokens revoked at Notion")
 			default:
-				detail := "no revocation endpoint"
+				detail := "nothing to revoke"
 				if res.RemoteErr != nil {
 					detail = scrub.String(res.RemoteErr.Error())
 				}
@@ -135,7 +149,7 @@ func run() error {
 		TokenSource: tm,
 		ClientInfo:  mcpclient.Implementation{Name: "iris-notion-mcp-poc", Version: "0.1"},
 		OnNotification: func(method string, _ json.RawMessage) {
-			logf("server notification: %s", method)
+			logf("server notification: %s", scrub.String(method))
 		},
 	})
 	if err != nil {
@@ -151,14 +165,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	scrub = NewScrubber(append(scrub.secrets, client.SessionID())...)
-	logf("connected: server %q %s, protocol %s, session id %s", info.ServerInfo.Name, info.ServerInfo.Version, info.ProtocolVersion, presence(client.SessionID()))
+	scrub.AddSecrets(client.SessionID())
+	logf("connected: server %q %s, protocol %s, session id %s", scrub.String(info.ServerInfo.Name), scrub.String(info.ServerInfo.Version), info.ProtocolVersion, presence(client.SessionID()))
 
 	tools, err := client.ListTools(ctx)
+	learnSecrets()
 	if err != nil {
 		return err
 	}
-	secrets()
 	names := make([]string, 0, len(tools))
 	byName := map[string]mcpclient.Tool{}
 	for _, t := range tools {
@@ -166,9 +180,9 @@ func run() error {
 		byName[t.Name] = t
 	}
 	sort.Strings(names)
-	logf("tools/list returned %d tools: %s", len(tools), strings.Join(names, ", "))
+	logf("tools/list returned %d tools: %s", len(tools), scrub.String(strings.Join(names, ", ")))
 	toolsJSON, _ := json.Marshal(map[string]any{"protocolVersion": info.ProtocolVersion, "serverInfo": info.ServerInfo, "tools": tools})
-	if err := emit(o, scrub, "tools-list", toolsJSON); err != nil {
+	if err := emit(o, "tools-list", toolsJSON); err != nil {
 		return err
 	}
 
@@ -192,10 +206,10 @@ func run() error {
 		}
 		args := map[string]any{c.arg: c.value}
 		res, err := client.CallTool(ctx, c.tool, args)
-		secrets()
+		learnSecrets()
 		var toolErr *mcpclient.ToolError
 		if err != nil && !errors.As(err, &toolErr) {
-			return fmt.Errorf("%s: %s", c.tool, scrub.String(err.Error()))
+			return fmt.Errorf("%s: %w", c.tool, err)
 		}
 		if toolErr != nil {
 			logf("%s reported a tool error (saved as fixture)", c.tool)
@@ -206,7 +220,7 @@ func run() error {
 			"capturedAt": time.Now().UTC().Format(time.RFC3339),
 			"result":     res.Raw,
 		})
-		if err := emit(o, scrub, c.fixture, envelope); err != nil {
+		if err := emit(o, c.fixture, envelope); err != nil {
 			return err
 		}
 	}
@@ -245,18 +259,20 @@ func openStore(o options) (mcpclient.TokenStore, string, error) {
 	}
 }
 
-func login(ctx context.Context, o options, store mcpclient.TokenStore) error {
+func login(ctx context.Context, o options, tm *mcpclient.TokenManager) error {
 	cfg := &mcpclient.OAuthConfig{
 		ServerURL:       o.server,
 		ClientName:      "Iris (MCP PoC)",
 		CallbackTimeout: o.timeout,
 		OpenBrowser: func(ctx context.Context, authURL string) error {
-			logf("sign in to Notion in your browser; if it does not open, visit:\n\n  %s\n", authURL)
 			if o.noBrowser {
+				// Manual mode only: the URL carries the one-time state value.
+				logf("open this URL in your browser to sign in:\n\n  %s\n", authURL)
 				return nil
 			}
+			logf("opening your browser to sign in to Notion …")
 			if err := openBrowser(authURL); err != nil {
-				logf("could not open a browser (%v); use the URL above", err)
+				return fmt.Errorf("could not open a browser (%v); re-run with -no-browser to get the sign-in URL", err)
 			}
 			return nil
 		},
@@ -271,7 +287,8 @@ func login(ctx context.Context, o options, store mcpclient.TokenStore) error {
 	if err != nil {
 		return err
 	}
-	if err := store.Save(ctx, g); err != nil {
+	scrub.AddSecrets(g.AccessToken, g.RefreshToken, g.ClientID)
+	if err := tm.SetGrant(ctx, g); err != nil {
 		return fmt.Errorf("persist grant: %w", err)
 	}
 	exp := "no expiry"
@@ -306,8 +323,8 @@ func schemaHasProperty(schema json.RawMessage, name string) bool {
 	return ok
 }
 
-// emit scrubs a fixture, prints a preview and optionally saves it.
-func emit(o options, scrub *Scrubber, name string, raw []byte) error {
+// emit scrubs a fixture, prints a preview and optionally saves it (0600).
+func emit(o options, name string, raw []byte) error {
 	clean, err := scrub.JSON(raw)
 	if err != nil {
 		return fmt.Errorf("scrub %s: %w", name, err)
@@ -320,10 +337,27 @@ func emit(o options, scrub *Scrubber, name string, raw []byte) error {
 	if o.out == "" {
 		return nil
 	}
-	if err := os.MkdirAll(o.out, 0o755); err != nil {
+	if err := os.MkdirAll(o.out, 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(o.out, name+".json"), clean, 0o644)
+	return writePrivateFile(filepath.Join(o.out, name+".json"), clean)
+}
+
+// writePrivateFile writes data with mode 0600, tightening an existing file.
+func writePrivateFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 func presence(v string) string {

@@ -2,6 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -78,5 +81,63 @@ func TestScrubberKeepsToolSchemas(t *testing.T) {
 func TestSchemaHasProperty(t *testing.T) {
 	if !schemaHasProperty(json.RawMessage(`{"properties":{"id":{}}}`), "id") || schemaHasProperty(json.RawMessage(`{}`), "id") {
 		t.Fatal("schemaHasProperty")
+	}
+}
+
+func TestScrubberCoversCookiesCamelCaseAndSignedURLs(t *testing.T) {
+	raw, _ := json.Marshal(map[string]any{
+		"accessToken":  "camel-access-123456",
+		"refreshToken": "camel-refresh-123456",
+		"clientSecret": "camel-secret-123456",
+		"Client-Id":    "kebab-client-123456",
+		"headers":      "Set-Cookie: notion_session=abcdef123456; Path=/; HttpOnly\nCookie: token_v2=zyxwvu987654",
+		"text": "callback https://app.example/cb?access_token=leaked-query-token&x=1 and " +
+			"gcs https://storage.googleapis.com/bucket/obj.png?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential=svc%40proj&X-Goog-Signature=deadbeef " +
+			"free text refresh_token=freetext-refresh-99 api_key: freetextkey-77",
+	})
+	out, err := NewScrubber().JSON(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(out)
+	for _, leak := range []string{"camel-access-123456", "camel-refresh-123456", "camel-secret-123456", "kebab-client-123456",
+		"abcdef123456", "zyxwvu987654", "leaked-query-token", "X-Goog-Signature", "deadbeef", "svc%40proj", "storage.googleapis.com",
+		"freetext-refresh-99", "freetextkey-77"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("leaked %q:\n%s", leak, got)
+		}
+	}
+}
+
+func TestScrubberPlaceholdersConsistentAcrossFixtures(t *testing.T) {
+	id := "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d"
+	other := "ffffffffffffffffffffffffffffffff"
+	doc := []byte(`{"b":"` + other + `","a":"` + id + `","nested":{"z":"x","y":"` + id + `"}}`)
+	s := NewScrubber()
+	first, _ := s.JSON(doc)
+	second, _ := s.JSON([]byte(`{"page":"` + id + `"}`))
+	if !strings.Contains(string(first), "00000000000040008000000000000001") || !strings.Contains(string(second), "00000000000040008000000000000001") {
+		t.Fatalf("same id got different placeholders across fixtures:\n%s\n%s", first, second)
+	}
+	// Deterministic: placeholder numbering follows sorted key order, not map iteration.
+	for i := 0; i < 20; i++ {
+		again, _ := NewScrubber().JSON(doc)
+		if string(again) != string(first) {
+			t.Fatalf("non-deterministic output:\n%s\nvs\n%s", again, first)
+		}
+	}
+}
+
+func TestWritePrivateFile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "f.json")
+	if err := os.WriteFile(p, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePrivateFile(p, []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := os.Stat(p)
+	if b, _ := os.ReadFile(p); string(b) != "new" || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
+		t.Fatalf("mode %v content %q", fi.Mode().Perm(), b)
 	}
 }

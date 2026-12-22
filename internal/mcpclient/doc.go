@@ -35,9 +35,21 @@
 // 127.0.0.1, RFC 8707 resource indicators on the authorization, token and
 // refresh requests, RFC 9207 "iss" validation and RFC 7009 revocation.
 //
+// Issuers are compared as exact strings, and protected resource metadata
+// must name exactly the resource its well-known URL was derived from.
+//
+// Every grant is bound to one MCP server (Grant.Resource). TokenManager
+// refuses to load, refresh or hand out a grant for another resource, and
+// Client refuses to attach tokens to an endpoint that is not that resource.
+//
 // Refresh tokens rotate. Notion warns that replaying a stale refresh token can
-// revoke the whole connection, so TokenManager serializes refreshes, persists
-// the rotated pair before any request uses it and never replays an old one.
+// revoke the whole connection, so TokenManager:
+//   - holds a per-grant Locker (a file lock shared across processes) around
+//     reload, rotation, persistence and disconnect;
+//   - persists a RefreshInFlight marker before each refresh request and treats
+//     an ambiguous outcome (lost or truncated answer, crash) as requiring a new
+//     sign-in instead of replaying a possibly consumed refresh token;
+//   - persists the rotated pair before any request uses it.
 package mcpclient
 
 // ProtocolVersion is the MCP revision this client requests.

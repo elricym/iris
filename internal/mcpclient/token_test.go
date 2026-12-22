@@ -3,7 +3,13 @@ package mcpclient
 import (
 	"context"
 	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -18,7 +24,7 @@ func expiredSetup(t *testing.T, fa *fakeAS) (*TokenManager, *recordingStore, *Gr
 	if err := st.MemoryTokenStore.Save(context.Background(), g); err != nil {
 		t.Fatal(err)
 	}
-	return NewTokenManager(st, TokenManagerOptions{HTTPClient: fa.srv.Client()}), st, g
+	return newManager(t, fa, st, nil), st, g
 }
 
 func storedGrant(t *testing.T, st TokenStore) *Grant {
@@ -30,10 +36,32 @@ func storedGrant(t *testing.T, st TokenStore) *Grant {
 	return g
 }
 
+func assertNoStoredGrant(t *testing.T, st TokenStore) {
+	t.Helper()
+	if _, err := st.Load(context.Background()); !errors.Is(err, ErrNoGrant) {
+		t.Fatalf("stored grant still present: %v", err)
+	}
+}
+
 func (fa *fakeAS) refreshCount() int {
 	fa.mu.Lock()
 	defer fa.mu.Unlock()
 	return len(fa.refreshForms)
+}
+
+func (fa *fakeAS) reused() bool {
+	fa.mu.Lock()
+	defer fa.mu.Unlock()
+	return fa.reuseDetected
+}
+
+func TestNewTokenManagerRequiresResource(t *testing.T) {
+	if _, err := NewTokenManager(&MemoryTokenStore{}, TokenManagerOptions{}); err == nil {
+		t.Fatal("manager without Resource accepted")
+	}
+	if _, err := NewTokenManager(nil, TokenManagerOptions{Resource: "https://mcp.notion.com/mcp"}); err == nil {
+		t.Fatal("manager without store accepted")
+	}
 }
 
 func TestFreshTokenNeedsNoRefresh(t *testing.T) {
@@ -41,7 +69,7 @@ func TestFreshTokenNeedsNoRefresh(t *testing.T) {
 	g := fa.login(t)
 	st := &MemoryTokenStore{}
 	_ = st.Save(context.Background(), g)
-	m := NewTokenManager(st, TokenManagerOptions{HTTPClient: fa.srv.Client()})
+	m := newManager(t, fa, st, nil)
 	tok, err := m.Token(context.Background())
 	if err != nil || tok != g.AccessToken {
 		t.Fatalf("Token = %q, %v", tok, err)
@@ -50,6 +78,80 @@ func TestFreshTokenNeedsNoRefresh(t *testing.T) {
 		t.Fatal("unexpected refresh")
 	}
 }
+
+// --- P0-1: resource binding ---------------------------------------------
+
+func TestGrantForAnotherResourceIsNeverUsed(t *testing.T) {
+	fa := newFakeAS(t)
+	g := fa.login(t)
+	g.Expiry = time.Now().Add(-time.Minute) // would need a refresh at fa
+	st := &MemoryTokenStore{}
+	_ = st.Save(context.Background(), g)
+
+	m, err := NewTokenManager(st, TokenManagerOptions{Resource: "https://other.example/mcp", HTTPClient: fa.srv.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []func() error{
+		func() error { _, err := m.Token(context.Background()); return err },
+		func() error { _, err := m.ForceRefresh(context.Background(), g.AccessToken); return err },
+		func() error { _, err := m.Info(context.Background()); return err },
+	} {
+		if err := call(); !errors.Is(err, ErrResourceMismatch) {
+			t.Fatalf("err = %v, want ErrResourceMismatch", err)
+		}
+	}
+	if fa.refreshCount() != 0 {
+		t.Fatal("refresh token for server A was sent while serving server B")
+	}
+	if err := m.SetGrant(context.Background(), g); !errors.Is(err, ErrResourceMismatch) {
+		t.Fatalf("SetGrant = %v", err)
+	}
+	g.Resource = ""
+	_ = st.Save(context.Background(), g)
+	if _, err := m.Token(context.Background()); !errors.Is(err, ErrResourceMismatch) {
+		t.Fatalf("unbound grant accepted: %v", err)
+	}
+}
+
+func TestRefreshTimeReloadRejectsForeignGrant(t *testing.T) {
+	fa := newFakeAS(t)
+	m, st, g := expiredSetup(t, fa)
+	if _, err := m.Info(context.Background()); err != nil { // adopt the good grant
+		t.Fatal(err)
+	}
+	foreign := g.clone()
+	foreign.Resource = "https://evil.example/mcp"
+	foreign.RefreshToken = "foreign-refresh"
+	_ = st.MemoryTokenStore.Save(context.Background(), foreign) // swapped by another process
+	if _, err := m.Token(context.Background()); !errors.Is(err, ErrResourceMismatch) {
+		t.Fatalf("err = %v", err)
+	}
+	if fa.refreshCount() != 0 {
+		t.Fatal("foreign grant was refreshed")
+	}
+}
+
+func TestClientRefusesTokensForAnotherServer(t *testing.T) {
+	fa := newFakeAS(t)
+	g := fa.login(t)
+	st := &MemoryTokenStore{}
+	_ = st.Save(context.Background(), g)
+	m := newManager(t, fa, st, nil)
+
+	var hits atomic.Int32
+	other := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer other.Close()
+	c, err := NewClient(other.URL+"/mcp", ClientOptions{HTTPClient: other.Client(), TokenSource: m})
+	if !errors.Is(err, ErrResourceMismatch) || c != nil {
+		t.Fatalf("NewClient = %v, %v", c, err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("mismatched destination received %d requests", hits.Load())
+	}
+}
+
+// --- refresh serialization and rotation ----------------------------------
 
 func TestConcurrentRefreshIsSerializedAndRotationPersisted(t *testing.T) {
 	fa := newFakeAS(t)
@@ -81,33 +183,50 @@ func TestConcurrentRefreshIsSerializedAndRotationPersisted(t *testing.T) {
 	}
 	fa.mu.Lock()
 	form := fa.refreshForms[0]
-	reuse := fa.reuseDetected
 	fa.mu.Unlock()
 	if form.Get("refresh_token") != g.RefreshToken || form.Get("client_id") != g.ClientID || form.Get("resource") != fa.mcpURL() {
 		t.Fatalf("refresh form %v", form)
 	}
-	if reuse {
+	if fa.reused() {
 		t.Fatal("server detected refresh token reuse")
 	}
 	s := storedGrant(t, st)
-	if s.AccessToken != tokens[0] || s.RefreshToken == g.RefreshToken || s.ClientID != g.ClientID || s.RevocationEndpoint != g.RevocationEndpoint {
+	if s.AccessToken != tokens[0] || s.RefreshToken == g.RefreshToken || s.ClientID != g.ClientID || s.RefreshInFlight {
 		t.Fatalf("stored grant not rotated atomically: %+v", s)
 	}
 }
 
-func TestStorageFailureDuringRefreshNeverReplaysStaleToken(t *testing.T) {
+func TestRefreshMarkerPersistedBeforeRequest(t *testing.T) {
+	fa := newFakeAS(t)
+	m, st, _ := expiredSetup(t, fa)
+	fa.refreshGate = make(chan struct{})
+	fa.refreshStarted = make(chan struct{}, 1)
+	done := make(chan error, 1)
+	go func() { _, err := m.Token(context.Background()); done <- err }()
+	<-fa.refreshStarted
+	if s := storedGrant(t, st); !s.RefreshInFlight {
+		t.Fatal("refresh request sent before the in-flight marker was persisted")
+	}
+	close(fa.refreshGate)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if storedGrant(t, st).RefreshInFlight {
+		t.Fatal("marker not cleared after success")
+	}
+}
+
+func TestStorageFailureAfterRotationNeverReplaysStaleToken(t *testing.T) {
 	fa := newFakeAS(t)
 	m, st, g := expiredSetup(t, fa)
-	st.failSaves = 1
+	st.failNth = 2 // save 1 = marker, save 2 = rotated pair
 
 	if _, err := m.Token(context.Background()); !errors.Is(err, ErrPersistFailed) {
 		t.Fatalf("first Token err = %v, want ErrPersistFailed", err)
 	}
-	if s := storedGrant(t, st); s.RefreshToken != g.RefreshToken {
-		t.Fatal("store changed despite failed save")
+	if s := storedGrant(t, st); s.RefreshToken != g.RefreshToken || !s.RefreshInFlight {
+		t.Fatalf("store should still hold the marked old grant: %+v", s)
 	}
-	// The next call persists the in-memory rotated pair first and does not
-	// refresh again with the consumed token.
 	tok, err := m.Token(context.Background())
 	if err != nil || tok == g.AccessToken {
 		t.Fatalf("second Token = %q, %v", tok, err)
@@ -115,13 +234,98 @@ func TestStorageFailureDuringRefreshNeverReplaysStaleToken(t *testing.T) {
 	if c := fa.refreshCount(); c != 1 {
 		t.Fatalf("refresh round trips = %d, want 1", c)
 	}
-	if s := storedGrant(t, st); s.AccessToken != tok || s.RefreshToken == g.RefreshToken {
+	if s := storedGrant(t, st); s.AccessToken != tok || s.RefreshToken == g.RefreshToken || s.RefreshInFlight {
 		t.Fatalf("rotated pair not persisted: %+v", s)
 	}
-	fa.mu.Lock()
-	defer fa.mu.Unlock()
-	if fa.reuseDetected {
+	if fa.reused() {
 		t.Fatal("stale refresh token was replayed")
+	}
+}
+
+func TestRestartAfterFailedPersistenceRequiresReauth(t *testing.T) {
+	fa := newFakeAS(t)
+	m1, st, _ := expiredSetup(t, fa)
+	st.failSaves = 0
+	st.failNth = 2
+	if _, err := m1.Token(context.Background()); !errors.Is(err, ErrPersistFailed) {
+		t.Fatalf("err = %v", err)
+	}
+	// "Crash": m1 is gone with the only copy of the rotated pair. A new
+	// process finds the marker and must not redeem the consumed token.
+	m2 := newManager(t, fa, st, nil)
+	if _, err := m2.Token(context.Background()); !errors.Is(err, ErrReauthRequired) {
+		t.Fatalf("restart err = %v, want ErrReauthRequired", err)
+	}
+	if c := fa.refreshCount(); c != 1 {
+		t.Fatalf("consumed refresh token was replayed (%d refreshes)", c)
+	}
+	if fa.reused() {
+		t.Fatal("server saw refresh token reuse")
+	}
+	assertNoStoredGrant(t, st)
+}
+
+func TestAmbiguousRefreshOutcomeRequiresReauth(t *testing.T) {
+	for _, mode := range []string{"drop", "truncate", "502"} {
+		t.Run(mode, func(t *testing.T) {
+			fa := newFakeAS(t)
+			m, st, _ := expiredSetup(t, fa)
+			fa.refreshMode = mode
+			if _, err := m.Token(context.Background()); !errors.Is(err, ErrReauthRequired) {
+				t.Fatalf("err = %v, want ErrReauthRequired", err)
+			}
+			assertNoStoredGrant(t, st)
+			// No second attempt with the possibly consumed token.
+			if _, err := m.Token(context.Background()); !errors.Is(err, ErrReauthRequired) {
+				t.Fatalf("second err = %v", err)
+			}
+			m2 := newManager(t, fa, st, nil)
+			if _, err := m2.Token(context.Background()); !errors.Is(err, ErrReauthRequired) {
+				t.Fatalf("other manager err = %v", err)
+			}
+			if c := fa.refreshCount(); c != 1 || fa.reused() {
+				t.Fatalf("refreshes = %d, reuse = %v", c, fa.reused())
+			}
+		})
+	}
+}
+
+func TestDefinitiveRejectionClearsMarkerAndKeepsGrant(t *testing.T) {
+	fa := newFakeAS(t)
+	m, st, g := expiredSetup(t, fa)
+	fa.failRefreshWith = "temporarily_unavailable"
+	var oe *OAuthError
+	if _, err := m.Token(context.Background()); !errors.As(err, &oe) || errors.Is(err, ErrReauthRequired) {
+		t.Fatalf("err = %v", err)
+	}
+	if s := storedGrant(t, st); s.RefreshInFlight || s.RefreshToken != g.RefreshToken {
+		t.Fatalf("marker not cleared: %+v", s)
+	}
+	fa.mu.Lock()
+	fa.failRefreshWith = ""
+	fa.mu.Unlock()
+	if tok, err := m.Token(context.Background()); err != nil || tok == g.AccessToken {
+		t.Fatalf("retry = %q, %v", tok, err)
+	}
+}
+
+func TestRequestNeverSentClearsMarker(t *testing.T) {
+	fa := newFakeAS(t)
+	_, st, g := expiredSetup(t, fa)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := "https://" + ln.Addr().String() + "/token"
+	ln.Close()
+	g.TokenEndpoint = closed
+	_ = st.MemoryTokenStore.Save(context.Background(), g)
+	m := newManager(t, fa, st, nil)
+	if _, err := m.Token(context.Background()); err == nil || errors.Is(err, ErrReauthRequired) {
+		t.Fatalf("err = %v, want a retryable dial error", err)
+	}
+	if s := storedGrant(t, st); s.RefreshInFlight {
+		t.Fatal("marker left behind although the request never left")
 	}
 }
 
@@ -129,13 +333,10 @@ func TestInvalidGrantTerminatesCleanly(t *testing.T) {
 	fa := newFakeAS(t)
 	m, st, _ := expiredSetup(t, fa)
 	fa.failRefreshWith = "invalid_grant"
-
 	if _, err := m.Token(context.Background()); !errors.Is(err, ErrReauthRequired) {
 		t.Fatalf("err = %v, want ErrReauthRequired", err)
 	}
-	if _, err := st.Load(context.Background()); !errors.Is(err, ErrNoGrant) {
-		t.Fatalf("stored grant not cleared: %v", err)
-	}
+	assertNoStoredGrant(t, st)
 	if _, err := m.Token(context.Background()); !errors.Is(err, ErrReauthRequired) {
 		t.Fatalf("second err = %v", err)
 	}
@@ -144,10 +345,10 @@ func TestInvalidGrantTerminatesCleanly(t *testing.T) {
 	}
 }
 
-func TestRefreshAdoptsRotationByAnotherProcess(t *testing.T) {
+func TestRefreshAdoptsRotationByAnotherManager(t *testing.T) {
 	fa := newFakeAS(t)
 	m1, st, g := expiredSetup(t, fa)
-	m2 := NewTokenManager(st, TokenManagerOptions{HTTPClient: fa.srv.Client()})
+	m2 := newManager(t, fa, st, nil)
 	if _, err := m2.Info(context.Background()); err != nil { // m2 caches the old pair
 		t.Fatal(err)
 	}
@@ -159,13 +360,8 @@ func TestRefreshAdoptsRotationByAnotherProcess(t *testing.T) {
 	if err != nil || tok2 != tok1 || tok2 == g.AccessToken {
 		t.Fatalf("m2 Token = %q, %v (m1 %q)", tok2, err, tok1)
 	}
-	if c := fa.refreshCount(); c != 1 {
-		t.Fatalf("refresh round trips = %d", c)
-	}
-	fa.mu.Lock()
-	defer fa.mu.Unlock()
-	if fa.reuseDetected {
-		t.Fatal("m2 replayed the stale refresh token")
+	if c := fa.refreshCount(); c != 1 || fa.reused() {
+		t.Fatalf("refreshes %d reuse %v", c, fa.reused())
 	}
 }
 
@@ -197,21 +393,125 @@ func TestRefreshSurvivesCallerCancellation(t *testing.T) {
 	}
 }
 
-func TestRevokeRacingRefreshNeverRepersists(t *testing.T) {
+// --- P0-2: overlapping managers (separate "processes") -------------------
+
+// twoManagers returns two managers sharing one store but each with its own
+// FileLocker instance on the same lock file, as two processes would.
+func twoManagers(t *testing.T, fa *fakeAS, st *recordingStore) (m1, m2 *TokenManager, waiting chan string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "profile.lock")
+	l1, _ := NewFileLocker(path)
+	l2, _ := NewFileLocker(path)
+	waiting = make(chan string, 16)
+	m1 = newManager(t, fa, st, &observedLocker{inner: l1, name: "m1", waiting: waiting})
+	m2 = newManager(t, fa, st, &observedLocker{inner: l2, name: "m2", waiting: waiting})
+	return m1, m2, waiting
+}
+
+func waitFor(t *testing.T, ch chan string, name string) {
+	t.Helper()
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case got := <-ch:
+			if got == name {
+				return
+			}
+		case <-timeout:
+			t.Fatalf("timed out waiting for %s to request the lock", name)
+		}
+	}
+}
+
+func TestOverlappingManagersRefreshOnce(t *testing.T) {
 	fa := newFakeAS(t)
-	m, st, _ := expiredSetup(t, fa)
+	_, st, g := expiredSetup(t, fa)
+	m1, m2, waiting := twoManagers(t, fa, st)
+	fa.refreshGate = make(chan struct{})
+	fa.refreshStarted = make(chan struct{}, 1)
+
+	r1 := make(chan string, 1)
+	go func() { tok, _ := m1.Token(context.Background()); r1 <- tok }()
+	<-fa.refreshStarted // m1 holds the lock with its refresh in flight
+
+	r2 := make(chan refreshResult, 1)
+	go func() { tok, err := m2.Token(context.Background()); r2 <- refreshResult{tok, err} }()
+	waitFor(t, waiting, "m2") // m2 is now blocked on the same lock
+	close(fa.refreshGate)
+
+	tok1 := <-r1
+	res2 := <-r2
+	if res2.err != nil || res2.token != tok1 || tok1 == g.AccessToken {
+		t.Fatalf("m1 %q, m2 %q %v", tok1, res2.token, res2.err)
+	}
+	if c := fa.refreshCount(); c != 1 || fa.reused() {
+		t.Fatalf("refreshes %d reuse %v", c, fa.reused())
+	}
+}
+
+func TestOverlappingDisconnectNeverResurrected(t *testing.T) {
+	fa := newFakeAS(t)
+	_, st, _ := expiredSetup(t, fa)
+	m1, m2, waiting := twoManagers(t, fa, st)
+	fa.refreshGate = make(chan struct{})
+	fa.refreshStarted = make(chan struct{}, 1)
+
+	r1 := make(chan refreshResult, 1)
+	go func() { tok, err := m1.Token(context.Background()); r1 <- refreshResult{tok, err} }()
+	<-fa.refreshStarted
+
+	rv := make(chan RevokeResult, 1)
+	go func() { res, _ := m2.Revoke(context.Background()); rv <- res }()
+	waitFor(t, waiting, "m2")
+	close(fa.refreshGate)
+
+	first := <-r1
+	res := <-rv
+	if first.err != nil {
+		t.Fatalf("m1 refresh: %v", first.err)
+	}
+	if !res.LocalCleared || !res.RemoteRevoked {
+		t.Fatalf("revoke %+v", res)
+	}
+	assertNoStoredGrant(t, st)
+	fa.mu.Lock()
+	revokedNew := false
+	for _, tok := range fa.revokedTokens {
+		if tok == first.token {
+			revokedNew = true
+		}
+	}
+	fa.mu.Unlock()
+	if !revokedNew {
+		t.Fatal("the pair m1 rotated in was not revoked by the disconnect")
+	}
+	// m1 must notice the disconnect rather than re-save anything.
+	if _, err := m1.ForceRefresh(context.Background(), first.token); !errors.Is(err, ErrReauthRequired) {
+		t.Fatalf("m1 after disconnect: %v", err)
+	}
+	assertNoStoredGrant(t, st)
+	if st.afterDeleteSaves() != 0 {
+		t.Fatalf("store re-saved %d times after disconnect", st.afterDeleteSaves())
+	}
+}
+
+// --- revocation ----------------------------------------------------------
+
+func TestRevokeRacingInProcessRefreshNeverRepersists(t *testing.T) {
+	fa := newFakeAS(t)
+	_, st, _ := expiredSetup(t, fa)
+	waiting := make(chan string, 16)
+	m := newManager(t, fa, st, &observedLocker{inner: NewMutexLocker(), name: "m", waiting: waiting})
 	if _, err := m.Info(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	fa.refreshGate = make(chan struct{})
 	fa.refreshStarted = make(chan struct{}, 1)
-	deleted := make(chan struct{})
-	var once sync.Once
-	st.onDelete = func() { once.Do(func() { close(deleted) }) }
 
 	tokErr := make(chan error, 1)
 	go func() { _, err := m.Token(context.Background()); tokErr <- err }()
 	<-fa.refreshStarted
+	<-waiting // the refresh's own lock request
 
 	type revokeOut struct {
 		res RevokeResult
@@ -219,7 +519,7 @@ func TestRevokeRacingRefreshNeverRepersists(t *testing.T) {
 	}
 	revc := make(chan revokeOut, 1)
 	go func() { r, err := m.Revoke(context.Background()); revc <- revokeOut{r, err} }()
-	<-deleted // local credentials cleared while the refresh is still in flight
+	waitFor(t, waiting, "m") // Revoke is queued behind the in-flight refresh
 	close(fa.refreshGate)
 
 	out := <-revc
@@ -229,11 +529,9 @@ func TestRevokeRacingRefreshNeverRepersists(t *testing.T) {
 	if err := <-tokErr; !errors.Is(err, ErrRevoked) {
 		t.Fatalf("in-flight Token err = %v, want ErrRevoked", err)
 	}
-	if _, err := st.Load(context.Background()); !errors.Is(err, ErrNoGrant) {
-		t.Fatalf("revoked credentials were re-persisted: %v", err)
-	}
-	if st.saveCount() != 0 {
-		t.Fatalf("store saved %d times after revoke", st.saveCount())
+	assertNoStoredGrant(t, st)
+	if st.afterDeleteSaves() != 0 {
+		t.Fatalf("store saved %d times after revoke", st.afterDeleteSaves())
 	}
 	fa.mu.Lock()
 	revoked := len(fa.revokedTokens)
@@ -250,7 +548,7 @@ func TestRevokeRemoteFailureStillClearsLocal(t *testing.T) {
 	fa := newFakeAS(t)
 	_, st, _ := expiredSetup(t, fa)
 	fa.failRevoke = true
-	m := NewTokenManager(st, TokenManagerOptions{HTTPClient: fa.srv.Client()}) // never loaded
+	m := newManager(t, fa, st, nil) // never loaded
 
 	res, err := m.Revoke(context.Background())
 	if err != nil {
@@ -263,26 +561,42 @@ func TestRevokeRemoteFailureStillClearsLocal(t *testing.T) {
 	if !errors.As(res.RemoteErr, &he) || he.StatusCode != 503 {
 		t.Fatalf("remote err = %v", res.RemoteErr)
 	}
-	if _, err := st.Load(context.Background()); !errors.Is(err, ErrNoGrant) {
-		t.Fatal("local credentials kept after failed remote revocation")
-	}
+	assertNoStoredGrant(t, st)
 }
 
 func TestRevokeWithoutRevocationEndpoint(t *testing.T) {
 	fa := newFakeAS(t)
 	fa.noRevocationEndpoint = true
 	_, st, _ := expiredSetup(t, fa)
-	m := NewTokenManager(st, TokenManagerOptions{HTTPClient: fa.srv.Client()})
+	m := newManager(t, fa, st, nil)
 	res, err := m.Revoke(context.Background())
 	if err != nil || !res.LocalCleared || res.RemoteAttempted || !errors.Is(res.RemoteErr, ErrRevocationUnsupported) {
 		t.Fatalf("result %+v, %v", res, err)
 	}
 }
 
+func TestRevokePreservesStoreReadFailure(t *testing.T) {
+	fa := newFakeAS(t)
+	_, st, _ := expiredSetup(t, fa)
+	locked := errors.New("keychain locked")
+	st.loadErr = locked
+	m := newManager(t, fa, st, nil)
+	res, err := m.Revoke(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(res.LoadErr, locked) || res.RemoteRevoked || !errors.Is(res.RemoteErr, locked) || !strings.Contains(res.RemoteErr.Error(), "not revoked remotely") {
+		t.Fatalf("result %+v", res)
+	}
+}
+
 func TestStoredGrantWithInsecureEndpointIsRejected(t *testing.T) {
 	st := &MemoryTokenStore{}
-	_ = st.Save(context.Background(), &Grant{ClientID: "c", AccessToken: "a", RefreshToken: "r", TokenEndpoint: "http://evil.example/token"})
-	m := NewTokenManager(st, TokenManagerOptions{})
+	_ = st.Save(context.Background(), &Grant{Resource: "https://mcp.example/mcp", ClientID: "c", AccessToken: "a", RefreshToken: "r", TokenEndpoint: "http://evil.example/token"})
+	m, err := NewTokenManager(st, TokenManagerOptions{Resource: "https://mcp.example/mcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := m.Token(context.Background()); err == nil {
 		t.Fatal("insecure stored token_endpoint accepted")
 	}
@@ -290,8 +604,11 @@ func TestStoredGrantWithInsecureEndpointIsRejected(t *testing.T) {
 
 func TestStoreLoadErrorIsNotTreatedAsLoggedOut(t *testing.T) {
 	st := &recordingStore{loadErr: errors.New("keychain locked")}
-	m := NewTokenManager(st, TokenManagerOptions{})
-	_, err := m.Token(context.Background())
+	m, err := NewTokenManager(st, TokenManagerOptions{Resource: "https://mcp.example/mcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.Token(context.Background())
 	if err == nil || errors.Is(err, ErrReauthRequired) {
 		t.Fatalf("err = %v", err)
 	}

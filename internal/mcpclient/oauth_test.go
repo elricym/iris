@@ -132,8 +132,12 @@ func TestDiscoveryValidation(t *testing.T) {
 			TokenEndpoint: "https://as.example/token", CodeChallengeMethodsSupported: []string{"S256"},
 		}
 	}
-	if err := validateAuthServer(good(), "https://as.example/", false); err != nil {
+	if err := validateAuthServer(good(), "https://as.example", false); err != nil {
 		t.Fatalf("good metadata rejected: %v", err)
+	}
+	// RFC 8414 §3.3: identical strings only — no trailing-slash normalization.
+	if err := validateAuthServer(good(), "https://as.example/", false); !errors.Is(err, ErrIssuerMismatch) {
+		t.Fatalf("trailing-slash issuer accepted: %v", err)
 	}
 	cases := map[string]func(m *AuthServerMetadata){
 		"http token endpoint":   func(m *AuthServerMetadata) { m.TokenEndpoint = "http://as.example/token" },
@@ -154,17 +158,44 @@ func TestDiscoveryValidation(t *testing.T) {
 		}
 	}
 
-	prm := &ProtectedResourceMetadata{Resource: "https://mcp.example/other", AuthorizationServers: []string{"https://as"}}
-	if err := validateProtectedResource(prm, "https://mcp.example/mcp"); err == nil {
-		t.Error("foreign resource accepted")
+	const res = "https://mcp.example/mcp"
+	cands := prmCandidates(res, &BearerChallenge{ResourceMetadata: "https://mcp.example/meta"})
+	if len(cands) != 3 {
+		t.Fatalf("candidates %+v", cands)
 	}
-	prm.Resource = "https://mcp.example"
-	if err := validateProtectedResource(prm, "https://mcp.example/mcp"); err != nil {
-		t.Errorf("origin-level resource rejected: %v", err)
+	challenge, inserted, root := cands[0], cands[1], cands[2]
+	check := func(c prmCandidate, resource string, ok bool) {
+		t.Helper()
+		err := validateProtectedResource(&ProtectedResourceMetadata{Resource: resource, AuthorizationServers: []string{"https://as"}}, c.expect)
+		if (err == nil) != ok {
+			t.Errorf("%s with resource %q: err=%v, want ok=%v", c.url, resource, err, ok)
+		}
 	}
-	prm.Resource = "https://evil.example"
-	if err := validateProtectedResource(prm, "https://mcp.example/mcp"); err == nil {
-		t.Error("cross-origin resource accepted")
+	check(challenge, res, true)
+	check(challenge, "https://mcp.example", false) // origin is not the requested resource
+	check(inserted, res, true)
+	check(inserted, "https://mcp.example", false)
+	check(inserted, "https://mcp.example/m", false)         // same-origin prefix
+	check(inserted, "https://mcp.example/mcp/extra", false) // same-origin longer path
+	check(root, "https://mcp.example", true)
+	check(root, res, true)
+	check(root, "https://mcp.example/other", false)
+	check(root, "https://evil.example", false)
+}
+
+func TestDiscoveryRejectsSameOriginOtherResource(t *testing.T) {
+	fa := newFakeAS(t)
+	fa.prmResource = fa.srv.URL + "/other"
+	if _, err := Discover(context.Background(), fa.oauthConfig(nil)); err == nil {
+		t.Fatal("protected resource metadata for another same-origin path was accepted")
+	}
+}
+
+func TestDiscoveryRejectsTrailingSlashIssuer(t *testing.T) {
+	fa := newFakeAS(t)
+	fa.issuerOverride = fa.srv.URL + "/"
+	if _, err := Discover(context.Background(), fa.oauthConfig(nil)); !errors.Is(err, ErrIssuerMismatch) {
+		t.Fatalf("err = %v, want ErrIssuerMismatch", err)
 	}
 }
 
@@ -351,6 +382,22 @@ func TestCallbackHandler(t *testing.T) {
 		case r := <-h.results:
 			t.Fatalf("duplicate produced a second result %+v", r)
 		default:
+		}
+	})
+
+	t.Run("duplicate iss rejected", func(t *testing.T) {
+		h := newCallbackHandler("/callback", "s", "https://as", false)
+		get(h, "code=a&state=s&iss=https://as&iss=https://evil")
+		if r := <-h.results; !errors.Is(r.err, ErrIssuerMismatch) {
+			t.Fatalf("err %v", r.err)
+		}
+	})
+
+	t.Run("iss trailing slash rejected", func(t *testing.T) {
+		h := newCallbackHandler("/callback", "s", "https://as", false)
+		get(h, "code=a&state=s&iss=https://as/")
+		if r := <-h.results; !errors.Is(r.err, ErrIssuerMismatch) {
+			t.Fatalf("err %v", r.err)
 		}
 	})
 

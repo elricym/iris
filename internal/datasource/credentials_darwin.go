@@ -70,22 +70,38 @@ func loadSecurity() error {
 			secErr = fmt.Errorf("load Security: %w", err)
 			return
 		}
-		purego.RegisterLibFunc(&cfRelease, cf, "CFRelease")
-		purego.RegisterLibFunc(&cfGetTypeID, cf, "CFGetTypeID")
-		purego.RegisterLibFunc(&cfDataGetTypeID, cf, "CFDataGetTypeID")
-		purego.RegisterLibFunc(&cfDataCreate, cf, "CFDataCreate")
-		purego.RegisterLibFunc(&cfDataGetLength, cf, "CFDataGetLength")
-		purego.RegisterLibFunc(&cfDataGetBytePtr, cf, "CFDataGetBytePtr")
-		purego.RegisterLibFunc(&cfStringCreateWithBytes, cf, "CFStringCreateWithBytes")
-		purego.RegisterLibFunc(&cfStringGetLength, cf, "CFStringGetLength")
-		purego.RegisterLibFunc(&cfStringGetMaxSize, cf, "CFStringGetMaximumSizeForEncoding")
-		purego.RegisterLibFunc(&cfStringGetCString, cf, "CFStringGetCString")
-		purego.RegisterLibFunc(&cfDictionaryCreate, cf, "CFDictionaryCreate")
-		purego.RegisterLibFunc(&secItemAdd, sec, "SecItemAdd")
-		purego.RegisterLibFunc(&secItemCopyMatching, sec, "SecItemCopyMatching")
-		purego.RegisterLibFunc(&secItemUpdate, sec, "SecItemUpdate")
-		purego.RegisterLibFunc(&secItemDelete, sec, "SecItemDelete")
-		purego.RegisterLibFunc(&secCopyErrorMessageString, sec, "SecCopyErrorMessageString")
+		funcs := []struct {
+			lib  uintptr
+			name string
+			fptr any
+		}{
+			{cf, "CFRelease", &cfRelease},
+			{cf, "CFGetTypeID", &cfGetTypeID},
+			{cf, "CFDataGetTypeID", &cfDataGetTypeID},
+			{cf, "CFDataCreate", &cfDataCreate},
+			{cf, "CFDataGetLength", &cfDataGetLength},
+			{cf, "CFDataGetBytePtr", &cfDataGetBytePtr},
+			{cf, "CFStringCreateWithBytes", &cfStringCreateWithBytes},
+			{cf, "CFStringGetLength", &cfStringGetLength},
+			{cf, "CFStringGetMaximumSizeForEncoding", &cfStringGetMaxSize},
+			{cf, "CFStringGetCString", &cfStringGetCString},
+			{cf, "CFDictionaryCreate", &cfDictionaryCreate},
+			{sec, "SecItemAdd", &secItemAdd},
+			{sec, "SecItemCopyMatching", &secItemCopyMatching},
+			{sec, "SecItemUpdate", &secItemUpdate},
+			{sec, "SecItemDelete", &secItemDelete},
+			{sec, "SecCopyErrorMessageString", &secCopyErrorMessageString},
+		}
+		// Resolve every symbol with Dlsym first so a missing one becomes a
+		// typed initialization error instead of RegisterLibFunc's panic.
+		for _, f := range funcs {
+			sym, err := purego.Dlsym(f.lib, f.name)
+			if err != nil || sym == 0 {
+				secErr = fmt.Errorf("resolve %s: %v", f.name, err)
+				return
+			}
+			purego.RegisterFunc(f.fptr, sym)
+		}
 
 		consts := []struct {
 			lib  uintptr

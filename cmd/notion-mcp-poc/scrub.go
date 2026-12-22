@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -21,15 +22,32 @@ type Scrubber struct {
 }
 
 // NewScrubber redacts the given exact values (tokens, session id, client id)
-// in addition to pattern-based scrubbing. Short values are ignored.
+// in addition to pattern-based scrubbing. Short values are ignored. Reuse one
+// Scrubber for a whole run so placeholders stay consistent across fixtures.
 func NewScrubber(secrets ...string) *Scrubber {
 	s := &Scrubber{ids: map[string]int{}, emails: map[string]int{}}
+	s.AddSecrets(secrets...)
+	return s
+}
+
+// AddSecrets registers more exact values to redact (longest first, so a
+// secret containing another is removed whole).
+func (s *Scrubber) AddSecrets(secrets ...string) {
 	for _, v := range secrets {
-		if len(v) >= 8 {
+		if len(v) >= 8 && !contains(s.secrets, v) {
 			s.secrets = append(s.secrets, v)
 		}
 	}
-	return s
+	sort.Slice(s.secrets, func(i, j int) bool { return len(s.secrets[i]) > len(s.secrets[j]) })
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }
 
 var (
@@ -40,24 +58,48 @@ var (
 	reDashedUUID  = regexp.MustCompile(`(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
 	reCompactID   = regexp.MustCompile(`(?i)(?:\b|_|-)([0-9a-f]{32})\b`)
 	reEmail       = regexp.MustCompile(`(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b`)
+	reCookie      = regexp.MustCompile(`(?im)\b(set-cookie|cookie)(\s*:\s*)[^\r\n]*`)
+	reKeyValue    = regexp.MustCompile(`(?i)\b([a-z0-9_-]*(?:token|secret|password|passwd|session[_-]?id|api[_-]?key|client[_-]?id|code[_-]?verifier|signature)[a-z0-9_-]*)(\s*[=:]\s*"?)([^\s"'&,;<>]{6,})`)
 )
 
-// Keys whose string values are always redacted, wherever they appear.
+// Keys whose string values are always redacted, wherever they appear. Keys
+// are compared after lower-casing and removing "_" and "-", so snake_case,
+// kebab-case and camelCase spellings all match (accessToken, access_token).
 var sensitiveKeys = map[string]bool{
-	"access_token": true, "refresh_token": true, "id_token": true, "token": true,
-	"code": true, "code_verifier": true, "client_secret": true, "client_id": true,
-	"state": true, "authorization": true, "password": true, "cookie": true,
-	"session_id": true, "sessionid": true, "mcp-session-id": true,
-	"upload_url": true, "uploadurl": true, "signed_url": true, "signedurl": true,
-	"workspace_name": true, "workspacename": true, "workspace_id": true, "workspaceid": true,
-	"space_id": true, "spaceid": true, "team_id": true, "teamid": true,
-	"bot_id": true, "botid": true, "owner": true, "email": true,
+	"accesstoken": true, "refreshtoken": true, "idtoken": true, "token": true, "bearertoken": true,
+	"apikey": true, "apitoken": true, "secret": true, "clientsecret": true, "clientid": true,
+	"code": true, "codeverifier": true, "state": true, "authorization": true, "password": true,
+	"cookie": true, "setcookie": true, "sessionid": true, "mcpsessionid": true,
+	"uploadurl": true, "signedurl": true, "presignedurl": true,
+	"workspacename": true, "workspaceid": true, "spaceid": true, "teamid": true,
+	"botid": true, "owner": true, "email": true,
 }
 
-// signedQueryKeys mark a URL query as a short-lived signature / credential.
-var signedQueryKeys = []string{
-	"x-amz-", "signature", "sig", "expires", "token", "key-pair-id", "policy",
-	"se", "sp", "sv", "skoid", "code", "state", "session", "auth", "credential",
+func normalizeKey(k string) string {
+	return strings.NewReplacer("_", "", "-", "").Replace(strings.ToLower(k))
+}
+
+// A URL query is treated as signed / credential-bearing when any parameter
+// name starts with one of signedQueryPrefixes or contains one of
+// signedQuerySubstrings (AWS SigV4, Google signed URLs, Azure SAS, OAuth).
+var (
+	signedQueryPrefixes   = []string{"x-amz-", "x-goog-", "googleaccessid", "key-pair-id", "policy", "expires", "sig", "se", "sp", "sv", "skoid", "sktid", "code", "state"}
+	signedQuerySubstrings = []string{"token", "signature", "credential", "secret", "session", "auth", "password", "apikey", "api_key"}
+)
+
+func signedQueryKey(k string) bool {
+	lk := strings.ToLower(k)
+	for _, p := range signedQueryPrefixes {
+		if lk == p || strings.HasPrefix(lk, p) {
+			return true
+		}
+	}
+	for _, sub := range signedQuerySubstrings {
+		if strings.Contains(lk, sub) {
+			return true
+		}
+	}
+	return false
 }
 
 // String scrubs one free-text value.
@@ -66,10 +108,18 @@ func (s *Scrubber) String(in string) string {
 	for _, sec := range s.secrets {
 		out = strings.ReplaceAll(out, sec, "<redacted>")
 	}
+	out = reCookie.ReplaceAllString(out, "${1}${2}<redacted>")
 	out = reBearer.ReplaceAllString(out, "Bearer <redacted>")
 	out = reJWT.ReplaceAllString(out, "<redacted-jwt>")
 	out = reNotionToken.ReplaceAllString(out, "<redacted-token>")
 	out = reURL.ReplaceAllStringFunc(out, s.scrubURL)
+	out = reKeyValue.ReplaceAllStringFunc(out, func(m string) string {
+		sub := reKeyValue.FindStringSubmatch(m)
+		if sub[3] == "<redacted>" || strings.HasPrefix(sub[3], "<redacted") {
+			return m
+		}
+		return sub[1] + sub[2] + "<redacted>"
+	})
 	out = s.scrubIDs(out)
 	out = reEmail.ReplaceAllStringFunc(out, func(e string) string {
 		k := strings.ToLower(e)
@@ -131,11 +181,8 @@ func (s *Scrubber) scrubURL(raw string) string {
 		q := u.Query()
 		signed := false
 		for k := range q {
-			lk := strings.ToLower(k)
-			for _, p := range signedQueryKeys {
-				if lk == p || strings.HasPrefix(lk, p) {
-					signed = true
-				}
+			if signedQueryKey(k) {
+				signed = true
 			}
 		}
 		if signed || isFileHost(host) {
@@ -162,6 +209,8 @@ func (s *Scrubber) scrubURL(raw string) string {
 
 func isFileHost(host string) bool {
 	return strings.Contains(host, "amazonaws.com") || strings.HasPrefix(host, "prod-files-secure") ||
+		host == "storage.googleapis.com" || strings.HasSuffix(host, ".storage.googleapis.com") ||
+		strings.HasSuffix(host, ".blob.core.windows.net") ||
 		host == "file.notion.so" || strings.HasSuffix(host, ".notion-static.com") ||
 		strings.Contains(host, "notionusercontent") || strings.Contains(host, "cloudfront.net")
 }
@@ -189,8 +238,14 @@ func (s *Scrubber) JSON(raw []byte) ([]byte, error) {
 func (s *Scrubber) walk(v any, key string) any {
 	switch t := v.(type) {
 	case map[string]any:
-		for k, child := range t {
-			t[k] = s.walk(child, k)
+		// Sorted traversal: placeholder numbers depend only on the document.
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			t[k] = s.walk(t[k], k)
 		}
 		return t
 	case []any:
@@ -199,8 +254,8 @@ func (s *Scrubber) walk(v any, key string) any {
 		}
 		return t
 	case string:
-		if sensitiveKeys[strings.ToLower(key)] && t != "" {
-			return "<redacted:" + strings.ToLower(key) + ">"
+		if sensitiveKeys[normalizeKey(key)] && t != "" {
+			return "<redacted:" + normalizeKey(key) + ">"
 		}
 		trimmed := strings.TrimSpace(t)
 		if len(trimmed) > 1 && (trimmed[0] == '{' || trimmed[0] == '[') && json.Valid([]byte(trimmed)) {

@@ -145,20 +145,14 @@ func DiscoverWithChallenge(ctx context.Context, cfg *OAuthConfig, ch *BearerChal
 	}
 	hc := cfg.httpClient()
 
-	var candidates []string
-	if ch != nil && ch.ResourceMetadata != "" {
-		candidates = append(candidates, ch.ResourceMetadata)
-	}
-	candidates = append(candidates, wellKnownCandidates(resource, "oauth-protected-resource", false)...)
-
 	var lastErr error
-	for _, u := range candidates {
-		if _, err := validateEndpoint(u, cfg.allowHTTPLoopback); err != nil {
+	for _, c := range prmCandidates(resource, ch) {
+		if _, err := validateEndpoint(c.url, cfg.allowHTTPLoopback); err != nil {
 			lastErr = fmt.Errorf("protected resource metadata: %w", err)
 			continue
 		}
 		var prm ProtectedResourceMetadata
-		found, err := getJSON(ctx, hc, u, &prm)
+		found, err := getJSON(ctx, hc, c.url, &prm)
 		if err != nil {
 			lastErr = err
 			continue
@@ -166,11 +160,11 @@ func DiscoverWithChallenge(ctx context.Context, cfg *OAuthConfig, ch *BearerChal
 		if !found {
 			continue
 		}
-		if err := validateProtectedResource(&prm, resource); err != nil {
+		if err := validateProtectedResource(&prm, c.expect); err != nil {
 			return nil, err
 		}
 		d.ProtectedResource = &prm
-		d.ResourceMetadataURL = u
+		d.ResourceMetadataURL = c.url
 		break
 	}
 
@@ -224,36 +218,53 @@ func wellKnownCandidates(rawURL, suffix string, oidc bool) []string {
 	return out
 }
 
-func validateProtectedResource(prm *ProtectedResourceMetadata, resource string) error {
+// prmCandidate is a protected resource metadata URL together with the
+// resource identifiers its document may legitimately describe (RFC 9728 §3.3).
+type prmCandidate struct {
+	url    string
+	expect []string
+}
+
+// prmCandidates lists where to look for protected resource metadata:
+//   - the 401 challenge's resource_metadata URL, which must describe exactly
+//     the requested resource (RFC 9728 §5.1);
+//   - the path-inserted well-known URL, derived from (and so bound to) exactly
+//     the requested resource;
+//   - the root well-known URL, whose own identifier is the origin; it is also
+//     accepted when it names the MCP endpoint itself (common for MCP servers).
+//
+// No other same-origin path is ever accepted.
+func prmCandidates(resource string, ch *BearerChallenge) []prmCandidate {
+	var out []prmCandidate
+	if ch != nil && ch.ResourceMetadata != "" {
+		out = append(out, prmCandidate{url: ch.ResourceMetadata, expect: []string{resource}})
+	}
+	u, err := url.Parse(resource)
+	if err != nil {
+		return out
+	}
+	origin := u.Scheme + "://" + u.Host
+	if path := strings.TrimSuffix(u.EscapedPath(), "/"); path != "" {
+		out = append(out, prmCandidate{url: origin + "/.well-known/oauth-protected-resource" + path, expect: []string{resource}})
+		out = append(out, prmCandidate{url: origin + "/.well-known/oauth-protected-resource", expect: []string{origin, resource}})
+	} else {
+		out = append(out, prmCandidate{url: origin + "/.well-known/oauth-protected-resource", expect: []string{resource}})
+	}
+	return out
+}
+
+func validateProtectedResource(prm *ProtectedResourceMetadata, expect []string) error {
 	if prm.Resource == "" {
 		return errors.New("protected resource metadata has no \"resource\"")
 	}
-	if !resourceCovers(prm.Resource, resource) {
-		return fmt.Errorf("protected resource metadata is for %q, not %q", prm.Resource, resource)
+	got, err := CanonicalResource(prm.Resource)
+	if err != nil || !contains(expect, got) {
+		return fmt.Errorf("protected resource metadata is for %q, expected one of %q", prm.Resource, expect)
 	}
 	if len(prm.AuthorizationServers) == 0 {
 		return errors.New("protected resource metadata lists no authorization_servers")
 	}
 	return nil
-}
-
-// resourceCovers reports whether the metadata resource identifier equals the
-// requested resource or is a same-origin path prefix of it (metadata served
-// at the root well-known URI describes the whole origin).
-func resourceCovers(metaResource, resource string) bool {
-	m, err := CanonicalResource(metaResource)
-	if err != nil {
-		return false
-	}
-	if m == resource {
-		return true
-	}
-	mu, err1 := url.Parse(m)
-	ru, err2 := url.Parse(resource)
-	if err1 != nil || err2 != nil || mu.Scheme != ru.Scheme || mu.Host != ru.Host || mu.RawQuery != "" {
-		return false
-	}
-	return mu.Path == "" || strings.HasPrefix(ru.Path, mu.Path+"/")
 }
 
 func discoverAuthServer(ctx context.Context, hc *http.Client, issuer string, legacy bool) (*AuthServerMetadata, error) {
@@ -286,8 +297,10 @@ func discoverAuthServer(ctx context.Context, hc *http.Client, issuer string, leg
 	return nil, fmt.Errorf("authorization server metadata not found for issuer %q", issuer)
 }
 
+// sameIssuer compares issuer identifiers exactly (RFC 8414 §3.3, RFC 9207 §2.4):
+// no trailing-slash or case normalization.
 func sameIssuer(a, b string) bool {
-	return strings.TrimSuffix(a, "/") == strings.TrimSuffix(b, "/")
+	return a != "" && a == b
 }
 
 func validateAuthServer(m *AuthServerMetadata, issuer string, allowHTTPLoopback bool) error {
@@ -669,6 +682,9 @@ func (h *callbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *callbackHandler) evaluate(q url.Values) callbackResult {
+	if len(q["iss"]) > 1 {
+		return callbackResult{err: fmt.Errorf("%w: callback carries more than one iss", ErrIssuerMismatch)}
+	}
 	iss := q.Get("iss")
 	if iss != "" && !sameIssuer(iss, h.issuer) {
 		return callbackResult{err: fmt.Errorf("%w: callback iss %q, expected %q", ErrIssuerMismatch, iss, h.issuer)}

@@ -42,6 +42,9 @@ func TestSSEParser(t *testing.T) {
 		{"unknown fields", "retry: 10\nfoo: bar\ndata: a\n\n", []string{"||a"}},
 		{"partial at eof discarded", "data: a\n\ndata: partial", []string{"||a"}},
 		{"crlf split across reads", "data: a\r", nil},
+		{"leading bom stripped", "\xEF\xBB\xBFdata: a\n\n", []string{"||a"}},
+		{"only one bom stripped", "\xEF\xBB\xBF\xEF\xBB\xBFdata: a\n\n", nil},
+		{"bom before comment", "\xEF\xBB\xBF: hi\ndata: b\n\n", []string{"||b"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

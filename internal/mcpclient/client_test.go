@@ -18,6 +18,9 @@ func newTestClient(t *testing.T, h http.Handler, opts ClientOptions) (*Client, *
 	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
+	if st, ok := opts.TokenSource.(*staticTokens); ok {
+		st.resource, _ = CanonicalResource(srv.URL + "/mcp")
+	}
 	c, err := NewClient(srv.URL+"/mcp", opts)
 	if err != nil {
 		t.Fatal(err)
@@ -329,11 +332,14 @@ func TestInvalidSessionIDRejected(t *testing.T) {
 
 // staticTokens is a TokenSource whose first token is rejected by the server.
 type staticTokens struct {
+	resource  string
 	mu        sync.Mutex
 	current   string
 	refreshes int
 	rejected  []string
 }
+
+func (s *staticTokens) Resource() string { return s.resource }
 
 func (s *staticTokens) Token(context.Context) (string, error) {
 	s.mu.Lock()
@@ -399,7 +405,7 @@ func TestEndToEndOAuthAndMCP(t *testing.T) {
 	if err := st.Save(context.Background(), g); err != nil {
 		t.Fatal(err)
 	}
-	tm := NewTokenManager(st, TokenManagerOptions{HTTPClient: fa.srv.Client()})
+	tm := newManager(t, fa, st, nil)
 	c, err := NewClient(fa.mcpURL(), ClientOptions{HTTPClient: fa.srv.Client(), TokenSource: tm})
 	if err != nil {
 		t.Fatal(err)
@@ -424,5 +430,69 @@ func TestEndToEndOAuthAndMCP(t *testing.T) {
 	}
 	if _, err := c.ListTools(ctx); !errors.Is(err, ErrRevoked) {
 		t.Fatalf("after revoke err = %v", err)
+	}
+}
+
+func TestConcurrentSessionRecovery(t *testing.T) {
+	f := newFakeMCP(t)
+	f.toolPages = [][]Tool{{{Name: "a"}}}
+	c, _ := newTestClient(t, f, ClientOptions{})
+	ctx := context.Background()
+	if _, err := c.ListTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for round := 0; round < 3; round++ {
+		f.expireSessions()
+		var wg sync.WaitGroup
+		errs := make(chan error, 16)
+		for i := 0; i < 16; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, err := c.ListTools(ctx); err != nil {
+					errs <- err
+				}
+			}()
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Fatalf("round %d: %v", round, err)
+		}
+	}
+	for _, r := range f.recorded() {
+		if r.Method == "tools/list" && r.Session == "" {
+			t.Fatal("a request went out without a session after concurrent recovery")
+		}
+	}
+}
+
+func TestJSONRPCEnvelopeValidation(t *testing.T) {
+	cases := map[string]string{
+		"wrong version":    `{"jsonrpc":"1.0","id":%s,"result":{}}`,
+		"result and error": `{"jsonrpc":"2.0","id":%s,"result":{},"error":{"code":1,"message":"x"}}`,
+		"neither":          `{"jsonrpc":"2.0","id":%s}`,
+	}
+	for name, tmpl := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeMCP(t)
+			mux := http.NewServeMux()
+			mux.Handle("/mcp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				var msg rpcMessage
+				_ = json.Unmarshal(body, &msg)
+				if msg.Method == "tools/list" {
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprintf(w, tmpl, msg.ID)
+					return
+				}
+				r.Body = io.NopCloser(strings.NewReader(string(body)))
+				f.ServeHTTP(w, r)
+			}))
+			c, _ := newTestClient(t, mux, ClientOptions{})
+			if _, err := c.ListTools(context.Background()); err == nil {
+				t.Fatal("malformed JSON-RPC response accepted")
+			}
+		})
 	}
 }

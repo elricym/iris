@@ -2,9 +2,12 @@ package datasource
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	"iris/internal/mcpclient"
 )
@@ -12,12 +15,42 @@ import (
 // GrantStore adapts a CredentialStore to mcpclient.TokenStore. The whole
 // grant (access + refresh token, DCR client_id, endpoints) is one secret, so
 // a rotated pair always replaces the previous one atomically.
+//
+// It also provides the per-profile cross-process lock (mcpclient.LockerProvider)
+// that TokenManager holds around reload, refresh rotation, persistence and
+// disconnect: a file lock in LockDir (default ~/.iris/credentials/locks).
 type GrantStore struct {
-	Store CredentialStore
-	Key   CredentialKey
+	Store   CredentialStore
+	Key     CredentialKey
+	LockDir string
 }
 
-var _ mcpclient.TokenStore = GrantStore{}
+var (
+	_ mcpclient.TokenStore     = GrantStore{}
+	_ mcpclient.LockerProvider = GrantStore{}
+)
+
+// Locker returns the profile's interprocess lock. Lock files hold no secrets.
+func (g GrantStore) Locker() mcpclient.Locker {
+	dir := g.LockDir
+	if dir == "" {
+		base, err := DefaultCredentialDir()
+		if err != nil {
+			return errLocker{err}
+		}
+		dir = filepath.Join(base, "locks")
+	}
+	sum := sha256.Sum256([]byte(g.Key.Service + "\x00" + g.Key.Account))
+	l, err := mcpclient.NewFileLocker(filepath.Join(dir, hex.EncodeToString(sum[:16])+".lock"))
+	if err != nil {
+		return errLocker{err}
+	}
+	return l
+}
+
+type errLocker struct{ err error }
+
+func (e errLocker) Lock(context.Context) (func(), error) { return nil, e.err }
 
 func (g GrantStore) Load(context.Context) (*mcpclient.Grant, error) {
 	data, err := g.Store.Get(g.Key)

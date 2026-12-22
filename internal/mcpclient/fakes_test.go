@@ -40,6 +40,7 @@ type fakeAS struct {
 	// knobs
 	expiresIn            int
 	prmPath              string // where protected resource metadata is served
+	prmResource          string // overrides the "resource" in that document
 	challengeMetadata    bool   // put resource_metadata in WWW-Authenticate
 	issuerOverride       string
 	noRevocationEndpoint bool
@@ -49,8 +50,11 @@ type fakeAS struct {
 	refreshGate          chan struct{}
 	refreshStarted       chan struct{}
 	failRefreshWith      string
-	registerHook         func(redirectURIs []string)
-	mcp                  http.Handler // handler for /mcp after the bearer check
+	// refreshMode simulates an answer lost after the server already rotated:
+	// "drop" (connection closed), "truncate" (partial body), "502" (gateway error).
+	refreshMode  string
+	registerHook func(redirectURIs []string)
+	mcp          http.Handler // handler for /mcp after the bearer check
 }
 
 type authCode struct {
@@ -104,7 +108,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func (fa *fakeAS) wellKnown(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case fa.prmPath:
-		writeJSON(w, 200, map[string]any{"resource": fa.mcpURL(), "authorization_servers": []string{fa.issuer()}})
+		res := fa.mcpURL()
+		if fa.prmResource != "" {
+			res = fa.prmResource
+		}
+		writeJSON(w, 200, map[string]any{"resource": res, "authorization_servers": []string{fa.issuer()}})
 	case "/.well-known/oauth-authorization-server":
 		iss := fa.issuer()
 		if fa.issuerOverride != "" {
@@ -290,7 +298,32 @@ func (fa *fakeAS) handleToken(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]string{"error": "invalid_grant", "error_description": "refresh token reuse"})
 		default:
 			st.used = true
-			writeJSON(w, 200, fa.issuePairLocked(st.clientID, st.family))
+			pair := fa.issuePairLocked(st.clientID, st.family)
+			switch fa.refreshMode {
+			case "drop":
+				if hj, ok := w.(http.Hijacker); ok {
+					conn, _, _ := hj.Hijack()
+					conn.Close()
+					return
+				}
+			case "truncate":
+				body, _ := json.Marshal(pair)
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+				w.WriteHeader(200)
+				_, _ = w.Write(body[:len(body)/2])
+				if hj, ok := w.(http.Hijacker); ok {
+					if conn, buf, err := hj.Hijack(); err == nil {
+						_ = buf.Flush()
+						conn.Close()
+					}
+				}
+				return
+			case "502":
+				http.Error(w, "<html>bad gateway</html>", http.StatusBadGateway)
+				return
+			}
+			writeJSON(w, 200, pair)
 		}
 	default:
 		writeJSON(w, 400, map[string]string{"error": "unsupported_grant_type"})
@@ -342,11 +375,14 @@ func (fa *fakeAS) login(t *testing.T) *Grant {
 // recordingStore wraps MemoryTokenStore with fault injection and hooks.
 type recordingStore struct {
 	MemoryTokenStore
-	mu        sync.Mutex
-	failSaves int
-	saves     int
-	onDelete  func()
-	loadErr   error
+	mu               sync.Mutex
+	failSaves        int // fail the next N saves
+	failNth          int // fail exactly the Nth save (1-based)
+	saves            int
+	deleted          bool
+	savesAfterDelete int
+	onDelete         func()
+	loadErr          error
 }
 
 func (s *recordingStore) Load(ctx context.Context) (*Grant, error) {
@@ -362,8 +398,13 @@ func (s *recordingStore) Load(ctx context.Context) (*Grant, error) {
 func (s *recordingStore) Save(ctx context.Context, g *Grant) error {
 	s.mu.Lock()
 	s.saves++
-	if s.failSaves > 0 {
-		s.failSaves--
+	if s.deleted {
+		s.savesAfterDelete++
+	}
+	if s.failSaves > 0 || s.saves == s.failNth {
+		if s.failSaves > 0 {
+			s.failSaves--
+		}
 		s.mu.Unlock()
 		return errors.New("keychain write failed")
 	}
@@ -373,10 +414,42 @@ func (s *recordingStore) Save(ctx context.Context, g *Grant) error {
 
 func (s *recordingStore) Delete(ctx context.Context) error {
 	err := s.MemoryTokenStore.Delete(ctx)
+	s.mu.Lock()
+	s.deleted = true
+	s.mu.Unlock()
 	if s.onDelete != nil {
 		s.onDelete()
 	}
 	return err
+}
+
+func (s *recordingStore) afterDeleteSaves() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.savesAfterDelete
+}
+
+// observedLocker reports (by name) every Lock call before it starts waiting,
+// so tests can line up overlapping managers deterministically.
+type observedLocker struct {
+	inner   Locker
+	name    string
+	waiting chan string
+}
+
+func (o *observedLocker) Lock(ctx context.Context) (func(), error) {
+	o.waiting <- o.name
+	return o.inner.Lock(ctx)
+}
+
+// newManager builds a TokenManager for the fake server's resource.
+func newManager(t *testing.T, fa *fakeAS, st TokenStore, locker Locker) *TokenManager {
+	t.Helper()
+	m, err := NewTokenManager(st, TokenManagerOptions{Resource: fa.mcpURL(), HTTPClient: fa.srv.Client(), Locker: locker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
 }
 
 func (s *recordingStore) saveCount() int {

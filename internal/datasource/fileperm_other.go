@@ -2,23 +2,7 @@
 
 package datasource
 
-import (
-	"fmt"
-	"os"
-)
+import "os"
 
-// On non-Unix platforms POSIX ownership is unavailable; refuse symlinks via Lstat.
+// POSIX ownership is unavailable; access is limited by the per-user profile directory.
 func ownedByCurrentUser(os.FileInfo) bool { return true }
-
-func openNoFollow(path string) (*os.File, error) {
-	fi, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if fi.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("%w: credential file is a symlink", ErrInsecureCredentialPath)
-	}
-	return os.Open(path)
-}
-
-func isSymlinkLoop(error) bool { return false }

@@ -42,13 +42,24 @@ func realisticSecrets(t *testing.T) map[string][]byte {
 	}
 }
 
+// realTempDir is t.TempDir with symlinks resolved (macOS /var -> /private/var),
+// since the file store refuses symlinked path components.
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
 func testKey(name string) CredentialKey {
 	return CredentialKey{Service: "iris.datasource.test", Account: "profile-" + name}
 }
 
 func newTestFileStore(t *testing.T) (CredentialStore, string) {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "iris-home", "credentials")
+	dir := filepath.Join(realTempDir(t), "iris-home", "credentials")
 	s, err := OpenCredentialStore(StoreOptions{Backend: BackendFile, AllowPlaintextFile: true, FileDir: dir})
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +108,7 @@ func TestFileStorePermissions(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX permissions")
 	}
-	base := filepath.Join(t.TempDir(), "dot-iris")
+	base := filepath.Join(realTempDir(t), "dot-iris")
 	// ~/.iris is created 0755 by the workspace manager.
 	if err := os.MkdirAll(base, 0o755); err != nil {
 		t.Fatal(err)
@@ -145,7 +156,7 @@ func TestFileStoreRejectsSymlinks(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks need privileges on Windows")
 	}
-	root := t.TempDir()
+	root := realTempDir(t)
 	real := filepath.Join(root, "real")
 	if err := os.Mkdir(real, 0o700); err != nil {
 		t.Fatal(err)
@@ -183,7 +194,7 @@ func TestFileStoreRejectsSymlinks(t *testing.T) {
 }
 
 func TestFileStoreRefusesGitWorkTree(t *testing.T) {
-	repo := t.TempDir()
+	repo := realTempDir(t)
 	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +202,7 @@ func TestFileStoreRefusesGitWorkTree(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	// Git worktrees use a .git file.
-	wt := t.TempDir()
+	wt := realTempDir(t)
 	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: /x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -234,13 +245,13 @@ func TestFileStoreConcurrentWriters(t *testing.T) {
 }
 
 func TestStoreSelectionNeverSilentlyDowngrades(t *testing.T) {
-	if _, err := OpenCredentialStore(StoreOptions{Backend: BackendFile, FileDir: t.TempDir()}); !errors.Is(err, ErrPlaintextNotAllowed) {
+	if _, err := OpenCredentialStore(StoreOptions{Backend: BackendFile, FileDir: realTempDir(t)}); !errors.Is(err, ErrPlaintextNotAllowed) {
 		t.Fatalf("file without opt-in = %v", err)
 	}
 	if _, err := OpenCredentialStore(StoreOptions{Backend: "bogus"}); err == nil {
 		t.Fatal("unknown backend accepted")
 	}
-	s, err := OpenCredentialStore(StoreOptions{FileDir: filepath.Join(t.TempDir(), "c")})
+	s, err := OpenCredentialStore(StoreOptions{FileDir: filepath.Join(realTempDir(t), "c")})
 	if keychainAvailable() == nil {
 		if err != nil || s.Backend() != BackendKeychain {
 			t.Fatalf("auto on a keychain platform = %v, %v", s, err)
@@ -249,7 +260,7 @@ func TestStoreSelectionNeverSilentlyDowngrades(t *testing.T) {
 		if !errors.Is(err, ErrNoSecureStore) {
 			t.Fatalf("auto without keychain or opt-in = %v", err)
 		}
-		s, err = OpenCredentialStore(StoreOptions{AllowPlaintextFile: true, FileDir: filepath.Join(t.TempDir(), "c")})
+		s, err = OpenCredentialStore(StoreOptions{AllowPlaintextFile: true, FileDir: filepath.Join(realTempDir(t), "c")})
 		if err != nil || s.Backend() != BackendFile {
 			t.Fatalf("auto with opt-in = %v, %v", s, err)
 		}
@@ -303,7 +314,7 @@ func TestKeyAndSecretValidation(t *testing.T) {
 
 func TestGrantStoreAdapter(t *testing.T) {
 	s, _ := newTestFileStore(t)
-	gs := GrantStore{Store: s, Key: ProviderCredentialKey("notion", "default")}
+	gs := GrantStore{Store: s, Key: ProviderCredentialKey("notion", "default"), LockDir: realTempDir(t)}
 	ctx := context.Background()
 	if _, err := gs.Load(ctx); !errors.Is(err, mcpclient.ErrNoGrant) {
 		t.Fatalf("empty Load = %v", err)
@@ -340,7 +351,11 @@ func TestLockedKeychainIsNotLoggedOut(t *testing.T) {
 	if !errors.Is(err, ErrKeychainLocked) || errors.Is(err, mcpclient.ErrNoGrant) {
 		t.Fatalf("Load = %v", err)
 	}
-	tm := mcpclient.NewTokenManager(gs, mcpclient.TokenManagerOptions{})
+	gs.LockDir = realTempDir(t)
+	tm, err := mcpclient.NewTokenManager(gs, mcpclient.TokenManagerOptions{Resource: "https://mcp.notion.com/mcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := tm.Token(context.Background()); !errors.Is(err, ErrKeychainLocked) || errors.Is(err, mcpclient.ErrReauthRequired) {
 		t.Fatalf("Token = %v", err)
 	}
@@ -368,4 +383,125 @@ func TestNoCommandLineSecrets(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestFileStoreRejectsSymlinkedAncestorIntoGitRepo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	tmp := realTempDir(t)
+	repo := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(tmp, "home")
+	if err := os.MkdirAll(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// ~/.iris -> repo/data: lexically outside the repo, really inside it.
+	if err := os.Symlink(filepath.Join(repo, "data"), filepath.Join(home, ".iris")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := NewFileCredentialStore(filepath.Join(home, ".iris", "credentials"))
+	if !errors.Is(err, ErrInsecureCredentialPath) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(repo, "data", "credentials")); statErr == nil {
+		t.Fatal("credentials directory was created inside the Git repo")
+	}
+	// Even a symlinked ancestor pointing outside any repo is refused.
+	outside := filepath.Join(tmp, "elsewhere")
+	_ = os.MkdirAll(outside, 0o700)
+	_ = os.Symlink(outside, filepath.Join(home, "linked"))
+	if _, err := NewFileCredentialStore(filepath.Join(home, "linked", "credentials")); !errors.Is(err, ErrInsecureCredentialPath) {
+		t.Fatalf("symlinked ancestor err = %v", err)
+	}
+}
+
+func TestFileStoreRevalidatesDirectoryOnEveryOperation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	s, dir := newTestFileStore(t)
+	k := testKey("swap")
+	if err := s.Set(k, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	// Swap the directory for a symlink to an attacker-controlled directory.
+	moved := dir + ".orig"
+	if err := os.Rename(dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	evil := filepath.Join(filepath.Dir(dir), "evil")
+	if err := os.Mkdir(evil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	decoy := filepath.Join(evil, filepath.Base(s.(*fileStore).path(k)))
+	if err := os.WriteFile(decoy, []byte("decoy"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(evil, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(k); !errors.Is(err, ErrInsecureCredentialPath) {
+		t.Fatalf("Delete = %v", err)
+	}
+	if _, err := s.Get(k); !errors.Is(err, ErrInsecureCredentialPath) {
+		t.Fatalf("Get = %v", err)
+	}
+	if err := s.Set(k, []byte("x")); !errors.Is(err, ErrInsecureCredentialPath) {
+		t.Fatalf("Set = %v", err)
+	}
+	if b, _ := os.ReadFile(decoy); string(b) != "decoy" {
+		t.Fatal("operation went through the swapped-in symlink")
+	}
+	if b, err := os.ReadFile(filepath.Join(moved, filepath.Base(decoy))); err != nil || len(b) == 0 {
+		t.Fatalf("original credential damaged: %v", err)
+	}
+}
+
+func TestFileStoreDeleteRemovesSymlinkNotTarget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	s, _ := newTestFileStore(t)
+	k := testKey("link-del")
+	target := filepath.Join(realTempDir(t), "victim")
+	if err := os.WriteFile(target, []byte("keep me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, s.(*fileStore).path(k)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Delete(k); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "keep me" {
+		t.Fatal("Delete followed the symlink")
+	}
+}
+
+func TestGrantStoreProvidesProfileLock(t *testing.T) {
+	dir := realTempDir(t)
+	a := GrantStore{Key: ProviderCredentialKey("notion", "a"), LockDir: dir}.Locker()
+	a2 := GrantStore{Key: ProviderCredentialKey("notion", "a"), LockDir: dir}.Locker()
+	b := GrantStore{Key: ProviderCredentialKey("notion", "b"), LockDir: dir}.Locker()
+	unlock, err := a.Lock(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := a2.Lock(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("same profile not excluded: %v", err)
+	}
+	ub, err := b.Lock(context.Background())
+	if err != nil {
+		t.Fatalf("other profile blocked: %v", err)
+	}
+	ub()
 }
