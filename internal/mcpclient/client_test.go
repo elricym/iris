@@ -469,9 +469,12 @@ func TestConcurrentSessionRecovery(t *testing.T) {
 
 func TestJSONRPCEnvelopeValidation(t *testing.T) {
 	cases := map[string]string{
-		"wrong version":    `{"jsonrpc":"1.0","id":%s,"result":{}}`,
-		"result and error": `{"jsonrpc":"2.0","id":%s,"result":{},"error":{"code":1,"message":"x"}}`,
-		"neither":          `{"jsonrpc":"2.0","id":%s}`,
+		"wrong version":         `{"jsonrpc":"1.0","id":%s,"result":{}}`,
+		"result and error":      `{"jsonrpc":"2.0","id":%s,"result":{},"error":{"code":1,"message":"x"}}`,
+		"neither":               `{"jsonrpc":"2.0","id":%s}`,
+		"result and null error": `{"jsonrpc":"2.0","id":%s,"result":{},"error":null}`,
+		"only null error":       `{"jsonrpc":"2.0","id":%s,"error":null}`,
+		"non-object error":      `{"jsonrpc":"2.0","id":%s,"error":"boom"}`,
 	}
 	for name, tmpl := range cases {
 		t.Run(name, func(t *testing.T) {

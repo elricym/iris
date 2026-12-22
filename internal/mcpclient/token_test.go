@@ -266,7 +266,7 @@ func TestRestartAfterFailedPersistenceRequiresReauth(t *testing.T) {
 }
 
 func TestAmbiguousRefreshOutcomeRequiresReauth(t *testing.T) {
-	for _, mode := range []string{"drop", "truncate", "502"} {
+	for _, mode := range []string{"drop", "truncate", "502", "502json"} {
 		t.Run(mode, func(t *testing.T) {
 			fa := newFakeAS(t)
 			m, st, _ := expiredSetup(t, fa)
@@ -399,7 +399,7 @@ func TestRefreshSurvivesCallerCancellation(t *testing.T) {
 // FileLocker instance on the same lock file, as two processes would.
 func twoManagers(t *testing.T, fa *fakeAS, st *recordingStore) (m1, m2 *TokenManager, waiting chan string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "profile.lock")
+	path := filepath.Join(realTempDir(t), "profile.lock")
 	l1, _ := NewFileLocker(path)
 	l2, _ := NewFileLocker(path)
 	waiting = make(chan string, 16)
@@ -611,5 +611,110 @@ func TestStoreLoadErrorIsNotTreatedAsLoggedOut(t *testing.T) {
 	_, err = m.Token(context.Background())
 	if err == nil || errors.Is(err, ErrReauthRequired) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// --- round 2 ---------------------------------------------------------------
+
+func TestJSON5xxIsNeverAnOAuthError(t *testing.T) {
+	if oe := parseOAuthError(502, []byte(`{"error":"bad_gateway"}`)); oe != nil {
+		t.Fatalf("502 parsed as OAuth error %+v", oe)
+	}
+	if oe := parseOAuthError(400, []byte(`{"error":"invalid_grant"}`)); oe == nil {
+		t.Fatal("400 OAuth error not parsed")
+	}
+	if got := classifyRefreshError(&HTTPError{StatusCode: 503}); got != refreshUnknown {
+		t.Fatalf("503 classified %v", got)
+	}
+}
+
+func TestRevokeLeavesForeignGrantUntouched(t *testing.T) {
+	fa := newFakeAS(t)
+	m, st, g := expiredSetup(t, fa)
+	if _, err := m.Info(context.Background()); err != nil { // m caches server A's grant
+		t.Fatal(err)
+	}
+	foreign := g.clone()
+	foreign.Resource = "https://server-b.example/mcp"
+	foreign.AccessToken, foreign.RefreshToken = "b-access", "b-refresh"
+	_ = st.MemoryTokenStore.Save(context.Background(), foreign) // profile now holds server B's grant
+
+	res, err := m.Revoke(context.Background())
+	if !errors.Is(err, ErrResourceMismatch) || !res.ForeignGrantKept || res.LocalCleared {
+		t.Fatalf("revoke = %+v, %v", res, err)
+	}
+	if s := storedGrant(t, st); s.Resource != foreign.Resource || s.RefreshToken != "b-refresh" {
+		t.Fatalf("server B's grant was modified: %+v", s)
+	}
+	fa.mu.Lock()
+	defer fa.mu.Unlock()
+	for _, tok := range fa.revokedTokens {
+		if strings.HasPrefix(tok, "b-") {
+			t.Fatalf("server B's token %q was revoked", tok)
+		}
+	}
+	if _, err := m.Token(context.Background()); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("manager not closed: %v", err)
+	}
+}
+
+func TestPendingSaveRequiresMatchingMarkerIdentity(t *testing.T) {
+	cases := map[string]func(marker *Grant){
+		"other rotation id": func(g *Grant) { g.RotationID = "someone-else" },
+		"other client":      func(g *Grant) { g.ClientID = "other-client" },
+		"other resource":    func(g *Grant) { g.Resource = "https://server-b.example/mcp" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			fa := newFakeAS(t)
+			m, st, _ := expiredSetup(t, fa)
+			st.failNth = 2 // rotated pair not saved
+			if _, err := m.Token(context.Background()); !errors.Is(err, ErrPersistFailed) {
+				t.Fatalf("err = %v", err)
+			}
+			// Another writer replaces the marker with a lookalike (same refresh token).
+			marker := storedGrant(t, st)
+			mutate(marker)
+			_ = st.MemoryTokenStore.Save(context.Background(), marker)
+			if _, err := m.Token(context.Background()); !errors.Is(err, ErrReauthRequired) {
+				t.Fatalf("err = %v, want ErrReauthRequired", err)
+			}
+			got := storedGrant(t, st)
+			if got.RotationID != marker.RotationID || got.ClientID != marker.ClientID || got.Resource != marker.Resource {
+				t.Fatalf("foreign marker was overwritten: %+v", got)
+			}
+		})
+	}
+}
+
+func TestInfoDoesNotCacheMarkedGrant(t *testing.T) {
+	fa := newFakeAS(t)
+	g := fa.login(t) // fresh access token
+	g.RefreshInFlight, g.RotationID = true, "crashed"
+	st := &MemoryTokenStore{}
+	_ = st.Save(context.Background(), g)
+	m := newManager(t, fa, st, nil)
+	if _, err := m.Info(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if tok, err := m.Token(context.Background()); !errors.Is(err, ErrReauthRequired) || tok != "" {
+		t.Fatalf("Token served %q from a grant with an unknown refresh outcome (err %v)", tok, err)
+	}
+}
+
+func TestRevokeWithUnreadableStoreNeverClaimsRemoteSuccess(t *testing.T) {
+	fa := newFakeAS(t)
+	_, st, _ := expiredSetup(t, fa)
+	m := newManager(t, fa, st, nil)
+	if _, err := m.Info(context.Background()); err != nil { // cached copy available
+		t.Fatal(err)
+	}
+	st.loadErr = errors.New("keychain locked")
+	res, err := m.Revoke(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.RemoteAttempted || res.RemoteRevoked || res.RemoteErr == nil || res.LoadErr == nil {
+		t.Fatalf("result %+v", res)
 	}
 }

@@ -322,6 +322,10 @@ func (fa *fakeAS) handleToken(w http.ResponseWriter, r *http.Request) {
 			case "502":
 				http.Error(w, "<html>bad gateway</html>", http.StatusBadGateway)
 				return
+			case "502json":
+				// A gateway error that looks like an OAuth error body.
+				writeJSON(w, http.StatusBadGateway, map[string]string{"error": "bad_gateway"})
+				return
 			}
 			writeJSON(w, 200, pair)
 		}

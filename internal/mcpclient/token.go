@@ -61,6 +61,9 @@ type Grant struct {
 	// crashed or lost its answer: RefreshToken may already be consumed, so it
 	// must never be replayed and the user has to sign in again.
 	RefreshInFlight bool `json:"refresh_in_flight,omitempty"`
+	// RotationID is a random nonce written with the marker; it identifies
+	// which refresh the marker belongs to.
+	RotationID string `json:"rotation_id,omitempty"`
 }
 
 func (g *Grant) clone() *Grant {
@@ -87,6 +90,7 @@ func (g *Grant) applyTokenResponse(tok *tokenResponse, now time.Time) {
 	}
 	g.ObtainedAt = now
 	g.RefreshInFlight = false
+	g.RotationID = ""
 }
 
 // Validate checks that a stored grant is structurally usable and that its
@@ -235,7 +239,7 @@ type TokenManager struct {
 	grant       *Grant
 	loaded      bool
 	pending     bool   // grant is newer than the store (save failed)
-	pendingFrom string // refresh token that the pending pair replaced
+	pendingFrom *Grant // the marker this refresh persisted before its request
 	generation  uint64 // bumped whenever the manager is closed
 	closed      error  // terminal error once revoked or invalid
 	lateRevoke  []error
@@ -319,6 +323,11 @@ func (m *TokenManager) Info(ctx context.Context) (GrantInfo, error) {
 		}
 		if err := m.checkGrant(g); err != nil {
 			return GrantInfo{}, err
+		}
+		if g.RefreshInFlight {
+			// Never cache a grant whose refresh outcome is unknown: Token
+			// must go through the locked path that ends it.
+			return GrantInfo{Issuer: g.Issuer, Resource: g.Resource, ClientID: g.ClientID, Scope: g.Scope, Expiry: g.Expiry, HasRefresh: g.RefreshToken != ""}, nil
 		}
 		m.grant, m.loaded = g, true
 	}
@@ -469,8 +478,14 @@ func (m *TokenManager) prepare(ctx context.Context, stale string) (string, *Gran
 		return "", nil, 0, fmt.Errorf("%w: grant has no refresh token", ErrReauthRequired)
 	}
 	cur := m.grant.clone()
+	nonce, err := randomToken(16)
+	if err != nil {
+		return "", nil, 0, err
+	}
 	marked := cur.clone()
 	marked.RefreshInFlight = true
+	marked.RotationID = nonce
+	m.pendingFrom = marked
 	if err := m.store.Save(ctx, marked); err != nil {
 		// Nothing was sent; the refresh token is still unused.
 		return "", nil, 0, fmt.Errorf("mcpclient: record refresh in flight: %w", err)
@@ -521,7 +536,7 @@ func (m *TokenManager) finish(ctx context.Context, cur *Grant, gen uint64, resp 
 	}
 	next := cur.clone()
 	next.applyTokenResponse(resp, m.opts.Now())
-	m.grant, m.pending, m.pendingFrom = next, true, cur.RefreshToken
+	m.grant, m.pending = next, true
 	if err := m.store.Save(ctx, next); err != nil {
 		return "", fmt.Errorf("%w: %v", ErrPersistFailed, err)
 	}
@@ -538,7 +553,7 @@ func (m *TokenManager) flushPendingLocked(ctx context.Context) error {
 	if err != nil && !errors.Is(err, ErrNoGrant) {
 		return fmt.Errorf("%w: %v", ErrPersistFailed, err)
 	}
-	if err != nil || !stored.RefreshInFlight || stored.RefreshToken != m.pendingFrom {
+	if err != nil || !sameMarker(stored, m.pendingFrom) {
 		pend := m.grant
 		m.closeLocked(ErrReauthRequired)
 		if rerr := revokeGrant(ctx, m.hc, pend); rerr != nil {
@@ -551,6 +566,14 @@ func (m *TokenManager) flushPendingLocked(ctx context.Context) error {
 	}
 	m.pending = false
 	return nil
+}
+
+// sameMarker reports whether stored is exactly the in-flight marker written
+// by this refresh: same resource, client, refresh token and rotation nonce.
+func sameMarker(stored, marker *Grant) bool {
+	return stored != nil && marker != nil && stored.RefreshInFlight && marker.RotationID != "" &&
+		stored.RotationID == marker.RotationID && stored.RefreshToken == marker.RefreshToken &&
+		stored.ClientID == marker.ClientID && stored.Resource == marker.Resource && stored.Issuer == marker.Issuer
 }
 
 // abandonLocked ends a grant whose refresh token may be consumed: the stored
@@ -577,14 +600,17 @@ const (
 // classifyRefreshError decides whether a failed refresh could have consumed
 // the refresh token on the server.
 func classifyRefreshError(err error) refreshOutcome {
+	var he *HTTPError
+	if errors.As(err, &he) && he.StatusCode >= 500 {
+		return refreshUnknown // gateways and crashes say nothing about rotation
+	}
 	var oe *OAuthError
-	if errors.As(err, &oe) {
+	if errors.As(err, &oe) && oe.StatusCode >= 400 && oe.StatusCode < 500 {
 		if oe.Code == "invalid_grant" {
 			return refreshInvalidGrant
 		}
 		return refreshRejected
 	}
-	var he *HTTPError
 	if errors.As(err, &he) && he.StatusCode == http.StatusTooManyRequests {
 		return refreshRejected
 	}
@@ -623,6 +649,9 @@ type RevokeResult struct {
 	// RemoteErr explains an incomplete remote revocation (tokens may stay
 	// valid on the server until they expire); surface it to the user.
 	RemoteErr error
+	// ForeignGrantKept is true when the stored grant belonged to a different
+	// MCP server and was therefore neither deleted nor revoked.
+	ForeignGrantKept bool
 }
 
 // Revoke disconnects: it ends this manager, then under the lock reads and
@@ -649,6 +678,20 @@ func (m *TokenManager) Revoke(ctx context.Context) (RevokeResult, error) {
 		stored, loadErr = nil, nil
 	}
 	res.LoadErr = loadErr
+	if stored != nil && !stored.BoundTo(m.resource) {
+		// Another process replaced this profile with a grant for a different
+		// MCP server: it is not ours to delete or revoke.
+		unlock()
+		res.ForeignGrantKept = true
+		if mem != nil && mem.RevocationEndpoint != "" && mem.validate(m.opts.allowHTTPLoopback) == nil {
+			res.RemoteAttempted = true
+			res.RemoteErr = revokeGrant(ctx, m.hc, mem)
+			res.RemoteRevoked = res.RemoteErr == nil
+		}
+		return res, fmt.Errorf("%w: the stored grant is for %q and was left untouched", ErrResourceMismatch, stored.Resource)
+	}
+	// An unreadable item (corrupt, or a locked Keychain whose delete may
+	// still succeed) is cleared too: disconnecting must not leave it behind.
 	delErr := m.store.Delete(ctx)
 	unlock()
 	res.LocalCleared = delErr == nil
@@ -666,7 +709,9 @@ func (m *TokenManager) Revoke(ctx context.Context) (RevokeResult, error) {
 		targets = append(targets, mem)
 	}
 	var remoteErrs []error
-	if len(targets) == 0 && loadErr != nil {
+	if loadErr != nil {
+		// Only a cached copy (if any) could be revoked; a newer stored pair
+		// may still be valid, so remote revocation is never reported complete.
 		remoteErrs = append(remoteErrs, fmt.Errorf("stored credentials could not be read, so they were not revoked remotely: %w", loadErr))
 	}
 	for _, g := range targets {

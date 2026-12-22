@@ -8,8 +8,6 @@ import (
 	"syscall"
 )
 
-const oNoFollow = syscall.O_NOFOLLOW
-
 // tryLockFile takes a non-blocking exclusive flock. flock locks belong to the
 // open file description, so two descriptors in one process also exclude each other.
 func tryLockFile(f *os.File) (bool, error) {

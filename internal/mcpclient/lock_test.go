@@ -8,10 +8,24 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"iris/internal/securefs"
 )
+
+// realTempDir resolves t.TempDir (macOS /var -> /private/var): lock
+// directories may not contain symlinked components.
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
 
 func TestMutexLocker(t *testing.T) {
 	l := NewMutexLocker()
@@ -34,7 +48,7 @@ func TestMutexLocker(t *testing.T) {
 }
 
 func TestFileLockerExcludesOverlappingHolders(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "locks", "p.lock")
+	path := filepath.Join(realTempDir(t), "locks", "p.lock")
 	a, _ := NewFileLocker(path)
 	b, _ := NewFileLocker(path)
 	var inside atomic.Int32
@@ -62,8 +76,10 @@ func TestFileLockerExcludesOverlappingHolders(t *testing.T) {
 	if overlap.Load() {
 		t.Fatal("two holders were inside the lock at once")
 	}
-	if fi, err := os.Stat(filepath.Dir(path)); err != nil || fi.Mode().Perm()&0o077 != 0 {
-		t.Fatalf("lock dir %v %v", fi.Mode(), err)
+	if runtime.GOOS != "windows" { // POSIX mode bits only
+		if fi, err := os.Stat(filepath.Dir(path)); err != nil || fi.Mode().Perm()&0o077 != 0 {
+			t.Fatalf("lock dir %v %v", fi.Mode(), err)
+		}
 	}
 }
 
@@ -86,7 +102,7 @@ func TestFileLockerHelperProcess(t *testing.T) {
 }
 
 func TestFileLockerAcrossProcesses(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "x.lock")
+	path := filepath.Join(realTempDir(t), "x.lock")
 	cmd := exec.Command(os.Args[0], "-test.run=^TestFileLockerHelperProcess$")
 	cmd.Env = append(os.Environ(), "IRIS_LOCK_HELPER_PATH="+path)
 	stdin, _ := cmd.StdinPipe()
@@ -114,4 +130,129 @@ func TestFileLockerAcrossProcesses(t *testing.T) {
 		t.Fatalf("lock not acquired after the other process released it: %v", err)
 	}
 	unlock()
+}
+
+func TestFileLockerRejectsUnsafePaths(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	tmp := realTempDir(t)
+	ctx := context.Background()
+
+	repo := filepath.Join(tmp, "repo")
+	_ = os.MkdirAll(filepath.Join(repo, ".git"), 0o755)
+	l, _ := NewFileLocker(filepath.Join(repo, "locks", "a.lock"))
+	if _, err := l.Lock(ctx); !errors.Is(err, securefs.ErrInsecurePath) {
+		t.Fatalf("lock inside Git repo: %v", err)
+	}
+
+	real := filepath.Join(tmp, "real")
+	_ = os.MkdirAll(real, 0o700)
+	_ = os.Symlink(real, filepath.Join(tmp, "link"))
+	l, _ = NewFileLocker(filepath.Join(tmp, "link", "locks", "a.lock"))
+	if _, err := l.Lock(ctx); !errors.Is(err, securefs.ErrInsecurePath) {
+		t.Fatalf("symlinked ancestor: %v", err)
+	}
+
+	// Symlinked ancestor resolving into a Git repo.
+	_ = os.MkdirAll(filepath.Join(repo, "data"), 0o700)
+	_ = os.Symlink(filepath.Join(repo, "data"), filepath.Join(tmp, "dotiris"))
+	l, _ = NewFileLocker(filepath.Join(tmp, "dotiris", "locks", "a.lock"))
+	if _, err := l.Lock(ctx); !errors.Is(err, securefs.ErrInsecurePath) {
+		t.Fatalf("symlink into repo: %v", err)
+	}
+
+	// The lock file itself may not be a symlink.
+	dir := filepath.Join(tmp, "locks")
+	_ = os.MkdirAll(dir, 0o700)
+	victim := filepath.Join(tmp, "victim")
+	_ = os.WriteFile(victim, nil, 0o600)
+	_ = os.Symlink(victim, filepath.Join(dir, "s.lock"))
+	l, _ = NewFileLocker(filepath.Join(dir, "s.lock"))
+	if _, err := l.Lock(ctx); !errors.Is(err, securefs.ErrInsecurePath) {
+		t.Fatalf("symlinked lock file: %v", err)
+	}
+
+	// A world-readable pre-existing lock directory is tightened to 0700.
+	open := filepath.Join(tmp, "open")
+	_ = os.MkdirAll(open, 0o755)
+	l, _ = NewFileLocker(filepath.Join(open, "o.lock"))
+	unlock, err := l.Lock(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if fi, _ := os.Stat(open); fi.Mode().Perm() != 0o700 {
+		t.Fatalf("lock dir mode %v", fi.Mode().Perm())
+	}
+}
+
+// TestFileLockerRetriesWhenLockFileReplaced: while we wait on the lock file
+// held by another process, that file is unlinked and replaced. After the OS
+// lock is granted on the stale file, Lock must notice and take the lock on
+// the file now in place, so no two holders can split across files.
+func TestFileLockerRetriesWhenLockFileReplaced(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cannot replace an open file on Windows")
+	}
+	path := filepath.Join(realTempDir(t), "r.lock")
+	cmd := exec.Command(os.Args[0], "-test.run=^TestFileLockerHelperProcess$")
+	cmd.Env = append(os.Environ(), "IRIS_LOCK_HELPER_PATH="+path)
+	stdin, _ := cmd.StdinPipe()
+	stdout, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || line != "locked\n" {
+		t.Fatalf("helper did not lock: %q %v", line, err)
+	}
+
+	polling := make(chan struct{}, 1)
+	testLockPollHook = func(string) {
+		select {
+		case polling <- struct{}{}:
+		default:
+		}
+	}
+	t.Cleanup(func() { testLockPollHook = nil })
+
+	l, _ := NewFileLocker(path)
+	type result struct {
+		unlock func()
+		err    error
+	}
+	got := make(chan result, 1)
+	go func() {
+		u, err := l.Lock(context.Background())
+		got <- result{u, err}
+	}()
+	<-polling // we hold an fd on the original file and are waiting for it
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	replacement, _ := os.Stat(path)
+	stdin.Close() // helper releases the original (now unlinked) file
+
+	r := <-got
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	defer r.unlock()
+	// We must hold the replacement: a fresh flock on it from another fd fails.
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if fi, _ := f.Stat(); !os.SameFile(fi, replacement) {
+		t.Fatal("unexpected file at lock path")
+	}
+	if ok, err := tryLockFile(f); err != nil || ok {
+		t.Fatalf("replacement lock file is not held (ok=%v err=%v)", ok, err)
+	}
 }

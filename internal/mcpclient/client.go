@@ -180,7 +180,20 @@ type rpcMessage struct {
 	Method  string          `json:"method,omitempty"`
 	Params  json.RawMessage `json:"params,omitempty"`
 	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *RPCError       `json:"error,omitempty"`
+	// Error stays raw so a present-but-null "error" key is still detected.
+	Error json.RawMessage `json:"error,omitempty"`
+}
+
+// rpcError decodes the error member of a validated response (nil if absent).
+func (m *rpcMessage) rpcError() *RPCError {
+	if m.Error == nil {
+		return nil
+	}
+	var e RPCError
+	if err := json.Unmarshal(m.Error, &e); err != nil {
+		return &RPCError{Code: -32603, Message: "malformed JSON-RPC error object"}
+	}
+	return &e
 }
 
 func newInitializeRequest(id int64, info Implementation) rpcRequest {
@@ -242,8 +255,8 @@ func (c *Client) Initialize(ctx context.Context) (*InitializeResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("mcp initialize: %w", err)
 	}
-	if msg.Error != nil {
-		return nil, fmt.Errorf("mcp initialize: %w", msg.Error)
+	if rpcErr := msg.rpcError(); rpcErr != nil {
+		return nil, fmt.Errorf("mcp initialize: %w", rpcErr)
 	}
 	var res InitializeResult
 	if err := json.Unmarshal(msg.Result, &res); err != nil {
@@ -307,8 +320,8 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 		if err != nil {
 			return fmt.Errorf("mcp %s: %w", method, err)
 		}
-		if msg.Error != nil {
-			return msg.Error
+		if rpcErr := msg.rpcError(); rpcErr != nil {
+			return rpcErr
 		}
 		if out == nil {
 			return nil
@@ -573,8 +586,12 @@ func (c *Client) findResponse(ctx context.Context, data []byte, wantID []byte, s
 				c.opts.OnNotification(m.Method, m.Params)
 			}
 		case bytes.Equal(bytes.TrimSpace(m.ID), wantID):
+			// Key presence, not value: {"result":{},"error":null} is invalid too.
 			if (m.Result == nil) == (m.Error == nil) {
 				return nil, errors.New("JSON-RPC response must carry exactly one of result or error")
+			}
+			if e := bytes.TrimSpace(m.Error); m.Error != nil && (len(e) == 0 || e[0] != '{') {
+				return nil, errors.New("JSON-RPC error member must be an object")
 			}
 			found = m
 		}

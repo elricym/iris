@@ -385,6 +385,24 @@ func TestCallbackHandler(t *testing.T) {
 		}
 	})
 
+	t.Run("malformed query rejected without consuming", func(t *testing.T) {
+		h := newCallbackHandler("/callback", "s", "https://as", false)
+		if rec := get(h, "state=s&code=%zz"); rec.Code != http.StatusBadRequest || h.consumed.Load() {
+			t.Fatalf("status %d consumed %v", rec.Code, h.consumed.Load())
+		}
+		if rec := get(h, "state=s;code=a"); rec.Code != http.StatusBadRequest || h.consumed.Load() {
+			t.Fatalf("semicolon query: status %d", rec.Code)
+		}
+	})
+
+	t.Run("present empty iss rejected", func(t *testing.T) {
+		h := newCallbackHandler("/callback", "s", "https://as", false)
+		get(h, "code=a&state=s&iss=")
+		if r := <-h.results; !errors.Is(r.err, ErrIssuerMismatch) {
+			t.Fatalf("err %v", r.err)
+		}
+	})
+
 	t.Run("duplicate iss rejected", func(t *testing.T) {
 		h := newCallbackHandler("/callback", "s", "https://as", false)
 		get(h, "code=a&state=s&iss=https://as&iss=https://evil")

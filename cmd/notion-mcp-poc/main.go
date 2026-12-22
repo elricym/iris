@@ -15,6 +15,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -22,7 +24,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -30,6 +31,7 @@ import (
 
 	"iris/internal/datasource"
 	"iris/internal/mcpclient"
+	"iris/internal/securefs"
 )
 
 // scrub is shared by every log line and fixture so placeholder ids stay
@@ -225,7 +227,7 @@ func run() error {
 		}
 	}
 	if o.out != "" {
-		logf("fixtures written to %s — page titles and text are kept; review before committing", o.out)
+		logf("fixtures written to %s (0600) — page titles and text are kept; review before committing", o.out)
 	}
 	return nil
 }
@@ -277,12 +279,12 @@ func login(ctx context.Context, o options, tm *mcpclient.TokenManager) error {
 			return nil
 		},
 	}
-	logf("discovering authorization server for %s …", o.server)
+	logf("discovering authorization server for %s …", scrub.String(o.server))
 	d, err := mcpclient.Discover(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	logf("authorization server %s (metadata %s, revocation %s)", d.AuthServer.Issuer, presence(d.ResourceMetadataURL), presence(d.AuthServer.RevocationEndpoint))
+	logf("authorization server %s (metadata %s, revocation %s)", scrub.String(d.AuthServer.Issuer), presence(d.ResourceMetadataURL), presence(d.AuthServer.RevocationEndpoint))
 	g, err := mcpclient.LoginWithDiscovery(ctx, cfg, d)
 	if err != nil {
 		return err
@@ -337,18 +339,52 @@ func emit(o options, name string, raw []byte) error {
 	if o.out == "" {
 		return nil
 	}
-	if err := os.MkdirAll(o.out, 0o700); err != nil {
-		return err
-	}
-	return writePrivateFile(filepath.Join(o.out, name+".json"), clean)
+	return writeFixture(o.out, name+".json", clean)
 }
 
-// writePrivateFile writes data with mode 0600, tightening an existing file.
-func writePrivateFile(path string, data []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+// writeFixture writes data as dir/name (0600) without ever following a
+// symlink: dir must be a real directory (tightened to 0700), and the file is
+// created as an exclusive temp file inside an os.Root and renamed into place
+// (renameat replaces a symlink at name instead of writing through it).
+func writeFixture(dir, name string, data []byte) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(dir)
 	if err != nil {
 		return err
 	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return fmt.Errorf("output path %s must be a real directory, not a symlink", dir)
+	}
+	if securefs.POSIXPermissions && fi.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return fmt.Errorf("tighten %s to 0700: %w", dir, err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if held, err := root.Stat("."); err != nil || !os.SameFile(held, fi) {
+		return fmt.Errorf("output directory %s changed while opening", dir)
+	}
+	var nonce [8]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return err
+	}
+	tmp := ".fixture-" + hex.EncodeToString(nonce[:]) + ".tmp"
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = root.Remove(tmp)
+		}
+	}()
 	if err := f.Chmod(0o600); err != nil {
 		f.Close()
 		return err
@@ -357,7 +393,18 @@ func writePrivateFile(path string, data []byte) error {
 		f.Close()
 		return err
 	}
-	return f.Close()
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := root.Rename(tmp, name); err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }
 
 func presence(v string) string {

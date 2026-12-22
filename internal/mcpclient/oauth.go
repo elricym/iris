@@ -454,7 +454,13 @@ func (e *OAuthError) Error() string {
 	return msg
 }
 
+// parseOAuthError parses an RFC 6749 §5.2 error. Only 4xx responses qualify:
+// a 5xx (e.g. a gateway answering {"error":"bad_gateway"}) says nothing about
+// whether the authorization server processed the request.
 func parseOAuthError(status int, body []byte) *OAuthError {
+	if status < 400 || status >= 500 {
+		return nil
+	}
 	var e struct {
 		Error            string `json:"error"`
 		ErrorDescription string `json:"error_description"`
@@ -662,7 +668,11 @@ func (h *callbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		renderCallbackPage(w, http.StatusMethodNotAllowed, false, "Unsupported request.")
 		return
 	}
-	q := r.URL.Query()
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		renderCallbackPage(w, http.StatusBadRequest, false, "This sign-in link is malformed. Return to Iris and try connecting again.")
+		return
+	}
 	states := q["state"]
 	if len(states) != 1 || subtle.ConstantTimeCompare([]byte(states[0]), []byte(h.state)) != 1 {
 		renderCallbackPage(w, http.StatusBadRequest, false, "This sign-in link is invalid or has expired. Return to Iris and try connecting again.")
@@ -682,14 +692,14 @@ func (h *callbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *callbackHandler) evaluate(q url.Values) callbackResult {
-	if len(q["iss"]) > 1 {
-		return callbackResult{err: fmt.Errorf("%w: callback carries more than one iss", ErrIssuerMismatch)}
-	}
-	iss := q.Get("iss")
-	if iss != "" && !sameIssuer(iss, h.issuer) {
-		return callbackResult{err: fmt.Errorf("%w: callback iss %q, expected %q", ErrIssuerMismatch, iss, h.issuer)}
-	}
-	if iss == "" && h.requireIss {
+	isses, present := q["iss"]
+	if present {
+		// RFC 9207 §2.4: a present iss must be exactly the issuer — never
+		// duplicated, never empty, even when the server does not require it.
+		if len(isses) != 1 || !sameIssuer(isses[0], h.issuer) {
+			return callbackResult{err: fmt.Errorf("%w: callback iss %q, expected %q", ErrIssuerMismatch, isses, h.issuer)}
+		}
+	} else if h.requireIss {
 		return callbackResult{err: fmt.Errorf("%w: callback is missing iss", ErrIssuerMismatch)}
 	}
 	if code := q.Get("error"); code != "" {

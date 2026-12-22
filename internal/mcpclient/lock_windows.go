@@ -9,8 +9,6 @@ import (
 	"unsafe"
 )
 
-const oNoFollow = 0
-
 var (
 	modkernel32      = syscall.NewLazyDLL("kernel32.dll")
 	procLockFileEx   = modkernel32.NewProc("LockFileEx")

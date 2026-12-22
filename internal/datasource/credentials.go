@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"unicode/utf8"
+
+	"iris/internal/securefs"
 )
 
 // Credential storage for external data sources.
@@ -42,7 +44,7 @@ var (
 	ErrKeychainCancelled      = errors.New("datasource: keychain prompt cancelled")
 	ErrPlaintextNotAllowed    = errors.New("datasource: plaintext credential file requires explicit opt-in")
 	ErrNoSecureStore          = errors.New("datasource: no secure credential store on this platform; opt in to the plaintext file store explicitly")
-	ErrInsecureCredentialPath = errors.New("datasource: credential path is not private")
+	ErrInsecureCredentialPath = securefs.ErrInsecurePath
 	ErrSecretTooLarge         = errors.New("datasource: secret too large")
 )
 
@@ -232,28 +234,9 @@ func NewFileCredentialStore(dir string) (CredentialStore, error) {
 		}
 		dir = d
 	}
-	abs, err := filepath.Abs(dir)
+	abs, err := securefs.PrepareDir(dir)
 	if err != nil {
 		return nil, err
-	}
-	if err := rejectSymlinkComponents(abs); err != nil {
-		return nil, err
-	}
-	if repo := enclosingGitRepo(abs); repo != "" {
-		return nil, fmt.Errorf("%w: %s is inside the Git work tree %s", ErrInsecureCredentialPath, abs, repo)
-	}
-	if err := ensurePrivateDir(abs); err != nil {
-		return nil, err
-	}
-	real, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return nil, err
-	}
-	if real != abs {
-		return nil, fmt.Errorf("%w: %s resolves to %s", ErrInsecureCredentialPath, abs, real)
-	}
-	if repo := enclosingGitRepo(real); repo != "" {
-		return nil, fmt.Errorf("%w: %s is inside the Git work tree %s", ErrInsecureCredentialPath, real, repo)
 	}
 	root, err := os.OpenRoot(abs)
 	if err != nil {
@@ -278,76 +261,6 @@ func (s *fileStore) Backend() Backend { return BackendFile }
 // Close releases the directory descriptor.
 func (s *fileStore) Close() error { return s.root.Close() }
 
-// rejectSymlinkComponents refuses a path any existing component of which is a symlink.
-func rejectSymlinkComponents(abs string) error {
-	for p := abs; ; {
-		fi, err := os.Lstat(p)
-		switch {
-		case err == nil && fi.Mode()&os.ModeSymlink != 0:
-			return fmt.Errorf("%w: %s is a symlink", ErrInsecureCredentialPath, p)
-		case err != nil && !errors.Is(err, os.ErrNotExist):
-			return err
-		}
-		parent := filepath.Dir(p)
-		if parent == p {
-			return nil
-		}
-		p = parent
-	}
-}
-
-// enclosingGitRepo returns the first directory at or above dir containing a
-// .git entry (directory or worktree file), or "".
-func enclosingGitRepo(dir string) string {
-	for p := dir; ; {
-		if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil {
-			return p
-		}
-		parent := filepath.Dir(p)
-		if parent == p {
-			return ""
-		}
-		p = parent
-	}
-}
-
-// ensurePrivateDir creates dir as 0700 or verifies an existing one: it must be
-// a real directory (not a symlink) owned by the current user; group/other
-// permission bits are removed.
-func ensurePrivateDir(dir string) error {
-	fi, err := os.Lstat(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-			return err
-		}
-		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-			return err
-		}
-		fi, err = os.Lstat(dir)
-	}
-	if err != nil {
-		return err
-	}
-	if fi.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%w: %s is a symlink", ErrInsecureCredentialPath, dir)
-	}
-	if !fi.IsDir() {
-		return fmt.Errorf("%w: %s is not a directory", ErrInsecureCredentialPath, dir)
-	}
-	if !ownedByCurrentUser(fi) {
-		return fmt.Errorf("%w: %s is not owned by the current user", ErrInsecureCredentialPath, dir)
-	}
-	if fi.Mode().Perm()&0o077 != 0 {
-		if err := os.Chmod(dir, 0o700); err != nil {
-			return fmt.Errorf("%w: tighten %s: %v", ErrInsecureCredentialPath, dir, err)
-		}
-		if fi, err = os.Lstat(dir); err != nil || fi.Mode().Perm()&0o077 != 0 {
-			return fmt.Errorf("%w: %s is accessible by other users", ErrInsecureCredentialPath, dir)
-		}
-	}
-	return nil
-}
-
 // check re-validates the store directory before every operation: the path
 // must still be the very directory the descriptor was opened on, owned by us
 // and private.
@@ -363,10 +276,10 @@ func (s *fileStore) check() error {
 	if err != nil {
 		return err
 	}
-	if !ownedByCurrentUser(held) {
+	if !securefs.OwnedByCurrentUser(held) {
 		return fmt.Errorf("%w: %s is not owned by the current user", ErrInsecureCredentialPath, s.dir)
 	}
-	if held.Mode().Perm()&0o077 != 0 {
+	if securefs.POSIXPermissions && held.Mode().Perm()&0o077 != 0 {
 		if err := s.root.Chmod(".", 0o700); err != nil {
 			return fmt.Errorf("%w: tighten %s: %v", ErrInsecureCredentialPath, s.dir, err)
 		}
@@ -410,7 +323,7 @@ func (s *fileStore) Get(key CredentialKey) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !os.SameFile(lfi, fi) || !fi.Mode().IsRegular() || !ownedByCurrentUser(fi) || fi.Mode().Perm()&0o077 != 0 {
+	if !os.SameFile(lfi, fi) || !securefs.PrivateFile(fi) {
 		return nil, fmt.Errorf("%w: credential file must be a 0600 regular file owned by the current user", ErrInsecureCredentialPath)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, 4*MaxSecretBytes))

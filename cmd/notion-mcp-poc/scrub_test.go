@@ -128,16 +128,49 @@ func TestScrubberPlaceholdersConsistentAcrossFixtures(t *testing.T) {
 	}
 }
 
-func TestWritePrivateFile(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "f.json")
-	if err := os.WriteFile(p, []byte("old"), 0o644); err != nil {
+func TestWriteFixtureNeverFollowsSymlinks(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "out")
+	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := writePrivateFile(p, []byte("new")); err != nil {
+	victim := filepath.Join(base, "victim.txt")
+	if err := os.WriteFile(victim, []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fi, _ := os.Stat(p)
-	if b, _ := os.ReadFile(p); string(b) != "new" || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
-		t.Fatalf("mode %v content %q", fi.Mode().Perm(), b)
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(victim, filepath.Join(dir, "f.json")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writeFixture(dir, "f.json", []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "keep" {
+		t.Fatal("fixture write followed a symlink")
+	}
+	fi, err := os.Lstat(filepath.Join(dir, "f.json"))
+	if err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("fixture is not a regular file: %v", err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "f.json")); string(b) != "new" {
+		t.Fatalf("content %q", b)
+	}
+	if runtime.GOOS != "windows" {
+		dfi, _ := os.Stat(dir)
+		if fi.Mode().Perm() != 0o600 || dfi.Mode().Perm() != 0o700 {
+			t.Fatalf("file %v dir %v, want 0600/0700", fi.Mode().Perm(), dfi.Mode().Perm())
+		}
+		link := filepath.Join(base, "link")
+		_ = os.Symlink(dir, link)
+		if err := writeFixture(link, "g.json", []byte("x")); err == nil {
+			t.Fatal("symlinked output directory accepted")
+		}
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			t.Fatalf("temp file left: %s", e.Name())
+		}
 	}
 }
