@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"regexp"
 	"strings"
 	"time"
 
@@ -50,12 +49,28 @@ func (e *apiError) Error() string {
 
 func (e *apiError) Unwrap() error { return e.kind }
 
-var codePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
+// knownCodes is the allow-list of error codes kept in error chains: Notion
+// REST / MCP codes, OAuth 2.0 codes (RFC 6749 / 6750), and the driver's own.
+// A character-class filter is not enough: a token such as "ntn_…" is a
+// perfectly well-formed identifier, so any unknown code is dropped.
+var knownCodes = map[string]bool{
+	// Notion API
+	"unauthorized": true, "restricted_resource": true, "object_not_found": true, "rate_limited": true,
+	"validation_error": true, "conflict_error": true, "internal_server_error": true, "service_unavailable": true,
+	"invalid_json": true, "invalid_request_url": true, "invalid_request": true, "missing_version": true,
+	"database_connection_unavailable": true, "gateway_timeout": true,
+	// OAuth 2.0
+	"invalid_grant": true, "invalid_token": true, "invalid_client": true, "access_denied": true,
+	"insufficient_scope": true, "temporarily_unavailable": true, "server_error": true,
+	"unauthorized_client": true, "unsupported_grant_type": true, "invalid_scope": true,
+	// Iris
+	"rpc_error": true, "archived": true,
+}
 
-// safeCode keeps only well-formed error codes such as "object_not_found".
+// safeCode keeps only allow-listed error codes such as "object_not_found".
 func safeCode(code string) string {
-	code = strings.ToLower(strings.TrimSpace(code))
-	if codePattern.MatchString(code) {
+	code = strings.TrimSpace(code)
+	if knownCodes[code] {
 		return code
 	}
 	return ""
@@ -88,7 +103,7 @@ var safeSentinels = []error{
 	mcpclient.ErrStateMismatch, mcpclient.ErrIssuerMismatch, mcpclient.ErrCallbackTimeout,
 	mcpclient.ErrRegistrationNotOffered, mcpclient.ErrPKCEUnsupported, mcpclient.ErrPublicClientRejected,
 	mcpclient.ErrNoGrant, mcpclient.ErrReauthRequired, mcpclient.ErrRevoked, mcpclient.ErrPersistFailed,
-	mcpclient.ErrRevocationUnsupported, mcpclient.ErrResourceMismatch,
+	mcpclient.ErrRevocationUnsupported, mcpclient.ErrResourceMismatch, mcpclient.ErrGrantReplaced,
 }
 
 // safeError carries only the classes of an error.
@@ -182,6 +197,8 @@ func friendly(err error) error {
 			return userErr(err, fmt.Sprintf(i18n.T("Notion 请求过于频繁，请 %d 秒后重试"), secs))
 		}
 		return userErr(err, i18n.T("Notion 请求过于频繁，请稍后重试"))
+	case errors.Is(err, mcpclient.ErrGrantReplaced):
+		return userErr(err, i18n.T("Notion 授权已在其他窗口中更换，请重试"))
 	case errors.Is(err, ErrNotConnected), errors.Is(err, mcpclient.ErrRevoked):
 		return userErr(err, i18n.T("尚未连接 Notion"))
 	case errors.Is(err, ErrReauthRequired), errors.Is(err, mcpclient.ErrReauthRequired), errors.Is(err, mcpclient.ErrUnauthorized):

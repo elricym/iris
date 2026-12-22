@@ -116,3 +116,43 @@ func TestHTTPErrorKeepsRetryAfter(t *testing.T) {
 		t.Fatalf("err = %#v", err)
 	}
 }
+
+// A pinned manager refuses a replaced grant instead of adopting it, while
+// still adopting refresh rotations of its own authorization.
+func TestPinnedManagerRefusesReplacedGrant(t *testing.T) {
+	fa := newFakeAS(t)
+	first := fa.login(t)
+	st := &MemoryTokenStore{}
+	_ = st.Save(context.Background(), first)
+	m, err := NewTokenManager(st, TokenManagerOptions{Resource: fa.mcpURL(), HTTPClient: fa.srv.Client(), PinGrantID: true, GrantID: first.GrantID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tok, err := m.Token(context.Background()); err != nil || tok != first.AccessToken {
+		t.Fatalf("Token = %q, %v", tok, err)
+	}
+	rotated := first.clone()
+	rotated.AccessToken = "rotated-same-generation"
+	_ = st.Save(context.Background(), rotated)
+	if tok, err := m.Token(context.Background()); err != nil || tok != first.AccessToken {
+		t.Fatalf("same generation must stay usable: %q, %v", tok, err)
+	}
+
+	second := fa.login(t)
+	_ = st.Save(context.Background(), second)
+	if tok, err := m.Token(context.Background()); !errors.Is(err, ErrGrantReplaced) || tok != "" {
+		t.Fatalf("pinned manager adopted the replacement: %q, %v", tok, err)
+	}
+	if _, err := m.Token(context.Background()); !errors.Is(err, ErrGrantReplaced) {
+		t.Fatalf("refusal must be terminal: %v", err)
+	}
+	if _, err := m.ForceRefresh(context.Background(), first.AccessToken); !errors.Is(err, ErrGrantReplaced) {
+		t.Fatalf("ForceRefresh after replacement: %v", err)
+	}
+
+	// Pinned to another generation from the start: never loads it.
+	m2, _ := NewTokenManager(st, TokenManagerOptions{Resource: fa.mcpURL(), HTTPClient: fa.srv.Client(), PinGrantID: true, GrantID: first.GrantID})
+	if _, err := m2.Token(context.Background()); !errors.Is(err, ErrGrantReplaced) {
+		t.Fatalf("fresh pinned manager: %v", err)
+	}
+}

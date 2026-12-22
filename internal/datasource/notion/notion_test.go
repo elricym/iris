@@ -119,6 +119,27 @@ type fakeNotion struct {
 	bearer atomic.Value
 	// revokeStatus, when set, is returned by /revoke instead of 200.
 	revokeStatus atomic.Int32
+	// revokedTokens and bearers record every revoked token and every MCP
+	// request's bearer token.
+	revokedTokens []string
+	bearers       []string
+}
+
+func (f *fakeNotion) wasRevoked(token string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, t := range f.revokedTokens {
+		if t == token {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeNotion) bearerLog() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.bearers...)
 }
 
 // replace routes every later request to h (atomically, so -race stays quiet).
@@ -133,6 +154,10 @@ func newFakeNotion(t *testing.T) *fakeNotion {
 			w.WriteHeader(int(st))
 			return
 		}
+		_ = r.ParseForm()
+		f.mu.Lock()
+		f.revokedTokens = append(f.revokedTokens, r.Form.Get("token"))
+		f.mu.Unlock()
 		f.revoked.Add(1)
 		w.WriteHeader(http.StatusOK)
 	})
@@ -167,6 +192,9 @@ func (f *fakeNotion) serveMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.bearer.Store(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	f.mu.Lock()
+	f.bearers = append(f.bearers, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	f.mu.Unlock()
 	var msg struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
@@ -1113,7 +1141,8 @@ func assertNoSecret(t *testing.T, err error, secrets ...string) {
 			return
 		}
 		for _, s := range secrets {
-			if s != "" && (strings.Contains(e.Error(), s) || strings.Contains(fmt.Sprintf("%+v", e), s)) {
+			low := strings.ToLower(s)
+			if s != "" && (strings.Contains(strings.ToLower(e.Error()), low) || strings.Contains(strings.ToLower(fmt.Sprintf("%+v", e)), low)) {
 				t.Fatalf("secret %q leaked at depth %d (%T): %q", s, depth, e, e.Error())
 			}
 		}

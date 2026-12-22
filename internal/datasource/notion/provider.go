@@ -182,6 +182,15 @@ func (p *Provider) tokenManager(ts mcpclient.TokenStore) (*mcpclient.TokenManage
 	return mcpclient.NewTokenManager(ts, mcpclient.TokenManagerOptions{Resource: p.opts.MCPEndpoint, HTTPClient: p.opts.HTTPClient})
 }
 
+// sessionTokenManager is pinned to one authorization: if another process
+// replaces the grant mid-operation, requests fail with ErrGrantReplaced
+// instead of silently continuing under the new account.
+func (p *Provider) sessionTokenManager(store datasource.CredentialStore, grantID string) (*mcpclient.TokenManager, error) {
+	return mcpclient.NewTokenManager(p.grantStore(store), mcpclient.TokenManagerOptions{
+		Resource: p.opts.MCPEndpoint, HTTPClient: p.opts.HTTPClient, PinGrantID: true, GrantID: grantID,
+	})
+}
+
 // lockConnection takes the interprocess lock that serializes switching.
 func (p *Provider) lockConnection(ctx context.Context) (func(), error) {
 	unlock, err := datasource.CredentialLocker(p.opts.LockDir, connectionLockKey).Lock(ctx)
@@ -224,6 +233,7 @@ type storedCredential struct {
 	fingerprint string
 	token       string
 	canRevoke   bool
+	grantID     string // OAuth authorization generation the session pins
 }
 
 // snapshot is what the store holds right now.
@@ -252,7 +262,7 @@ func (p *Provider) readSnapshot(ctx context.Context, store datasource.Credential
 	case err != nil:
 		return s, err
 	case g.BoundTo(p.opts.MCPEndpoint):
-		s.mcp = &storedCredential{method: datasource.MethodMCPOAuth, fingerprint: grantFingerprint(g), canRevoke: g.RevocationEndpoint != ""}
+		s.mcp = &storedCredential{method: datasource.MethodMCPOAuth, fingerprint: grantFingerprint(g), canRevoke: g.RevocationEndpoint != "", grantID: g.GrantID}
 	}
 	data, err = store.Get(restCredentialKey)
 	switch {
@@ -443,7 +453,7 @@ func (p *Provider) open(ctx context.Context, store datasource.CredentialStore, s
 	var drv driver
 	switch st.method {
 	case datasource.MethodMCPOAuth:
-		tm, err := p.tokenManager(p.grantStore(store))
+		tm, err := p.sessionTokenManager(store, st.grantID)
 		if err != nil {
 			return nil, err
 		}
@@ -496,7 +506,8 @@ func (p *Provider) install(s *session) {
 // call re-reads the store and revalidates.
 func (p *Provider) forget(s *session, err error) {
 	if !errors.Is(err, ErrReauthRequired) && !errors.Is(err, mcpclient.ErrReauthRequired) &&
-		!errors.Is(err, mcpclient.ErrRevoked) && !errors.Is(err, mcpclient.ErrUnauthorized) {
+		!errors.Is(err, mcpclient.ErrRevoked) && !errors.Is(err, mcpclient.ErrUnauthorized) &&
+		!errors.Is(err, mcpclient.ErrGrantReplaced) {
 		return
 	}
 	p.mu.Lock()
@@ -550,10 +561,13 @@ func (p *Provider) AuthStatus(ctx context.Context) (datasource.AuthInfo, error) 
 }
 
 // commit makes method the active connection, under the connection lock:
-// write the new credential, flip the active record, then remove the other
-// method's credentials. Nothing is written once ctx is done.
+// write the new credential, flip the active record (only if it changes),
+// run afterCommit, then remove the other method's credentials. write must
+// leave the store unchanged when it fails and return an undo that restores
+// the previous credential of the same method; undo runs if the record
+// cannot be written. Nothing is written once ctx is done.
 func (p *Provider) commit(ctx context.Context, store datasource.CredentialStore, method string,
-	write func() ([]datasource.Warning, error), rollback func()) ([]datasource.Warning, error) {
+	write func() (undo func(), err error), afterCommit func() []datasource.Warning) ([]datasource.Warning, error) {
 	unlock, err := p.lockConnection(ctx)
 	if err != nil {
 		return nil, err
@@ -565,13 +579,23 @@ func (p *Provider) commit(ctx context.Context, store datasource.CredentialStore,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	warns, err := write()
+	snap, err := p.readSnapshot(ctx, store)
 	if err != nil {
 		return nil, err
 	}
-	if err := setActive(store, method); err != nil {
-		rollback()
+	undo, err := write()
+	if err != nil {
 		return nil, err
+	}
+	if snap.active != method {
+		if err := setActive(store, method); err != nil {
+			undo()
+			return nil, err
+		}
+	}
+	var warns []datasource.Warning
+	if afterCommit != nil {
+		warns = afterCommit()
 	}
 	other := datasource.MethodMCPOAuth
 	if method == datasource.MethodMCPOAuth {
@@ -626,8 +650,26 @@ func (p *Provider) connectREST(ctx context.Context, store datasource.CredentialS
 		return datasource.AuthInfo{}, friendly(err)
 	}
 	warns, err := p.commit(ctx, store, datasource.MethodRESTToken,
-		func() ([]datasource.Warning, error) { return nil, store.Set(restCredentialKey, data) },
-		func() { _ = store.Delete(restCredentialKey) })
+		func() (func(), error) {
+			// Keep the token being replaced: a failed switch restores it.
+			prev, err := store.Get(restCredentialKey)
+			switch {
+			case errors.Is(err, datasource.ErrCredentialNotFound):
+				prev = nil
+			case err != nil:
+				return nil, err
+			}
+			if err := store.Set(restCredentialKey, data); err != nil {
+				return nil, err
+			}
+			return func() {
+				if prev != nil {
+					_ = store.Set(restCredentialKey, prev)
+				} else {
+					_ = store.Delete(restCredentialKey)
+				}
+			}, nil
+		}, nil)
 	if err != nil {
 		return datasource.AuthInfo{}, friendly(err)
 	}
@@ -676,24 +718,47 @@ func (p *Provider) connectMCP(ctx context.Context, store datasource.CredentialSt
 		revokeQuietly(tmp)
 		return datasource.AuthInfo{}, friendly(err)
 	}
-	tm, err := p.tokenManager(p.grantStore(store))
+	tm, err := p.sessionTokenManager(store, latest.GrantID)
 	if err != nil {
 		revokeQuietly(tmp)
 		return datasource.AuthInfo{}, friendly(err)
 	}
+	gs := p.grantStore(store)
+	var prev *mcpclient.Grant
 	warns, err := p.commit(ctx, store, datasource.MethodMCPOAuth,
-		func() ([]datasource.Warning, error) {
-			// Reconnecting replaces (and revokes) a previous grant.
-			var warns []datasource.Warning
-			if r := p.removeMCP(ctx, store); r.remoteFailed {
-				warns = append(warns, warnRemoteRevoke())
+		func() (func(), error) {
+			// The grant being replaced stays untouched until the new one is
+			// committed: it is restored if the switch fails, and revoked only
+			// afterwards.
+			old, err := gs.Load(ctx)
+			switch {
+			case errors.Is(err, mcpclient.ErrNoGrant):
+			case err != nil:
+				return nil, err
+			default:
+				prev = old
 			}
-			return warns, tm.SetGrant(ctx, latest)
+			if err := tm.SetGrant(ctx, latest); err != nil {
+				return nil, err
+			}
+			return func() {
+				rctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				if prev != nil {
+					_ = gs.Save(rctx, prev)
+				} else {
+					_ = store.Delete(mcpCredentialKey)
+				}
+			}, nil
 		},
-		func() {
-			rctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			_, _ = tm.Revoke(rctx)
+		func() []datasource.Warning {
+			if prev == nil || prev.GrantID == latest.GrantID {
+				return nil
+			}
+			if !p.revokeOld(prev) {
+				return []datasource.Warning{warnRemoteRevoke()}
+			}
+			return nil
 		})
 	if err != nil {
 		// Cancelled or failed before the switch: the fresh grant is revoked.
@@ -708,6 +773,23 @@ func (p *Provider) connectMCP(ctx context.Context, store datasource.CredentialSt
 	canRevoke := latest.RevocationEndpoint != ""
 	s := &session{method: datasource.MethodMCPOAuth, fingerprint: grantFingerprint(latest), drv: drv, info: p.authInfo(datasource.MethodMCPOAuth, id, store, canRevoke)}
 	return p.finishConnect(s, warns), nil
+}
+
+// revokeOld revokes a replaced grant that is no longer in the store. It
+// reports false when a needed revocation did not complete.
+func (p *Provider) revokeOld(g *mcpclient.Grant) bool {
+	mem := &mcpclient.MemoryTokenStore{}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := mem.Save(ctx, g); err != nil {
+		return false
+	}
+	tm, err := p.tokenManager(mem)
+	if err != nil {
+		return false
+	}
+	res, _ := tm.Revoke(ctx)
+	return !res.RemoteAttempted || res.RemoteRevoked
 }
 
 func revokeQuietly(tm *mcpclient.TokenManager) {

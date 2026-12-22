@@ -36,6 +36,10 @@ var (
 	// ErrResourceMismatch means credentials were issued for a different MCP
 	// server than the one they would be sent to.
 	ErrResourceMismatch = errors.New("mcpclient: credentials belong to a different MCP server")
+	// ErrGrantReplaced is returned by a manager pinned to one authorization
+	// (TokenManagerOptions.PinGrantID) once the store holds another one,
+	// e.g. after a re-login in another process.
+	ErrGrantReplaced = errors.New("mcpclient: the stored authorization was replaced")
 )
 
 // Grant is everything needed to use and refresh one authorization. It is
@@ -208,6 +212,14 @@ type TokenManagerOptions struct {
 	// Default: the store's own Locker (LockerProvider), else an in-process
 	// lock private to this manager.
 	Locker Locker
+	// PinGrantID pins the manager to the authorization whose GrantID is
+	// GrantID ("" matches only grants stored before GrantIDs existed). A
+	// pinned manager never adopts another grant: once the store holds a
+	// different one it fails with ErrGrantReplaced, so a long operation
+	// cannot silently continue under another account. Refresh rotations
+	// keep the GrantID and are adopted as usual.
+	PinGrantID bool
+	GrantID    string
 
 	allowHTTPLoopback bool
 }
@@ -300,6 +312,9 @@ func (m *TokenManager) checkGrant(g *Grant) error {
 	}
 	if !g.BoundTo(m.resource) {
 		return fmt.Errorf("%w: grant is for %q, not %q", ErrResourceMismatch, g.Resource, m.resource)
+	}
+	if m.opts.PinGrantID && g.GrantID != m.opts.GrantID {
+		return ErrGrantReplaced
 	}
 	return nil
 }
@@ -486,6 +501,9 @@ func (m *TokenManager) prepare(ctx context.Context, stale string) (string, *Gran
 		return "", nil, 0, fmt.Errorf("mcpclient: load grant: %w", err)
 	}
 	if err := m.checkGrant(stored); err != nil {
+		if errors.Is(err, ErrGrantReplaced) {
+			m.closeLocked(ErrGrantReplaced) // pinned: never continue under another authorization
+		}
 		return "", nil, 0, err
 	}
 	if stored.RefreshInFlight {
