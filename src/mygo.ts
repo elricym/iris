@@ -197,6 +197,65 @@ export interface MatchRange {
   end: number;
 }
 
+export interface NotionMount {
+  id: string;
+  kind: string;
+  title?: string;
+  url?: string;
+  parentTitle?: string;
+}
+
+export interface NotionNode {
+  id: string;
+  title: string;
+  kind: string;
+  parentId?: string;
+  url?: string;
+  lastEditedAt?: string;
+  hasChildren: boolean;
+  childrenLoaded: boolean;
+  childIds?: string[];
+  cached: boolean;
+  syncedAt?: string;
+  inaccessible?: boolean;
+}
+
+export interface NotionPage {
+  id: string;
+  title: string;
+  kind: string;
+  url?: string;
+  markdown: string;
+  lastEditedAt?: string;
+  syncedAt?: string;
+  cachePath?: string;
+  fromCache: boolean;
+  truncated?: boolean;
+}
+
+export interface NotionSidebarState {
+  connected: boolean;
+  scopeKey?: string;
+  needsReauth?: boolean;
+  method?: string;
+  workspaceName?: string;
+  accountLabel?: string;
+  syncing: boolean;
+  lastSyncedAt?: string;
+  lastError?: string;
+  mounts: NotionMount[];
+  rootsLoaded: boolean;
+  rootIds: string[];
+  nodes: Record<string, NotionNode>;
+  intervalMinutes: number;
+}
+
+export interface NotionSyncEvent {
+  kind: string;
+  scopeKey?: string;
+  state: NotionSidebarState;
+}
+
 export interface PRInfo {
   number: number;
   url: string;
@@ -397,6 +456,11 @@ export interface WorktreeStatusReport {
 
 /** AppService exposes repository, worktree task, file, and Agent merge operations to the frontend. */
 export const AppService = {
+  /**
+   * BrowseNotion lists pages and databases to mount: matches for query, or (empty query) the
+   * user's favorite, private and recent pages plus databases. Entries of a database carry parentId.
+   */
+  browseNotion: bind<[string], RemoteItem[]>("AppService.BrowseNotion", (query: string) => [query]),
   /** CancelSourceAuth stops a pending browser sign-in. It reports whether one was running. */
   cancelSourceAuth: bind<[string], boolean>("AppService.CancelSourceAuth", (provider: string) => [provider]),
   /** CheckEnv inspects local git, gh, and AI coding CLI availability. */
@@ -429,8 +493,16 @@ export const AppService = {
   discardMainChanges: bind<[string], MainBranchStatus>("AppService.DiscardMainChanges", (repoPath: string) => [repoPath]),
   /** DiscardTask deletes a user-managed worktree and its local branch. */
   discardTask: bind<[string, string], void>("AppService.DiscardTask", (repoPath: string, taskID: string) => [repoPath, taskID]),
-  /** DisconnectSource revokes (where supported) and deletes the source's stored credentials. */
+  /**
+   * DisconnectSource revokes (where supported) and deletes the source's stored credentials.
+   * For Notion it also stops the background sync and deletes the local page cache.
+   */
   disconnectSource: bind<[string], DisconnectResult>("AppService.DisconnectSource", (provider: string) => [provider]),
+  /**
+   * ExpandNotionNode loads a page's immediate children once (later expansions come from the
+   * cache, which the background sync keeps fresh) and returns the updated sidebar state.
+   */
+  expandNotionNode: bind<[string], NotionSidebarState>("AppService.ExpandNotionNode", (pageID: string) => [pageID]),
   /** GenerateMergePrompt returns an up-to-date structured Merge Prompt for taskID. */
   generateMergePrompt: bind<[string, string], string>("AppService.GenerateMergePrompt", (repoPath: string, taskID: string) => [repoPath, taskID]),
   /** GetActiveAgentCount reports how many local Agent CLI processes are currently running. */
@@ -441,6 +513,11 @@ export const AppService = {
   getFileURL: bind<[string, string], string>("AppService.GetFileURL", (rootDir: string, relPath: string) => [rootDir, relPath]),
   /** GetMainBranchStatus inspects uncommitted changes and unpushed commits on the main branch. */
   getMainBranchStatus: bind<[string], MainBranchStatus>("AppService.GetMainBranchStatus", (repoPath: string) => [repoPath]),
+  /**
+   * GetNotionSidebarState returns the Notion sidebar tree from the local cache (no network):
+   * connection, sync status, root ids and every cached node.
+   */
+  getNotionSidebarState: bind<[], NotionSidebarState>("AppService.GetNotionSidebarState", () => []),
   /** GetRecentRepos lists recently opened repositories. */
   getRecentRepos: bind<[], RecentRepo[]>("AppService.GetRecentRepos", () => []),
   /** GetSessionMessages loads the most recent cleaned user/assistant messages for a discovered Agent session. */
@@ -480,6 +557,8 @@ export const AppService = {
   listAgentSessions: bind<[string], AgentSession[]>("AppService.ListAgentSessions", (repoPath: string) => [repoPath]),
   /** ListFiles returns the file tree for rootDir (either main repo or an active worktree). */
   listFiles: bind<[string], FileNode[]>("AppService.ListFiles", (rootDir: string) => [rootDir]),
+  /** ListNotionDatabaseEntries lists the pages of a Notion database, to mount single entries. */
+  listNotionDatabaseEntries: bind<[string], RemoteItem[]>("AppService.ListNotionDatabaseEntries", (databaseID: string) => [databaseID]),
   /** ListTasks returns all user Tasks and external Agent worktrees for repoPath. */
   listTasks: bind<[string], TaskInfo[]>("AppService.ListTasks", (repoPath: string) => [repoPath]),
   /** MoveMainChangesToDraft moves uncommitted main-branch changes into a fresh isolated draft worktree. */
@@ -498,6 +577,11 @@ export const AppService = {
   readAnnotations: bind<[string, string], Annotation[]>("AppService.ReadAnnotations", (root: string, path: string) => [root, path]),
   /** ReadFile reads a text/markdown file inside rootDir. */
   readFile: bind<[string, string], string>("AppService.ReadFile", (rootDir: string, relPath: string) => [rootDir, relPath]),
+  /**
+   * ReadNotionPage returns a Notion page as Markdown for the read-only reader: the cached copy
+   * unless forceRefresh is set (or nothing is cached yet), otherwise a fresh fetch that is cached.
+   */
+  readNotionPage: bind<[string, boolean], NotionPage>("AppService.ReadNotionPage", (pageID: string, forceRefresh: boolean) => [pageID, forceRefresh]),
   /** ReconcileTasks refreshes GitHub PR statuses for submitted tasks. */
   reconcileTasks: bind<[string], TaskInfo[]>("AppService.ReconcileTasks", (repoPath: string) => [repoPath]),
   /** RelaunchToUpdate restarts Iris so the staged update replaces the app bundle cleanly. */
@@ -533,6 +617,12 @@ export const AppService = {
   setDefaultMarkdownApp: bind<[], DefaultAppStatus>("AppService.SetDefaultMarkdownApp", () => []),
   /** SetLocale keeps MyGo's menus and the WebView on the same language. */
   setLocale: bind<[string], void>("AppService.SetLocale", (language: string) => [language]),
+  /**
+   * SetNotionMounts replaces what the Notion sidebar shows: pages (with their subpages), whole
+   * databases (their entries), or single database entries. Unmounted content is removed from
+   * the local cache; new mounts sync right away.
+   */
+  setNotionMounts: bind<[NotionMount[]], NotionSidebarState>("AppService.SetNotionMounts", (mounts: NotionMount[]) => [mounts]),
   /** StartUpdateDownload downloads and verifies the discovered update in the background. */
   startUpdateDownload: bind<[], void>("AppService.StartUpdateDownload", () => []),
   /** StatFile inspects file extension, size, binary flag, and renderer kind inside rootDir. */
@@ -543,6 +633,11 @@ export const AppService = {
   stopMergeAgent: bind<[string, string], boolean>("AppService.StopMergeAgent", (taskID: string, mode: string) => [taskID, mode]),
   /** SubmitTask commits worktree changes, pushes & creates a GitHub PR (if remote exists), and builds the Agent Merge Prompt. */
   submitTask: bind<[string, string, string, string], SubmitResult>("AppService.SubmitTask", (repoPath: string, taskID: string, title: string, note: string) => [repoPath, taskID, title, note]),
+  /**
+   * SyncNotionNow runs an incremental Notion sync now (joining one already running) and returns
+   * the resulting sidebar state; sync failures are reported in its lastError.
+   */
+  syncNotionNow: bind<[], NotionSidebarState>("AppService.SyncNotionNow", () => []),
   /** SyncRepo refreshes remote changes for the main read-only view. */
   syncRepo: bind<[string], RepoInfo>("AppService.SyncRepo", (repoPath: string) => [repoPath]),
   /** TakePendingOpenFiles marks the frontend ready for file:opened events and drains any files queued at cold launch. */
@@ -561,6 +656,8 @@ export const events = {
   updateState: event<State>("update:state"),
   /** FileOpened delivers a local file path opened via macOS Finder, Dock drop, or CLI launch. */
   fileOpened: event<string>("file:opened"),
+  /** NotionSync streams Notion sidebar sync transitions and cache updates (with the resulting state). */
+  notionSync: event<NotionSyncEvent>("notion:sync"),
   /** DefaultAppChanged notifies the frontend when macOS default Markdown app status changes from the native menu. */
   defaultAppChanged: event<DefaultAppChangeEvent>("default-app:changed"),
 } as const;

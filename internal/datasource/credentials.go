@@ -33,6 +33,13 @@ import (
 // caller opts in with AllowPlaintextFile, and Keychain failures such as a
 // locked keychain, denied access or a cancelled prompt are reported as typed
 // errors instead of falling back.
+//
+// The desktop app opts in by default (DesktopStoreOptions): ad-hoc signed
+// builds get a new code signature on every build, so the legacy login
+// Keychain's per-app ACL would ask for the login password after each update.
+// Like most desktop and CLI tools, Iris keeps credentials in a private 0600
+// file under ~/.iris/credentials instead, and only uses the Keychain when
+// IRIS_CREDENTIAL_STORE=keychain is set.
 
 // Credential store errors. Keychain failures wrap one of the Keychain sentinels
 // in a *KeychainError so callers can tell "nothing stored" from "could not ask".
@@ -101,6 +108,21 @@ type StoreOptions struct {
 	AllowPlaintextFile bool
 	// FileDir overrides the file store directory (default ~/.iris/credentials).
 	FileDir string
+}
+
+// EnvCredentialStore selects the desktop app's credential store: "keychain"
+// opts in to the macOS Keychain; anything else (or unset) uses the private
+// file store under ~/.iris/credentials.
+const EnvCredentialStore = "IRIS_CREDENTIAL_STORE"
+
+// DesktopStoreOptions is the desktop app's credential store choice. The
+// default file store never touches the Keychain, so launching, connecting,
+// syncing and rebuilding Iris never trigger a Keychain password prompt.
+func DesktopStoreOptions(getenv func(string) string) StoreOptions {
+	if getenv != nil && strings.EqualFold(strings.TrimSpace(getenv(EnvCredentialStore)), string(BackendKeychain)) {
+		return StoreOptions{Backend: BackendKeychain}
+	}
+	return StoreOptions{Backend: BackendFile, AllowPlaintextFile: true}
 }
 
 // OpenCredentialStore returns the store selected by opts. It never downgrades

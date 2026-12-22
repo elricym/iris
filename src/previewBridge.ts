@@ -15,14 +15,16 @@ import type {
   MatchRange,
   RecentRepo,
   RemoteItem,
-  RemoteTree,
+  NotionMount,
+  NotionNode,
+  NotionPage,
+  NotionSidebarState,
   RepoInfo,
   SearchHit,
   SessionMessage,
   State as UpdateState,
   SubmitResult,
   TaskInfo,
-  TreeNode,
   WorktreeStatus,
   WorktreeStatusReport,
 } from "./mygo";
@@ -144,6 +146,19 @@ const mockMessages = {
   "…Q3 路线图聚焦外部数据源与 AI 协作…": "…the Q3 roadmap focuses on external sources and AI collaboration…",
   "…产品设计总纲汇总了背景、需求与交互约定…": "…the product design overview gathers background, requirements and interaction rules…",
   "…新成员入职请先阅读团队手册…": "…new teammates should start with the team handbook…",
+  "里程碑": "Milestones",
+  "侧边栏树": "Sidebar tree",
+  "后台同步": "Background sync",
+  "挂载选择器": "Mount picker",
+  "任务看板": "Task board",
+  "整理用户访谈": "Sort user interviews",
+  "准备评审材料": "Prepare review deck",
+  "更新上线说明": "Update release notes",
+  "复盘会议": "Retrospective",
+  "这是一个数据库，不是页面：请在侧栏中展开它查看其中的条目": "This is a database, not a page. Expand it in the sidebar to see its entries.",
+  "风险清单": "Risk register",
+  "尚未连接 Notion": "Notion is not connected",
+  "Notion 连接已更换，请重试": "The Notion connection changed. Try again.",
 };
 function mockText(source: keyof typeof mockMessages) {
   return getLocale() === "en" ? mockMessages[source] : source;
@@ -1093,7 +1108,7 @@ func (s *Server) Search(query string) ([]string, error) {
     method,
     workspaceName: mockText("Acme 产品团队"),
     accountLabel: method === "mcp-oauth" ? "Morgan" : "Iris Importer",
-    backend: "keychain",
+    backend: "file",
     features: {
       semanticSearch: method === "mcp-oauth",
       searchSnippets: method === "mcp-oauth",
@@ -1124,30 +1139,153 @@ func (s *Server) Search(query string) ([]string, error) {
       item(4, "团队手册", "page", daysAgo(30), [mockText("Acme 产品团队")], "…新成员入职请先阅读团队手册…"),
     ];
   };
-  const leaf = (n: number, key: Parameters<typeof mockText>[0], extra: Partial<TreeNode> = {}): TreeNode => ({
-    item: { id: nid(n), kind: "page", title: mockText(key), url: `https://www.notion.so/${nid(n)}`, editedAt: daysAgo(n) },
-    ...extra,
-  });
-  const sampleTree = (rootID: string): RemoteTree => {
-    const id = rootID.match(/[0-9a-f]{32}/i)?.[0]?.toLowerCase() ?? nid(1);
-    const rootHit = notionResults().find((r) => r.id === id);
-    if (rootHit && rootHit.kind === "database") {
-      return { root: { item: rootHit, readOnly: true }, nodeCount: 1, truncated: false, inaccessibleCount: 0, maxDepth: 6, maxNodes: 150, method: mockNotion.method };
-    }
-    const root: TreeNode = {
-      item: rootHit ?? { id, kind: "page", title: mockText("产品设计总纲"), url: `https://www.notion.so/${id}` },
-      children: [
-        leaf(11, "背景调研", { children: [leaf(111, "用户访谈记录"), leaf(112, "竞品分析", { truncatedBy: "remote" })] }),
-        leaf(12, "需求规格", { children: [leaf(121, "交互细节", { truncatedBy: "max-depth" })] }),
-        { item: { id: nid(13), kind: "database", title: mockText("上线追踪"), url: `https://www.notion.so/${nid(13)}` }, readOnly: true },
-        leaf(14, "私人笔记", { inaccessible: true }),
-      ],
-    };
-    return { root, nodeCount: 9, truncated: true, inaccessibleCount: 1, maxDepth: 6, maxNodes: 150, method: mockNotion.method };
+  // ---- Notion sidebar mirror: cached tree, lazy expansion, read-only pages, sync events ----
+  type MockNode = { key: Parameters<typeof mockText>[0]; kind?: "page" | "database"; children?: number[]; inaccessible?: boolean };
+  const mockTreeDef: Record<number, MockNode> = {
+    1: { key: "产品设计总纲", children: [11, 12, 13, 14] },
+    11: { key: "背景调研", children: [111, 112] },
+    111: { key: "用户访谈记录", children: [] },
+    112: { key: "竞品分析", children: [] },
+    12: { key: "需求规格", children: [121] },
+    121: { key: "交互细节", children: [] },
+    13: { key: "上线追踪", kind: "database", children: [131, 132, 133] },
+    131: { key: "侧边栏树", children: [] },
+    132: { key: "后台同步", children: [] },
+    133: { key: "挂载选择器", children: [] },
+    14: { key: "私人笔记", inaccessible: true },
+    2: { key: "Q3 路线图", children: [21, 22] },
+    21: { key: "里程碑", children: [] },
+    22: { key: "风险清单", children: [] },
+    4: { key: "团队手册", children: [] },
+    3: { key: "任务看板", kind: "database", children: [31, 32, 33, 34] },
+    31: { key: "整理用户访谈", children: [] },
+    32: { key: "准备评审材料", children: [] },
+    33: { key: "更新上线说明", children: [] },
+    34: { key: "复盘会议", children: [] },
   };
+  const mockMountFor = (n: number, parentTitle?: string): NotionMount => ({
+    id: nid(n),
+    kind: mockTreeDef[n]!.kind ?? "page",
+    title: mockText(mockTreeDef[n]!.key),
+    url: `https://www.notion.so/${nid(n)}`,
+    parentTitle,
+  });
+  let mockMounts: NotionMount[] = [];
+  const mockParentOf = (n: number) => Number(Object.entries(mockTreeDef).find(([, d]) => d.children?.includes(n))?.[0] ?? 0);
+  let mockSidebarScope = 0;
+  let mockSyncing = false;
+  let mockLastSynced = "";
+  const mockLoaded = new Set<number>();
+  const mockCached = new Set<number>();
+  const mockSyncedAt = new Map<number, string>();
+  const numOf = (id: string) => Number.parseInt(id, 16);
+  const resetMockMirror = (connected: boolean) => {
+    mockSidebarScope++;
+    mockSyncing = false;
+    mockLoaded.clear();
+    mockCached.clear();
+    mockSyncedAt.clear();
+    mockLastSynced = connected ? new Date(Date.now() - 4 * 60_000).toISOString() : "";
+    // A fresh connection starts with nothing mounted (the picker guides the user).
+    mockMounts = [];
+  };
+  // The preview opens on an already set-up workspace: a page, a whole
+  // database and one entry of another database mounted.
+  const seedMockMounts = () => {
+    mockMounts = [mockMountFor(1), mockMountFor(13), mockMountFor(32, mockText("任务看板"))];
+    for (const n of [1, 11]) mockLoaded.add(n);
+    for (const n of [1, 11, 111]) mockCached.add(n);
+  };
+  const mockNode = (n: number): NotionNode => {
+    const def = mockTreeDef[n]!;
+    const loaded = mockLoaded.has(n);
+    const parent = Object.entries(mockTreeDef).find(([, d]) => d.children?.includes(n))?.[0];
+    return {
+      id: nid(n),
+      title: mockText(def.key),
+      kind: def.kind ?? "page",
+      parentId: parent ? nid(Number(parent)) : undefined,
+      url: n % 2 ? `https://app.notion.com/p/${nid(n)}` : `https://www.notion.so/${nid(n)}`,
+      lastEditedAt: daysAgo(n % 7),
+      hasChildren: !def.inaccessible && (!loaded || (def.children?.length ?? 0) > 0),
+      childrenLoaded: loaded,
+      childIds: loaded ? def.children?.map(nid) : undefined,
+      cached: def.kind !== "database" && mockCached.has(n),
+      syncedAt: mockSyncedAt.get(n) ?? mockLastSynced,
+      inaccessible: def.inaccessible,
+    };
+  };
+  const mockSidebar = (): NotionSidebarState => {
+    const connected = mockNotion.state === "connected";
+    const nodes: Record<string, NotionNode> = {};
+    // Only what is mounted (and what was loaded below it) is in the tree.
+    const add = (n: number) => {
+      if (nodes[nid(n)] || !mockTreeDef[n]) return;
+      nodes[nid(n)] = mockNode(n);
+      if (mockLoaded.has(n)) for (const c of mockTreeDef[n]!.children ?? []) add(c);
+    };
+    if (connected) for (const m of mockMounts) add(numOf(m.id));
+    return {
+      connected,
+      scopeKey: connected ? `mock-${mockNotion.method}-${mockSidebarScope}` : undefined,
+      needsReauth: mockNotion.state === "reauth-required",
+      method: mockNotion.method,
+      workspaceName: connected ? mockNotion.workspaceName : undefined,
+      accountLabel: connected ? mockNotion.accountLabel : undefined,
+      syncing: mockSyncing,
+      lastSyncedAt: connected ? mockLastSynced || undefined : undefined,
+      rootsLoaded: connected,
+      mounts: connected ? [...mockMounts] : [],
+      rootIds: connected
+        ? mockMounts
+            .filter((m) => !mockMounts.some((o) => o.id === nid(mockParentOf(numOf(m.id))) && mockLoaded.has(mockParentOf(numOf(m.id)))))
+            .map((m) => m.id)
+        : [],
+      nodes,
+      intervalMinutes: 15,
+    };
+  };
+  const emitNotion = (kind: string) => {
+    const state = mockSidebar();
+    emit("notion:sync", { kind, scopeKey: state.scopeKey, state });
+  };
+  const mockPageBody = (n: number): string => {
+    const en = getLocale() === "en";
+    const def = mockTreeDef[n]!;
+    const kids = (def.children ?? []).map((c) => `- [${mockText(mockTreeDef[c]!.key)}](https://www.notion.so/${nid(c)})`).join("\n");
+    const intro = en
+      ? "This page is a **read-only local copy** of Notion. Iris refreshes it in the background every 15 minutes; use *Refresh page* to fetch it now."
+      : "这是 Notion 页面的**只读本地副本**。Iris 每 15 分钟在后台增量刷新一次；也可以点击「刷新页面」立即获取。";
+    return [
+      `# ${mockText(def.key)}`,
+      "",
+      intro,
+      "",
+      en ? "## Highlights" : "## 要点",
+      "",
+      en ? "- Lazily expanded sidebar tree\n- Cached outside every Git repository\n- [ ] Two-way sync (later)" : "- 侧边栏按需展开\n- 缓存在任何 Git 仓库之外\n- [ ] 双向同步（后续版本）",
+      "",
+      "> " + (en ? "Links between Notion pages open inside Iris." : "Notion 页面之间的链接会直接在 Iris 中打开。"),
+      "",
+      "| " + (en ? "Milestone | Owner | Status" : "里程碑 | 负责人 | 状态") + " |",
+      "| --- | --- | --- |",
+      en ? "| Sidebar tree | Morgan | Done |\n| Background sync | Ada | In progress |" : "| 侧边栏树 | Morgan | 已完成 |\n| 后台同步 | Ada | 进行中 |",
+      "",
+      "```ts\nconst page = await AppService.readNotionPage(id, false);\n```",
+      ...(kids ? ["", en ? "## Subpages" : "## 子页面", "", kids] : []),
+    ].join("\n");
+  };
+  resetMockMirror(false);
+
   (globalThis as any).__irisMockNotion = (state: "disconnected" | "mcp-oauth" | "rest-token" | "reauth-required") => {
     mockNotion = state === "disconnected" ? notionDisconnected() : state === "reauth-required" ? { provider: "notion", state, method: "mcp-oauth" } : notionInfo(state);
+    resetMockMirror(state !== "disconnected");
+    emitNotion(state === "disconnected" ? "disconnected" : "updated");
   };
+  // The preview starts connected so the sidebar shows a realistic workspace.
+  mockNotion = notionInfo("mcp-oauth");
+  resetMockMirror(true);
+  seedMockMounts();
 
   const handlers: Record<string, (...args: any[]) => any> = {
     "AppService.GetSourceAuthStatus": async () => {
@@ -1160,6 +1298,8 @@ func (s *Server) Search(query string) ([]string, error) {
         if (!/^(ntn|secret)_[A-Za-z0-9]{20,}$/.test(token.trim())) throw new Error(mockText("Token 格式无效：应以 ntn_ 或 secret_ 开头"));
         if (/bad/i.test(token)) throw new Error(mockText("Notion 拒绝了该 Token，请检查后重试"));
         mockNotion = notionInfo("rest-token");
+        resetMockMirror(true);
+        window.setTimeout(() => emitNotion("updated"), 0);
         return { ...mockNotion };
       }
       // Simulated browser sign-in; CancelSourceAuth rejects it.
@@ -1169,6 +1309,8 @@ func (s *Server) Search(query string) ([]string, error) {
         mockAuthWait = null;
       });
       mockNotion = notionInfo("mcp-oauth");
+      resetMockMirror(true);
+      window.setTimeout(() => emitNotion("updated"), 0);
       return { ...mockNotion };
     },
     "AppService.CancelSourceAuth": () => {
@@ -1181,6 +1323,8 @@ func (s *Server) Search(query string) ([]string, error) {
       await sleep(300);
       const wasRest = mockNotion.method === "rest-token";
       mockNotion = notionDisconnected();
+      resetMockMirror(false);
+      emitNotion("disconnected");
       return wasRest
         ? { localCleared: true, remoteRevoked: false, remoteDetail: mockText("Internal Integration Token 无法远程撤销。如需彻底停用，请在 Notion 集成设置中重新生成或删除该 Token。") }
         : { localCleared: true, remoteRevoked: true };
@@ -1193,12 +1337,90 @@ func (s *Server) Search(query string) ([]string, error) {
       const hits = all.filter((r) => [r.title, r.snippet ?? "", ...(r.path ?? [])].some((t) => t.toLowerCase().includes(q)));
       return hits.length > 0 || q.length < 2 ? hits : all.slice(0, 2);
     },
-    "AppService.InspectRemoteTree": async (_provider: string, rootID: string): Promise<RemoteTree> => {
-      await sleep(520);
-      if (/private|deadbeef/i.test(rootID)) {
-        throw new Error(mockText("无法访问该页面：它可能已被删除，或未授权给当前连接"));
+    "AppService.BrowseNotion": async (query: string): Promise<RemoteItem[]> => {
+      await sleep(320);
+      const q = query.trim().toLowerCase();
+      const items: RemoteItem[] = [1, 2, 4, 11, 12, 13, 3, 21, 32, 131].map((n) => {
+        const parent = mockParentOf(n);
+        return {
+          id: nid(n),
+          kind: mockTreeDef[n]!.kind ?? "page",
+          title: mockText(mockTreeDef[n]!.key),
+          url: `https://www.notion.so/${nid(n)}`,
+          parentId: parent && mockTreeDef[parent]!.kind === "database" ? nid(parent) : undefined,
+          path: parent && mockTreeDef[parent]!.kind !== "database" ? [mockText(mockTreeDef[parent]!.key)] : undefined,
+        };
+      });
+      return q ? items.filter((it) => it.title.toLowerCase().includes(q)) : items;
+    },
+    "AppService.ListNotionDatabaseEntries": async (id: string): Promise<RemoteItem[]> => {
+      await sleep(420);
+      const def = mockTreeDef[numOf(id)];
+      if (!def || def.kind !== "database") throw new Error(mockText("无法访问该页面：它可能已被删除，或未授权给当前连接"));
+      return (def.children ?? []).map((c) => ({ id: nid(c), kind: "page", title: mockText(mockTreeDef[c]!.key), url: `https://www.notion.so/${nid(c)}`, parentId: id }));
+    },
+    "AppService.SetNotionMounts": async (mounts: NotionMount[]): Promise<NotionSidebarState> => {
+      await sleep(200);
+      mockMounts = mounts.filter((m) => mockTreeDef[numOf(m.id)]);
+      emitNotion("updated");
+      return mockSidebar();
+    },
+    "AppService.GetNotionSidebarState": async (): Promise<NotionSidebarState> => {
+      await sleep(120);
+      return mockSidebar();
+    },
+    "AppService.ExpandNotionNode": async (id: string): Promise<NotionSidebarState> => {
+      const scope = mockSidebarScope;
+      const n = numOf(id);
+      if (!mockLoaded.has(n)) {
+        await sleep(450);
+        if (scope !== mockSidebarScope) throw new Error(mockText("Notion 连接已更换，请重试"));
+        mockLoaded.add(n);
+        mockCached.add(n);
+        mockSyncedAt.set(n, new Date().toISOString());
+        emitNotion("updated");
       }
-      return sampleTree(rootID);
+      return mockSidebar();
+    },
+    "AppService.ReadNotionPage": async (id: string, forceRefresh: boolean): Promise<NotionPage> => {
+      const n = numOf(id);
+      const def = mockTreeDef[n];
+      const fromCache = mockCached.has(n) && !forceRefresh;
+      await sleep(fromCache ? 60 : 520);
+      if (!def || def.inaccessible) throw new Error(mockText("无法访问该页面：它可能已被删除，或未授权给当前连接"));
+      if (def.kind === "database") throw new Error(mockText("这是一个数据库，不是页面：请在侧栏中展开它查看其中的条目"));
+      if (!fromCache) {
+        mockCached.add(n);
+        mockLoaded.add(n);
+        mockSyncedAt.set(n, new Date().toISOString());
+        emitNotion("updated");
+      }
+      const node = mockNode(n);
+      return {
+        id: node.id,
+        title: node.title,
+        kind: node.kind,
+        url: node.url,
+        markdown: mockPageBody(n),
+        lastEditedAt: node.lastEditedAt,
+        syncedAt: node.syncedAt,
+        cachePath: `~/.iris/sources/notion/0f3c…/pages/${node.id}.md`,
+        fromCache,
+      };
+    },
+    "AppService.SyncNotionNow": async (): Promise<NotionSidebarState> => {
+      if (mockNotion.state !== "connected") throw new Error(mockText("尚未连接 Notion"));
+      if (!mockSyncing) {
+        mockSyncing = true;
+        emitNotion("started");
+        await sleep(1100);
+        mockSyncing = false;
+        mockLastSynced = new Date().toISOString();
+        emitNotion("finished");
+      } else {
+        while (mockSyncing) await sleep(100);
+      }
+      return mockSidebar();
     },
     "AppService.SetLocale": (language: Language) => {
       previewLanguage = language;

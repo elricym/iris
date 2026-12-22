@@ -1,7 +1,53 @@
 import type { RemoteItem } from "../mygo";
-import { LatestRequest, isAbortError } from "./sourceTree";
 
-export { isSafeNotionURL } from "./sourceTree";
+/**
+ * Hands out tickets for async requests so that only the latest one may apply
+ * its result. invalidate() voids every outstanding ticket (dialog closed,
+ * repository switched). Each ticket also carries an AbortSignal that is
+ * aborted once the ticket is superseded, so the Go side stops working too.
+ */
+export class LatestRequest {
+  private seq = 0;
+  private controller: AbortController | null = null;
+
+  next(): { id: number; signal: AbortSignal } {
+    this.controller?.abort();
+    this.controller = new AbortController();
+    return { id: ++this.seq, signal: this.controller.signal };
+  }
+
+  isCurrent(id: number): boolean {
+    return id === this.seq;
+  }
+
+  invalidate(): void {
+    this.seq++;
+    this.controller?.abort();
+    this.controller = null;
+  }
+}
+
+/** Notion hosts Iris opens links on (https only). */
+const NOTION_HOSTS = /^(?:notion\.so|www\.notion\.so|notion\.com|www\.notion\.com|app\.notion\.com|[a-z0-9-]+\.notion\.site)$/i;
+
+/**
+ * True for an https link on a Notion host, without embedded credentials.
+ * Links outside this allow-list are never opened as Notion links.
+ */
+export function isSafeNotionURL(raw: string | undefined | null): boolean {
+  if (!raw) return false;
+  try {
+    const u = new URL(raw.trim());
+    return u.protocol === "https:" && !u.username && !u.password && NOTION_HOSTS.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** True when the error is our own abort (not worth showing). */
+export function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException ? err.name === "AbortError" : (err as { name?: string } | null)?.name === "AbortError";
+}
 
 export type LatestOutcome<T> =
   | { status: "ok"; value: T }

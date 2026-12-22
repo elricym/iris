@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"iris/internal/mcpclient"
+	"iris/internal/securefs"
 )
 
 // realisticSecrets covers the payloads that break /usr/bin/security: >4 KB
@@ -504,4 +505,52 @@ func TestGrantStoreProvidesProfileLock(t *testing.T) {
 		t.Fatalf("other profile blocked: %v", err)
 	}
 	ub()
+}
+
+func TestDesktopStoreOptionsDefaultsToPrivateFileStore(t *testing.T) {
+	env := func(v string) func(string) string {
+		return func(k string) string {
+			if k == EnvCredentialStore {
+				return v
+			}
+			return ""
+		}
+	}
+	for _, v := range []string{"", "file", "bogus"} {
+		if got := DesktopStoreOptions(env(v)); got.Backend != BackendFile || !got.AllowPlaintextFile {
+			t.Errorf("%s=%q → %+v, want the private file store", EnvCredentialStore, v, got)
+		}
+	}
+	if got := DesktopStoreOptions(nil); got.Backend != BackendFile {
+		t.Errorf("nil getenv → %+v", got)
+	}
+	for _, v := range []string{"keychain", " Keychain "} {
+		if got := DesktopStoreOptions(env(v)); got.Backend != BackendKeychain || got.AllowPlaintextFile {
+			t.Errorf("%s=%q → %+v, want the Keychain without a plaintext fallback", EnvCredentialStore, v, got)
+		}
+	}
+
+	// The default opens the hardened file store (0700 dir, 0600 secrets)
+	// without consulting the Keychain.
+	opts := DesktopStoreOptions(env(""))
+	opts.FileDir = filepath.Join(realTempDir(t), "credentials")
+	store, err := OpenCredentialStore(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.Backend() != BackendFile {
+		t.Fatalf("backend = %s", store.Backend())
+	}
+	key := ProviderCredentialKey("notion", "mcp-oauth")
+	if err := store.Set(key, []byte("s3cret")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.Get(key); err != nil || string(got) != "s3cret" {
+		t.Errorf("round trip = %q, %v", got, err)
+	}
+	if securefs.POSIXPermissions {
+		if fi, err := os.Stat(opts.FileDir); err != nil || fi.Mode().Perm() != 0o700 {
+			t.Errorf("dir mode = %v, %v", fi.Mode(), err)
+		}
+	}
 }

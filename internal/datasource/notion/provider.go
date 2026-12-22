@@ -72,6 +72,7 @@ type identity struct {
 // driver is one way of talking to Notion.
 type driver interface {
 	nodeReader
+	browser
 	method() string
 	validate(ctx context.Context) (identity, error)
 	search(ctx context.Context, query string, limit int) ([]datasource.RemoteItem, error)
@@ -154,10 +155,10 @@ func New(opts Options) *Provider {
 func (p *Provider) ID() string          { return ProviderID }
 func (p *Provider) DisplayName() string { return "Notion" }
 
-// Capabilities: search and subtree reading (M1). Writing pages and uploading
-// assets arrive with publishing (M3).
+// Capabilities: search, subtree reading and lazy browsing. Writing pages and
+// uploading assets arrive with publishing.
 func (p *Provider) Capabilities() datasource.Capabilities {
-	return datasource.Capabilities{Search: true, ReadTree: true}
+	return datasource.Capabilities{Search: true, ReadTree: true, BrowseTree: true}
 }
 
 func (p *Provider) credStore() (datasource.CredentialStore, error) {
@@ -523,10 +524,12 @@ func (p *Provider) forget(s *session, err error) {
 // cannot be reached the state stays connected with an explanatory Detail.
 func (p *Provider) AuthStatus(ctx context.Context) (datasource.AuthInfo, error) {
 	base := datasource.AuthInfo{Provider: ProviderID, State: datasource.AuthDisconnected}
-	if _, err := p.credStore(); err != nil {
+	store, err := p.credStore()
+	if err != nil {
 		base.State, base.Detail = datasource.AuthError, friendly(err).Error()
 		return base, nil
 	}
+	base.Backend = store.Backend()
 	s, st, err := p.session(ctx)
 	warns := p.currentWarnings()
 	switch {
@@ -544,7 +547,6 @@ func (p *Provider) AuthStatus(ctx context.Context) (datasource.AuthInfo, error) 
 		base.State, base.Detail = datasource.AuthError, friendly(err).Error()
 		return base, nil
 	}
-	store, _ := p.credStore()
 	info := p.authInfo(st.method, identity{}, store, st.canRevoke)
 	info.Warnings = warns
 	info.Detail = friendly(err).Error()
@@ -906,7 +908,7 @@ func (p *Provider) InspectTree(ctx context.Context, rootID string, opts datasour
 	return tree, nil
 }
 
-// FetchPage returns a page as Markdown (mcp-oauth only for now).
+// FetchPage returns a page as clean Markdown with its child references.
 func (p *Provider) FetchPage(ctx context.Context, remoteID string) (datasource.RemotePage, error) {
 	id, ok := NormalizeID(remoteID)
 	if !ok {

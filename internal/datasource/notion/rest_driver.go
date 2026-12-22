@@ -69,7 +69,7 @@ func restFeatures(identity bool) map[string]bool {
 		datasource.FeatureSemanticSearch:    false,
 		datasource.FeatureSearchSnippets:    false,
 		datasource.FeatureBreadcrumbs:       false,
-		datasource.FeatureFetchMarkdown:     false,
+		datasource.FeatureFetchMarkdown:     true,
 		datasource.FeatureWorkspaceWide:     false,
 		datasource.FeatureRemoteRevocation:  false,
 		datasource.FeatureWorkspaceIdentity: identity,
@@ -453,10 +453,16 @@ func (d *restDriver) listChildPages(ctx context.Context, pageID string) ([]child
 	return out, truncated, nil
 }
 
-// fetchPage is not offered by this driver yet: Markdown export over REST
-// arrives with pinning (M2). The UI learns this from FeatureFetchMarkdown.
-func (d *restDriver) fetchPage(context.Context, string) (datasource.RemotePage, error) {
-	return datasource.RemotePage{}, fmt.Errorf("%w: rest-token driver cannot fetch Markdown yet", datasource.ErrUnsupported)
+// fetchPage renders the page's blocks as Markdown (see renderPage).
+func (d *restDriver) fetchPage(ctx context.Context, id string) (datasource.RemotePage, error) {
+	snap, err := d.refresh(ctx, id, time.Time{}, refreshWant{content: true})
+	if err != nil {
+		return datasource.RemotePage{}, err
+	}
+	if snap.Page == nil {
+		return datasource.RemotePage{}, ErrNotAPage
+	}
+	return *snap.Page, nil
 }
 
 func (d *restDriver) close() {}

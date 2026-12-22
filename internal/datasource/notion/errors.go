@@ -94,11 +94,11 @@ var _ net.Error = (*netError)(nil)
 // constants of this program.
 var safeSentinels = []error{
 	context.Canceled, context.DeadlineExceeded,
-	ErrNotConnected, ErrReauthRequired, ErrInaccessible, ErrInvalidToken, ErrUnexpected, ErrMissingTools,
+	ErrNotConnected, ErrReauthRequired, ErrInaccessible, ErrInvalidToken, ErrUnexpected, ErrMissingTools, ErrNotAPage,
 	datasource.ErrUnsupported, datasource.ErrRateLimited, datasource.ErrAuthCancelled,
 	datasource.ErrCredentialNotFound, datasource.ErrKeychainUnavailable, datasource.ErrKeychainLocked,
 	datasource.ErrKeychainDenied, datasource.ErrKeychainCancelled, datasource.ErrNoSecureStore,
-	datasource.ErrPlaintextNotAllowed, datasource.ErrSecretTooLarge,
+	datasource.ErrPlaintextNotAllowed, datasource.ErrSecretTooLarge, datasource.ErrInsecureCredentialPath,
 	mcpclient.ErrUnauthorized, mcpclient.ErrSessionExpired, mcpclient.ErrNoResponse,
 	mcpclient.ErrStateMismatch, mcpclient.ErrIssuerMismatch, mcpclient.ErrCallbackTimeout,
 	mcpclient.ErrRegistrationNotOffered, mcpclient.ErrPKCEUnsupported, mcpclient.ErrPublicClientRejected,
@@ -205,6 +205,8 @@ func friendly(err error) error {
 		return userErr(err, i18n.T("Notion 授权已失效，请重新连接"))
 	case errors.Is(err, ErrInvalidToken):
 		return userErr(err, i18n.T("Token 格式无效：应以 ntn_ 或 secret_ 开头"))
+	case errors.Is(err, ErrNotAPage):
+		return userErr(err, i18n.T("这是一个数据库，不是页面：请在侧栏中展开它查看其中的条目"))
 	case errors.Is(err, ErrInaccessible):
 		return userErr(err, i18n.T("无法访问该页面：它可能已被删除，或未授权给当前连接"))
 	case errors.Is(err, datasource.ErrUnsupported):
@@ -213,6 +215,8 @@ func friendly(err error) error {
 		return userErr(err, i18n.T("Notion MCP 服务缺少搜索或读取工具，暂时无法使用"))
 	case errors.Is(err, datasource.ErrKeychainLocked), errors.Is(err, datasource.ErrKeychainDenied), errors.Is(err, datasource.ErrKeychainCancelled):
 		return userErr(err, i18n.T("无法访问钥匙串：请解锁钥匙串并允许 Iris 访问后重试"))
+	case errors.Is(err, datasource.ErrInsecureCredentialPath):
+		return userErr(err, i18n.T("无法安全保存 Notion 凭证：~/.iris/credentials 是符号链接、权限不安全或位于 Git 仓库中"))
 	case errors.Is(err, datasource.ErrNoSecureStore), errors.Is(err, datasource.ErrKeychainUnavailable):
 		return userErr(err, i18n.T("此设备没有可用的安全凭证存储，无法保存 Notion 凭证"))
 	case errors.As(err, &ae):

@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { RemoteItem } from "../src/mygo";
-import { DebouncedSearch, EMPTY_SEARCH, isSafeNotionURL, runLatest, type SearchState } from "../src/lib/sourceSearch";
-import { LatestRequest, isNotionLink } from "../src/lib/sourceTree";
+import { DebouncedSearch, EMPTY_SEARCH, LatestRequest, isAbortError, isSafeNotionURL, runLatest, type SearchState } from "../src/lib/sourceSearch";
 
 function deferred<T>() {
   let resolve!: (v: T) => void;
@@ -185,7 +184,6 @@ describe("Notion link allow-list", () => {
       "https://acme.notion.site/Public-1a2b",
     ]) {
       expect(isSafeNotionURL(ok)).toBe(true);
-      expect(isNotionLink(ok)).toBe(true);
     }
     for (const bad of [
       "http://www.notion.so/x",
@@ -200,5 +198,33 @@ describe("Notion link allow-list", () => {
     ]) {
       expect(isSafeNotionURL(bad)).toBe(false);
     }
+  });
+});
+
+describe("request guard", () => {
+  test("only the latest ticket is current and older ones are aborted", () => {
+    const req = new LatestRequest();
+    const first = req.next();
+    const second = req.next();
+    expect(first.signal.aborted).toBe(true);
+    expect(req.isCurrent(first.id)).toBe(false);
+    expect(req.isCurrent(second.id)).toBe(true);
+    expect(second.signal.aborted).toBe(false);
+  });
+
+  test("invalidate voids every outstanding ticket (page left, repo switched)", () => {
+    const req = new LatestRequest();
+    const t = req.next();
+    req.invalidate();
+    expect(req.isCurrent(t.id)).toBe(false);
+    expect(t.signal.aborted).toBe(true);
+    expect(req.isCurrent(req.next().id)).toBe(true);
+  });
+
+  test("abort errors are recognized", () => {
+    expect(isAbortError(new DOMException("x", "AbortError"))).toBe(true);
+    expect(isAbortError(Object.assign(new Error("x"), { name: "AbortError" }))).toBe(true);
+    expect(isAbortError(new Error("Notion request failed"))).toBe(false);
+    expect(isAbortError(null)).toBe(false);
   });
 });

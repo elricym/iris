@@ -42,6 +42,26 @@ type TreeReader interface {
 	FetchPage(ctx context.Context, remoteID string) (RemotePage, error)
 }
 
+// TreeBrowser walks a source's hierarchy lazily, one level at a time, for a
+// sidebar that expands on demand instead of crawling the whole workspace.
+type TreeBrowser interface {
+	// ListRoots returns the top-level items the connection can see.
+	ListRoots(ctx context.Context) ([]RemoteItem, error)
+	// ListChildren returns the immediate children of remoteID.
+	ListChildren(ctx context.Context, remoteID string) (RemoteChildren, error)
+}
+
+// RemoteChildren is one level of a remote hierarchy.
+type RemoteChildren struct {
+	Parent RemoteItem   `json:"parent"`
+	Items  []RemoteItem `json:"items"`
+	// Truncated: the provider could not see every child.
+	Truncated bool `json:"truncated,omitempty"`
+	// Page is the parent's content when listing its children required
+	// fetching it anyway (Notion MCP); nil otherwise.
+	Page *RemotePage `json:"page,omitempty"`
+}
+
 // PageWriter creates and updates remote pages from Markdown.
 type PageWriter interface {
 	CreatePage(ctx context.Context, req PageWrite) (RemotePageMeta, error)
@@ -64,6 +84,7 @@ type SourceAppender interface {
 type Capabilities struct {
 	Search        bool `json:"search"`
 	ReadTree      bool `json:"readTree"`
+	BrowseTree    bool `json:"browseTree"`
 	WritePages    bool `json:"writePages"`
 	UploadAssets  bool `json:"uploadAssets"`
 	AppendSources bool `json:"appendSources"`
@@ -262,6 +283,10 @@ type RemotePage struct {
 	Meta     RemotePageMeta `json:"meta"`
 	Markdown string         `json:"markdown"`
 	Assets   []RemoteAsset  `json:"assets,omitempty"`
+	// Children are the child pages and databases the content references.
+	Children []RemoteItem `json:"children,omitempty"`
+	// Truncated: the provider cut the content (or its child list) short.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // PageWrite is the content for CreatePage / UpdatePage.
@@ -300,10 +325,11 @@ var providerIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 func ImplementedCapabilities(p Provider) Capabilities {
 	_, search := p.(Searcher)
 	_, tree := p.(TreeReader)
+	_, browse := p.(TreeBrowser)
 	_, write := p.(PageWriter)
 	_, upload := p.(AssetUploader)
 	_, appendSrc := p.(SourceAppender)
-	return Capabilities{Search: search, ReadTree: tree, WritePages: write, UploadAssets: upload, AppendSources: appendSrc}
+	return Capabilities{Search: search, ReadTree: tree, BrowseTree: browse, WritePages: write, UploadAssets: upload, AppendSources: appendSrc}
 }
 
 // ValidateProvider checks the provider id and that declared capabilities match
@@ -322,6 +348,7 @@ func ValidateProvider(p Provider) error {
 	}{
 		{"Search", decl.Search, impl.Search},
 		{"ReadTree", decl.ReadTree, impl.ReadTree},
+		{"BrowseTree", decl.BrowseTree, impl.BrowseTree},
 		{"WritePages", decl.WritePages, impl.WritePages},
 		{"UploadAssets", decl.UploadAssets, impl.UploadAssets},
 		{"AppendSources", decl.AppendSources, impl.AppendSources},

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"iris/internal/agent"
+	"iris/internal/datasource"
 	"iris/internal/workspace"
 )
 
@@ -195,5 +196,32 @@ func TestPendingOpenFileQueue(t *testing.T) {
 	// Once the frontend is ready, subsequent files emit immediately instead of queueing.
 	if p, emitNow := svc.queueOpenFile("/tmp/c.md"); p != "/tmp/c.md" || !emitNow {
 		t.Fatalf("queueOpenFile after ready = (%q, %v), want (/tmp/c.md, true)", p, emitNow)
+	}
+}
+
+func TestDesktopCredentialStoreAvoidsKeychainByDefault(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv(datasource.EnvCredentialStore, "")
+	if opts := desktopStoreOptions(); opts.Backend != datasource.BackendFile || !opts.AllowPlaintextFile {
+		t.Fatalf("default desktop store = %+v, want the private file store", opts)
+	}
+	store, err := openDesktopCredentialStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.Backend() != datasource.BackendFile {
+		t.Fatalf("backend = %s", store.Backend())
+	}
+	if _, err := os.Stat(filepath.Join(home, ".iris", "credentials")); err != nil {
+		t.Errorf("credentials dir not created under ~/.iris: %v", err)
+	}
+
+	t.Setenv(datasource.EnvCredentialStore, "keychain")
+	if opts := desktopStoreOptions(); opts.Backend != datasource.BackendKeychain || opts.AllowPlaintextFile {
+		t.Errorf("IRIS_CREDENTIAL_STORE=keychain → %+v", opts)
 	}
 }
