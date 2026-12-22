@@ -933,6 +933,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .sidebar button:focus-visible { background-color: var(--accent-soft); border-color: var(--accent); }
 #recent-drafts { margin-left: 23px; }
 .bookmark-row .nav-item svg { color: var(--accent); }
+.bookmark-row.context-target { background: var(--bg-hover); }
+.bookmark-folder-items { margin-left: 18px; }
+.bookmark-folder-empty { padding: 4px 8px; font-size: 12px; color: var(--text-muted); }
+.bookmark-menu { max-width: 280px; max-height: min(360px, calc(100vh - 16px)); overflow-y: auto; }
+.bookmark-menu .tree-context-item { flex-shrink: 0; }
+.bookmark-menu svg { flex-shrink: 0; }
 .bookmark-row small { display: block; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; }
 
 .bookmark-toggle.is-active:is(:hover, :focus-visible) > svg:first-child,

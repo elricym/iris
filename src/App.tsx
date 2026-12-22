@@ -68,6 +68,7 @@ import {
   recentDrafts,
 } from "./lib/drafts";
 import { WorktreeStatusPage } from "./components/WorktreeStatusPage";
+import { BookmarkSection } from "./components/BookmarkSection";
 import { FileTree, type InlineCreateState } from "./components/FileTree";
 import { IrisLogo } from "./components/IrisLogo";
 import {
@@ -554,6 +555,7 @@ export function App() {
   const [bookmarkVersion, setBookmarkVersion] = useState(0);
   const [bookmarksOpen, setBookmarksOpen] = useState(true);
   const bookmarks = useMemo(() => reading.bookmarks(activeRootDir), [activeRootDir, bookmarkVersion]);
+  const bookmarkFolders = useMemo(() => reading.folders(activeRootDir), [activeRootDir, bookmarkVersion]);
   const bookmarked = bookmarks.includes(activeFile);
   function toggleBookmark(path: string) {
     if (!bookmarks.includes(path)) setBookmarksOpen(true);
@@ -3270,35 +3272,21 @@ export function App() {
               )}
             </div>
 
-            {bookmarks.length > 0 && (
-              <section className="nav-section" aria-label={tr("书签")}>
-                <button className="nav-item" aria-expanded={bookmarksOpen}
-                  onClick={() => setBookmarksOpen(open => !open)}>
-                  {bookmarksOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                  <span className="nav-item-label">{tr("书签")}</span>
-                  <span className="count-pill">{bookmarks.length}</span>
-                </button>
-                {bookmarksOpen && bookmarks.map(path => (
-                  <div className="nav-action-row bookmark-row" key={path}>
-                    <button className={`nav-item ${!overviewOpen && path === activeFile ? "active" : ""}`}
-                      title={path} onClick={() => {
-                        if (treeContainsPath(files, path)) handleSelectFileClick(path);
-                        else notify(tr("文件已移动或删除：{0}", path), "error");
-                      }}>
-                      <Bookmark size={13} fill="currentColor" aria-hidden="true" />
-                      <span className="nav-item-label">
-                        {fileBaseName(path)}
-                        {path.includes("/") && <small>{path.slice(0, path.lastIndexOf("/"))}</small>}
-                      </span>
-                    </button>
-                    <button className="icon-btn" aria-label={tr("移除书签 {0}", path)} title={tr("移除书签")}
-                      onClick={() => toggleBookmark(path)}>
-                      <BookmarkMinus size={15} aria-hidden="true" />
-                    </button>
-                  </div>
-                ))}
-              </section>
-            )}
+            <BookmarkSection
+              key={activeRootDir}
+              root={activeRootDir}
+              bookmarks={bookmarks}
+              folders={bookmarkFolders}
+              activePath={overviewOpen ? "" : activeFile}
+              open={bookmarksOpen}
+              onOpenChange={setBookmarksOpen}
+              onSelect={(path) => {
+                if (treeContainsPath(files, path)) handleSelectFileClick(path);
+                else notify(tr("文件已移动或删除：{0}", path), "error");
+              }}
+              onRemove={toggleBookmark}
+              onChanged={() => setBookmarkVersion(v => v + 1)}
+            />
 
             {/* File Tree */}
             <div className="nav-section" style={{ flex: 1 }}>

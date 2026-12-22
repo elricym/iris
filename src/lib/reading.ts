@@ -1,3 +1,9 @@
+export interface BookmarkFolder {
+  name: string; // Unique within a worktree, so it doubles as the ID.
+  paths: string[];
+  collapsed?: boolean;
+}
+
 // Personal state stays outside the repo. A worktree is its own reading context.
 export function readingStore(storage: () => Pick<Storage, "getItem" | "setItem" | "removeItem">) {
   const fallback = new Map<string, string | null>();
@@ -21,12 +27,66 @@ export function readingStore(storage: () => Pick<Storage, "getItem" | "setItem" 
       return [...new Set(paths.filter(p => typeof p === "string" && p.length > 0))];
     } catch { return []; }
   }
+  // Folders only group entries of the bookmark list; that list stays the source of truth.
+  function folders(root: string): BookmarkFolder[] {
+    try {
+      const saved: unknown = JSON.parse(read(`iris.bookmarkFolders.v1:${root}`) ?? "[]");
+      if (!Array.isArray(saved)) return [];
+      const unfiled = new Set(bookmarks(root));
+      const names = new Set<string>();
+      const result: BookmarkFolder[] = [];
+      for (const item of saved) {
+        if (typeof item?.name !== "string" || !item.name || names.has(item.name)) continue;
+        names.add(item.name);
+        const paths = Array.isArray(item.paths) ? item.paths.filter((p: string) => unfiled.delete(p)) : [];
+        result.push({ name: item.name, paths, ...(item.collapsed === true && { collapsed: true }) });
+      }
+      return result;
+    } catch { return []; }
+  }
+  function saveFolders(root: string, next: BookmarkFolder[]) {
+    write(`iris.bookmarkFolders.v1:${root}`, next.length ? JSON.stringify(next) : null);
+  }
   return {
     bookmarks,
+    folders,
     toggle(root: string, path: string) {
       const paths = bookmarks(root);
-      const next = paths.includes(path) ? paths.filter(p => p !== path) : [path, ...paths];
+      const removing = paths.includes(path);
+      const next = removing ? paths.filter(p => p !== path) : [path, ...paths];
       write(`iris.bookmarks.v1:${root}`, next.length ? JSON.stringify(next) : null);
+      // Drop the filing too, so bookmarking the file again starts unfiled.
+      if (removing) saveFolders(root, folders(root));
+    },
+    /** Returns false when the name is empty or already taken. */
+    createFolder(root: string, name: string) {
+      const list = folders(root);
+      const trimmed = name.trim();
+      if (!trimmed || list.some(f => f.name === trimmed)) return false;
+      saveFolders(root, [...list, { name: trimmed, paths: [] }]);
+      return true;
+    },
+    /** Returns false when the new name is empty or already taken. */
+    renameFolder(root: string, name: string, nextName: string) {
+      const list = folders(root);
+      const trimmed = nextName.trim();
+      if (!trimmed || list.some(f => f.name === trimmed && f.name !== name)) return false;
+      saveFolders(root, list.map(f => f.name === name ? { ...f, name: trimmed } : f));
+      return true;
+    },
+    /** Bookmarks inside the folder are kept and become unfiled. */
+    deleteFolder(root: string, name: string) {
+      saveFolders(root, folders(root).filter(f => f.name !== name));
+    },
+    collapseFolder(root: string, name: string, collapsed: boolean) {
+      saveFolders(root, folders(root).map(f => f.name === name ? { ...f, collapsed } : f));
+    },
+    /** Files a bookmark in exactly one folder, or in none when folder is null. */
+    moveToFolder(root: string, path: string, folder: string | null) {
+      saveFolders(root, folders(root).map(f => {
+        const paths = f.paths.filter(p => p !== path);
+        return f.name === folder ? { name: f.name, paths: [path, ...paths] } : { ...f, paths };
+      }));
     },
     position(key: string) {
       const ratio = Number(read(`iris.position.v1:${key}`));
