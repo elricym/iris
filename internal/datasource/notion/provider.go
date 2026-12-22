@@ -566,6 +566,14 @@ func (p *Provider) AuthStatus(ctx context.Context) (datasource.AuthInfo, error) 
 // leave the store unchanged when it fails and return an undo that restores
 // the previous credential of the same method; undo runs if the record
 // cannot be written. Nothing is written once ctx is done.
+//
+// For OAuth the grant lock (the one TokenManager holds around refresh and
+// revocation) is held from the snapshot through the write, the active record
+// and any rollback, so a concurrent refresh can neither rotate the grant
+// being replaced in between nor be overwritten by a stale restore. It is
+// released before afterCommit (remote revocation) and cleanup. Lock order
+// everywhere: connection lock → grant lock; nothing under the grant lock goes
+// through a TokenManager of the stored grant.
 func (p *Provider) commit(ctx context.Context, store datasource.CredentialStore, method string,
 	write func() (undo func(), err error), afterCommit func() []datasource.Warning) ([]datasource.Warning, error) {
 	unlock, err := p.lockConnection(ctx)
@@ -578,6 +586,16 @@ func (p *Provider) commit(ctx context.Context, store datasource.CredentialStore,
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	releaseGrant := func() {}
+	if method == datasource.MethodMCPOAuth {
+		unlockGrant, err := p.grantStore(store).Locker().Lock(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("notion: acquire grant lock: %w", err)
+		}
+		var once sync.Once
+		releaseGrant = func() { once.Do(unlockGrant) }
+		defer releaseGrant()
 	}
 	snap, err := p.readSnapshot(ctx, store)
 	if err != nil {
@@ -593,6 +611,7 @@ func (p *Provider) commit(ctx context.Context, store datasource.CredentialStore,
 			return nil, err
 		}
 	}
+	releaseGrant()
 	var warns []datasource.Warning
 	if afterCommit != nil {
 		warns = afterCommit()
@@ -738,7 +757,9 @@ func (p *Provider) connectMCP(ctx context.Context, store datasource.CredentialSt
 			default:
 				prev = old
 			}
-			if err := tm.SetGrant(ctx, latest); err != nil {
+			// Saved directly: commit holds the grant lock, which SetGrant
+			// would take again. latest was validated by tmp.SetGrant.
+			if err := gs.Save(ctx, latest); err != nil {
 				return nil, err
 			}
 			return func() {

@@ -487,6 +487,19 @@ func (m *TokenManager) prepare(ctx context.Context, stale string) (string, *Gran
 	if m.closed != nil {
 		return "", nil, 0, m.closed
 	}
+	if m.pending && m.opts.PinGrantID {
+		// Pinned, with a rotated pair still unsaved: if the store now holds
+		// another authorization, this manager is done. Its orphaned pair is
+		// revoked; the new stored grant is never touched.
+		if stored, err := m.store.Load(ctx); err == nil && stored.GrantID != m.opts.GrantID {
+			pend := m.grant
+			m.closeLocked(ErrGrantReplaced)
+			if rerr := revokeGrant(ctx, m.hc, pend); rerr != nil {
+				m.lateRevoke = append(m.lateRevoke, rerr)
+			}
+			return "", nil, 0, ErrGrantReplaced
+		}
+	}
 	if m.pending {
 		if err := m.flushPendingLocked(ctx); err != nil {
 			return "", nil, 0, err

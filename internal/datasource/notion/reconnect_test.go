@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"iris/internal/datasource"
 	"iris/internal/mcpclient"
@@ -294,5 +296,97 @@ func TestEchoedTokenInErrorCodeIsDropped(t *testing.T) {
 	// Known codes still survive.
 	if safeCode("object_not_found") != "object_not_found" || safeCode("invalid_grant") != "invalid_grant" || safeCode(lower) != "" || safeCode("OBJECT_NOT_FOUND") != "" {
 		t.Fatal("allow-list mismatch")
+	}
+}
+
+// lockProbeStore records, for every grant / active-record access made while
+// probing is on, whether the grant lock was held by someone else (the
+// reconnect) at that moment.
+type lockProbeStore struct {
+	*faultyStore
+	locks   string
+	probing atomic.Bool
+	mu      sync.Mutex
+	free    []string // accesses that found the grant lock free
+	checked int
+}
+
+func (s *lockProbeStore) probe(op string, k datasource.CredentialKey) {
+	if !s.probing.Load() || (k != mcpCredentialKey && k != activeKey) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	unlock, err := datasource.CredentialLocker(s.locks, mcpCredentialKey).Lock(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.checked++
+	if err == nil {
+		unlock()
+		s.free = append(s.free, op+" "+k.Account)
+	}
+}
+
+func (s *lockProbeStore) Get(k datasource.CredentialKey) ([]byte, error) {
+	s.probe("get", k)
+	return s.faultyStore.Get(k)
+}
+
+func (s *lockProbeStore) Set(k datasource.CredentialKey, v []byte) error {
+	s.probe("set", k)
+	return s.faultyStore.Set(k, v)
+}
+
+// A concurrent refresh takes the grant lock; the OAuth A → B reconnect holds
+// that same lock from reading A through writing B, the active record and any
+// rollback, so no refresh can slip in between.
+func TestOAuthReconnectHoldsGrantLock(t *testing.T) {
+	f := newFakeNotion(t)
+	f.defaultTools()
+	ctx := context.Background()
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("record write fails=%v", fail), func(t *testing.T) {
+			locks := realTempDir(t)
+			store := &lockProbeStore{faultyStore: newFaultyStore(), locks: locks}
+			a, b := grantNamed(f, "A-lock"), grantNamed(f, "B-lock")
+			if err := (datasource.GrantStore{Store: store, Key: mcpCredentialKey, LockDir: locks}).Save(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			if !fail {
+				_ = setActive(store, datasource.MethodRESTToken) // forces a record write on success too
+			}
+			store.setFault(activeKey, false, fail)
+			p := twin(t, f, store, locks, func(o *Options) {
+				o.Login = func(context.Context, *mcpclient.OAuthConfig) (*mcpclient.Grant, error) { return b, nil }
+				o.beforeCommit = func(context.Context) { store.probing.Store(true) }
+			})
+			_, err := p.Connect(ctx, datasource.ConnectOptions{Method: datasource.MethodMCPOAuth, OpenBrowser: noBrowser})
+			store.probing.Store(false)
+			if fail != (err != nil) {
+				t.Fatalf("connect err = %v", err)
+			}
+			store.mu.Lock()
+			checked, free := store.checked, store.free
+			store.mu.Unlock()
+			// snapshot get(active), get(mcp), set(mcp B), set(active) [+ set(mcp A) on rollback]
+			if checked < 4 || len(free) != 0 {
+				t.Fatalf("grant lock not held across the switch: %d accesses, free during %v", checked, free)
+			}
+			// Released afterwards: a refresh can proceed.
+			lctx, cancel := context.WithTimeout(ctx, time.Second)
+			defer cancel()
+			unlock, err := datasource.CredentialLocker(locks, mcpCredentialKey).Lock(lctx)
+			if err != nil {
+				t.Fatalf("grant lock still held after Connect: %v", err)
+			}
+			unlock()
+			want := b.GrantID
+			if fail {
+				want = a.GrantID
+			}
+			if g := storedGrant(t, store, locks); g == nil || g.GrantID != want {
+				t.Fatalf("stored grant = %+v, want %s", g, want)
+			}
+		})
 	}
 }

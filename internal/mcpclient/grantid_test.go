@@ -156,3 +156,37 @@ func TestPinnedManagerRefusesReplacedGrant(t *testing.T) {
 		t.Fatalf("fresh pinned manager: %v", err)
 	}
 }
+
+// A pinned manager whose rotated pair could not be saved finds another
+// authorization in the store: it reports ErrGrantReplaced (not a generic
+// re-auth), for good, revokes only its own orphaned pair and leaves the new
+// grant alone.
+func TestPinnedPendingRotationMeetsReplacedGrant(t *testing.T) {
+	fa := newFakeAS(t)
+	g := fa.login(t)
+	g.Expiry = time.Now().Add(-time.Minute)
+	st := &recordingStore{}
+	_ = st.MemoryTokenStore.Save(context.Background(), g)
+	m, err := NewTokenManager(st, TokenManagerOptions{Resource: fa.mcpURL(), HTTPClient: fa.srv.Client(), PinGrantID: true, GrantID: g.GrantID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.failNth = 2 // save 1 = marker, save 2 = rotated pair
+	if _, err := m.Token(context.Background()); !errors.Is(err, ErrPersistFailed) {
+		t.Fatalf("first Token = %v, want ErrPersistFailed (pair pending)", err)
+	}
+
+	other := fa.login(t) // another process signs in again
+	_ = st.MemoryTokenStore.Save(context.Background(), other)
+	for i := 0; i < 2; i++ {
+		if tok, err := m.Token(context.Background()); !errors.Is(err, ErrGrantReplaced) || tok != "" {
+			t.Fatalf("call %d: %q, %v; want ErrGrantReplaced", i, tok, err)
+		}
+	}
+	if s := storedGrant(t, st); s.GrantID != other.GrantID || s.AccessToken != other.AccessToken {
+		t.Fatalf("the new grant was touched: %+v", s)
+	}
+	if fa.reused() {
+		t.Fatal("stale refresh token was replayed")
+	}
+}
