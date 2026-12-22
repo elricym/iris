@@ -14,8 +14,11 @@ import (
 	"iris/internal/mcpclient"
 )
 
-// Error classes the drivers report. User-facing errors wrap one of these in a
-// *datasource.UserError whose message is localized and carries no secrets.
+// Error classes the drivers report. Every error the provider returns is a
+// *datasource.UserError whose message is localized and whose wrapped chain is
+// a *safeError: typed classes only, never remote text (HTTP bodies, tool
+// output, OAuth error descriptions), so nothing a server echoes back — a
+// token included — can surface through Error() or errors.Unwrap.
 var (
 	ErrNotConnected   = errors.New("notion: not connected")
 	ErrReauthRequired = errors.New("notion: authorization expired or revoked")
@@ -25,12 +28,12 @@ var (
 	ErrMissingTools   = errors.New("notion: MCP server lacks required tools")
 )
 
-// apiError is a non-retryable Notion failure (REST status or MCP tool error).
+// apiError is a non-retryable Notion failure: an HTTP status and a Notion
+// error code (both validated), never the server's message.
 type apiError struct {
-	Status  int    // HTTP status, 0 for MCP tool errors
-	Code    string // Notion error code, e.g. "object_not_found"
-	Message string // already redacted
-	kind    error  // ErrInaccessible / ErrReauthRequired / nil
+	Status int    // HTTP status, 0 for MCP tool errors
+	Code   string // Notion error code, e.g. "object_not_found"
+	kind   error  // ErrInaccessible / ErrReauthRequired / nil
 }
 
 func (e *apiError) Error() string {
@@ -42,50 +45,128 @@ func (e *apiError) Error() string {
 	if e.Code != "" {
 		b.WriteString(" " + e.Code)
 	}
-	if e.Message != "" {
-		b.WriteString(": " + e.Message)
-	}
 	return b.String()
 }
 
 func (e *apiError) Unwrap() error { return e.kind }
 
-// Token shapes Notion issues: internal integration tokens (ntn_…, legacy
-// secret_…) and OAuth bearer tokens in JWT-like or opaque form.
-var secretPattern = regexp.MustCompile(`\b(?:ntn|secret)_[A-Za-z0-9_\-]{8,}|\b[Bb]earer\s+[A-Za-z0-9._~+/=\-]{8,}`)
+var codePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
 
-// redact removes every secret it knows or recognizes from s.
-func redact(s string, secrets ...string) string {
-	for _, sec := range secrets {
-		if len(sec) >= 6 {
-			s = strings.ReplaceAll(s, sec, "[redacted]")
+// safeCode keeps only well-formed error codes such as "object_not_found".
+func safeCode(code string) string {
+	code = strings.ToLower(strings.TrimSpace(code))
+	if codePattern.MatchString(code) {
+		return code
+	}
+	return ""
+}
+
+// netError is the secret-free stand-in for a transport failure.
+type netError struct{ timeout bool }
+
+func (e *netError) Error() string {
+	if e.timeout {
+		return "notion: network timeout"
+	}
+	return "notion: network error"
+}
+func (e *netError) Timeout() bool   { return e.timeout }
+func (e *netError) Temporary() bool { return true }
+
+var _ net.Error = (*netError)(nil)
+
+// safeSentinels are the classes preserved through sanitize. Their texts are
+// constants of this program.
+var safeSentinels = []error{
+	context.Canceled, context.DeadlineExceeded,
+	ErrNotConnected, ErrReauthRequired, ErrInaccessible, ErrInvalidToken, ErrUnexpected, ErrMissingTools,
+	datasource.ErrUnsupported, datasource.ErrRateLimited, datasource.ErrAuthCancelled,
+	datasource.ErrCredentialNotFound, datasource.ErrKeychainUnavailable, datasource.ErrKeychainLocked,
+	datasource.ErrKeychainDenied, datasource.ErrKeychainCancelled, datasource.ErrNoSecureStore,
+	datasource.ErrPlaintextNotAllowed, datasource.ErrSecretTooLarge,
+	mcpclient.ErrUnauthorized, mcpclient.ErrSessionExpired, mcpclient.ErrNoResponse,
+	mcpclient.ErrStateMismatch, mcpclient.ErrIssuerMismatch, mcpclient.ErrCallbackTimeout,
+	mcpclient.ErrRegistrationNotOffered, mcpclient.ErrPKCEUnsupported, mcpclient.ErrPublicClientRejected,
+	mcpclient.ErrNoGrant, mcpclient.ErrReauthRequired, mcpclient.ErrRevoked, mcpclient.ErrPersistFailed,
+	mcpclient.ErrRevocationUnsupported, mcpclient.ErrResourceMismatch,
+}
+
+// safeError carries only the classes of an error.
+type safeError struct {
+	msg    string
+	causes []error
+}
+
+func (e *safeError) Error() string   { return e.msg }
+func (e *safeError) Unwrap() []error { return e.causes }
+
+// sanitize reduces err to its classes: known sentinels, the status / code of
+// an API, HTTP or OAuth error, a rate limit's Retry-After, and whether it was
+// a network failure. All remote text is dropped.
+func sanitize(err error) error {
+	if err == nil {
+		return nil
+	}
+	if se, ok := err.(*safeError); ok {
+		return se
+	}
+	s := &safeError{}
+	for _, sent := range safeSentinels {
+		if errors.Is(err, sent) {
+			s.causes = append(s.causes, sent)
 		}
 	}
-	s = secretPattern.ReplaceAllString(s, "[redacted]")
-	if len([]rune(s)) > 240 {
-		s = string([]rune(s)[:240]) + "…"
+	var rl *datasource.RateLimitError
+	if errors.As(err, &rl) {
+		s.causes = append(s.causes, &datasource.RateLimitError{RetryAfter: rl.RetryAfter})
+	}
+	var ae *apiError
+	if errors.As(err, &ae) {
+		s.causes = append(s.causes, &apiError{Status: ae.Status, Code: safeCode(ae.Code), kind: ae.kind})
+	}
+	var he *mcpclient.HTTPError
+	if errors.As(err, &he) {
+		s.causes = append(s.causes, &apiError{Status: he.StatusCode})
+	}
+	var oe *mcpclient.OAuthError
+	if errors.As(err, &oe) {
+		s.causes = append(s.causes, &apiError{Status: oe.StatusCode, Code: safeCode(oe.Code)})
+	}
+	var ne net.Error
+	if errors.As(err, &ne) {
+		s.causes = append(s.causes, &netError{timeout: ne.Timeout()})
+	}
+	names := make([]string, 0, len(s.causes))
+	for _, c := range s.causes {
+		names = append(names, c.Error())
+	}
+	if len(names) == 0 {
+		s.msg = "notion: request failed"
+	} else {
+		s.msg = strings.Join(names, "; ")
 	}
 	return s
 }
 
 func userErr(err error, msg string) error {
-	return &datasource.UserError{Msg: msg, Err: err}
+	return &datasource.UserError{Msg: msg, Err: sanitize(err)}
 }
 
-// friendly turns a driver error into a localized *datasource.UserError. The
-// wrapped error keeps its class for errors.Is; its text is never shown.
+// friendly turns a driver error into a localized *datasource.UserError whose
+// chain is sanitized.
 func friendly(err error) error {
 	if err == nil {
 		return nil
 	}
 	var ue *datasource.UserError
 	if errors.As(err, &ue) {
-		return err
+		return &datasource.UserError{Msg: ue.Msg, Err: sanitize(ue.Err)}
 	}
 	var rl *datasource.RateLimitError
 	var ae *apiError
 	var ne net.Error
 	var tool *mcpclient.ToolError
+	var he *mcpclient.HTTPError
 	switch {
 	case errors.Is(err, context.Canceled):
 		return userErr(err, i18n.T("操作已取消"))
@@ -128,9 +209,7 @@ func friendly(err error) error {
 		return userErr(err, i18n.T("无法连接 Notion，请检查网络后重试"))
 	case errors.Is(err, ErrUnexpected):
 		return userErr(err, i18n.T("Notion 返回了无法识别的数据"))
-	}
-	var he *mcpclient.HTTPError
-	if errors.As(err, &he) {
+	case errors.As(err, &he):
 		return userErr(err, fmt.Sprintf(i18n.T("Notion 请求失败（HTTP %d）"), he.StatusCode))
 	}
 	return userErr(err, i18n.T("Notion 请求失败"))

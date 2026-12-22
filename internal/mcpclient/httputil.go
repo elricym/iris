@@ -161,6 +161,8 @@ type HTTPError struct {
 	Body       string
 	// WWWAuthenticate holds the parsed Bearer challenge on 401/403 responses.
 	WWWAuthenticate *BearerChallenge
+	// RetryAfter is the raw Retry-After header (429 / 503), "" when absent.
+	RetryAfter string
 }
 
 func (e *HTTPError) Error() string {

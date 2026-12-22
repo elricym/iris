@@ -25,6 +25,8 @@ type Provider interface {
 	DisplayName() string
 	Capabilities() Capabilities
 	AuthStatus(ctx context.Context) (AuthInfo, error)
+	// Connect must not persist anything once ctx is done; a nil error means
+	// the new credentials were committed.
 	Connect(ctx context.Context, opts ConnectOptions) (AuthInfo, error)
 	Disconnect(ctx context.Context) (DisconnectResult, error)
 }
@@ -95,7 +97,26 @@ type AuthInfo struct {
 	// Features lists what the active driver can actually do (Feature*
 	// keys), so the UI never implies parity between drivers that differ.
 	Features map[string]bool `json:"features,omitempty"`
+	// Warnings report problems that did not prevent the connection, e.g. a
+	// replaced credential that could not be revoked remotely.
+	Warnings []Warning `json:"warnings,omitempty"`
 }
+
+// Warning is a localized, secret-free note with a stable code.
+type Warning struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// Warning codes.
+const (
+	// WarnRemoteRevokeFailed: a replaced or removed credential may stay valid
+	// on the remote service until it expires.
+	WarnRemoteRevokeFailed = "remote-revoke-failed"
+	// WarnCleanupPending: a credential that is no longer active could not be
+	// deleted locally; Iris retries on the next operation.
+	WarnCleanupPending = "cleanup-pending"
+)
 
 // Driver feature keys reported in AuthInfo.Features.
 const (
@@ -131,6 +152,9 @@ type DisconnectResult struct {
 	LocalCleared  bool   `json:"localCleared"`
 	RemoteRevoked bool   `json:"remoteRevoked"`
 	RemoteDetail  string `json:"remoteDetail,omitempty"`
+	// Warnings: e.g. a credential that could not be deleted locally yet (the
+	// provider is disconnected regardless and retries the cleanup).
+	Warnings []Warning `json:"warnings,omitempty"`
 }
 
 // RemoteItem is a search hit or tree node.

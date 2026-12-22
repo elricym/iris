@@ -46,14 +46,15 @@ func newMCPDriver(endpoint string, hc *http.Client, ts mcpclient.TokenSource, li
 
 func (d *mcpDriver) method() string { return datasource.MethodMCPOAuth }
 
-func mcpFeatures(identity bool) map[string]bool {
+// mcpFeatures: canRevoke is whether the grant names a revocation endpoint.
+func mcpFeatures(identity, canRevoke bool) map[string]bool {
 	return map[string]bool{
 		datasource.FeatureSemanticSearch:    true,
 		datasource.FeatureSearchSnippets:    true,
 		datasource.FeatureBreadcrumbs:       true,
 		datasource.FeatureFetchMarkdown:     true,
 		datasource.FeatureWorkspaceWide:     true,
-		datasource.FeatureRemoteRevocation:  true,
+		datasource.FeatureRemoteRevocation:  canRevoke,
 		datasource.FeatureWorkspaceIdentity: identity,
 	}
 }
@@ -228,7 +229,9 @@ var (
 
 // classifyMCP maps a CallTool / ListTools failure to the driver error model:
 // *datasource.RetryableError for rate limits and transient HTTP failures,
-// ErrReauthRequired, ErrInaccessible, or an *apiError.
+// ErrReauthRequired, ErrInaccessible, or an *apiError. Tool output, HTTP
+// bodies and JSON-RPC messages are only inspected here and never kept in the
+// returned error.
 func classifyMCP(err error, res *mcpclient.CallToolResult) error {
 	if err == nil {
 		return nil
@@ -239,35 +242,43 @@ func classifyMCP(err error, res *mcpclient.CallToolResult) error {
 	var te *mcpclient.ToolError
 	if errors.As(err, &te) {
 		info, text := toolErrorInfo(res)
-		msg := redact(firstNonEmpty(info.Message, strings.TrimSpace(text)))
-		code := strings.ToLower(info.Code)
+		probe := strings.ToLower(info.Code) + " " + firstNonEmpty(info.Message, strings.TrimSpace(text))
+		code, status := safeCode(info.Code), info.Status
 		switch {
-		case info.RetryAfterSeconds != nil || info.Status == 429 || code == "rate_limited" || rateLimitText.MatchString(code+" "+msg):
+		case info.RetryAfterSeconds != nil || status == 429 || code == "rate_limited" || rateLimitText.MatchString(probe):
 			var after time.Duration
 			if info.RetryAfterSeconds != nil && *info.RetryAfterSeconds > 0 {
 				after = time.Duration(*info.RetryAfterSeconds * float64(time.Second))
 			}
-			return &datasource.RetryableError{RateLimited: true, RetryAfter: after, Err: &apiError{Status: 429, Code: info.Code, Message: msg}}
-		case info.Status == 401 || code == "unauthorized" || unauthorizedText.MatchString(code+" "+msg):
-			return &apiError{Status: info.Status, Code: info.Code, Message: msg, kind: ErrReauthRequired}
-		case info.Status == 404 || info.Status == 403 || code == "object_not_found" || code == "restricted_resource" || inaccessibleText.MatchString(code+" "+msg):
-			return &apiError{Status: info.Status, Code: info.Code, Message: msg, kind: ErrInaccessible}
-		case info.Status >= 500:
-			return &datasource.RetryableError{Err: &apiError{Status: info.Status, Code: info.Code, Message: msg}}
+			return &datasource.RetryableError{RateLimited: true, RetryAfter: after, Err: &apiError{Status: 429, Code: code}}
+		case status == 401 || code == "unauthorized" || unauthorizedText.MatchString(probe):
+			return &apiError{Status: status, Code: code, kind: ErrReauthRequired}
+		case status == 404 || status == 403 || code == "object_not_found" || code == "restricted_resource" || inaccessibleText.MatchString(probe):
+			return &apiError{Status: status, Code: code, kind: ErrInaccessible}
+		case status >= 500:
+			return &datasource.RetryableError{Err: &apiError{Status: status, Code: code}}
 		}
-		return &apiError{Status: info.Status, Code: info.Code, Message: msg}
+		return &apiError{Status: status, Code: code}
 	}
 	var he *mcpclient.HTTPError
 	if errors.As(err, &he) {
+		ae := &apiError{Status: he.StatusCode}
 		switch he.StatusCode {
 		case http.StatusTooManyRequests:
-			return &datasource.RetryableError{RateLimited: true, Err: err}
+			return &datasource.RetryableError{RateLimited: true, RetryAfter: datasource.ParseRetryAfter(he.RetryAfter, time.Now()), Err: ae}
 		case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout, http.StatusInternalServerError:
-			return &datasource.RetryableError{Err: err}
+			return &datasource.RetryableError{RetryAfter: datasource.ParseRetryAfter(he.RetryAfter, time.Now()), Err: ae}
 		case http.StatusUnauthorized:
-			return fmt.Errorf("%w: %w", ErrReauthRequired, err)
+			ae.kind = ErrReauthRequired
 		}
+		return ae
 	}
+	var rpc *mcpclient.RPCError
+	if errors.As(err, &rpc) {
+		return &apiError{Code: "rpc_error"}
+	}
+	// Remaining failures (transport, token refresh, session) are reduced to
+	// their classes by sanitize before leaving the provider.
 	return err
 }
 

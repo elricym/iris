@@ -487,6 +487,7 @@ func httpErrorFrom(op string, resp *http.Response, body []byte) *HTTPError {
 		StatusCode:      resp.StatusCode,
 		Body:            snippet(body),
 		WWWAuthenticate: ParseBearerChallenge(resp.Header.Values("WWW-Authenticate")),
+		RetryAfter:      strings.TrimSpace(resp.Header.Get("Retry-After")),
 	}
 }
 

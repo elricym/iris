@@ -309,4 +309,6 @@ var en = map[string]string{
 	"Notion 未确认撤销授权，令牌将在过期后失效":        "Notion did not confirm the revocation. The tokens will stop working when they expire.",
 	"无效的 Notion 页面 ID 或链接":            "Invalid Notion page ID or link",
 	"Internal Integration Token 无法远程撤销。如需彻底停用，请在 Notion 集成设置中重新生成或删除该 Token。": "Internal Integration Tokens cannot be revoked remotely. To disable it completely, regenerate or delete the token in Notion's integration settings.",
+	"Notion 未确认撤销旧的授权，它将在过期后失效":                                               "Notion did not confirm revoking the previous authorization. It stays valid until it expires.",
+	"未能删除不再使用的 Notion 凭证，Iris 会在下次操作时重试":                                      "Could not delete Notion credentials that are no longer used. Iris will retry next time.",
 }

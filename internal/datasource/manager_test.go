@@ -223,3 +223,15 @@ func TestManagerValidation(t *testing.T) {
 		t.Errorf("disconnect: %+v %v", res, err)
 	}
 }
+
+func TestManagerNeverStartsSignInForCancelledCaller(t *testing.T) {
+	m, p := newTestManager(t, context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := m.Connect(ctx, "fake", MethodRESTToken, "tok"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("pre-cancelled connect: %v", err)
+	}
+	if p.connects.Load() != 0 {
+		t.Fatal("provider Connect was called for a cancelled caller")
+	}
+}

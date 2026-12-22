@@ -123,6 +123,7 @@ const mockMessages = {
   "无法连接更新服务器，请检查网络或代理": "Cannot reach the update server. Check your connection or proxy.",
   // External sources (Notion) sample data and Go messages.
   "已取消连接": "Connection cancelled",
+  "网页链接无效": "Invalid web link",
   "Token 格式无效：应以 ntn_ 或 secret_ 开头": "Invalid token format: it should start with ntn_ or secret_",
   "Notion 拒绝了该 Token，请检查后重试": "Notion rejected this token. Check it and try again.",
   "无法连接 Notion，请检查网络后重试": "Cannot reach Notion. Check your network and try again.",
@@ -2188,9 +2189,18 @@ git status --short
       void navigator.clipboard?.writeText(text);
     },
     "AppService.OpenExternalURL": (url: string) => {
-      if (typeof url === "string" && url.trim()) {
-        window.open(url, "_blank", "noopener,noreferrer");
+      // Mirror Go's parseExternalURL: http(s) with a host, or mailto. Anything
+      // else (javascript:, data:, file: …) is refused.
+      let parsed: URL;
+      try {
+        parsed = new URL(String(url).trim());
+      } catch {
+        throw new Error(mockText("网页链接无效"));
       }
+      const scheme = parsed.protocol;
+      const ok = ((scheme === "http:" || scheme === "https:") && parsed.hostname) || (scheme === "mailto:" && parsed.pathname);
+      if (!ok) throw new Error(mockText("网页链接无效"));
+      window.open(parsed.href, "_blank", "noopener,noreferrer");
     },
     "AppService.RevealInFinder": () => {},
     "AppService.GetUpdateState": () => mockUpdateState,
@@ -2424,14 +2434,24 @@ git status --short
         return Promise.reject(e);
       }
     },
-    callWith: (method: string, args: unknown[]) => {
+    callWith: (method: string, args: unknown[], options?: { signal?: AbortSignal }) => {
       const fn = handlers[method];
       if (!fn) return Promise.reject(new Error(`Mock missing: ${method}`));
+      const signal = options?.signal;
+      if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+      let result: Promise<unknown>;
       try {
-        return Promise.resolve(fn(...args));
+        result = Promise.resolve(fn(...args));
       } catch (e) {
         return Promise.reject(e);
       }
+      if (!signal) return result;
+      // Like the real runtime: aborting rejects with the signal's reason.
+      return new Promise((resolve, reject) => {
+        const onAbort = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+        signal.addEventListener("abort", onAbort, { once: true });
+        result.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+      });
     },
     on: (event: string, listener: (payload: unknown) => void) => {
       if (!listeners.has(event)) listeners.set(event, new Set());

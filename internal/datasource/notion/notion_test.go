@@ -115,6 +115,10 @@ type fakeNotion struct {
 	calls    map[string]int
 	revoked  atomic.Int32
 	override atomic.Pointer[http.HandlerFunc]
+	// bearer is the Authorization header of the MCP request being served.
+	bearer atomic.Value
+	// revokeStatus, when set, is returned by /revoke instead of 200.
+	revokeStatus atomic.Int32
 }
 
 // replace routes every later request to h (atomically, so -race stays quiet).
@@ -125,6 +129,10 @@ func newFakeNotion(t *testing.T) *fakeNotion {
 	f.mux.HandleFunc("POST /mcp", f.serveMCP)
 	f.mux.HandleFunc("DELETE /mcp", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusMethodNotAllowed) })
 	f.mux.HandleFunc("POST /revoke", func(w http.ResponseWriter, r *http.Request) {
+		if st := f.revokeStatus.Load(); st != 0 {
+			w.WriteHeader(int(st))
+			return
+		}
 		f.revoked.Add(1)
 		w.WriteHeader(http.StatusOK)
 	})
@@ -158,6 +166,7 @@ func (f *fakeNotion) serveMCP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
+	f.bearer.Store(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 	var msg struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
@@ -828,10 +837,20 @@ func TestRESTRetryAfterBackoffAndCancellation(t *testing.T) {
 	store := newMemStore()
 	var mu sync.Mutex
 	var slept []time.Duration
+	virtual := time.Now()
 	p := r.f.provider(t, store, func(o *Options) {
+		// Virtual time: sleeping advances the clock the limiter reads.
+		o.Limiter.Now = func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return virtual
+		}
 		o.Limiter.Sleep = func(ctx context.Context, d time.Duration) error {
 			mu.Lock()
 			slept = append(slept, d)
+			if d > 0 {
+				virtual = virtual.Add(d)
+			}
 			mu.Unlock()
 			return ctx.Err()
 		}
@@ -1048,8 +1067,11 @@ func TestNoCredentialLeakage(t *testing.T) {
 	r.f.replace(func(w http.ResponseWriter, req *http.Request) {
 		auth := req.Header.Get("Authorization")
 		status := 400
-		if strings.Contains(req.URL.Path, "search") {
+		switch {
+		case strings.Contains(req.URL.Path, "search"):
 			status = 500
+		case strings.Contains(req.URL.Path, "users/me"):
+			status = 401
 		}
 		writeJSON(w, status, map[string]any{"object": "error", "status": status, "code": "validation_error", "message": "bad header " + auth + " token=" + strings.TrimPrefix(auth, "Bearer ")})
 	})
@@ -1071,23 +1093,104 @@ func TestNoCredentialLeakage(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected an error")
 		}
-		for e := error(err); e != nil; e = errors.Unwrap(e) {
-			if strings.Contains(e.Error(), tokenA) || strings.Contains(e.Error(), tokenB) {
-				t.Fatalf("token leaked in error chain: %q", e.Error())
-			}
-		}
-		var ae *apiError
-		if errors.As(err, &ae) && strings.Contains(ae.Message, "ntn_") {
-			t.Fatalf("token pattern leaked: %q", ae.Message)
-		}
+		assertNoSecret(t, err, tokenA, tokenB, "bad header")
 	}
 	// Invalid token errors never echo the input.
 	_, err = p.Connect(context.Background(), datasource.ConnectOptions{Method: datasource.MethodRESTToken, Token: "ntn_x" + tokenA[5:] + "!"})
-	if err == nil || strings.Contains(err.Error(), tokenA[5:]) {
-		t.Fatalf("invalid token error = %v", err)
+	if err == nil {
+		t.Fatal("invalid token accepted")
 	}
-	if got := redact("Authorization: Bearer abcdefghijkl123 and secret_ABCDEFGHIJKLMNOP and "+tokenA, tokenA); strings.Contains(got, "abcdefghijkl123") || strings.Contains(got, "secret_ABC") || strings.Contains(got, tokenA) {
-		t.Errorf("redact = %q", got)
+	assertNoSecret(t, err, tokenA[5:])
+}
+
+// assertNoSecret walks every layer of err (Unwrap() error and
+// Unwrap() []error) and fails if any layer's text contains a secret.
+func assertNoSecret(t *testing.T, err error, secrets ...string) {
+	t.Helper()
+	var walk func(e error, depth int)
+	walk = func(e error, depth int) {
+		if e == nil || depth > 20 {
+			return
+		}
+		for _, s := range secrets {
+			if s != "" && (strings.Contains(e.Error(), s) || strings.Contains(fmt.Sprintf("%+v", e), s)) {
+				t.Fatalf("secret %q leaked at depth %d (%T): %q", s, depth, e, e.Error())
+			}
+		}
+		switch u := e.(type) {
+		case interface{ Unwrap() error }:
+			walk(u.Unwrap(), depth+1)
+		case interface{ Unwrap() []error }:
+			for _, c := range u.Unwrap() {
+				walk(c, depth+1)
+			}
+		}
+	}
+	walk(err, 0)
+}
+
+// MCP failures whose remote text echoes the access token: tool error output,
+// an HTTP error body, a JSON-RPC error message, and an OAuth error
+// description during sign-in.
+func TestMCPErrorChainsNeverCarryRemoteText(t *testing.T) {
+	f := newFakeNotion(t)
+	f.defaultTools()
+	g := f.testGrant()
+	secret := g.AccessToken
+	store := newMemStore()
+	f.connectedMCP(t, store)
+	p := f.provider(t, store)
+	if _, err := p.AuthStatus(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	f.tool(toolSearch, func(map[string]any) map[string]any {
+		return toolError(map[string]any{"error": map[string]any{"code": "validation_error", "status": 400, "message": "bad token " + secret}}, "Bearer "+secret+" rejected")
+	})
+	_, err := p.Search(context.Background(), datasource.SearchRequest{Query: "q"})
+	if err == nil {
+		t.Fatal("expected a tool error")
+	}
+	assertNoSecret(t, err, secret, "bad token")
+
+	for _, status := range []int{400, 401, 500} {
+		f.replace(func(w http.ResponseWriter, req *http.Request) {
+			http.Error(w, "echo "+req.Header.Get("Authorization"), status)
+		})
+		_, err := p.Search(context.Background(), datasource.SearchRequest{Query: "q"})
+		if err == nil {
+			t.Fatalf("HTTP %d: expected an error", status)
+		}
+		assertNoSecret(t, err, secret, "echo")
+	}
+
+	f.replace(func(w http.ResponseWriter, req *http.Request) {
+		var msg struct {
+			ID json.RawMessage `json:"id"`
+		}
+		_ = json.NewDecoder(req.Body).Decode(&msg)
+		writeJSON(w, 200, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32000, "message": "denied for " + secret}})
+	})
+	if _, err := p.Search(context.Background(), datasource.SearchRequest{Query: "q"}); err == nil {
+		t.Fatal("expected an RPC error")
+	} else {
+		assertNoSecret(t, err, secret, "denied for")
+	}
+
+	oauthSecret := "rt-SECRET-from-description"
+	p2 := f.provider(t, newMemStore(), func(o *Options) {
+		o.Login = func(context.Context, *mcpclient.OAuthConfig) (*mcpclient.Grant, error) {
+			return nil, fmt.Errorf("exchange authorization code: %w", &mcpclient.OAuthError{StatusCode: 400, Code: "invalid_grant", Description: "refresh_token=" + oauthSecret})
+		}
+	})
+	_, err = p2.Connect(context.Background(), datasource.ConnectOptions{Method: datasource.MethodMCPOAuth, OpenBrowser: func(context.Context, string) error { return nil }})
+	if err == nil {
+		t.Fatal("expected the OAuth error")
+	}
+	assertNoSecret(t, err, oauthSecret, "exchange authorization code")
+	var ae *apiError
+	if !errors.As(err, &ae) || ae.Code != "invalid_grant" || ae.Status != 400 {
+		t.Errorf("OAuth class lost: %#v", ae)
 	}
 }
 

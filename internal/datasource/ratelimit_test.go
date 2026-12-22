@@ -116,6 +116,10 @@ func TestLimiterBoundedRetries(t *testing.T) {
 		t.Fatalf("long Retry-After: err=%v attempts=%d", err, n)
 	}
 
+	// That 1h cooldown now holds the whole connection; use a fresh one.
+	c = &fakeClock{now: time.Unix(1000, 0)}
+	l = newTestLimiter(c, LimiterOptions{Rate: 100, Burst: 100, MaxAttempts: 3, BaseDelay: 100 * time.Millisecond, MaxWait: 10 * time.Second})
+
 	// Transient (non rate-limit) errors back off exponentially and return the cause.
 	n = 0
 	transient := errors.New("HTTP 503")
@@ -175,5 +179,64 @@ func TestParseRetryAfter(t *testing.T) {
 		if got := ParseRetryAfter(in, now); got != want {
 			t.Errorf("ParseRetryAfter(%q) = %v, want %v", in, got, want)
 		}
+	}
+}
+
+func TestLimiterLongCooldownIsSharedAndFailsFast(t *testing.T) {
+	c := &fakeClock{now: time.Unix(1000, 0)}
+	l := newTestLimiter(c, LimiterOptions{Rate: 100, Burst: 100, MaxWait: 10 * time.Second})
+	err := l.Do(context.Background(), func(context.Context) error {
+		return &RetryableError{RateLimited: true, RetryAfter: time.Minute, Err: errors.New("429")}
+	})
+	var rl *RateLimitError
+	if !errors.As(err, &rl) || rl.RetryAfter != time.Minute {
+		t.Fatalf("first: %v", err)
+	}
+	// Another request of the same connection fails fast without being sent.
+	called := false
+	err = l.Do(context.Background(), func(context.Context) error { called = true; return nil })
+	if !errors.As(err, &rl) || called || rl.RetryAfter < 59*time.Second || c.total() != 0 {
+		t.Fatalf("second: err=%v called=%v slept=%v", err, called, c.total())
+	}
+	// After the cooldown has passed, requests flow again.
+	c.mu.Lock()
+	c.now = c.now.Add(time.Minute)
+	c.mu.Unlock()
+	if err := l.Do(context.Background(), func(context.Context) error { return nil }); err != nil {
+		t.Fatalf("after cooldown: %v", err)
+	}
+}
+
+func TestLimiterWaiterRechecksPauseSetWhileSleeping(t *testing.T) {
+	c := &fakeClock{now: time.Unix(1000, 0)}
+	var l *Limiter
+	paused := false
+	l = NewLimiter(LimiterOptions{Rate: 1, Burst: 1, MaxWait: 30 * time.Second, Now: c.Now, Sleep: func(ctx context.Context, d time.Duration) error {
+		if !paused && d > 0 {
+			paused = true
+			l.Pause(5 * time.Second) // another request hit a 429 meanwhile
+		}
+		return c.Sleep(ctx, d)
+	}})
+	_ = l.Wait(context.Background()) // uses the only token
+	if err := l.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// 1s for the token, then the remainder of the 5s pause.
+	if got := c.total(); got < 5*time.Second || got > 5100*time.Millisecond {
+		t.Fatalf("waited %v (%v), want ~5s", got, c.slept)
+	}
+
+	// A pause beyond MaxWait set while sleeping ends the wait with the hint.
+	c2 := &fakeClock{now: time.Unix(1000, 0)}
+	var l2 *Limiter
+	l2 = NewLimiter(LimiterOptions{Rate: 1, Burst: 1, MaxWait: 10 * time.Second, Now: c2.Now, Sleep: func(ctx context.Context, d time.Duration) error {
+		l2.Pause(time.Hour)
+		return c2.Sleep(ctx, d)
+	}})
+	_ = l2.Wait(context.Background())
+	var rl *RateLimitError
+	if err := l2.Wait(context.Background()); !errors.As(err, &rl) || rl.RetryAfter < 59*time.Minute {
+		t.Fatalf("long pause while sleeping: %v", err)
 	}
 }

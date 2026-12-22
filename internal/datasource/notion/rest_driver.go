@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -76,10 +77,7 @@ func restFeatures(identity bool) map[string]bool {
 }
 
 type restError struct {
-	Object  string `json:"object"`
-	Status  int    `json:"status"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code string `json:"code"`
 }
 
 // do sends one API request under the connection limiter. The token travels
@@ -103,7 +101,7 @@ func (d *restDriver) do(ctx context.Context, method, path string, query url.Valu
 		}
 		req, err := http.NewRequestWithContext(ctx, method, u, rd)
 		if err != nil {
-			return errors.New(redact(err.Error(), d.token))
+			return fmt.Errorf("%w: cannot build request", ErrUnexpected)
 		}
 		req.Header.Set("Authorization", "Bearer "+d.token)
 		req.Header.Set("Notion-Version", NotionVersion)
@@ -117,12 +115,15 @@ func (d *restDriver) do(ctx context.Context, method, path string, query url.Valu
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return &redactedError{msg: redact(err.Error(), d.token), err: err}
+			return transportError(err)
 		}
 		defer resp.Body.Close()
 		data, err := io.ReadAll(io.LimitReader(resp.Body, restMaxResponseBytes+1))
 		if err != nil {
-			return &redactedError{msg: redact(err.Error(), d.token), err: err}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return transportError(err)
 		}
 		if len(data) > restMaxResponseBytes {
 			return fmt.Errorf("%w: response larger than %d bytes", ErrUnexpected, restMaxResponseBytes)
@@ -132,13 +133,15 @@ func (d *restDriver) do(ctx context.Context, method, path string, query url.Valu
 				return nil
 			}
 			if err := json.Unmarshal(data, out); err != nil {
-				return fmt.Errorf("%w: %s", ErrUnexpected, redact(err.Error(), d.token))
+				return fmt.Errorf("%w: undecodable %s %s response", ErrUnexpected, method, path)
 			}
 			return nil
 		}
+		// Only the status and a validated code are kept: the message (which a
+		// misbehaving server could fill with anything) never leaves here.
 		var re restError
 		_ = json.Unmarshal(data, &re)
-		ae := &apiError{Status: resp.StatusCode, Code: re.Code, Message: redact(re.Message, d.token)}
+		ae := &apiError{Status: resp.StatusCode, Code: safeCode(re.Code)}
 		switch {
 		case resp.StatusCode == http.StatusTooManyRequests:
 			return &datasource.RetryableError{RateLimited: true, RetryAfter: datasource.ParseRetryAfter(resp.Header.Get("Retry-After"), d.now()), Err: ae}
@@ -153,15 +156,11 @@ func (d *restDriver) do(ctx context.Context, method, path string, query url.Valu
 	})
 }
 
-// redactedError keeps the class of a transport error (net.Error) while its
-// text has the token removed.
-type redactedError struct {
-	msg string
-	err error
+// transportError keeps only the class of a transport failure.
+func transportError(err error) error {
+	var ne net.Error
+	return &netError{timeout: errors.As(err, &ne) && ne.Timeout()}
 }
-
-func (e *redactedError) Error() string { return e.msg }
-func (e *redactedError) Unwrap() error { return e.err }
 
 // validate checks the token and reads the bot's workspace. /v1/users/me
 // needs no extra capability; if it is refused, a one-result search proves
@@ -199,7 +198,13 @@ type richText struct {
 	PlainText string `json:"plain_text"`
 }
 
-func joinRich(rt []richText) string {
+// richTextOf reads a rich-text array; anything else (e.g. the "{}" a title
+// property definition holds on a database or data source) yields "".
+func richTextOf(raw json.RawMessage) string {
+	var rt []richText
+	if json.Unmarshal(raw, &rt) != nil {
+		return ""
+	}
 	var b strings.Builder
 	for _, r := range rt {
 		b.WriteString(r.PlainText)
@@ -220,19 +225,34 @@ func (p restParent) id() string {
 	return id
 }
 
+// restObject is a page, database or data source. Properties stay raw: on a
+// page a title property holds a rich-text array, on a database / data source
+// it is a schema definition ("title": {}), whose title lives in the top-level
+// "title" array instead.
 type restObject struct {
-	Object         string     `json:"object"`
-	ID             string     `json:"id"`
-	URL            string     `json:"url"`
-	LastEditedTime string     `json:"last_edited_time"`
-	Archived       bool       `json:"archived"`
-	InTrash        bool       `json:"in_trash"`
-	Parent         restParent `json:"parent"`
-	Title          []richText `json:"title"`
-	Properties     map[string]struct {
-		Type  string     `json:"type"`
-		Title []richText `json:"title"`
-	} `json:"properties"`
+	Object         string                     `json:"object"`
+	ID             string                     `json:"id"`
+	URL            string                     `json:"url"`
+	LastEditedTime string                     `json:"last_edited_time"`
+	Archived       bool                       `json:"archived"`
+	InTrash        bool                       `json:"in_trash"`
+	Parent         restParent                 `json:"parent"`
+	Title          json.RawMessage            `json:"title"`
+	Properties     map[string]json.RawMessage `json:"properties"`
+}
+
+// pageTitle finds the page's title property.
+func (o restObject) pageTitle() string {
+	for _, raw := range o.Properties {
+		var prop struct {
+			Type  string          `json:"type"`
+			Title json.RawMessage `json:"title"`
+		}
+		if json.Unmarshal(raw, &prop) == nil && prop.Type == "title" {
+			return richTextOf(prop.Title)
+		}
+	}
+	return ""
 }
 
 func (o restObject) item() (datasource.RemoteItem, bool) {
@@ -244,14 +264,9 @@ func (o restObject) item() (datasource.RemoteItem, bool) {
 	switch o.Object {
 	case "database", "data_source":
 		it.Kind = kindDatabase
-		it.Title = joinRich(o.Title)
+		it.Title = richTextOf(o.Title)
 	default:
-		for _, p := range o.Properties {
-			if p.Type == "title" {
-				it.Title = joinRich(p.Title)
-				break
-			}
-		}
+		it.Title = o.pageTitle()
 	}
 	it.EditedAt, it.EditedLabel = parseTimeString(o.LastEditedTime)
 	return it, true
@@ -358,10 +373,13 @@ type restBlock struct {
 
 // Blocks whose nested children may hold child pages or databases.
 var containerBlocks = map[string]bool{
-	"toggle": true, "column_list": true, "column": true, "callout": true, "quote": true,
+	"paragraph": true, "toggle": true, "column_list": true, "column": true, "callout": true, "quote": true,
 	"synced_block": true, "bulleted_list_item": true, "numbered_list_item": true, "to_do": true,
-	"heading_1": true, "heading_2": true, "heading_3": true, "tab": true,
+	"heading_1": true, "heading_2": true, "heading_3": true, "tab": true, "template": true,
 }
+
+// Blocks whose children are known never to include pages or databases.
+var pageFreeChildren = map[string]bool{"table": true, "table_row": true}
 
 type scanItem struct {
 	blockID string
@@ -420,6 +438,10 @@ func (d *restDriver) listChildPages(ctx context.Context, pageID string) ([]child
 					}
 					scans++
 					queue = append(queue, scanItem{blockID: id, nest: cur.nest + 1})
+				case b.HasChildren && !pageFreeChildren[b.Type]:
+					// Nested content of a kind we do not scan: it could hide a
+					// child page, so the node is reported as incomplete.
+					truncated = true
 				}
 			}
 			if !res.HasMore || res.NextCursor == "" {

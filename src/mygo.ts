@@ -41,6 +41,7 @@ export interface AuthInfo {
   detail?: string;
   backend?: Backend;
   features?: Record<string, boolean>;
+  warnings?: Warning[];
 }
 
 export type AuthState = string;
@@ -101,6 +102,7 @@ export interface DisconnectResult {
   localCleared: boolean;
   remoteRevoked: boolean;
   remoteDetail?: string;
+  warnings?: Warning[];
 }
 
 export interface EnvStatus {
@@ -337,6 +339,11 @@ export interface TreeNode {
   inaccessible?: boolean;
   truncatedBy?: string;
   children?: (TreeNode | null)[];
+}
+
+export interface Warning {
+  code: string;
+  message: string;
 }
 
 export interface WorktreeStatus {

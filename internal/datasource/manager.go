@@ -121,12 +121,27 @@ func (m *Manager) Connect(ctx context.Context, providerID, method, token string)
 	defer done()
 	f := m.begin(m.auth, providerID, cancel, ErrAuthCancelled)
 	defer m.end(m.auth, providerID, f)
-
-	info, err := p.Connect(ctx, ConnectOptions{Method: method, Token: token, OpenBrowser: m.openBrowser})
-	if err != nil && errors.Is(context.Cause(ctx), ErrAuthCancelled) {
-		return AuthInfo{}, &UserError{Msg: i18n.T("已取消连接"), Err: ErrAuthCancelled}
+	cancelled := func() error {
+		if errors.Is(context.Cause(ctx), ErrAuthCancelled) {
+			return &UserError{Msg: i18n.T("已取消连接"), Err: ErrAuthCancelled}
+		}
+		return ctx.Err()
 	}
-	return info, err
+	// Never start a sign-in for a caller that is already gone.
+	if ctx.Err() != nil {
+		return AuthInfo{}, cancelled()
+	}
+	info, err := p.Connect(ctx, ConnectOptions{Method: method, Token: token, OpenBrowser: m.openBrowser})
+	if err != nil {
+		if ctx.Err() != nil {
+			return AuthInfo{}, cancelled()
+		}
+		return AuthInfo{}, err
+	}
+	// A nil error means the provider committed the credentials before the
+	// cancel landed (providers check ctx under their commit lock), so the
+	// connection is real and is reported as such.
+	return info, nil
 }
 
 // UserError carries a localized, secret-free message for the UI while keeping

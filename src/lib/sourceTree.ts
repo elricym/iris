@@ -139,17 +139,26 @@ export class LatestRequest {
   }
 }
 
-const NOTION_HOST = /^(?:[\w-]+\.)?(?:notion\.so|notion\.com|notion\.site)$/i;
+/** Notion hosts Iris previews and opens links on (https only). */
+const NOTION_HOSTS = /^(?:notion\.so|www\.notion\.so|app\.notion\.com|[a-z0-9-]+\.notion\.site)$/i;
 
-/** True when text is a Notion page link (which can be previewed directly). */
-export function isNotionLink(text: string): boolean {
-  const t = text.trim();
-  if (!/^https:\/\//i.test(t)) return false;
+/**
+ * True for an https link on a Notion host, without embedded credentials.
+ * Links outside this allow-list are never opened from the sources dialog.
+ */
+export function isSafeNotionURL(raw: string | undefined | null): boolean {
+  if (!raw) return false;
   try {
-    return NOTION_HOST.test(new URL(t).hostname);
+    const u = new URL(raw.trim());
+    return u.protocol === "https:" && !u.username && !u.password && NOTION_HOSTS.test(u.hostname);
   } catch {
     return false;
   }
+}
+
+/** True when text is a Notion page link (which can be previewed directly). */
+export function isNotionLink(text: string): boolean {
+  return isSafeNotionURL(text);
 }
 
 /** True when the error is our own abort (not worth showing). */

@@ -9,10 +9,22 @@
 //     shared with the integration, no remote revocation.
 //
 // The differences are reported per connection in AuthInfo.Features instead of
-// being papered over. Exactly one driver is active: connecting with one method
-// removes the other's credentials, and any change of the stored credential
-// (method, token, or OAuth client) revalidates workspace identity and
-// capabilities before the next request.
+// being papered over.
+//
+// # One active connection, across processes
+//
+// A non-secret "active" record in the credential store names the active
+// method ("mcp-oauth", "rest-token" or "none"). Connect, Disconnect and the
+// cleanup of leftovers run under an interprocess file lock, and a switch is
+// committed in this order: write the new credential, flip the active record
+// (the switch point), then revoke and delete the old credential. A crash or a
+// failed delete therefore never leaves two usable connections: whatever the
+// record does not name is stale, ignored, and deleted on the next operation;
+// failures are reported as AuthInfo.Warnings instead of being dropped.
+//
+// Any change of the stored credential (method, token, or OAuth authorization
+// generation) revalidates workspace identity and capabilities before the next
+// request; an OAuth refresh rotation (same generation) does not.
 package notion
 
 import (
@@ -39,9 +51,16 @@ const (
 	DefaultRESTBaseURL = "https://api.notion.com"
 )
 
+// methodNone is the active record after an explicit disconnect.
+const methodNone = "none"
+
 var (
 	mcpCredentialKey  = datasource.ProviderCredentialKey(ProviderID, datasource.MethodMCPOAuth)
 	restCredentialKey = datasource.ProviderCredentialKey(ProviderID, datasource.MethodRESTToken)
+	// activeKey holds the active-method record (not a secret).
+	activeKey = datasource.ProviderCredentialKey(ProviderID, "active")
+	// connectionLockKey names the interprocess lock around switching.
+	connectionLockKey = datasource.ProviderCredentialKey(ProviderID, "connection")
 )
 
 // identity is the workspace / account behind a credential (best effort).
@@ -68,12 +87,16 @@ type Options struct {
 	// OpenStore opens the credential store. The default is the platform
 	// Keychain with no plaintext fallback (datasource.ErrNoSecureStore elsewhere).
 	OpenStore func() (datasource.CredentialStore, error)
-	// LockDir overrides the OAuth grant lock directory (tests).
+	// LockDir overrides the lock directory (tests).
 	LockDir string
 	// Limiter tunes the per-connection rate limiter.
 	Limiter datasource.LimiterOptions
 	// Login runs the browser sign-in; default mcpclient.Login (tests replace it).
 	Login func(ctx context.Context, cfg *mcpclient.OAuthConfig) (*mcpclient.Grant, error)
+
+	// beforeCommit runs under the connection lock just before a connect
+	// commits (tests use it to cancel at the last moment).
+	beforeCommit func(ctx context.Context)
 }
 
 // Provider is the Notion data source.
@@ -83,13 +106,13 @@ type Provider struct {
 	storeMu sync.Mutex
 	store   datasource.CredentialStore
 
-	// connectMu serializes Connect and Disconnect; openMu serializes opening
-	// a session for the stored credential.
+	// Lock order: connectMu → openMu → connection file lock → grant lock.
 	connectMu sync.Mutex
 	openMu    sync.Mutex
 
-	mu   sync.Mutex
-	sess *session
+	mu       sync.Mutex
+	sess     *session
+	warnings []datasource.Warning // from the latest cleanup attempt
 }
 
 // session is a validated connection for one stored credential.
@@ -159,96 +182,259 @@ func (p *Provider) tokenManager(ts mcpclient.TokenStore) (*mcpclient.TokenManage
 	return mcpclient.NewTokenManager(ts, mcpclient.TokenManagerOptions{Resource: p.opts.MCPEndpoint, HTTPClient: p.opts.HTTPClient})
 }
 
+// lockConnection takes the interprocess lock that serializes switching.
+func (p *Provider) lockConnection(ctx context.Context) (func(), error) {
+	unlock, err := datasource.CredentialLocker(p.opts.LockDir, connectionLockKey).Lock(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("notion: acquire connection lock: %w", err)
+	}
+	return unlock, nil
+}
+
 func fingerprint(parts ...string) string {
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:16])
 }
 
+// grantFingerprint identifies one authorization: a new sign-in (new GrantID)
+// changes it, a refresh rotation does not.
 func grantFingerprint(g *mcpclient.Grant) string {
-	return fingerprint(datasource.MethodMCPOAuth, g.Issuer, g.Resource, g.ClientID)
+	return fingerprint(datasource.MethodMCPOAuth, g.Issuer, g.Resource, g.ClientID, g.GrantID)
 }
 
 type restSecret struct {
 	Token string `json:"token"`
 }
 
-// storedCredential is what the credential store currently holds.
+type activeRecord struct {
+	Method string `json:"method"`
+}
+
+func setActive(store datasource.CredentialStore, method string) error {
+	data, err := json.Marshal(activeRecord{Method: method})
+	if err != nil {
+		return err
+	}
+	return store.Set(activeKey, data)
+}
+
+// storedCredential is a credential found in the store.
 type storedCredential struct {
 	method      string
 	fingerprint string
 	token       string
+	canRevoke   bool
 }
 
-// stored reads the active credential without any network access. When both
-// methods are present (an interrupted switch), the current session's method
-// wins, else MCP.
-func (p *Provider) stored(ctx context.Context, store datasource.CredentialStore) (*storedCredential, error) {
-	var mcp, rest *storedCredential
+// snapshot is what the store holds right now.
+type snapshot struct {
+	active string // "" when no record exists (before M1 or never connected)
+	mcp    *storedCredential
+	rest   *storedCredential
+}
+
+func (p *Provider) readSnapshot(ctx context.Context, store datasource.CredentialStore) (snapshot, error) {
+	var s snapshot
+	data, err := store.Get(activeKey)
+	switch {
+	case errors.Is(err, datasource.ErrCredentialNotFound):
+	case err != nil:
+		return s, err
+	default:
+		var rec activeRecord
+		if json.Unmarshal(data, &rec) == nil {
+			s.active = rec.Method
+		}
+	}
 	g, err := p.grantStore(store).Load(ctx)
 	switch {
 	case errors.Is(err, mcpclient.ErrNoGrant):
 	case err != nil:
-		return nil, err
+		return s, err
 	case g.BoundTo(p.opts.MCPEndpoint):
-		mcp = &storedCredential{method: datasource.MethodMCPOAuth, fingerprint: grantFingerprint(g)}
+		s.mcp = &storedCredential{method: datasource.MethodMCPOAuth, fingerprint: grantFingerprint(g), canRevoke: g.RevocationEndpoint != ""}
 	}
-	data, err := store.Get(restCredentialKey)
+	data, err = store.Get(restCredentialKey)
 	switch {
 	case errors.Is(err, datasource.ErrCredentialNotFound):
 	case err != nil:
-		return nil, err
+		return s, err
 	default:
 		var sec restSecret
 		if json.Unmarshal(data, &sec) == nil && sec.Token != "" {
-			rest = &storedCredential{method: datasource.MethodRESTToken, fingerprint: fingerprint(datasource.MethodRESTToken, sec.Token), token: sec.Token}
+			s.rest = &storedCredential{method: datasource.MethodRESTToken, fingerprint: fingerprint(datasource.MethodRESTToken, sec.Token), token: sec.Token}
 		}
 	}
-	switch {
-	case mcp != nil && rest != nil:
-		p.mu.Lock()
-		preferREST := p.sess != nil && p.sess.method == datasource.MethodRESTToken
-		p.mu.Unlock()
-		if preferREST {
-			return rest, nil
-		}
-		return mcp, nil
-	case mcp != nil:
-		return mcp, nil
-	case rest != nil:
-		return rest, nil
-	}
-	return nil, nil
+	return s, nil
 }
 
-// session returns the validated session for the stored credential, opening
-// (and revalidating) one when the credential changed since the last check.
-func (p *Provider) session(ctx context.Context) (*session, error) {
-	store, err := p.credStore()
+// resolve returns the active credential and the methods whose stored
+// credentials are stale (not named by the active record).
+func (s snapshot) resolve() (*storedCredential, []string) {
+	var stale []string
+	switch s.active {
+	case datasource.MethodMCPOAuth:
+		if s.rest != nil {
+			stale = append(stale, datasource.MethodRESTToken)
+		}
+		return s.mcp, stale
+	case datasource.MethodRESTToken:
+		if s.mcp != nil {
+			stale = append(stale, datasource.MethodMCPOAuth)
+		}
+		return s.rest, stale
+	case methodNone:
+		if s.mcp != nil {
+			stale = append(stale, datasource.MethodMCPOAuth)
+		}
+		if s.rest != nil {
+			stale = append(stale, datasource.MethodRESTToken)
+		}
+		return nil, stale
+	}
+	// No record (credentials stored before M1): the OAuth grant wins.
+	if s.mcp != nil {
+		if s.rest != nil {
+			stale = append(stale, datasource.MethodRESTToken)
+		}
+		return s.mcp, stale
+	}
+	return s.rest, nil
+}
+
+func warnRemoteRevoke() datasource.Warning {
+	return datasource.Warning{Code: datasource.WarnRemoteRevokeFailed, Message: i18n.T("Notion 未确认撤销旧的授权，它将在过期后失效")}
+}
+
+func warnCleanupPending() datasource.Warning {
+	return datasource.Warning{Code: datasource.WarnCleanupPending, Message: i18n.T("未能删除不再使用的 Notion 凭证，Iris 会在下次操作时重试")}
+}
+
+// mcpRemoval is the outcome of revoking and deleting the stored OAuth grant.
+type mcpRemoval struct {
+	hadGrant      bool
+	remoteRevoked bool  // the authorization server confirmed (or nothing was stored)
+	remoteFailed  bool  // a revocation was needed but did not complete
+	localErr      error // the grant could not be deleted locally
+}
+
+// removeMCP revokes and deletes the stored OAuth grant. Caller holds the
+// connection lock.
+func (p *Provider) removeMCP(ctx context.Context, store datasource.CredentialStore) mcpRemoval {
+	gs := p.grantStore(store)
+	if _, err := gs.Load(ctx); errors.Is(err, mcpclient.ErrNoGrant) {
+		return mcpRemoval{remoteRevoked: true}
+	}
+	r := mcpRemoval{hadGrant: true}
+	tm, err := p.tokenManager(gs)
+	if err != nil {
+		r.localErr = err
+		return r
+	}
+	res, err := tm.Revoke(ctx)
+	if errors.Is(err, mcpclient.ErrResourceMismatch) {
+		// Our key holds a grant for another server: not ours to revoke, but
+		// it must not linger under the Notion key.
+		r.remoteRevoked = true
+		r.localErr = store.Delete(mcpCredentialKey)
+		return r
+	}
+	r.remoteRevoked = res.RemoteRevoked
+	r.remoteFailed = (res.RemoteAttempted && !res.RemoteRevoked) || res.LoadErr != nil
+	switch {
+	case err != nil:
+		r.localErr = err
+	case !res.LocalCleared:
+		r.localErr = store.Delete(mcpCredentialKey)
+	}
+	return r
+}
+
+// cleanup removes stale credentials. Caller holds the connection lock.
+func (p *Provider) cleanup(ctx context.Context, store datasource.CredentialStore, stale []string) []datasource.Warning {
+	var warns []datasource.Warning
+	for _, method := range stale {
+		switch method {
+		case datasource.MethodMCPOAuth:
+			r := p.removeMCP(ctx, store)
+			if r.remoteFailed {
+				warns = append(warns, warnRemoteRevoke())
+			}
+			if r.localErr != nil {
+				warns = append(warns, warnCleanupPending())
+			}
+		case datasource.MethodRESTToken:
+			if err := store.Delete(restCredentialKey); err != nil {
+				warns = append(warns, warnCleanupPending())
+			}
+		}
+	}
+	return warns
+}
+
+func (p *Provider) setWarnings(w []datasource.Warning) {
+	p.mu.Lock()
+	p.warnings = w
+	p.mu.Unlock()
+}
+
+func (p *Provider) currentWarnings() []datasource.Warning {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]datasource.Warning(nil), p.warnings...)
+}
+
+// resolveActive reads the store under the connection lock, cleans up stale
+// credentials, and returns the active one (nil when disconnected).
+func (p *Provider) resolveActive(ctx context.Context, store datasource.CredentialStore) (*storedCredential, error) {
+	unlock, err := p.lockConnection(ctx)
 	if err != nil {
 		return nil, err
+	}
+	defer unlock()
+	snap, err := p.readSnapshot(ctx, store)
+	if err != nil {
+		return nil, err
+	}
+	active, stale := snap.resolve()
+	var warns []datasource.Warning
+	if len(stale) > 0 {
+		warns = p.cleanup(ctx, store, stale)
+	}
+	p.setWarnings(warns)
+	return active, nil
+}
+
+// session returns the validated session for the active credential, opening
+// (and revalidating) one when the credential changed since the last check.
+// It also returns the active credential (nil when disconnected).
+func (p *Provider) session(ctx context.Context) (*session, *storedCredential, error) {
+	store, err := p.credStore()
+	if err != nil {
+		return nil, nil, err
 	}
 	p.openMu.Lock()
 	defer p.openMu.Unlock()
-	st, err := p.stored(ctx, store)
+	st, err := p.resolveActive(ctx, store)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if st == nil {
 		p.install(nil)
-		return nil, ErrNotConnected
+		return nil, nil, ErrNotConnected
 	}
 	p.mu.Lock()
 	cur := p.sess
 	p.mu.Unlock()
 	if cur != nil && cur.method == st.method && cur.fingerprint == st.fingerprint {
-		return cur, nil
+		return cur, st, nil
 	}
 	s, err := p.open(ctx, store, st)
 	if err != nil {
-		return nil, err
+		return nil, st, err
 	}
 	p.install(s)
-	return s, nil
+	return s, st, nil
 }
 
 // open builds a driver for st and validates it (identity + capabilities).
@@ -274,14 +460,14 @@ func (p *Provider) open(ctx context.Context, store datasource.CredentialStore, s
 		drv.close()
 		return nil, err
 	}
-	return &session{method: st.method, fingerprint: st.fingerprint, drv: drv, info: p.authInfo(st.method, id, store)}, nil
+	return &session{method: st.method, fingerprint: st.fingerprint, drv: drv, info: p.authInfo(st.method, id, store, st.canRevoke)}, nil
 }
 
-func (p *Provider) authInfo(method string, id identity, store datasource.CredentialStore) datasource.AuthInfo {
+func (p *Provider) authInfo(method string, id identity, store datasource.CredentialStore, canRevoke bool) datasource.AuthInfo {
 	known := id.Workspace != "" || id.Account != ""
 	features := restFeatures(known)
 	if method == datasource.MethodMCPOAuth {
-		features = mcpFeatures(known)
+		features = mcpFeatures(known, canRevoke)
 	}
 	return datasource.AuthInfo{
 		Provider:      ProviderID,
@@ -295,6 +481,7 @@ func (p *Provider) authInfo(method string, id identity, store datasource.Credent
 }
 
 // install makes s the current session and closes the one it replaces.
+// Caller holds openMu.
 func (p *Provider) install(s *session) {
 	p.mu.Lock()
 	old := p.sess
@@ -325,30 +512,30 @@ func (p *Provider) forget(s *session, err error) {
 // cannot be reached the state stays connected with an explanatory Detail.
 func (p *Provider) AuthStatus(ctx context.Context) (datasource.AuthInfo, error) {
 	base := datasource.AuthInfo{Provider: ProviderID, State: datasource.AuthDisconnected}
-	store, err := p.credStore()
-	if err != nil {
+	if _, err := p.credStore(); err != nil {
 		base.State, base.Detail = datasource.AuthError, friendly(err).Error()
 		return base, nil
 	}
-	st, err := p.stored(ctx, store)
-	if err != nil {
-		base.State, base.Detail = datasource.AuthError, friendly(err).Error()
-		return base, nil
-	}
-	if st == nil {
-		p.install(nil)
-		return base, nil
-	}
-	s, err := p.session(ctx)
+	s, st, err := p.session(ctx)
+	warns := p.currentWarnings()
 	switch {
 	case err == nil:
-		return s.info, nil
+		info := s.info
+		info.Warnings = warns
+		return info, nil
 	case errors.Is(err, ErrNotConnected):
+		base.Warnings = warns
 		return base, nil
 	case errors.Is(err, context.Canceled):
 		return base, friendly(err)
+	case st == nil:
+		// The store itself could not be read (e.g. a locked Keychain).
+		base.State, base.Detail = datasource.AuthError, friendly(err).Error()
+		return base, nil
 	}
-	info := p.authInfo(st.method, identity{}, store)
+	store, _ := p.credStore()
+	info := p.authInfo(st.method, identity{}, store, st.canRevoke)
+	info.Warnings = warns
 	info.Detail = friendly(err).Error()
 	switch {
 	case errors.Is(err, ErrReauthRequired), errors.Is(err, mcpclient.ErrReauthRequired), errors.Is(err, mcpclient.ErrUnauthorized), errors.Is(err, mcpclient.ErrRevoked):
@@ -362,8 +549,39 @@ func (p *Provider) AuthStatus(ctx context.Context) (datasource.AuthInfo, error) 
 	return info, nil
 }
 
+// commit makes method the active connection, under the connection lock:
+// write the new credential, flip the active record, then remove the other
+// method's credentials. Nothing is written once ctx is done.
+func (p *Provider) commit(ctx context.Context, store datasource.CredentialStore, method string,
+	write func() ([]datasource.Warning, error), rollback func()) ([]datasource.Warning, error) {
+	unlock, err := p.lockConnection(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	if p.opts.beforeCommit != nil {
+		p.opts.beforeCommit(ctx)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	warns, err := write()
+	if err != nil {
+		return nil, err
+	}
+	if err := setActive(store, method); err != nil {
+		rollback()
+		return nil, err
+	}
+	other := datasource.MethodMCPOAuth
+	if method == datasource.MethodMCPOAuth {
+		other = datasource.MethodRESTToken
+	}
+	return append(warns, p.cleanup(ctx, store, []string{other})...), nil
+}
+
 // Connect signs in with opts.Method. Nothing is stored unless the new
-// credential validates; on success the other method's credentials are removed.
+// credential validates and ctx is still live at commit time.
 func (p *Provider) Connect(ctx context.Context, opts datasource.ConnectOptions) (datasource.AuthInfo, error) {
 	p.connectMu.Lock()
 	defer p.connectMu.Unlock()
@@ -378,6 +596,16 @@ func (p *Provider) Connect(ctx context.Context, opts datasource.ConnectOptions) 
 		return p.connectMCP(ctx, store, opts.OpenBrowser)
 	}
 	return datasource.AuthInfo{}, userErr(datasource.ErrUnsupported, fmt.Sprintf(i18n.T("不支持的连接方式：%s"), opts.Method))
+}
+
+func (p *Provider) finishConnect(s *session, warns []datasource.Warning) datasource.AuthInfo {
+	p.openMu.Lock()
+	p.install(s)
+	p.openMu.Unlock()
+	p.setWarnings(nil)
+	info := s.info
+	info.Warnings = warns
+	return info
 }
 
 func (p *Provider) connectREST(ctx context.Context, store datasource.CredentialStore, raw string) (datasource.AuthInfo, error) {
@@ -397,16 +625,14 @@ func (p *Provider) connectREST(ctx context.Context, store datasource.CredentialS
 	if err != nil {
 		return datasource.AuthInfo{}, friendly(err)
 	}
-	if err := store.Set(restCredentialKey, data); err != nil {
+	warns, err := p.commit(ctx, store, datasource.MethodRESTToken,
+		func() ([]datasource.Warning, error) { return nil, store.Set(restCredentialKey, data) },
+		func() { _ = store.Delete(restCredentialKey) })
+	if err != nil {
 		return datasource.AuthInfo{}, friendly(err)
 	}
-	// Switching drivers: the OAuth grant is revoked and removed.
-	_, _ = p.clearMCP(ctx, store)
-	s := &session{method: datasource.MethodRESTToken, fingerprint: fingerprint(datasource.MethodRESTToken, token), drv: drv, info: p.authInfo(datasource.MethodRESTToken, id, store)}
-	p.openMu.Lock()
-	p.install(s)
-	p.openMu.Unlock()
-	return s.info, nil
+	s := &session{method: datasource.MethodRESTToken, fingerprint: fingerprint(datasource.MethodRESTToken, token), drv: drv, info: p.authInfo(datasource.MethodRESTToken, id, store, false)}
+	return p.finishConnect(s, warns), nil
 }
 
 func (p *Provider) connectMCP(ctx context.Context, store datasource.CredentialStore, openBrowser func(context.Context, string) error) (datasource.AuthInfo, error) {
@@ -430,6 +656,7 @@ func (p *Provider) connectMCP(ctx context.Context, store datasource.CredentialSt
 		return datasource.AuthInfo{}, friendly(err)
 	}
 	if err := tmp.SetGrant(ctx, grant); err != nil {
+		revokeGrantQuietly(p, grant)
 		return datasource.AuthInfo{}, friendly(err)
 	}
 	limiter := datasource.NewLimiter(p.opts.Limiter)
@@ -449,13 +676,27 @@ func (p *Provider) connectMCP(ctx context.Context, store datasource.CredentialSt
 		revokeQuietly(tmp)
 		return datasource.AuthInfo{}, friendly(err)
 	}
-	// Reconnecting replaces (and revokes) a previous grant.
-	_, _ = p.clearMCP(ctx, store)
 	tm, err := p.tokenManager(p.grantStore(store))
-	if err == nil {
-		err = tm.SetGrant(ctx, latest)
-	}
 	if err != nil {
+		revokeQuietly(tmp)
+		return datasource.AuthInfo{}, friendly(err)
+	}
+	warns, err := p.commit(ctx, store, datasource.MethodMCPOAuth,
+		func() ([]datasource.Warning, error) {
+			// Reconnecting replaces (and revokes) a previous grant.
+			var warns []datasource.Warning
+			if r := p.removeMCP(ctx, store); r.remoteFailed {
+				warns = append(warns, warnRemoteRevoke())
+			}
+			return warns, tm.SetGrant(ctx, latest)
+		},
+		func() {
+			rctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, _ = tm.Revoke(rctx)
+		})
+	if err != nil {
+		// Cancelled or failed before the switch: the fresh grant is revoked.
 		revokeQuietly(tmp)
 		return datasource.AuthInfo{}, friendly(err)
 	}
@@ -464,13 +705,9 @@ func (p *Provider) connectMCP(ctx context.Context, store datasource.CredentialSt
 		return datasource.AuthInfo{}, friendly(err)
 	}
 	drv.tools = probe.tools
-	// Switching drivers: the integration token is removed.
-	_ = store.Delete(restCredentialKey)
-	s := &session{method: datasource.MethodMCPOAuth, fingerprint: grantFingerprint(latest), drv: drv, info: p.authInfo(datasource.MethodMCPOAuth, id, store)}
-	p.openMu.Lock()
-	p.install(s)
-	p.openMu.Unlock()
-	return s.info, nil
+	canRevoke := latest.RevocationEndpoint != ""
+	s := &session{method: datasource.MethodMCPOAuth, fingerprint: grantFingerprint(latest), drv: drv, info: p.authInfo(datasource.MethodMCPOAuth, id, store, canRevoke)}
+	return p.finishConnect(s, warns), nil
 }
 
 func revokeQuietly(tm *mcpclient.TokenManager) {
@@ -479,35 +716,21 @@ func revokeQuietly(tm *mcpclient.TokenManager) {
 	_, _ = tm.Revoke(ctx)
 }
 
-// clearMCP revokes and deletes a stored OAuth grant. It reports whether the
-// grant was revoked remotely (true when nothing was stored).
-func (p *Provider) clearMCP(ctx context.Context, store datasource.CredentialStore) (revoked bool, err error) {
-	gs := p.grantStore(store)
-	if _, err := gs.Load(ctx); errors.Is(err, mcpclient.ErrNoGrant) {
-		return true, nil
+// revokeGrantQuietly revokes a grant that never made it into a manager.
+func revokeGrantQuietly(p *Provider, g *mcpclient.Grant) {
+	mem := &mcpclient.MemoryTokenStore{}
+	if err := mem.Save(context.Background(), g); err != nil {
+		return
 	}
-	tm, err := p.tokenManager(gs)
-	if err != nil {
-		return false, err
+	if tm, err := p.tokenManager(mem); err == nil {
+		revokeQuietly(tm)
 	}
-	res, err := tm.Revoke(ctx)
-	if errors.Is(err, mcpclient.ErrResourceMismatch) {
-		// Our key holds a grant for another server: not ours to revoke, but
-		// it must not linger under the Notion key either.
-		return false, store.Delete(mcpCredentialKey)
-	}
-	if err != nil {
-		return false, err
-	}
-	if !res.LocalCleared {
-		return false, store.Delete(mcpCredentialKey)
-	}
-	return res.RemoteRevoked, nil
 }
 
-// Disconnect revokes the OAuth grant remotely where possible and removes all
-// stored Notion credentials. Integration tokens cannot be revoked by API; the
-// result says so.
+// Disconnect makes "none" the active record (so no credential is usable from
+// then on, in any process), then revokes the OAuth grant remotely where
+// possible and deletes every stored Notion credential. Integration tokens
+// cannot be revoked by API; the result says so.
 func (p *Provider) Disconnect(ctx context.Context) (datasource.DisconnectResult, error) {
 	p.connectMu.Lock()
 	defer p.connectMu.Unlock()
@@ -519,28 +742,38 @@ func (p *Provider) Disconnect(ctx context.Context) (datasource.DisconnectResult,
 	p.install(nil)
 	p.openMu.Unlock()
 
+	unlock, err := p.lockConnection(ctx)
+	if err != nil {
+		return datasource.DisconnectResult{}, friendly(err)
+	}
+	defer unlock()
+	if err := setActive(store, methodNone); err != nil {
+		return datasource.DisconnectResult{}, friendly(err)
+	}
 	_, restErr := store.Get(restCredentialKey)
 	hadREST := restErr == nil
-	revoked, mcpErr := p.clearMCP(ctx, store)
+	mcp := p.removeMCP(ctx, store)
 	delErr := store.Delete(restCredentialKey)
 
-	res := datasource.DisconnectResult{LocalCleared: mcpErr == nil && delErr == nil, RemoteRevoked: revoked}
+	res := datasource.DisconnectResult{LocalCleared: mcp.localErr == nil && delErr == nil, RemoteRevoked: mcp.remoteRevoked && !hadREST}
 	switch {
-	case !revoked:
+	case mcp.hadGrant && !mcp.remoteRevoked:
 		res.RemoteDetail = i18n.T("Notion 未确认撤销授权，令牌将在过期后失效")
 	case hadREST:
-		res.RemoteRevoked = false
 		res.RemoteDetail = i18n.T("Internal Integration Token 无法远程撤销。如需彻底停用，请在 Notion 集成设置中重新生成或删除该 Token。")
 	}
 	if !res.LocalCleared {
-		return res, friendly(errors.Join(mcpErr, delErr))
+		// Disconnected all the same (the active record says "none"); the
+		// leftovers are deleted on the next operation.
+		res.Warnings = append(res.Warnings, warnCleanupPending())
 	}
+	p.setWarnings(res.Warnings)
 	return res, nil
 }
 
 // Search finds pages and databases.
 func (p *Provider) Search(ctx context.Context, req datasource.SearchRequest) ([]datasource.RemoteItem, error) {
-	s, err := p.session(ctx)
+	s, _, err := p.session(ctx)
 	if err != nil {
 		return nil, friendly(err)
 	}
@@ -558,7 +791,7 @@ func (p *Provider) InspectTree(ctx context.Context, rootID string, opts datasour
 	if !ok {
 		return datasource.RemoteTree{}, userErr(ErrInaccessible, i18n.T("无效的 Notion 页面 ID 或链接"))
 	}
-	s, err := p.session(ctx)
+	s, _, err := p.session(ctx)
 	if err != nil {
 		return datasource.RemoteTree{}, friendly(err)
 	}
@@ -576,7 +809,7 @@ func (p *Provider) FetchPage(ctx context.Context, remoteID string) (datasource.R
 	if !ok {
 		return datasource.RemotePage{}, userErr(ErrInaccessible, i18n.T("无效的 Notion 页面 ID 或链接"))
 	}
-	s, err := p.session(ctx)
+	s, _, err := p.session(ctx)
 	if err != nil {
 		return datasource.RemotePage{}, friendly(err)
 	}

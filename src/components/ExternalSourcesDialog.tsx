@@ -1,17 +1,17 @@
 import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Database, ExternalLink, FileText, KeyRound, Link2, Plug, RefreshCw, Search, Unplug } from "lucide-react";
-import { AppService, type AuthInfo, type RemoteItem, type RemoteTree, type TreeNode } from "../mygo";
+import { AppService, type AuthInfo, type RemoteItem, type RemoteTree, type TreeNode, type Warning } from "../mygo";
 import { NativeDialog } from "./NativeDialog";
 import { SourceSubtree } from "./SourceSubtree";
 import { formatRelativeTime } from "../lib/drafts";
 import type { Notify } from "../lib/notify";
+import { DebouncedSearch, EMPTY_SEARCH, isSafeNotionURL, runLatest, type SearchState } from "../lib/sourceSearch";
 import {
   LatestRequest,
   countSelected,
   initialExpanded,
   initialSelection,
-  isAbortError,
   isNotionLink,
   setAll,
   summarizeTree,
@@ -50,18 +50,12 @@ export function ExternalSourcesDialog({ open, onClose, repoPath, status, onStatu
   const [checking, setChecking] = useState(false);
 
   const refreshStatus = useCallback(async () => {
-    const ticket = statusReq.next();
     setChecking(true);
-    try {
-      const info = await AppService.getSourceAuthStatus.with({ signal: ticket.signal })(NOTION);
-      if (statusReq.isCurrent(ticket.id)) onStatusChange(info);
-    } catch (err) {
-      if (!isAbortError(err) && statusReq.isCurrent(ticket.id)) {
-        onStatusChange({ provider: NOTION, state: "error", detail: errorText(err) });
-      }
-    } finally {
-      if (statusReq.isCurrent(ticket.id)) setChecking(false);
-    }
+    const outcome = await runLatest(statusReq, (signal) => AppService.getSourceAuthStatus.with({ signal })(NOTION));
+    if (outcome.status === "stale") return;
+    setChecking(false);
+    if (outcome.status === "ok") onStatusChange(outcome.value);
+    else onStatusChange({ provider: NOTION, state: "error", detail: errorText(outcome.error) });
   }, [onStatusChange, statusReq]);
 
   useEffect(() => {
@@ -118,31 +112,50 @@ function ConnectPanel({ open, status, onStatusChange, onNotify }: ConnectPanelPr
   const [tokenError, setTokenError] = useState("");
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
-  const openRef = useRef(open);
-  openRef.current = open;
+  // One ticket per connect: closing the dialog (or unmounting) voids it and
+  // aborts the Go call, which then commits nothing.
+  const connectReq = useRef(new LatestRequest()).current;
 
-  // Closing the dialog cancels a pending browser sign-in and forgets the token.
+  const abandonConnect = useCallback(() => {
+    if (phaseRef.current === "oauth") void AppService.cancelSourceAuth(NOTION).catch(() => {});
+    connectReq.invalidate();
+  }, [connectReq]);
+
+  // Closing the dialog cancels a pending sign-in and forgets every input.
   useEffect(() => {
     if (open) return;
-    if (phaseRef.current === "oauth") void AppService.cancelSourceAuth(NOTION).catch(() => {});
+    abandonConnect();
     setToken("");
     setTokenError("");
     setError("");
     setPhase("idle");
-  }, [open]);
+  }, [open, abandonConnect]);
+  useEffect(() => () => abandonConnect(), [abandonConnect]);
+
+  const connected = (info: AuthInfo) => {
+    onStatusChange(info);
+    onNotify(info.workspaceName ? tr("已连接 Notion：{0}", info.workspaceName) : tr("已连接 Notion"), "success");
+    for (const w of info.warnings ?? []) onNotify(w.message, "warning");
+  };
+
+  const connect = async (mode: "mcp-oauth" | "rest-token", secret: string, onError: (text: string) => void) => {
+    const outcome = await runLatest(connectReq, (signal) => AppService.connectSource.with({ signal })(NOTION, mode, secret));
+    if (outcome.status === "ok") {
+      connected(outcome.value);
+    } else if (outcome.status === "stale") {
+      // A late success was committed before the abort landed: reflect it.
+      if (outcome.value) onStatusChange(outcome.value);
+      return;
+    } else {
+      onError(errorText(outcome.error));
+    }
+    setPhase("idle");
+  };
 
   const connectOAuth = async () => {
     setError("");
     setPhase("oauth");
-    try {
-      const info = await AppService.connectSource(NOTION, "mcp-oauth", "");
-      onStatusChange(info);
-      onNotify(info.workspaceName ? tr("已连接 Notion：{0}", info.workspaceName) : tr("已连接 Notion"), "success");
-    } catch (err) {
-      if (openRef.current) setError(errorText(err));
-    } finally {
-      setPhase("idle");
-    }
+    await connect("mcp-oauth", "", setError);
   };
 
   const cancelOAuth = () => {
@@ -156,19 +169,12 @@ function ConnectPanel({ open, status, onStatusChange, onNotify }: ConnectPanelPr
       setTokenError(tr("Token 应以 ntn_ 或 secret_ 开头"));
       return;
     }
+    // The plaintext token leaves React state as soon as it is submitted.
+    setToken("");
     setTokenError("");
     setError("");
     setPhase("token");
-    try {
-      const info = await AppService.connectSource(NOTION, "rest-token", value);
-      setToken("");
-      onStatusChange(info);
-      onNotify(info.workspaceName ? tr("已连接 Notion：{0}", info.workspaceName) : tr("已连接 Notion"), "success");
-    } catch (err) {
-      if (openRef.current) setTokenError(errorText(err));
-    } finally {
-      setPhase("idle");
-    }
+    await connect("rest-token", value, setTokenError);
   };
 
   const busy = phase !== "idle";
@@ -201,6 +207,7 @@ function ConnectPanel({ open, status, onStatusChange, onNotify }: ConnectPanelPr
             {error}
           </div>
         ) : null}
+        <WarningList warnings={status?.warnings} />
         {phase === "oauth" ? (
           <div className="src-waiting" role="status">
             <RefreshCw size={14} className="icon-spin" aria-hidden="true" />
@@ -262,6 +269,20 @@ function ConnectPanel({ open, status, onStatusChange, onNotify }: ConnectPanelPr
   );
 }
 
+/** Problems that did not stop the connection (e.g. an old grant not revoked). */
+function WarningList({ warnings }: { warnings?: Warning[] }) {
+  if (!warnings?.length) return null;
+  return (
+    <>
+      {warnings.map((w) => (
+        <div key={w.code} className="notice-banner warn" role="status">
+          {w.message}
+        </div>
+      ))}
+    </>
+  );
+}
+
 function methodLabel(method: string | undefined): string {
   return method === "rest-token" ? tr("Internal Token") : tr("Notion 授权（MCP）");
 }
@@ -298,8 +319,9 @@ function ConnectedView({ open, repoPath, status, onStatusChange, onRefreshStatus
     setDisconnecting(true);
     try {
       const res = await AppService.disconnectSource(NOTION);
-      onStatusChange({ provider: NOTION, state: "disconnected" });
+      onStatusChange({ provider: NOTION, state: "disconnected", warnings: res.warnings });
       onNotify(res.remoteDetail ? tr("已断开 Notion。{0}", res.remoteDetail) : tr("已断开 Notion"), res.remoteRevoked ? "info" : "warning");
+      for (const w of res.warnings ?? []) onNotify(w.message, "warning");
     } catch (err) {
       onNotify(tr("断开 Notion 失败：{0}", errorText(err)), "error");
       void onRefreshStatus();
@@ -358,6 +380,7 @@ function ConnectedView({ open, repoPath, status, onStatusChange, onRefreshStatus
           {status.detail}
         </div>
       ) : null}
+      <WarningList warnings={status.warnings} />
       <SourceBrowser open={open} repoPath={repoPath} onRefreshStatus={onRefreshStatus} />
     </div>
   );
@@ -373,14 +396,23 @@ interface SourceBrowserProps {
 
 function SourceBrowser({ open, repoPath, onRefreshStatus }: SourceBrowserProps) {
   useLocale();
-  const searchReq = useRef(new LatestRequest()).current;
   const inspectReq = useRef(new LatestRequest()).current;
+  const refreshRef = useRef(onRefreshStatus);
+  refreshRef.current = onRefreshStatus;
 
   const [query, setQuery] = useState("");
-  const [searchedQuery, setSearchedQuery] = useState("");
-  const [results, setResults] = useState<RemoteItem[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState("");
+  const [search, setSearch] = useState<SearchState>(EMPTY_SEARCH);
+  const searcherRef = useRef<DebouncedSearch | null>(null);
+  if (!searcherRef.current) {
+    searcherRef.current = new DebouncedSearch({
+      delayMs: SEARCH_DEBOUNCE_MS,
+      run: (q, signal) => AppService.searchRemoteSource.with({ signal })(NOTION, q),
+      onChange: (patch) => setSearch((cur) => ({ ...cur, ...patch })),
+      onError: () => void refreshRef.current(),
+      errorText,
+    });
+  }
+  const searcher = searcherRef.current;
 
   const [active, setActive] = useState<{ id: string; title: string; url?: string } | null>(null);
   const [tree, setTree] = useState<RemoteTree | null>(null);
@@ -388,6 +420,8 @@ function SourceBrowser({ open, repoPath, onRefreshStatus }: SourceBrowserProps) 
   const [inspectError, setInspectError] = useState("");
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const inspectingRef = useRef(false);
+  inspectingRef.current = inspecting;
 
   const resetPreview = useCallback(() => {
     inspectReq.invalidate();
@@ -402,103 +436,65 @@ function SourceBrowser({ open, repoPath, onRefreshStatus }: SourceBrowserProps) 
   // Closing the dialog voids in-flight requests; results stay for reopening.
   useEffect(() => {
     if (open) return;
-    searchReq.invalidate();
-    inspectReq.invalidate();
-    setSearching(false);
-    setInspecting(false);
-  }, [open, searchReq, inspectReq]);
+    searcher.cancel();
+    if (inspectingRef.current) resetPreview();
+  }, [open, searcher, resetPreview]);
 
   // Another knowledge base: nothing from the previous one may land here.
   const firstRepo = useRef(repoPath);
   useEffect(() => {
     if (firstRepo.current === repoPath) return;
     firstRepo.current = repoPath;
-    searchReq.invalidate();
+    searcher.cancel();
     setQuery("");
-    setSearchedQuery("");
-    setResults([]);
-    setSearching(false);
-    setSearchError("");
+    setSearch(EMPTY_SEARCH);
     resetPreview();
-  }, [repoPath, searchReq, resetPreview]);
+  }, [repoPath, searcher, resetPreview]);
 
   useEffect(() => () => {
-    searchReq.invalidate();
+    searcher.cancel();
     inspectReq.invalidate();
-  }, [searchReq, inspectReq]);
+  }, [searcher, inspectReq]);
 
-  const runSearch = useCallback(
-    async (raw: string) => {
-      const q = raw.trim();
-      const ticket = searchReq.next();
-      if (!q) {
-        searchReq.invalidate();
-        setResults([]);
-        setSearchedQuery("");
-        setSearching(false);
-        setSearchError("");
-        return;
-      }
-      setSearching(true);
-      setSearchError("");
-      try {
-        const items = await AppService.searchRemoteSource.with({ signal: ticket.signal })(NOTION, q);
-        if (!searchReq.isCurrent(ticket.id)) return;
-        setResults(items ?? []);
-        setSearchedQuery(q);
-      } catch (err) {
-        if (isAbortError(err) || !searchReq.isCurrent(ticket.id)) return;
-        setResults([]);
-        setSearchedQuery(q);
-        setSearchError(errorText(err));
-        void onRefreshStatus();
-      } finally {
-        if (searchReq.isCurrent(ticket.id)) setSearching(false);
-      }
-    },
-    [searchReq, onRefreshStatus]
-  );
-
-  // Debounced search as the query changes; a pasted Notion link is previewed instead.
-  useEffect(() => {
-    if (!open) return;
-    if (isNotionLink(query)) {
-      searchReq.invalidate();
-      setSearching(false);
-      return;
-    }
-    const timer = window.setTimeout(() => void runSearch(query), SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [query, open, runSearch, searchReq]);
+  // A new query voids at once whatever is still loading — the search and a
+  // preview in flight — before the debounced search starts.
+  const changeQuery = (value: string) => {
+    setQuery(value);
+    if (inspectingRef.current) resetPreview();
+    if (isNotionLink(value)) searcher.cancel();
+    else searcher.input(value);
+  };
 
   const inspect = useCallback(
     async (target: { id: string; title: string; url?: string }) => {
-      const ticket = inspectReq.next();
       setActive(target);
       setTree(null);
       setInspectError("");
       setInspecting(true);
-      try {
-        const next = await AppService.inspectRemoteTree.with({ signal: ticket.signal })(NOTION, target.id, 0);
-        if (!inspectReq.isCurrent(ticket.id)) return;
-        setTree(next);
-        setSelected(initialSelection(next));
-        setExpanded(initialExpanded(next));
-      } catch (err) {
-        if (isAbortError(err) || !inspectReq.isCurrent(ticket.id)) return;
-        setInspectError(errorText(err));
-        void onRefreshStatus();
-      } finally {
-        if (inspectReq.isCurrent(ticket.id)) setInspecting(false);
+      const outcome = await runLatest(inspectReq, (signal) => AppService.inspectRemoteTree.with({ signal })(NOTION, target.id, 0));
+      if (outcome.status === "stale") return;
+      setInspecting(false);
+      if (outcome.status === "ok") {
+        setTree(outcome.value);
+        setSelected(initialSelection(outcome.value));
+        setExpanded(initialExpanded(outcome.value));
+      } else {
+        setInspectError(errorText(outcome.error));
+        void refreshRef.current();
       }
     },
-    [inspectReq, onRefreshStatus]
+    [inspectReq]
   );
 
+  // Only https links on Notion's own hosts are ever opened from here.
   const openInNotion = (url: string | undefined) => {
-    if (url) void AppService.openExternalURL(url).catch(() => {});
+    if (isSafeNotionURL(url)) void AppService.openExternalURL(url!.trim()).catch(() => {});
   };
 
+  const searching = search.loading;
+  const searchError = search.error;
+  const searchedQuery = search.query;
+  const results = search.results;
   const link = isNotionLink(query) ? query.trim() : "";
   const summary = summarizeTree(tree);
   const selectedCount = countSelected(tree, selected);
@@ -515,12 +511,13 @@ function SourceBrowser({ open, repoPath, onRefreshStatus }: SourceBrowserProps) 
           value={query}
           placeholder={tr("搜索 Notion 页面，或粘贴页面链接")}
           aria-label={tr("搜索 Notion")}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => changeQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key !== "Enter") return;
             e.preventDefault();
+            // Enter searches now; the pending debounced search is cancelled.
             if (link) void inspect({ id: link, title: link, url: link });
-            else void runSearch(query);
+            else void searcher.submit(query);
           }}
         />
         {searching ? <RefreshCw size={13} className="icon-spin src-search-spinner" aria-label={tr("正在搜索…")} /> : null}
@@ -677,7 +674,7 @@ function ResultRow({ item, active, onSelect, onOpen }: ResultRowProps) {
           </span>
         </span>
       </button>
-      {item.url ? (
+      {isSafeNotionURL(item.url) ? (
         <button type="button" className="icon-btn src-result-open" title={tr("在 Notion 中打开")} aria-label={tr("在 Notion 中打开 {0}", title)} onClick={onOpen}>
           <ExternalLink size={13} />
         </button>

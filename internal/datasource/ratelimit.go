@@ -153,12 +153,42 @@ func (l *Limiter) reserve() time.Duration {
 	return wait
 }
 
-// Wait blocks until the connection may send one request, or ctx ends.
+// pauseRemaining is how much of a server-mandated pause is left.
+func (l *Limiter) pauseRemaining() time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.pausedUntil.Sub(l.opts.Now())
+}
+
+// maxRewaits bounds how often a waiter that woke up goes back to sleep for a
+// pause set while it slept.
+const maxRewaits = 8
+
+// Wait blocks until the connection may send one request, or ctx ends. While
+// the connection is paused for longer than MaxWait it fails at once with
+// *RateLimitError instead of blocking. A waiter that wakes up re-checks the
+// pause: another request may have been told to back off meanwhile.
 func (l *Limiter) Wait(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return l.opts.Sleep(ctx, l.reserve())
+	if left := l.pauseRemaining(); left > l.opts.MaxWait {
+		return &RateLimitError{RetryAfter: left}
+	}
+	wait := l.reserve()
+	for round := 0; ; round++ {
+		if err := l.opts.Sleep(ctx, wait); err != nil {
+			return err
+		}
+		left := l.pauseRemaining()
+		if left <= 0 || round >= maxRewaits {
+			return nil
+		}
+		if left > l.opts.MaxWait {
+			return &RateLimitError{RetryAfter: left}
+		}
+		wait = left
+	}
 }
 
 // Pause holds every request of the connection for at least d.
@@ -193,6 +223,11 @@ func (l *Limiter) Do(ctx context.Context, fn func(ctx context.Context) error) er
 		}
 		if attempt >= l.opts.MaxAttempts || delay > l.opts.MaxWait {
 			if re.RateLimited {
+				// Fail this request now, but keep the cooldown so every other
+				// request of the connection respects it too.
+				if re.RetryAfter > 0 {
+					l.Pause(re.RetryAfter)
+				}
 				return &RateLimitError{RetryAfter: re.RetryAfter, Err: re.Err}
 			}
 			return re.Err
