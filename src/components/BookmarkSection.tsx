@@ -14,6 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { reading, type BookmarkFolder } from "../lib/reading";
+import { parseNotionBookmark, type NotionBookmarkInfo } from "../lib/notionBookmarks";
 import { anchorBelow, BookmarkFolderPicker, BookmarkMenu, FolderNameInput, type MenuAnchor } from "./BookmarkFolderPicker";
 
 /** Marks a drop area. The value is the folder name, or "" for unfiled. */
@@ -32,6 +33,19 @@ interface BookmarkSectionProps {
   onBookmarkPointerDown: (path: string, e: React.PointerEvent) => void;
   onRemove: (path: string) => void;
   onChanged: () => void;
+  /** The Notion page open in the main pane (its bookmark is highlighted). */
+  activeNotionId?: string | null;
+  /** Title and availability of a Notion bookmark (`notion:<id>`). */
+  describeNotion?: (id: string) => NotionBookmarkInfo;
+  /** Opens a Notion bookmark. */
+  onSelectNotion?: (id: string) => void;
+}
+
+/** Opens a bookmark: a Notion page (`notion:<id>`) in the Notion reader, anything else as a file. */
+export function openBookmark(path: string, handlers: { onSelect: (path: string) => void; onSelectNotion?: (id: string) => void }) {
+  const notionId = parseNotionBookmark(path);
+  if (notionId) handlers.onSelectNotion?.(notionId);
+  else handlers.onSelect(path);
 }
 
 type MenuTarget = { kind: "bookmark"; path: string } | { kind: "folder"; name: string };
@@ -51,6 +65,9 @@ export function BookmarkSection({
   onBookmarkPointerDown,
   onRemove,
   onChanged,
+  activeNotionId = null,
+  describeNotion,
+  onSelectNotion,
 }: BookmarkSectionProps) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [edit, setEdit] = useState<EditState | null>(null);
@@ -86,22 +103,46 @@ export function BookmarkSection({
   const unfiled = bookmarks.filter((path) => !filed.has(path));
 
   const renderBookmark = (path: string) => {
-    const slash = path.lastIndexOf("/");
     const isMenuTarget = menu?.kind === "bookmark" && menu.path === path;
+    const notionId = parseNotionBookmark(path);
+    let label: string;
+    let detail: string;
+    let tooltip: string;
+    let active: boolean;
+    let unavailable = false;
+    if (notionId) {
+      const info = describeNotion?.(notionId) ?? { id: notionId, title: tr("Notion 页面"), status: "ok" as const, hint: "Notion" };
+      label = info.title;
+      detail = info.hint;
+      tooltip = tr("Notion 页面：{0}（{1}）", info.title, info.hint);
+      active = notionId === activeNotionId;
+      unavailable = info.status === "disconnected" || info.status === "inaccessible";
+    } else {
+      const slash = path.lastIndexOf("/");
+      label = path.slice(slash + 1);
+      detail = slash >= 0 ? path.slice(0, slash) : "";
+      tooltip = path;
+      active = path === activePath;
+    }
     return (
-      <div className={`nav-action-row bookmark-row ${isMenuTarget ? "context-target" : ""}`} key={path}>
+      <div className={`nav-action-row bookmark-row ${isMenuTarget ? "context-target" : ""} ${unavailable ? "is-unavailable" : ""}`} key={path}>
         <button
           type="button"
-          className={`nav-item ${path === activePath ? "active" : ""}`}
-          title={path}
-          onClick={() => onSelect(path)}
+          className={`nav-item ${active ? "active" : ""}`}
+          title={tooltip}
+          aria-current={active ? "page" : undefined}
+          onClick={() => openBookmark(path, { onSelect, onSelectNotion })}
           onPointerDown={(e) => onBookmarkPointerDown(path, e)}
           onContextMenu={(e) => openMenu(e, { kind: "bookmark", path })}
         >
-          <Bookmark size={13} fill="currentColor" aria-hidden="true" />
+          {notionId ? (
+            <span className="notion-mark is-small" aria-hidden="true">N</span>
+          ) : (
+            <Bookmark size={13} fill="currentColor" aria-hidden="true" />
+          )}
           <span className="nav-item-label">
-            {path.slice(slash + 1)}
-            {slash >= 0 && <small>{path.slice(0, slash)}</small>}
+            {label}
+            {detail && <small>{detail}</small>}
           </span>
         </button>
         <button
@@ -109,7 +150,7 @@ export function BookmarkSection({
           className="icon-btn"
           aria-haspopup="menu"
           aria-expanded={isMenuTarget}
-          aria-label={tr("移动书签 {0}", path)}
+          aria-label={tr("移动书签 {0}", notionId ? label : path)}
           title={tr("移动到文件夹")}
           onClick={(e) => openMenu(e, { kind: "bookmark", path })}
         >
@@ -118,7 +159,7 @@ export function BookmarkSection({
         <button
           type="button"
           className="icon-btn"
-          aria-label={tr("移除书签 {0}", path)}
+          aria-label={tr("移除书签 {0}", notionId ? label : path)}
           title={tr("移除书签")}
           onClick={() => onRemove(path)}
         >

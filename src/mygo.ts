@@ -146,6 +146,31 @@ export interface FileStat {
   isDir: boolean;
 }
 
+export interface ImportRequest {
+  id: string;
+  targetDir: string;
+  includeChildren: boolean;
+  frontmatter: boolean;
+  downloadImages: boolean;
+  conflict: string;
+}
+
+export interface ImportResult {
+  title: string;
+  kind: string;
+  mainPath: string;
+  files: string[];
+  assets: string[];
+  pages: number;
+  imagesLocalized: number;
+  imagesFailed: number;
+  renamed: number;
+  overwritten: number;
+  skipped: string[];
+  warnings: string[];
+  truncated: boolean;
+}
+
 export interface IngestBlob {
   name: string;
   base64: string;
@@ -538,6 +563,13 @@ export const AppService = {
    * and computes their lifecycle progress bar states, optionally batch-refreshing GitHub PR statuses.
    */
   getWorktreeStatuses: bind<[string, boolean], WorktreeStatusReport>("AppService.GetWorktreeStatuses", (repoPath: string, refreshRemote: boolean) => [repoPath, refreshRemote]),
+  /**
+   * ImportNotionToRepo imports a Notion page (optionally with its subpages, at most 5 levels and 50
+   * pages) or the entries of a database as Markdown files into rootDir, the draft worktree or
+   * editable main checkout the UI chose. Pages are read fresh from Notion before anything is
+   * written; images are optionally downloaded into <targetDir>/assets/ from public hosts only.
+   */
+  importNotionToRepo: bind<[string, ImportRequest], ImportResult>("AppService.ImportNotionToRepo", (rootDir: string, req: ImportRequest) => [rootDir, req]),
   /**
    * IngestToProject is the global inbox agent: it creates a fresh isolated draft, stages the dropped
    * or pasted material (files, folders, links, text) inside it, and launches a local Agent CLI that
