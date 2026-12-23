@@ -16,10 +16,14 @@ import {
   Table as TableIcon,
   X,
 } from "lucide-react";
+import { ChangeSet, EditorState, type TransactionSpec } from "@codemirror/state";
 import { reading, trackPosition } from "../lib/reading";
+import { BlockHistories } from "../lib/blockHistory";
+import { diffChange, sourceOffset, type TextChange } from "../lib/markdownBlocks";
+import type { Span } from "../lib/annotations";
 import { AppService, type FileStat } from "../mygo";
 import { SaveQueue } from "../lib/saveQueue";
-import { useMarkdownMode } from "../hooks/useMarkdownMode";
+import { useMarkdownMode, type StartEditing } from "../hooks/useMarkdownMode";
 import { useAnnotations } from "../hooks/useAnnotations";
 import { findActiveOutlineId } from "../lib/codeOutline";
 import { getCodeLanguageIcon } from "../lib/codeIcons";
@@ -29,6 +33,7 @@ import { MarkdownEditor } from "./MarkdownEditor";
 import {
   MarkdownReader,
   extractOutline,
+  type BlockEditHost,
   type DocumentScrollHandle,
   type OutlineHeading,
 } from "./MarkdownReader";
@@ -169,6 +174,11 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
   const [saveState, setSaveState] = useState<PaneSaveState>("saved");
 
   const [saves] = useState(() => new SaveQueue());
+  const [histories] = useState(() => new BlockHistories());
+  const sectionRef = useRef<HTMLElement>(null);
+  // The file as last written, ahead of `content` until the next render.
+  const textRef = useRef(content);
+  textRef.current = content;
   const saveTimerRef = useRef<number | null>(null);
   const loadSeqRef = useRef(0);
   const docScrollRef = useRef<DocumentScrollHandle | null>(null);
@@ -326,9 +336,10 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     }
   }, [onDismissSaveErrors, onNotify, onSaved, saves, side]);
 
-  const handleEditorChange = useCallback(
+  const writeContent = useCallback(
     (next: string) => {
       if (!editRoot || !filePath) return;
+      textRef.current = next;
       setContent(next);
       loadSeqRef.current++;
       saves.enqueue(() => AppService.writeFile(editRoot, filePath, next));
@@ -342,6 +353,15 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     [editRoot, filePath, flushSave, onContentEdited, saves, side]
   );
 
+  // The full-page editor and code views change the file outside block history.
+  const handleEditorChange = useCallback(
+    (next: string) => {
+      histories.clear(currentRef.current.loadedKey);
+      writeContent(next);
+    },
+    [histories, writeContent]
+  );
+
   const markdownPath =
     fileStat?.kind === "markdown" &&
     fileStat.size <= MAX_TEXT_BYTES &&
@@ -351,6 +371,30 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
 
   const handleAnnotationError = useCallback((msg: string) => onNotify(msg, "error"), [onNotify]);
   const annotations = useAnnotations(rootDir, markdownPath, content, handleAnnotationError);
+  const annotationsRef = useRef(annotations);
+  annotationsRef.current = annotations;
+
+  /** Writes one change made in the reader (block edit, format, undo) and moves the notes with it. */
+  const applyReaderChange = useCallback(
+    (key: string, change: TextChange): string => {
+      const prev = textRef.current;
+      if (currentRef.current.loadedKey !== key) return prev;
+      const next = prev.slice(0, change.from) + change.insert + prev.slice(change.to);
+      if (next === prev) return prev;
+      writeContent(next);
+      const notes = annotationsRef.current;
+      if (notes.notes.length) {
+        // Notes address the file with "\n" line breaks.
+        const crlf = prev.includes("\r") || next.includes("\r");
+        const before = crlf ? prev.replace(/\r\n?/g, "\n") : prev;
+        const after = crlf ? next.replace(/\r\n?/g, "\n") : next;
+        const mapped = crlf ? diffChange(before, after) : change;
+        notes.mapChanges(after, ChangeSet.of([mapped], before.length).desc);
+      }
+      return textRef.current;
+    },
+    [writeContent]
+  );
 
   const markdownMode = useMarkdownMode(
     markdownPath ? loadedKey : "",
@@ -358,6 +402,77 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     docScrollRef,
     flushSave
   );
+
+  const canBlockEdit = Boolean(markdownMode.start) && Boolean(markdownPath);
+  const blockEdit: BlockEditHost | undefined = useMemo(
+    () =>
+      canBlockEdit
+        ? {
+            apply: (change) => applyReaderChange(loadedKey, change),
+            commit: (before, after) => {
+              if (before !== after) histories.get(loadedKey).record(before, after);
+            },
+            save: () => void flushSave(),
+          }
+        : undefined,
+    [applyReaderChange, canBlockEdit, flushSave, histories, loadedKey]
+  );
+
+  // Full-page editing starts from the reader with no block left open.
+  const startMarkdownEdit = markdownMode.start;
+  const startFullEdit = useCallback(
+    (span?: Span, format?: TransactionSpec) => {
+      docScrollRef.current?.commitBlockEdit?.();
+      startMarkdownEdit?.(span, format);
+    },
+    [startMarkdownEdit]
+  );
+
+  // The reader's double-click and selection-toolbar formats act on one block, in place.
+  const readerEdit: StartEditing = useCallback(
+    (span, format) => {
+      if (!span) return;
+      if (!format) {
+        docScrollRef.current?.editBlockAt?.(sourceOffset(textRef.current, span.from));
+        return;
+      }
+      docScrollRef.current?.commitBlockEdit?.();
+      const file = textRef.current;
+      if (file.includes("\r")) {
+        startFullEdit(span, format);
+        return;
+      }
+      const next = EditorState.create({ doc: file, selection: { anchor: span.from, head: span.to } })
+        .update(format)
+        .state.doc.toString();
+      if (next === file) return;
+      const key = currentRef.current.loadedKey;
+      applyReaderChange(key, diffChange(file, next));
+      histories.get(key).record(file, next);
+    },
+    [applyReaderChange, histories, startFullEdit]
+  );
+
+  // ⌘Z / ⌘⇧Z in the reader undo and redo whole block edits (inside an open block CodeMirror handles them).
+  const fullEditing = Boolean(markdownMode.active);
+  useEffect(() => {
+    if (!isActive || !blockEdit || fullEditing) return;
+    const key = loadedKey;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "z") return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest("input, textarea, select, [contenteditable], .cm-editor")) return;
+      const focused = document.activeElement;
+      if (focused && focused !== document.body && !sectionRef.current?.contains(focused)) return;
+      const history = histories.get(key);
+      const result = e.shiftKey ? history.redo(textRef.current) : history.undo(textRef.current);
+      if (!result) return;
+      e.preventDefault();
+      applyReaderChange(key, result.change);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [applyReaderChange, blockEdit, fullEditing, histories, isActive, loadedKey]);
 
   const handleSelectionAI = useCallback(
     (text: string) => {
@@ -461,7 +576,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
       scrollToHeading: (heading: OutlineHeading) => docScrollRef.current?.scrollToHeading(heading),
       scrollToLine: (line: number) => docScrollRef.current?.scrollToLine?.(line),
       scrollToAnchor: (fragment: string) => docScrollRef.current?.scrollToAnchor?.(fragment),
-      startEdit: () => markdownMode.start?.(),
+      startEdit: () => startFullEdit(),
       finishEdit: () => markdownMode.finish(),
       syncExternalContent: (targetRoot: string, targetPath: string, nextContent: string) => {
         if (
@@ -475,7 +590,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
       },
       isDirty: () => saves.dirty,
     }),
-    [flushSave, loadFileContent, markdownMode, saves]
+    [flushSave, loadFileContent, markdownMode, saves, startFullEdit]
   );
 
   const handlePaneWikiLink = useCallback(
@@ -492,6 +607,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
 
   return (
     <section
+      ref={sectionRef}
       className={`document-pane ${showHeader ? "is-split" : ""} ${isActive ? "is-active" : ""}`}
       data-pane-side={side}
       aria-label={showHeader ? (side === "left" ? tr("左栏文档") : tr("右栏文档")) : tr("当前文档")}
@@ -539,9 +655,9 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
               <button
                 type="button"
                 className={`icon-btn pane-header-btn ${markdownMode.active ? "is-active" : ""}`}
-                onClick={() => (markdownMode.active ? void markdownMode.finish() : markdownMode.start?.())}
-                title={markdownMode.active ? tr("保存并返回阅读") : tr("编辑此文件")}
-                aria-label={markdownMode.active ? tr("完成编辑") : tr("编辑此文件")}
+                onClick={() => (markdownMode.active ? void markdownMode.finish() : startFullEdit())}
+                title={markdownMode.active ? tr("保存并返回阅读") : tr("编辑全文（双击段落可只改这一段）")}
+                aria-label={markdownMode.active ? tr("完成编辑") : tr("编辑全文")}
               >
                 {markdownMode.active ? <BookOpen size={13} /> : <PencilLine size={13} />}
               </button>
@@ -629,9 +745,10 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
           ) : (
             <MarkdownReader
               key={loadedKey}
-              annotationProps={{ ...annotationProps, onEdit: markdownMode.start }}
+              annotationProps={{ ...annotationProps, onEdit: blockEdit ? readerEdit : undefined }}
               ref={docScrollRef}
               content={content}
+              blockEdit={blockEdit}
               animateEnter={editedKeyRef.current !== loadedKey}
               onWikiLink={handlePaneWikiLink}
               onOpenExternalURL={onOpenExternalURL}

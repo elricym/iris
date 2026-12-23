@@ -3802,6 +3802,141 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   overflow-wrap: anywhere;
 }
 
+/* ---- Block-level inline editing in the reader (MarkdownReader + BlockEditor) ---- */
+
+.md-frontmatter-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.md-frontmatter-edit:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* A block of an editable document. No padding or border: margins still
+   collapse through it, so wrapping blocks never changes the reader's layout. */
+.md-block {
+  position: relative;
+}
+
+/* The hover pencil sits in the gutter left of the text column. */
+.md-block-edit {
+  position: absolute;
+  top: 0.2em;
+  left: -30px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0;
+  cursor: pointer;
+  user-select: none;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.md-block:hover > .md-block-edit,
+.md-block-edit:focus-visible {
+  opacity: 1;
+}
+
+.md-block-edit:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* The open block: the same column, font and size as the prose, growing with its
+   text. Negative margins equal to its padding + border keep the text where the
+   rendered block had it. */
+.document-pane .markdown-prose .cm-editor-host.md-block-editor,
+.markdown-prose .cm-editor-host.md-block-editor {
+  height: auto;
+  overflow: visible;
+  margin: -7px -13px calc(1.05rem - 7px);
+  /* CodeMirror lines add 6px on the left and 2px on the right. */
+  padding: 6px 10px 6px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  transition: border-color 120ms ease;
+}
+
+.markdown-prose .cm-editor-host.md-block-editor:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-subtle));
+}
+
+.markdown-prose .cm-editor-host.md-block-editor .cm-editor {
+  max-width: none;
+  margin: 0;
+}
+
+.markdown-prose .cm-editor-host.md-block-editor .cm-scroller {
+  overflow: visible;
+}
+
+.markdown-prose .cm-editor-host.md-block-editor[data-kind="frontmatter"] {
+  margin-bottom: calc(1.1rem - 7px);
+}
+
+/* A heading's space above is padding on its editor line, slightly less than the reader's margin. */
+.markdown-prose .cm-editor-host.md-block-editor[data-kind="h2"] {
+  margin-top: calc(-7px - 0.6rem);
+}
+
+.markdown-prose .cm-editor-host.md-block-editor:is([data-kind="h3"], [data-kind="h4"]) {
+  margin-top: calc(-7px - 0.5rem);
+}
+
+/* A document with no blocks yet: one quiet line to start writing. */
+.md-block-empty {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-left: -11px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: text;
+}
+
+.md-block-empty:hover {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+
+@container doc-pane (inline-size < 580px) {
+  .document-pane.is-split .md-block-edit {
+    left: -22px;
+    width: 20px;
+    height: 20px;
+  }
+}
+
+@media (hover: none) {
+  .md-block-edit {
+    opacity: 0.6;
+  }
+}
+
 /* Editor: the unfolded frontmatter (cursor inside) is plain YAML source. */
 .cm-editor-host .cm-line.cm-lp-frontmatter,
 .cm-editor-host .cm-line.cm-lp-frontmatter * {

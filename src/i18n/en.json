@@ -189,9 +189,7 @@
   "正在同步 PR…": "Syncing PRs…",
   "刷新状态": "Refresh",
   "保存并返回阅读": "Save and return to reading",
-  "编辑 Markdown 文档（也可双击正文）": "Edit Markdown (or double-click the text)",
   "完成": "Done",
-  "编辑": "Edit",
   "重试保存": "Retry save",
   "正在保存…": "Saving…",
   "未保存": "Unsaved",
@@ -312,7 +310,6 @@
   "拖入文件或选择文件": "Drop or select a file",
   "已修改": "Modified",
   "保存失败，请重试": "Save failed. Retry saving the file.",
-  "编辑此文件": "Edit file",
   "完成编辑": "Finish editing",
   "交换左右分栏": "Swap panes",
   "关闭此栏": "Close pane",
@@ -960,5 +957,12 @@
   "，": ", ",
   "文档属性（{0} 项）": "Document properties ({0})",
   "点击编辑文档属性": "Click to edit the document properties",
-  "文档属性": "Properties"
+  "文档属性": "Properties",
+  "编辑此段（Esc 完成）": "Edit this block (Esc to finish)",
+  "编辑属性": "Edit properties",
+  "编辑此段（也可双击）": "Edit this block (or double-click it)",
+  "编辑此段": "Edit this block",
+  "这里还没有内容，点击开始写作": "Nothing here yet. Click to start writing",
+  "编辑全文": "Edit all",
+  "编辑全文（双击段落可只改这一段）": "Edit the whole document (double-click a paragraph to edit just that block)"
 }

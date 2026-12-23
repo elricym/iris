@@ -33,7 +33,7 @@ import { formatLanguageLabel, parseFenceInfo } from "../lib/codeIcons";
 
 // Custom editorial highlight style without CodeMirror's default heading underlines,
 // paired with the full Iris syntax token palette for fenced code blocks.
-const editorialHighlight = HighlightStyle.define([
+export const editorialHighlight = HighlightStyle.define([
   { tag: tags.heading, textDecoration: "none", fontWeight: "700" },
   { tag: tags.link, color: "var(--accent)", textDecoration: "underline" },
   { tag: tags.url, color: "var(--text-muted)" },
@@ -739,7 +739,7 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
   return Decoration.set(ranges, true);
 }
 
-const livePreviewPlugin = ViewPlugin.fromClass(
+export const livePreviewPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
     contentFont: string;

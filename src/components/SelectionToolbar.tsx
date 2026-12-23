@@ -166,7 +166,7 @@ export function SelectionToolbar({
         editor ||
         event.button !== 0 ||
         event.defaultPrevented ||
-        target.closest("a, button, input, textarea, .iris-note, .cb-root")
+        target.closest("a, button, input, textarea, img, .iris-note, .cb-root, .md-frontmatter, .md-block-editor")
       )
         return;
       clearTimeout(timer);

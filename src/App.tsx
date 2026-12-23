@@ -3993,7 +3993,7 @@ export function App() {
                   <button
                     type="button"
                     className={`btn btn-sm ${activeSnapshot.markdownEditing ? "btn-soft-active" : ""}`}
-                    title={activeSnapshot.markdownEditing ? tr("保存并返回阅读") : tr("编辑 Markdown 文档（也可双击正文）")}
+                    title={activeSnapshot.markdownEditing ? tr("保存并返回阅读") : tr("编辑全文（双击段落可只改这一段）")}
                     onClick={() => {
                       const pane = getActivePaneRef();
                       if (activeSnapshot.markdownEditing) void pane?.finishEdit();
@@ -4001,7 +4001,7 @@ export function App() {
                     }}
                   >
                     {activeSnapshot.markdownEditing ? <BookOpen size={14} /> : <PencilLine size={14} />}
-                    {activeSnapshot.markdownEditing ? tr("完成") : tr("编辑")}
+                    {activeSnapshot.markdownEditing ? tr("完成") : tr("编辑全文")}
                   </button>
                 )}
                 {saveState === "error" ? (
