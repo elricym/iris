@@ -90,3 +90,32 @@ export function notionBookmarkProblem(info: NotionBookmarkInfo): string {
       return "";
   }
 }
+
+/** The Notion page the reader last loaded (its freshest title and kind). */
+export interface LoadedNotionPage {
+  id: string;
+  title: string;
+  kind: string;
+}
+
+/**
+ * Whether the top bar shows a bookmark button for the open Notion page, and
+ * the title to remember with the bookmark: only with a knowledge base open
+ * (bookmarks belong to a worktree) and never for a database. The title is the
+ * loaded page's, else the sidebar's, else the last remembered one; "" when
+ * none is known (no placeholder is ever remembered as a title).
+ */
+export function notionTopbarBookmark(
+  id: string | null | undefined,
+  rootDir: string,
+  sidebar: NotionSidebarState | null | undefined,
+  loaded: LoadedNotionPage | null | undefined,
+  cached: CachedNotionTitle | null | undefined,
+): { title: string } | null {
+  const pageId = canonicalNotionId(id);
+  if (!rootDir || !pageId) return null;
+  const node = sidebar?.nodes?.[id!] ?? sidebar?.nodes?.[pageId];
+  const page = loaded && canonicalNotionId(loaded.id) === pageId ? loaded : null;
+  if (node?.kind === "database" || page?.kind === "database") return null;
+  return { title: page?.title?.trim() || node?.title?.trim() || cached?.title?.trim() || "" };
+}

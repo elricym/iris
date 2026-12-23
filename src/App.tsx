@@ -5,8 +5,6 @@ import {
   ArrowLeft,
   Asterisk,
   BookOpen,
-  Bookmark,
-  BookmarkMinus,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -111,7 +109,8 @@ import { NotionSidebarTree } from "./components/NotionSidebarTree";
 import { NotionPageView } from "./components/NotionPageView";
 import { NotionMountPicker } from "./components/NotionMountPicker";
 import { NotionImportDialog } from "./components/NotionImportDialog";
-import { describeNotionBookmark, notionBookmarkKey, notionBookmarkProblem, parseNotionBookmark } from "./lib/notionBookmarks";
+import { describeNotionBookmark, notionBookmarkKey, notionBookmarkProblem, notionTopbarBookmark, parseNotionBookmark, type LoadedNotionPage } from "./lib/notionBookmarks";
+import { BookmarkToggle } from "./components/BookmarkToggle";
 import { importRequest, importSummary, repoFolders, type NotionImportForm, type NotionImportTarget } from "./lib/notionImport";
 import { removeMount } from "./lib/notionMounts";
 import { connectionChanged } from "./lib/notionTree";
@@ -391,6 +390,8 @@ export function App() {
   // A Notion page open in the main pane (read-only); like the overview it sits
   // above the documents, which stay mounted behind it.
   const [notionView, setNotionView] = useState<string | null>(null);
+  // The page NotionPageView last loaded: the top bar's bookmark uses its title and kind.
+  const [notionLoaded, setNotionLoaded] = useState<LoadedNotionPage | null>(null);
   // Every navigation goes through here (open a file, switch context, the
   // overview…), so it also leaves the Notion page.
   const setOverviewOpen = useCallback((open: boolean) => {
@@ -2085,6 +2086,10 @@ export function App() {
     [notionSidebar, bookmarkVersion]
   );
   const isNotionBookmarked = useCallback((id: string) => bookmarks.includes(notionBookmarkKey(id)), [bookmarks]);
+  // The top bar's bookmark for the open Notion page (same place as a file's).
+  const notionBookmarkTarget = notionView
+    ? notionTopbarBookmark(notionView, activeRootDir, notionSidebar, notionLoaded, reading.notionTitle(notionView))
+    : null;
   const rememberNotionTitle = useCallback((id: string, title: string) => {
     if (reading.rememberNotionTitle(id, title, notionSidebarRef.current?.scopeKey || undefined)) setBookmarkVersion((v) => v + 1);
   }, []);
@@ -3857,6 +3862,26 @@ export function App() {
                   <ArrowLeft size={16} />
                 </button>
                 <span className="mode-badge notion">{tr("Notion · 只读")}</span>
+                {notionBookmarkTarget ? (
+                  <BookmarkToggle
+                    active={isNotionBookmarked(notionView)}
+                    onToggle={(trigger) => {
+                      const added = toggleNotionBookmark(notionView, notionBookmarkTarget.title);
+                      setFolderPicker(added ? { root: activeRootDir, path: notionBookmarkKey(notionView), anchor: anchorBelow(trigger) } : null);
+                    }}
+                  />
+                ) : null}
+                {folderPicker && folderPicker.root === activeRootDir && folderPicker.path === notionBookmarkKey(notionView) && isNotionBookmarked(notionView) ? (
+                  <BookmarkFolderPicker
+                    root={folderPicker.root}
+                    path={folderPicker.path}
+                    folders={bookmarkFolders}
+                    anchor={folderPicker.anchor}
+                    heading={tr("已添加书签，选择文件夹")}
+                    onClose={() => setFolderPicker(null)}
+                    onChanged={() => setBookmarkVersion((v) => v + 1)}
+                  />
+                ) : null}
                 <div className="breadcrumb" title={notionSidebar?.nodes[notionView]?.title}>
                   <strong>{notionSidebar?.nodes[notionView]?.title || tr("无标题")}</strong>
                   {notionSidebar?.workspaceName ? <span className="breadcrumb-folder">{notionSidebar.workspaceName}</span> : null}
@@ -3876,18 +3901,14 @@ export function App() {
                   {isEditableTask ? tr("草稿") : isExternalAgent ? tr("Agent 草稿") : isGitRepo ? tr("主分支") : tr("本地文件夹")}
                 </span>
                 {activeFile && (
-                  <button className={`icon-btn no-drag bookmark-toggle ${bookmarked ? "is-active" : ""}`}
-                    aria-label={tr("书签")} aria-pressed={bookmarked}
-                    title={bookmarked ? tr("取消书签") : tr("添加书签")}
-                    aria-haspopup="menu"
-                    onClick={(e) => {
+                  <BookmarkToggle
+                    active={bookmarked}
+                    onToggle={(trigger) => {
                       toggleBookmark(activeFile);
                       setFolderPicker(bookmarked ? null
-                        : { root: activeRootDir, path: activeFile, anchor: anchorBelow(e.currentTarget) });
-                    }}>
-                    <Bookmark size={16} fill={bookmarked ? "currentColor" : "none"} />
-                    {bookmarked && <BookmarkMinus size={16} aria-hidden="true" />}
-                  </button>
+                        : { root: activeRootDir, path: activeFile, anchor: anchorBelow(trigger) });
+                    }}
+                  />
                 )}
                 {folderPicker && bookmarked && folderPicker.root === activeRootDir && folderPicker.path === activeFile && (
                   <BookmarkFolderPicker
@@ -4187,34 +4208,13 @@ export function App() {
             onOpenExternalURL={handleOpenExternalURL}
             onNotify={notify}
             onLoaded={(page) => {
+              setNotionLoaded({ id: page.id, title: page.title, kind: page.kind });
               if (isNotionBookmarked(page.id)) rememberNotionTitle(page.id, page.title);
             }}
-            bookmark={
-              activeRootDir
-                ? {
-                    active: isNotionBookmarked(notionView),
-                    onToggle: (title, trigger) => {
-                      const added = toggleNotionBookmark(notionView, title);
-                      setFolderPicker(added ? { root: activeRootDir, path: notionBookmarkKey(notionView), anchor: anchorBelow(trigger) } : null);
-                    },
-                  }
-                : undefined
-            }
             importAction={{
               blockedReason: notionImportBlocked,
               onImport: (title, hasChildren) => openNotionImport({ id: notionView, kind: "page", title, hasChildren }),
             }}
-          />
-        ) : null}
-        {notionView && folderPicker && folderPicker.root === activeRootDir && folderPicker.path === notionBookmarkKey(notionView) && isNotionBookmarked(notionView) ? (
-          <BookmarkFolderPicker
-            root={folderPicker.root}
-            path={folderPicker.path}
-            folders={bookmarkFolders}
-            anchor={folderPicker.anchor}
-            heading={tr("已添加书签，选择文件夹")}
-            onClose={() => setFolderPicker(null)}
-            onChanged={() => setBookmarkVersion((v) => v + 1)}
           />
         ) : null}
         {/* Keep editor history, scroll and running conversations mounted behind the overview. */}
