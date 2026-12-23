@@ -3,9 +3,10 @@ import { tr, getLocale } from "../i18n";
 import type { MarkdownEditStart } from "../hooks/useMarkdownMode";
 import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
 import { annotationLayer, syncAnnotations } from "../lib/annotationMarks";
-import React, { useEffect, useImperativeHandle, useRef } from "react";
-import { EditorState, Transaction, Range } from "@codemirror/state";
+import React, { useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
+import { EditorState, StateField, Transaction, Range, type Text } from "@codemirror/state";
 import {
+  BlockType,
   Decoration,
   DecorationSet,
   EditorView,
@@ -14,6 +15,8 @@ import {
   WidgetType,
   keymap,
 } from "@codemirror/view";
+import { frontmatterFoldEnd, frontmatterPreview, parseFrontmatter } from "../lib/frontmatter";
+import { focusWithoutScroll, initialCursor, scrollTopFor, topAnchor, type ScrollAnchor } from "../lib/scrollAnchor";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
@@ -167,6 +170,159 @@ class CheckboxWidget extends WidgetType {
   }
 }
 
+// ---- YAML frontmatter: folded into one bar the height of the reader's ----
+
+export interface FrontmatterFold {
+  /** Last line of the fold (the closing fence, or the blank lines after it). */
+  lastLine: number;
+  /** End offset of the fold. */
+  to: number;
+  /** Where the body starts. */
+  bodyStart: number;
+  count: number;
+  preview: string;
+}
+
+const foldCache = new WeakMap<Text, FrontmatterFold | null>();
+
+/** The frontmatter fold of a document, or null (cached per document version). */
+export function frontmatterFold(doc: Text): FrontmatterFold | null {
+  const cached = foldCache.get(doc);
+  if (cached !== undefined) return cached;
+  let fold: FrontmatterFold | null = null;
+  if (doc.length >= 3 && doc.sliceString(0, 3) === "---") {
+    const head = doc.sliceString(0, Math.min(doc.length, 32768));
+    const fm = parseFrontmatter(head);
+    if (fm) {
+      const bodyStart = frontmatterFoldEnd(head, fm);
+      const to = Math.max(fm.fenceEnd, bodyStart - 1);
+      fold = {
+        lastLine: doc.lineAt(to).number,
+        to,
+        bodyStart,
+        count: fm.fields.length,
+        preview: frontmatterPreview(fm.fields),
+      };
+    }
+  }
+  foldCache.set(doc, fold);
+  return fold;
+}
+
+/** Folded unless a cursor or selection touches the frontmatter. */
+export function frontmatterFolded(fold: FrontmatterFold, ranges: readonly { from: number; to: number }[]): boolean {
+  return ranges.every((r) => r.from > fold.to);
+}
+
+class FrontmatterWidget extends WidgetType {
+  readonly locale = getLocale();
+  constructor(
+    readonly count: number,
+    readonly preview: string
+  ) {
+    super();
+  }
+
+  eq(other: FrontmatterWidget) {
+    return other.locale === this.locale && other.count === this.count && other.preview === this.preview;
+  }
+
+  toDOM(view: EditorView) {
+    // Same classes and box as the reader's collapsed bar (MarkdownReader's FrontmatterBar).
+    const wrap = document.createElement("div");
+    wrap.className = "md-frontmatter cm-lp-frontmatter-fold";
+    const bar = document.createElement("div");
+    bar.className = "md-frontmatter-summary";
+    bar.title = tr("点击编辑文档属性");
+    bar.setAttribute("aria-label", tr("文档属性（{0} 项）", this.count));
+    const label = document.createElement("span");
+    label.className = "md-frontmatter-label";
+    label.textContent = tr("文档属性");
+    const count = document.createElement("span");
+    count.className = "md-frontmatter-count";
+    count.textContent = String(this.count);
+    const preview = document.createElement("span");
+    preview.className = "md-frontmatter-preview";
+    preview.textContent = this.preview;
+    bar.append(label, count, preview);
+    wrap.appendChild(bar);
+    bar.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      const doc = view.state.doc;
+      view.dispatch({ selection: { anchor: doc.line(Math.min(2, doc.lines)).to } });
+      view.focus();
+    });
+    return wrap;
+  }
+
+  ignoreEvent() {
+    return true;
+  }
+}
+
+function frontmatterDecorations(state: EditorState): DecorationSet {
+  const fold = frontmatterFold(state.doc);
+  if (!fold) return Decoration.none;
+  if (frontmatterFolded(fold, state.selection.ranges)) {
+    return Decoration.set(
+      Decoration.replace({ widget: new FrontmatterWidget(fold.count, fold.preview), block: true }).range(0, fold.to)
+    );
+  }
+  const lines: Range<Decoration>[] = [];
+  for (let ln = 1; ln <= fold.lastLine; ln++) {
+    lines.push(Decoration.line({ class: "cm-lp-frontmatter" }).range(state.doc.line(ln).from));
+  }
+  return Decoration.set(lines);
+}
+
+// Block widgets must come from state, not from a view plugin.
+export const frontmatterField = StateField.define<DecorationSet>({
+  create: frontmatterDecorations,
+  update: (deco, tr) => (tr.docChanged || tr.selection ? frontmatterDecorations(tr.state) : deco),
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+// ---- Image-only lines show the image, as the reader does ----
+
+const IMAGE_LINE = /^\s*!\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\s*\)\s*$/;
+
+/** The image an image-only Markdown line shows, if its source is one the editor may load. */
+export function imageOnlyLine(text: string): { alt: string; src: string } | null {
+  const m = IMAGE_LINE.exec(text);
+  if (!m) return null;
+  const src = m[2] ?? "";
+  if (/^[a-z][a-z0-9+.-]*:/i.test(src) && !/^(https?:|file:|data:image\/)/i.test(src)) return null;
+  return { alt: m[1] ?? "", src };
+}
+
+class ImageWidget extends WidgetType {
+  constructor(
+    readonly src: string,
+    readonly alt: string
+  ) {
+    super();
+  }
+
+  eq(other: ImageWidget) {
+    return other.src === this.src && other.alt === this.alt;
+  }
+
+  toDOM(view: EditorView) {
+    const img = document.createElement("img");
+    img.className = "cm-lp-image";
+    img.src = this.src;
+    img.alt = this.alt;
+    img.decoding = "async";
+    img.addEventListener("load", () => view.requestMeasure());
+    return img;
+  }
+
+  // Clicking the image puts the cursor on its line, which shows the source.
+  ignoreEvent() {
+    return false;
+  }
+}
+
 /**
  * Obsidian-style Live Preview plugin for CodeMirror 6:
  * - On lines WITHOUT the cursor/selection: hides Markdown syntax markers (#..####, **, *, `, ~~, [ ])
@@ -205,13 +361,15 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
   }
 
   let inFence = false;
+  // The frontmatter is decorated by frontmatterField (folded or as YAML).
+  const fmLast = frontmatterFold(doc)?.lastLine ?? 0;
 
   for (const { from, to } of view.visibleRanges) {
-    const firstLine = doc.lineAt(from).number;
+    const firstLine = Math.max(doc.lineAt(from).number, fmLast + 1);
     const lastLine = doc.lineAt(to).number;
 
     inFence = false;
-    for (let ln = 1; ln < firstLine; ln++) {
+    for (let ln = fmLast + 1; ln < firstLine; ln++) {
       const t = doc.line(ln).text.trimStart();
       if (t.startsWith("```") || t.startsWith("~~~")) inFence = !inFence;
     }
@@ -248,6 +406,14 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
       }
       if (inFence) {
         ranges.push(Decoration.line({ class: "cm-lp-codeblock" }).range(line.from));
+        continue;
+      }
+
+      // An image on a line of its own shows the image (as tall as in the reader)
+      // instead of a long ![…](assets/…) link that wraps over several lines.
+      const image = !isActive ? imageOnlyLine(text) : null;
+      if (image) {
+        ranges.push(Decoration.replace({ widget: new ImageWidget(image.src, image.alt) }).range(line.from, line.to));
         continue;
       }
 
@@ -592,6 +758,41 @@ const livePreviewPlugin = ViewPlugin.fromClass(
   }
 );
 
+/**
+ * Scrolls the editor so the anchor's text sits `delta` px below the top edge:
+ * an estimate right away (so the first frame is already in place), then
+ * CodeMirror's exact alignment on its first measure, which also runs before
+ * the browser paints.
+ */
+function anchorEditor(view: EditorView, host: HTMLElement, anchor: ScrollAnchor) {
+  if (anchor.atTop) {
+    host.scrollTop = 0;
+    return;
+  }
+  const pos = Math.min(Math.max(0, anchor.pos), view.state.doc.length);
+  const block = view.lineBlockAt(pos);
+  host.scrollTop = scrollTopFor(host.scrollTop, view.documentTop + block.top, host.getBoundingClientRect().top, anchor.delta);
+  view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: "start", yMargin: anchor.delta }) });
+}
+
+/** The editor's first visible text as a source position (see ScrollAnchor). */
+function editorScrollAnchor(view: EditorView, host: HTMLElement): ScrollAnchor {
+  const ratio = host.scrollHeight > host.clientHeight ? host.scrollTop / (host.scrollHeight - host.clientHeight) : 0;
+  if (host.scrollTop < 1) return { ...topAnchor(), ratio };
+  const edge = host.getBoundingClientRect().top;
+  const block = view.lineBlockAtHeight(edge - view.documentTop);
+  let pos = block.from;
+  if (block.type === BlockType.Text && view.documentTop + block.top < edge - 1) {
+    // A wrapped line straddling the edge: its first visible visual line.
+    const left = view.contentDOM.getBoundingClientRect().left;
+    const hit = view.posAtCoords({ x: left + 1, y: edge + 1 }, false);
+    if (hit >= block.from && hit <= block.to) pos = hit;
+  }
+  const coords = block.type === BlockType.Text ? view.coordsAtPos(pos, 1) : null;
+  const top = coords ? coords.top : view.documentTop + block.top;
+  return { pos, delta: top - edge, atTop: false, ratio };
+}
+
 export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEditorProps>(
   function MarkdownEditor(
     { notes, onAI, start, onFinish, value, fileKey, onChange, onSaveNow, onWikiLink, onOpenExternalURL, onRelativeLink },
@@ -654,6 +855,18 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
     };
 
     useImperativeHandle(ref, () => ({
+      getScrollAnchor() {
+        const view = viewRef.current;
+        const host = hostRef.current;
+        return view && host ? editorScrollAnchor(view, host) : null;
+      },
+      setScrollAnchor(anchor: ScrollAnchor) {
+        const view = viewRef.current;
+        const host = hostRef.current;
+        if (!view || !host) return false;
+        anchorEditor(view, host, anchor);
+        return true;
+      },
       scrollToHeading(heading: OutlineHeading) {
         jumpToLine(heading.lineNumber, true);
       },
@@ -675,7 +888,9 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
       },
     }));
 
-    useEffect(() => {
+    // A layout effect: the editor is created, scrolled and focused before the
+    // browser paints it, so 开始编辑 never shows a frame at the top of the file.
+    useLayoutEffect(() => {
       const parent = hostRef.current;
       if (!parent) return;
 
@@ -726,9 +941,12 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
         },
       });
 
+      // CodeMirror stores "\n" line breaks; anchors use the same offsets.
+      const docText = value.replace(/\r\n?/g, "\n");
+      const cursor = initialCursor(docText, start.anchor);
       const state = EditorState.create({
         doc: value,
-        selection: start.span ? { anchor: start.span.from, head: start.span.to } : undefined,
+        selection: start.span ? { anchor: start.span.from, head: start.span.to } : { anchor: cursor },
         extensions: [
           language,
           history(),
@@ -745,6 +963,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
           markdown({ base: markdownLanguage, codeLanguages: languages }),
           syntaxHighlighting(editorialHighlight),
           EditorView.lineWrapping,
+          frontmatterField,
           livePreviewPlugin,
           annotationLayer,
           linkClickHandler,
@@ -760,21 +979,18 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
 
       const view = new EditorView({ state, parent });
       viewRef.current = view;
-      // Wait for the mounted view (including StrictMode's effect replay). A
-      // format chosen in the reader is the first undoable editor transaction.
-      queueMicrotask(() => {
-        if (viewRef.current !== view || view.state.doc !== state.doc) return;
-        if (start.format) view.dispatch(start.format);
-        if (start.span) {
-          view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: "center" }) });
-        } else if (start.ratio > 0) {
-          parent.scrollTop = start.ratio * (parent.scrollHeight - parent.clientHeight);
-          const rect = parent.getBoundingClientRect();
-          const pos = view.posAtCoords({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }, false);
-          view.dispatch({ selection: { anchor: pos } });
-        }
-        view.focus();
-      });
+      // A format chosen in the reader is the first undoable editor transaction.
+      if (start.format) view.dispatch(start.format);
+      if (start.span) {
+        view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head, { y: "center" }) });
+      } else if (start.anchor && !start.anchor.atTop) {
+        anchorEditor(view, parent, start.anchor);
+      } else if (!start.anchor && start.ratio > 0) {
+        parent.scrollTop = start.ratio * (parent.scrollHeight - parent.clientHeight);
+      } else {
+        parent.scrollTop = 0;
+      }
+      focusWithoutScroll(view, parent);
 
       return () => {
         view.destroy();
@@ -801,7 +1017,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
 
     return (
       <>
-        <div ref={hostRef} className="cm-editor-host scroller doc-enter" />
+        <div ref={hostRef} className="cm-editor-host scroller" />
         <SelectionToolbar key={fileKey} host={hostRef} editor={viewRef} notes={notes} onAI={onAI} />
       </>
     );

@@ -10,8 +10,10 @@ import {
   describeNotionBookmark,
   notionBookmarkKey,
   notionBookmarkProblem,
+  notionTopbarBookmark,
   parseNotionBookmark,
 } from "../src/lib/notionBookmarks";
+import { BookmarkToggle } from "../src/components/BookmarkToggle";
 import { readingStore, type BookmarkFolder } from "../src/lib/reading";
 
 afterEach(() => setLocale("zh-CN"));
@@ -205,36 +207,56 @@ test("clicking a bookmark opens a Notion page in the reader and a file as a file
 
 const noop = () => {};
 
-test("the Notion reader bar offers bookmark and import like the file reader", () => {
+test("the Notion reader bar offers import but leaves the bookmark to the top bar", () => {
   const st = sidebar();
   const render = (props: Partial<Parameters<typeof NotionPageView>[0]>) =>
     renderToStaticMarkup(<NotionPageView pageId={id(1)} sidebar={st} onOpenPage={noop} onOpenExternalURL={noop} onNotify={noop} {...props} />);
 
-  const off = render({ bookmark: { active: false, onToggle: noop }, importAction: { onImport: noop } });
-  expect(off).toContain('class="icon-btn bookmark-toggle "');
-  expect(off).toContain('aria-pressed="false"');
-  expect(off).toContain('title="添加书签"');
-  expect(off).toContain("导入到仓库");
-  expect(off).toContain('title="把这个页面导入为仓库中的 Markdown 文件"');
+  const bar = render({ importAction: { onImport: noop } });
+  expect(bar).not.toContain("bookmark-toggle");
+  expect(bar).toContain("导入到仓库");
+  expect(bar).toContain('title="把这个页面导入为仓库中的 Markdown 文件"');
+  expect(bar).toContain("刷新页面");
+  expect(render({})).not.toContain("导入到仓库");
 
-  const on = render({ bookmark: { active: true, onToggle: noop } });
-  expect(on).toContain("bookmark-toggle is-active");
-  expect(on).toContain('title="取消书签"');
-  expect(on).not.toContain("导入到仓库");
-
-  // Without a knowledge base: no bookmark button, import explains why.
+  // Without a knowledge base, import explains why.
   const welcome = render({ importAction: { onImport: noop, blockedReason: "请先打开一个本地知识库" } });
-  expect(welcome).not.toContain("bookmark-toggle");
   expect(welcome).toContain('aria-disabled="true"');
   expect(welcome).toContain('title="请先打开一个本地知识库"');
 
-  // A database never gets either.
+  // A database never offers import.
   const db = renderToStaticMarkup(
     <NotionPageView pageId={id(5)} sidebar={sidebar({}, [node(5, "Tasks", { kind: "database" })])} onOpenPage={noop} onOpenExternalURL={noop} onNotify={noop}
-      bookmark={{ active: false, onToggle: noop }} importAction={{ onImport: noop }} />
+      importAction={{ onImport: noop }} />
   );
-  expect(db).not.toContain("bookmark-toggle");
   expect(db).not.toContain("导入到仓库");
+});
+
+test("files and Notion pages share one top-bar bookmark button", () => {
+  const off = renderToStaticMarkup(<BookmarkToggle active={false} onToggle={noop} />);
+  expect(off).toContain('class="icon-btn no-drag bookmark-toggle "');
+  expect(off).toContain('aria-pressed="false"');
+  expect(off).toContain('aria-haspopup="menu"');
+  expect(off).toContain('title="添加书签"');
+  const on = renderToStaticMarkup(<BookmarkToggle active onToggle={noop} />);
+  expect(on).toContain("bookmark-toggle is-active");
+  expect(on).toContain('title="取消书签"');
+});
+
+test("the top bar bookmarks a Notion page only in a knowledge base, never a database, with the freshest title", () => {
+  const st = sidebar({}, [node(1, "Sidebar title"), node(5, "Tasks", { kind: "database" }), node(6, "")]);
+  const loaded = { id: id(1), title: "Loaded title", kind: "page" };
+  expect(notionTopbarBookmark(id(1), "/kb", st, loaded, null)).toEqual({ title: "Loaded title" });
+  // A stale load of another page is ignored; dashed ids match.
+  const dashed = `${id(1).slice(0, 8)}-${id(1).slice(8, 12)}-${id(1).slice(12, 16)}-${id(1).slice(16, 20)}-${id(1).slice(20)}`;
+  expect(notionTopbarBookmark(dashed, "/kb", st, { ...loaded, id: id(2) }, null)).toEqual({ title: "Sidebar title" });
+  expect(notionTopbarBookmark(id(6), "/kb", st, null, { title: "Remembered", scope: "scope-a" })).toEqual({ title: "Remembered" });
+  expect(notionTopbarBookmark(id(7), "/kb", st, null, null)).toEqual({ title: "" });
+
+  expect(notionTopbarBookmark(id(1), "", st, loaded, null)).toBeNull(); // welcome page
+  expect(notionTopbarBookmark(id(5), "/kb", st, null, null)).toBeNull(); // database in the sidebar
+  expect(notionTopbarBookmark(id(7), "/kb", st, { id: id(7), title: "DB", kind: "database" }, null)).toBeNull();
+  expect(notionTopbarBookmark("not-an-id", "/kb", st, null, null)).toBeNull();
 });
 
 test("tree rows: pages bookmark and import, databases only import entries", () => {

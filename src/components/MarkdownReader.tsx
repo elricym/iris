@@ -1,4 +1,7 @@
-import { readerLineTarget } from "../lib/readerNotes";
+import { readerLineTarget, readerPositionTop, readerScrollAnchor } from "../lib/readerNotes";
+import { tr } from "../i18n";
+import { frontmatterPreview, parseFrontmatter, type Frontmatter } from "../lib/frontmatter";
+import { scrollTopFor, type ScrollAnchor } from "../lib/scrollAnchor";
 import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
 import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { marked, Renderer, type Token, type Tokens, type TokensList } from "marked";
@@ -16,6 +19,10 @@ export interface DocumentScrollHandle {
   scrollToLine?: (line: number) => void;
   getScrollRatio: () => number;
   setScrollRatio: (ratio: number) => void;
+  /** The first visible text as a source position (reader ↔ editor hand-off). */
+  getScrollAnchor?: () => ScrollAnchor | null;
+  /** Scrolls so the anchor's text sits where it was; false when it can't be located. */
+  setScrollAnchor?: (anchor: ScrollAnchor) => boolean;
 }
 
 interface MarkdownReaderProps {
@@ -24,6 +31,8 @@ interface MarkdownReaderProps {
   onWikiLink: (target: string) => void;
   onOpenExternalURL: (url: string) => void;
   onRelativeLink?: (href: string) => void;
+  /** Fade in on mount; off when returning from editing the same file. */
+  animateEnter?: boolean;
 }
 
 export function slugifyHeading(text: string): string {
@@ -38,7 +47,8 @@ export function extractOutline(md: string): OutlineHeading[] {
   const headings: OutlineHeading[] = [];
   let inFence = false;
   const lines = md.split("\n");
-  for (let i = 0; i < lines.length; i++) {
+  // YAML frontmatter (and its `# comments`) is not part of the document.
+  for (let i = parseFrontmatter(md)?.endLine ?? 0; i < lines.length; i++) {
     const trimmed = (lines[i] ?? "").trim();
     if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
       inFence = !inFence;
@@ -169,6 +179,30 @@ function parseTokensToSegments(
   return segments;
 }
 
+/** YAML frontmatter as one compact bar, collapsed by default. */
+export function FrontmatterBar({ frontmatter }: { frontmatter: Frontmatter }) {
+  const { fields } = frontmatter;
+  return (
+    <details className="md-frontmatter">
+      <summary className="md-frontmatter-summary" aria-label={tr("文档属性（{0} 项）", fields.length)}>
+        <span className="md-frontmatter-label">{tr("文档属性")}</span>
+        <span className="md-frontmatter-count">{fields.length}</span>
+        <span className="md-frontmatter-preview">{frontmatterPreview(fields)}</span>
+      </summary>
+      {fields.length > 0 ? (
+        <dl className="md-frontmatter-fields">
+          {fields.map((f, i) => (
+            <React.Fragment key={`${f.key}-${i}`}>
+              <dt>{f.key}</dt>
+              <dd>{f.value}</dd>
+            </React.Fragment>
+          ))}
+        </dl>
+      ) : null}
+    </details>
+  );
+}
+
 function renderSegments(segments: RenderedSegment[], keyPrefix = "seg"): React.ReactNode {
   return segments.map((seg, idx) => {
     const key = `${keyPrefix}-${idx}`;
@@ -202,9 +236,28 @@ function renderSegments(segments: RenderedSegment[], keyPrefix = "seg"): React.R
  * while keeping heading IDs deterministic for outline navigation and native text selection.
  */
 export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownReaderProps>(
-  function MarkdownReader({ annotationProps, content, onWikiLink, onOpenExternalURL, onRelativeLink }, ref) {
+  function MarkdownReader({ annotationProps, content, onWikiLink, onOpenExternalURL, onRelativeLink, animateEnter = true }, ref) {
     const scrollRef = useRef<HTMLDivElement>(null);
     const [lightbox, setLightbox] = useState<ReaderImage | null>(null);
+    // Decided once per mount, so typing-driven re-renders never restart it.
+    const [enterClass] = useState(animateEnter ? " doc-enter" : "");
+    const frontmatter = useMemo(() => parseFrontmatter(content), [content]);
+    const stopReanchor = useRef<(() => void) | null>(null);
+    useEffect(() => () => stopReanchor.current?.(), []);
+
+    // Puts the anchor's text back where it was; returns false if it isn't rendered.
+    const applyAnchor = (anchor: ScrollAnchor) => {
+      const el = scrollRef.current;
+      if (!el) return false;
+      if (anchor.atTop) {
+        el.scrollTop = 0;
+        return true;
+      }
+      const top = readerPositionTop(el, content, anchor.pos);
+      if (top === null) return false;
+      el.scrollTop = scrollTopFor(el.scrollTop, top, el.getBoundingClientRect().top, anchor.delta);
+      return true;
+    };
 
     const scrollToElement = (el: HTMLElement) => {
       const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -275,11 +328,38 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
         if (!el || el.scrollHeight <= el.clientHeight) return;
         el.scrollTop = Math.max(0, Math.min(1, ratio)) * (el.scrollHeight - el.clientHeight);
       },
+      getScrollAnchor() {
+        const el = scrollRef.current;
+        if (!el) return null;
+        const found = readerScrollAnchor(el, content);
+        const ratio = el.scrollHeight > el.clientHeight ? el.scrollTop / (el.scrollHeight - el.clientHeight) : 0;
+        return found ? { ...found, ratio } : null;
+      },
+      setScrollAnchor(anchor: ScrollAnchor) {
+        const el = scrollRef.current;
+        if (!el || !applyAnchor(anchor)) return false;
+        // Images above the anchor may still be loading: keep the text in place
+        // as they size themselves, until the reader is scrolled or touched.
+        stopReanchor.current?.();
+        const onLoad = () => applyAnchor(anchor);
+        const stop = () => {
+          window.clearTimeout(timer);
+          el.removeEventListener("load", onLoad, true);
+          for (const type of ["wheel", "pointerdown", "keydown", "touchstart"]) el.removeEventListener(type, stop);
+          stopReanchor.current = null;
+        };
+        const timer = window.setTimeout(stop, 1500);
+        el.addEventListener("load", onLoad, true);
+        for (const type of ["wheel", "pointerdown", "keydown", "touchstart"]) el.addEventListener(type, stop, { passive: true });
+        stopReanchor.current = stop;
+        return true;
+      },
     }));
 
     const segments = useMemo(() => {
       // Protect fenced code blocks and inline backtick code spans before converting [[WikiLink]]
-      const parts = content.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g);
+      const body = frontmatter ? content.slice(frontmatter.end) : content;
+      const parts = body.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g);
       const transformed = parts
         .map((part, idx) => {
           if (idx % 2 === 1) return part;
@@ -318,7 +398,7 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
 
       const tokens = marked.lexer(transformed, { gfm: true, breaks: false });
       return parseTokensToSegments(tokens, tokens.links, renderer);
-    }, [content]);
+    }, [content, frontmatter]);
 
     useEffect(() => {
       const root = scrollRef.current;
@@ -385,9 +465,10 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
 
     return (
       <>
-        <div ref={scrollRef} className="document-scroll scroller doc-enter">
+        <div ref={scrollRef} className={`document-scroll scroller${enterClass}`}>
           <div className="document-measure">
             <article className="markdown-prose" onClick={handleClick} onKeyDown={handleKeyDown}>
+              {frontmatter ? <FrontmatterBar frontmatter={frontmatter} /> : null}
               {renderSegments(segments)}
             </article>
           </div>

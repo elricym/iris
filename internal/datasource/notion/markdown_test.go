@@ -58,7 +58,7 @@ func TestNormalizeMCPMarkdown(t *testing.T) {
 		"\nRight column text\n",
 		"- parent item\n\t- nested item\n\t\tdeep continuation",
 		"Toggle paragraph\nToggle child is not code",
-		"<summary>More</summary>\n\nHidden **text**\n\n</details>",
+		"- **More**\n\n\tHidden **text**",
 		"```go\nfunc main() {\n\tprintln(1)\n}\n```",
 		"![Diagram](https://files.example/a.png)",
 		"[https://files.example/spec.pdf](https://files.example/spec.pdf)",
@@ -67,7 +67,7 @@ func TestNormalizeMCPMarkdown(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	for _, bad := range []string{"<page", "<database", "<mention", "<span", "<columns", "<column>", "<callout", "<empty-block", "{color=", "{toggle=", "<unknown", "\n\n\n"} {
+	for _, bad := range []string{"<page", "<database", "<mention", "<span", "<columns", "<column>", "<callout", "<empty-block", "{color=", "{toggle=", "<unknown", "<details", "<summary", "\n\n\n"} {
 		if strings.Contains(got, bad) {
 			t.Errorf("leftover %q in:\n%s", bad, got)
 		}
@@ -161,7 +161,7 @@ func TestRESTRenderPage(t *testing.T) {
 		"- First\n\n    - Nested\n- Second",
 		"1. One\n2. Two",
 		"- [x] Done",
-		"<details>\n<summary>Details</summary>\n\nInside toggle\n\n</details>",
+		"- **Details**\n\n    Inside toggle",
 		"> ⚠️ Heads up",
 		"```go\nx := 1\n```",
 		"| A | B\\|C |\n| --- | --- |\n| 1 | 2 |",

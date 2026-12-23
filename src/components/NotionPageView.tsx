@@ -1,6 +1,6 @@
 import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Bookmark, BookmarkMinus, Download, ExternalLink, RefreshCw } from "lucide-react";
+import { ArrowLeft, Download, ExternalLink, RefreshCw } from "lucide-react";
 import { AppService, type NotionPage, type NotionSidebarState } from "../mygo";
 import { MarkdownReader, type DocumentScrollHandle } from "./MarkdownReader";
 import type { Notify } from "../lib/notify";
@@ -23,17 +23,15 @@ export interface NotionPageViewProps {
   /** Shows a back button (the page is open without a knowledge base around it). */
   onClose?: () => void;
   /**
-   * The bookmark button (only with a knowledge base: bookmarks belong to a
-   * worktree). onToggle gets the page title and the button, to anchor the
-   * folder menu after adding.
-   */
-  bookmark?: { active: boolean; onToggle: (title: string, trigger: HTMLElement) => void };
-  /**
    * "导入到仓库". blockedReason disables it with an explanation (no
    * knowledge base open).
    */
   importAction?: { onImport: (title: string, hasChildren: boolean) => void; blockedReason?: string };
-  /** A page was read (its title is remembered for bookmarks). */
+  /**
+   * A page was read: its title is remembered for bookmarks, and the top bar's
+   * bookmark button (App, next to the mode badge, as for a file) uses its
+   * title and kind.
+   */
   onLoaded?: (page: NotionPage) => void;
 }
 
@@ -47,7 +45,7 @@ function errorText(err: unknown): string {
  * and a link to the page in Notion. Only the latest request for the latest
  * page may land, so switching pages (or leaving) never shows a stale page.
  */
-export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL, onNotify, jump, onClose, bookmark, importAction, onLoaded }: NotionPageViewProps) {
+export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL, onNotify, jump, onClose, importAction, onLoaded }: NotionPageViewProps) {
   useLocale();
   const readerRef = useRef<DocumentScrollHandle>(null);
   const appliedJump = useRef(0);
@@ -152,20 +150,6 @@ export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL,
           {syncedAt ? <span>{syncedAgo(syncedAt, now)}</span> : null}
         </span>
         <span className="notion-view-spacer" />
-        {bookmark && isPage ? (
-          <button
-            type="button"
-            className={`icon-btn bookmark-toggle ${bookmark.active ? "is-active" : ""}`}
-            aria-label={tr("书签")}
-            aria-pressed={bookmark.active}
-            aria-haspopup="menu"
-            title={bookmark.active ? tr("取消书签") : tr("添加书签")}
-            onClick={(e) => bookmark.onToggle(title, e.currentTarget)}
-          >
-            <Bookmark size={16} fill={bookmark.active ? "currentColor" : "none"} aria-hidden="true" />
-            {bookmark.active && <BookmarkMinus size={16} aria-hidden="true" />}
-          </button>
-        ) : null}
         {importAction && isPage ? (
           <button
             type="button"
