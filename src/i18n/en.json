@@ -957,5 +957,8 @@
   "请填写仓库内的相对路径": "Enter a path relative to the repository",
   "跳过 {0} 项": "{0} {0:item|items} skipped",
   "选项": "Options",
-  "，": ", "
+  "，": ", ",
+  "文档属性（{0} 项）": "Document properties ({0})",
+  "点击编辑文档属性": "Click to edit the document properties",
+  "文档属性": "Properties"
 }

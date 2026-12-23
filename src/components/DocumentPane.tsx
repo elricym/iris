@@ -409,6 +409,11 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     [activeCodeLine, codeOutline, isMarkdownFile]
   );
 
+  // Switching between reading and editing the same file swaps views in place:
+  // the reader that comes back after editing does not fade in again.
+  const editedKeyRef = useRef("");
+  if (markdownMode.active) editedKeyRef.current = loadedKey;
+
   const markdownEditing = Boolean(markdownMode.active);
   const canEditMarkdown = Boolean(markdownMode.start);
 
@@ -627,6 +632,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
               annotationProps={{ ...annotationProps, onEdit: markdownMode.start }}
               ref={docScrollRef}
               content={content}
+              animateEnter={editedKeyRef.current !== loadedKey}
               onWikiLink={handlePaneWikiLink}
               onOpenExternalURL={onOpenExternalURL}
               onRelativeLink={handlePaneRelativeLink}

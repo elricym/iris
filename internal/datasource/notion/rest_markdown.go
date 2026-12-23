@@ -265,7 +265,16 @@ func (r *restRenderer) block(ctx context.Context, blk *restRenderBlock, depth, n
 		if err != nil {
 			return "", err
 		}
-		return "<details>\n<summary>" + text + "</summary>\n\n" + kids + "\n\n</details>", nil
+		// A toggle is a list item: its title in bold, its content nested
+		// under it (no <details> HTML in the reader or the editor).
+		head := "- " + wrapInline("**", text)
+		if strings.TrimSpace(text) == "" {
+			head = "-"
+		}
+		if kids == "" {
+			return head, nil
+		}
+		return head + "\n\n" + indentLines(kids, "    "), nil
 	case "quote", "callout":
 		body := text
 		if blk.Type == "callout" && c.Icon != nil && c.Icon.Emoji != "" {
@@ -353,7 +362,8 @@ func (r *restRenderer) table(ctx context.Context, blk *restRenderBlock) (string,
 	if width == 0 {
 		return "", nil
 	}
-	cell := strings.NewReplacer("|", `\|`, "\n", " ")
+	// A line break inside a cell (inlineMarkdown writes "  \n") stays a <br>.
+	cell := strings.NewReplacer("|", `\|`, "  \n", "<br>", "\n", "<br>")
 	line := func(cells []string) string {
 		for len(cells) < width {
 			cells = append(cells, "")
