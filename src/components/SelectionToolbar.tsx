@@ -35,7 +35,7 @@ import "./annotations.css";
 export interface NoteProps {
   onEdit?: StartEditing;
   notes: Notes;
-  onAI: (text: string) => void;
+  onAI?: (text: string) => void;
 }
 
 type Menu = "choose" | "tools" | "blocks" | "colors" | "link" | "comment";
@@ -520,7 +520,7 @@ export function SelectionToolbar({
               <i />
             </>
           )}
-          <button
+          {onAI && <button
             className="note-ai"
             onClick={() => {
               onAI(
@@ -533,7 +533,7 @@ export function SelectionToolbar({
           >
             <Sparkles />
             {view ? tr("AI 编辑") : tr("询问 AI")}
-          </button>
+          </button>}
         </>
       )}
       {menu === "colors" &&

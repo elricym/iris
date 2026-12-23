@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { EnvStatus } from "../src/mygo";
+import type { ProviderStatus } from "../src/mygo";
 import {
   basename,
   emptyPayload,
@@ -85,7 +85,7 @@ test("isEditableTarget", () => {
 
 test("pickDefaultRunner prefers the first available CLI", () => {
   const tool = (available: boolean) => ({ available, path: "", version: "" });
-  const env = { agy: tool(false), claude: tool(true), codex: tool(true), gemini: tool(false) } as unknown as EnvStatus;
+  const env = { agy: tool(false), claude: tool(true), codex: tool(true), gemini: tool(false) } as unknown as ProviderStatus;
   expect(pickDefaultRunner(env)).toBe("claude");
   expect(pickDefaultRunner(null)).toBe("agy");
 });

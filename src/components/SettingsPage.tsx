@@ -1,0 +1,362 @@
+import { tr, useLocale } from "../i18n";
+import React, { useEffect, useId, useRef } from "react";
+import { providerNames, providerIds, toggleProvider, type Plugins } from "../lib/plugins";
+import { getRunnerIcon } from "../lib/codeIcons";
+import { ArrowLeft, Palette, Database, Sparkles, Settings2 } from "lucide-react";
+import type { DefaultAppStatus, ProviderStatus } from "../mygo";
+import type { ProseSize, ProseWidth, Settings, ThemePref } from "../lib/settings";
+
+interface SettingsPageProps {
+  section: Section;
+  onNavigate: (section: Section) => void;
+  onClose: () => void;
+  plugins: Plugins;
+  onPlugins: (plugins: Plugins) => void;
+  busy: boolean;
+  running: boolean;
+  env: ProviderStatus | null;
+  children: React.ReactNode;
+  settings: Settings;
+  onChange: (next: Settings) => void;
+  defaultAppStatus?: DefaultAppStatus | null;
+  togglingDefaultApp?: boolean;
+  onRefreshDefaultApp?: () => void;
+  onToggleDefaultApp?: (enable: boolean) => void;
+}
+
+function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: Array<{ value: T; label: string; disabled?: boolean; title?: string }>;
+  onChange: (v: T) => void;
+}) {
+  const labelId = useId();
+  const enabled = options.filter((o) => !o.disabled);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (enabled.length === 0) return;
+    const idx = Math.max(
+      0,
+      enabled.findIndex((o) => o.value === value),
+    );
+    let next = -1;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (idx + 1) % enabled.length;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = (idx - 1 + enabled.length) % enabled.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = enabled.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    const target = enabled[next]!;
+    const group = e.currentTarget;
+    onChange(target.value);
+    requestAnimationFrame(() => group.querySelector<HTMLButtonElement>(`[data-value="${target.value}"]`)?.focus());
+  };
+
+  return (
+    <div className="settings-row">
+      <span className="settings-label" id={labelId}>
+        {label}
+      </span>
+      <div
+        className="segmented-control settings-seg"
+        role="radiogroup"
+        aria-labelledby={labelId}
+        onKeyDown={handleKeyDown}
+      >
+        {options.map((o) => (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            data-value={o.value}
+            tabIndex={value === o.value ? 0 : -1}
+            aria-checked={value === o.value}
+            className={`seg-btn ${value === o.value ? "active" : ""}`}
+            disabled={o.disabled}
+            title={o.title}
+            onClick={() => onChange(o.value)}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export type Section = "appearance" | "sources" | "ai";
+
+export function SettingsButton({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      className="icon-btn"
+      aria-label={tr("应用设置")}
+      title={`${tr("应用设置")} (⌘,)`}
+      onClick={onOpen}
+    >
+      <Settings2 size={15} />
+    </button>
+  );
+}
+
+function Toggle({
+  label,
+  hint,
+  checked,
+  disabled,
+  onToggle,
+  icon,
+}: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+  icon?: React.ReactNode;
+}) {
+  return (
+    <div className="settings-switch-row">
+      {icon}
+      <div className="settings-switch-text">
+        <strong>{label}</strong>
+        <span className="settings-hint">{hint}</span>
+      </div>
+      <button
+        type="button"
+        className={`settings-switch ${checked ? "is-on" : ""}`}
+        role="switch"
+        aria-label={label}
+        aria-checked={checked}
+        disabled={disabled}
+        onClick={onToggle}
+      >
+        <span className="settings-switch-thumb" />
+      </button>
+    </div>
+  );
+}
+
+export function SettingsPage({
+  settings,
+  onChange,
+  defaultAppStatus,
+  togglingDefaultApp,
+  onRefreshDefaultApp,
+  onToggleDefaultApp,
+  section,
+  onNavigate,
+  onClose,
+  plugins,
+  onPlugins,
+  busy,
+  running,
+  env,
+  children,
+}: SettingsPageProps) {
+  useLocale();
+  const defaultAppLabelId = useId();
+  const back = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement;
+    back.current?.focus();
+    return () => {
+      if (previous instanceof HTMLElement) previous.focus();
+    };
+  }, []);
+  useEffect(() => {
+    onRefreshDefaultApp?.();
+  }, [onRefreshDefaultApp]);
+  const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value });
+  const sections = [
+    { id: "appearance", label: tr("外观"), icon: Palette, hint: tr("调整界面语言和阅读体验。") },
+    { id: "sources", label: tr("数据源"), icon: Database, hint: tr("管理外部内容的连接和同步。") },
+    {
+      id: "ai",
+      label: tr("AI 提供方"),
+      icon: Sparkles,
+      hint: plugins.ai
+        ? tr("选择 Iris 可以调用的本地命令行工具。")
+        : tr("单独开启下方工具，或使用总开关启用所选工具。"),
+    },
+  ] as const;
+  const current = sections.find((item) => item.id === section)!;
+  return (
+    <div className="preferences-overlay" role="presentation">
+      <div className="preferences" role="dialog" aria-modal="true" aria-label={tr("应用设置")}>
+        <div className="drag-region preferences-strip" />
+        <nav aria-label={tr("应用设置")}>
+        <button ref={back} onClick={onClose}>
+          <ArrowLeft size={15} />
+          {tr("返回")}
+          <small>Esc</small>
+        </button>
+        <h2>{tr("应用设置")}</h2>
+        {sections.map(({ id, label, icon: Icon }) => (
+          <button key={id} aria-current={section === id ? "page" : undefined} onClick={() => onNavigate(id)}>
+            <Icon size={16} />
+            {label}
+          </button>
+        ))}
+        </nav>
+        <main key={section} className="scroller">
+        <div className="preferences-content">
+          <h1>{current.label}</h1>
+          <p>{current.hint}</p>
+          {section === "appearance" && (
+            <section>
+              <Segmented<Settings["language"]>
+                label={tr("语言")}
+                value={settings.language}
+                onChange={(v) => set("language", v)}
+                options={[
+                  { value: "auto", label: tr("跟随系统") },
+                  { value: "zh-CN", label: "简体中文" },
+                  { value: "en", label: "English" },
+                ]}
+              />
+              <Segmented<ThemePref>
+                label={tr("主题")}
+                value={settings.theme}
+                onChange={(v) => set("theme", v)}
+                options={[
+                  { value: "auto", label: tr("跟随系统") },
+                  { value: "light", label: tr("浅色") },
+                  { value: "dark", label: tr("深色") },
+                ]}
+              />
+              <Segmented<ProseSize>
+                label={tr("正文字号")}
+                value={settings.proseSize}
+                onChange={(v) => set("proseSize", v)}
+                options={[
+                  { value: "small", label: tr("小") },
+                  { value: "standard", label: tr("标准") },
+                  { value: "large", label: tr("大") },
+                ]}
+              />
+              <Segmented<ProseWidth>
+                label={tr("正文宽度")}
+                value={settings.proseWidth}
+                onChange={(v) => set("proseWidth", v)}
+                options={[
+                  { value: "narrow", label: tr("窄") },
+                  { value: "standard", label: tr("标准") },
+                  { value: "wide", label: tr("宽") },
+                ]}
+              />
+              {defaultAppStatus?.supported ? (
+                <>
+                  <div className="settings-divider" role="separator" />
+                  <div className="settings-row">
+                    <div className="settings-switch-row">
+                      <div className="settings-switch-text">
+                        <span className="settings-label" id={defaultAppLabelId}>
+                          {tr("将 Iris 设为默认应用")}
+                        </span>
+                        <span className="settings-hint">
+                          {defaultAppStatus.isDefault
+                            ? tr("适用于 Markdown、配置文件、纯文本、表格和常见源代码文件")
+                            : defaultAppStatus.currentHandlerName
+                              ? tr("当前默认应用：{0}", defaultAppStatus.currentHandlerName)
+                              : tr("适用于 Markdown、配置文件、纯文本、表格和常见源代码文件")}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(defaultAppStatus.isDefault)}
+                        aria-labelledby={defaultAppLabelId}
+                        className={`settings-switch ${defaultAppStatus.isDefault ? "is-on" : ""}`}
+                        disabled={!defaultAppStatus.canSet || togglingDefaultApp}
+                        title={
+                          defaultAppStatus.reason ||
+                          (defaultAppStatus.isDefault
+                            ? tr("恢复原有的默认应用设置")
+                            : tr("默认使用 Iris 打开 Markdown、配置文件、纯文本、表格和常见源代码文件"))
+                        }
+                        onClick={() => onToggleDefaultApp?.(!defaultAppStatus.isDefault)}
+                      >
+                        <span className="settings-switch-thumb" />
+                      </button>
+                    </div>
+                    {!defaultAppStatus.canSet && defaultAppStatus.reason ? (
+                      <span className="settings-hint">{defaultAppStatus.reason}</span>
+                    ) : null}
+                  </div>
+                </>
+              ) : null}
+            </section>
+          )}
+          {section === "sources" && (
+            <>
+              <section>
+                <Toggle
+                  label="Notion"
+                  checked={plugins.notion}
+                  disabled={busy}
+                  hint={tr("关闭会暂停同步并隐藏页面，保留登录信息和本地缓存。")}
+                  onToggle={() => onPlugins({ ...plugins, notion: !plugins.notion })}
+                />
+              </section>
+              {plugins.notion && children}
+            </>
+          )}
+          {section === "ai" && (
+            <>
+              <section>
+                <Toggle
+                  label={
+                    plugins.ai
+                      ? tr("启用 AI")
+                      : tr("启用 AI · {0}", plugins.providers.map((id) => providerNames[id]).join(" / "))
+                  }
+                  checked={plugins.ai}
+                  disabled={busy || running}
+                  hint={
+                    running
+                      ? tr("请等待当前 AI 任务结束后再修改。")
+                      : tr("允许编辑文档、整理资料、辅助合并，并读取所选工具的本地会话。")
+                  }
+                  onToggle={() => onPlugins({ ...plugins, ai: !plugins.ai })}
+                />
+              </section>
+              <section>
+                {providerIds.map((id) => {
+                  const Icon = getRunnerIcon(id);
+                  const selected = plugins.providers.includes(id);
+                  const tool = env?.[id];
+                  return (
+                    <Toggle
+                      key={id}
+                      icon={<Icon size={19} />}
+                      label={providerNames[id]}
+                      checked={plugins.ai && selected}
+                      hint={
+                        !plugins.ai || !selected
+                          ? tr("未启用")
+                          : !tool
+                            ? tr("正在检查…")
+                            : tool.available
+                              ? tool.path
+                              : tr("未检测到")
+                      }
+                      disabled={busy || running}
+                      onToggle={() => onPlugins(toggleProvider(plugins, id))}
+                    />
+                  );
+                })}
+              </section>
+            </>
+          )}
+        </div>
+        </main>
+      </div>
+    </div>
+  );
+}

@@ -15,7 +15,7 @@ import {
   sameMounts,
   toggleMount,
 } from "../src/lib/notionMounts";
-import { featureNotes } from "../src/components/ExternalSourcesDialog";
+import { featureNotes } from "../src/components/NotionSettings";
 import {
   ancestorsOf,
   connectionChanged,

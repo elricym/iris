@@ -984,6 +984,8 @@ func (s *Server) Search(query string) ([]string, error) {
     gh: { available: true, path: "/opt/homebrew/bin/gh", version: "gh 2.67.0" },
     ghAuth: true,
     ghUser: "demo",
+  };
+  const providerStatus = {
     agy: { available: true, path: "/Users/demo/.local/bin/agy", version: "agy 2.0" },
     claude: { available: true, path: "/Users/demo/.bun/bin/claude", version: "claude 1.0" },
     codex: { available: true, path: "/usr/local/bin/codex", version: "codex 0.5" },
@@ -1287,6 +1289,7 @@ func (s *Server) Search(query string) ([]string, error) {
   resetMockMirror(true);
   seedMockMounts();
 
+  let notionEnabled = false;
   const handlers: Record<string, (...args: any[]) => any> = {
     "AppService.GetSourceAuthStatus": async () => {
       await sleep(180);
@@ -1426,6 +1429,8 @@ func (s *Server) Search(query string) ([]string, error) {
       previewLanguage = language;
       updateLocale();
     },
+    "AppService.ConfigurePlugins": (enabled: boolean) => { notionEnabled = enabled; },
+    "AppService.CheckProviders": () => providerStatus,
     "AppService.CheckEnv": () => envStatus,
     "AppService.GetRecentRepos": (): RecentRepo[] => [...previewRecentRepos],
     "AppService.PickRepoFolder": () => plainRoot,
@@ -1868,7 +1873,7 @@ func (s *Server) Search(query string) ([]string, error) {
       const local = rootDir ? (handlers["AppService.SearchFiles"]!(rootDir, query) as SearchHit[]) : [];
       // Mounted Notion pages: title (file tier) and cached body (content tier) substring matches.
       const st = mockSidebar();
-      if (!st.connected) return local;
+      if (!notionEnabled || !st.connected) return local;
       const docs: { id: string; title: string; dir: string; body: string | null }[] = [];
       const seen = new Set<string>();
       const walk = (id: string, path: string[]) => {

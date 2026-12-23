@@ -57,6 +57,7 @@ type SessionMessage struct {
 
 // DiscoverOptions configures where local agent session stores live (primarily for testing).
 type DiscoverOptions struct {
+	Enabled map[string]bool // nil allows all providers
 	HomeDir string
 }
 
@@ -94,14 +95,23 @@ func DiscoverSessions(ctx context.Context, repoRoot string, worktrees []Worktree
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
+		if opts.Enabled != nil && !opts.Enabled["agy"] {
+			return
+		}
 		agySessions = discoverAgySessions(ctx, home, matcher)
 	}()
 	go func() {
 		defer wg.Done()
+		if opts.Enabled != nil && !opts.Enabled["claude"] {
+			return
+		}
 		claudeSessions = discoverClaudeSessions(home, matcher)
 	}()
 	go func() {
 		defer wg.Done()
+		if opts.Enabled != nil && !opts.Enabled["codex"] {
+			return
+		}
 		codexSessions = discoverCodexSessions(ctx, home, matcher)
 	}()
 	wg.Wait()

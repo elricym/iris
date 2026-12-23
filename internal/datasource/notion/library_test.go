@@ -533,6 +533,23 @@ func TestLibrarySyncIsDeduplicatedAndLoopFollowsConnection(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+	fast.Pause()
+	time.Sleep(30 * time.Millisecond)
+	paused := w.f.count(toolFetch)
+	time.Sleep(80 * time.Millisecond)
+	if w.f.count(toolFetch) != paused {
+		t.Fatal("loop kept running after pause")
+	}
+	if st, err := fast.State(ctx); err != nil || !st.Connected || len(st.Mounts) != 1 || len(st.Nodes) == 0 {
+		t.Fatalf("pause lost connection or cache: %+v, %v", st, err)
+	}
+	fast.Start()
+	for w.f.count(toolFetch) == paused {
+		if time.Now().After(deadline.Add(5 * time.Second)) {
+			t.Fatal("sync did not resume")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	fast.OnDisconnected()
 	time.Sleep(30 * time.Millisecond)
 	settled := w.f.count(toolFetch)

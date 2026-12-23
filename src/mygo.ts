@@ -110,10 +110,6 @@ export interface EnvStatus {
   gh: ToolStatus;
   ghAuth: boolean;
   ghUser: string;
-  agy: ToolStatus;
-  claude: ToolStatus;
-  codex: ToolStatus;
-  gemini: ToolStatus;
 }
 
 export interface ExternalOpenTarget {
@@ -294,6 +290,13 @@ export interface PRInfo {
   updatedAt?: string;
   mergedAt?: string;
   closedAt?: string;
+}
+
+export interface ProviderStatus {
+  agy: ToolStatus;
+  claude: ToolStatus;
+  codex: ToolStatus;
+  gemini: ToolStatus;
 }
 
 export interface RecentRepo {
@@ -490,16 +493,23 @@ export const AppService = {
   browseNotion: bind<[string], RemoteItem[]>("AppService.BrowseNotion", (query: string) => [query]),
   /** CancelSourceAuth stops a pending browser sign-in. It reports whether one was running. */
   cancelSourceAuth: bind<[string], boolean>("AppService.CancelSourceAuth", (provider: string) => [provider]),
-  /** CheckEnv inspects local git, gh, and AI coding CLI availability. */
+  /** CheckEnv inspects local git and gh availability. */
   checkEnv: bind<[], EnvStatus>("AppService.CheckEnv", () => []),
   /** CheckForUpdates checks GitHub Releases for a newer signed Iris release. */
   checkForUpdates: bind<[boolean], State>("AppService.CheckForUpdates", (manual: boolean) => [manual]),
+  /** CheckProviders reports local availability of enabled AI providers. */
+  checkProviders: bind<[], ProviderStatus>("AppService.CheckProviders", () => []),
   /** CleanupWorktree safely removes a worktree (and optionally its local branch), refusing active Agent directories. */
   cleanupWorktree: bind<[string, string, string, boolean, boolean, boolean], void>("AppService.CleanupWorktree", (repoPath: string, worktreePath: string, branchName: string, allowExternal: boolean, deleteBranch: boolean, force: boolean) => [repoPath, worktreePath, branchName, allowExternal, deleteBranch, force]),
   /** CleanupWorktreesBatch cleans multiple worktrees and reports per-item outcomes. */
   cleanupWorktreesBatch: bind<[string, CleanupItem[]], BatchCleanupResult>("AppService.CleanupWorktreesBatch", (repoPath: string, items: CleanupItem[]) => [repoPath, items]),
   /** CommitMain commits uncommitted changes directly on the main branch and optionally pushes to origin. */
   commitMain: bind<[string, string, boolean], CommitMainResult>("AppService.CommitMain", (repoPath: string, message: string, push: boolean) => [repoPath, message, push]),
+  /**
+   * ConfigurePlugins applies a complete snapshot. Until preferences arrive, no
+   * provider can be invoked and no background source sync starts.
+   */
+  configurePlugins: bind<[boolean, string[]], void>("AppService.ConfigurePlugins", (notionEnabled: boolean, providers: string[]) => [notionEnabled, providers]),
   /**
    * ConnectSource connects an external data source. mode "mcp-oauth" opens the browser sign-in
    * and waits for it (CancelSourceAuth stops it); mode "rest-token" validates and stores token

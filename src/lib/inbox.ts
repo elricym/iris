@@ -1,5 +1,6 @@
+import { providerIds, type ProviderId } from "./plugins";
 import { tr } from "../i18n";
-import type { EnvStatus } from "../mygo";
+import type { ProviderStatus } from "../mygo";
 
 /** Material handed to the global inbox agent by one or more drops / pastes. */
 export interface InboxPayload {
@@ -11,9 +12,7 @@ export interface InboxPayload {
   texts: string[];
 }
 
-export type InboxRunner = "agy" | "claude" | "codex" | "gemini";
-
-export const INBOX_RUNNERS: InboxRunner[] = ["agy", "claude", "codex", "gemini"];
+export type InboxRunner = ProviderId;
 
 /** Largest in-memory file sent over the bridge; bigger ones must be dropped from Finder. */
 export const MAX_INBOX_BLOB_BYTES = 25 * 1024 * 1024;
@@ -98,11 +97,11 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return Boolean(el.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], .cm-editor"));
 }
 
-export function pickDefaultRunner(env: EnvStatus | null): InboxRunner {
-  for (const r of INBOX_RUNNERS) {
+export function pickDefaultRunner(env: ProviderStatus | null, providers = providerIds): InboxRunner {
+  for (const r of providers) {
     if (env?.[r]?.available) return r;
   }
-  return "agy";
+  return providers[0] ?? "agy";
 }
 
 export function fileToBase64(file: File): Promise<string> {

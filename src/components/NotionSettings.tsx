@@ -2,7 +2,6 @@ import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { KeyRound, Plug, RefreshCw, Unplug } from "lucide-react";
 import { AppService, type AuthInfo, type NotionSidebarState, type Warning } from "../mygo";
-import { NativeDialog } from "./NativeDialog";
 import type { Notify } from "../lib/notify";
 import { syncStatusText } from "../lib/notionTree";
 import { LatestRequest, runLatest } from "../lib/sourceSearch";
@@ -18,9 +17,8 @@ function errorText(err: unknown): string {
   return String(err);
 }
 
-interface ExternalSourcesDialogProps {
+interface NotionSettingsProps {
   open: boolean;
-  onClose: () => void;
   status: AuthInfo | null;
   onStatusChange: (status: AuthInfo) => void;
   /** The sidebar mirror: sync time, errors and the sync interval. */
@@ -37,7 +35,7 @@ interface ExternalSourcesDialogProps {
  * status with a manual sync, and disconnecting. Browsing happens in the
  * sidebar, not here.
  */
-export function ExternalSourcesDialog({ open, onClose, status, onStatusChange, sidebar, onSyncNow, onOpenPicker, onNotify }: ExternalSourcesDialogProps) {
+export function NotionSettings({ open, status, onStatusChange, sidebar, onSyncNow, onOpenPicker, onNotify }: NotionSettingsProps) {
   useLocale();
   const statusReq = useRef(new LatestRequest()).current;
   const [checking, setChecking] = useState(false);
@@ -57,22 +55,12 @@ export function ExternalSourcesDialog({ open, onClose, status, onStatusChange, s
       statusReq.invalidate();
       setChecking(false);
     }
+    return () => statusReq.invalidate();
   }, [open, refreshStatus, statusReq]);
 
   const connected = isSourceConnected(status);
   return (
-    <NativeDialog
-      open={open}
-      onClose={onClose}
-      title={
-        <>
-          <Plug size={16} aria-hidden="true" />
-          {tr("Notion 连接与同步设置")}
-        </>
-      }
-      subtitle={tr("连接后，Notion 页面会直接出现在侧边栏。页面只读缓存在本机（不在任何 Git 仓库中），并定时自动同步。")}
-      bodyClassName="src-dialog-body"
-    >
+    <div className="src-dialog-body">
       {status === null && checking ? (
         <div className="src-empty" role="status">
           <RefreshCw size={14} className="icon-spin" aria-hidden="true" />
@@ -83,7 +71,7 @@ export function ExternalSourcesDialog({ open, onClose, status, onStatusChange, s
       ) : (
         <ConnectPanel open={open} status={status} onStatusChange={onStatusChange} onConnected={onOpenPicker} onNotify={onNotify} />
       )}
-    </NativeDialog>
+    </div>
   );
 }
 

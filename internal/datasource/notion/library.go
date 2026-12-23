@@ -134,6 +134,20 @@ func (l *Library) Start() {
 	}()
 }
 
+// Pause stops background work without deleting credentials, mounts or cached pages.
+func (l *Library) Pause() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.started = false
+	if l.loopCancel != nil {
+		l.loopCancel()
+		l.loopCancel = nil
+	}
+	if l.syncCancel != nil {
+		l.syncCancel()
+	}
+}
+
 // OnConnected adopts a new connection (its scope) and syncs right away.
 func (l *Library) OnConnected() {
 	ctx, cancel := context.WithTimeout(l.base, stateTimeout)
@@ -686,7 +700,7 @@ func (l *Library) SyncNow(ctx context.Context) (datasource.NotionSidebarState, e
 		return l.snapshot(), err
 	}
 	select {
-	case <-l.startSync():
+	case <-l.startSync(ctx):
 		return l.snapshot(), nil
 	case <-ctx.Done():
 		return l.snapshot(), friendly(ctx.Err())
@@ -695,8 +709,12 @@ func (l *Library) SyncNow(ctx context.Context) (datasource.NotionSidebarState, e
 
 // ---- sync ----
 
-func (l *Library) startSync() <-chan struct{} {
+func (l *Library) startSync(caller context.Context) <-chan struct{} {
 	l.mu.Lock()
+	if caller.Err() != nil {
+		l.mu.Unlock()
+		return nil
+	}
 	if l.syncing {
 		ch := l.syncDone
 		l.mu.Unlock()
@@ -972,7 +990,7 @@ func (l *Library) loop(ctx context.Context, cancel context.CancelFunc, id uint64
 		case <-l.kick:
 		}
 		select {
-		case <-l.startSync():
+		case <-l.startSync(ctx):
 		case <-ctx.Done():
 			return
 		}
