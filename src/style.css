@@ -3861,23 +3861,36 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--text-primary);
 }
 
-/* The open block: the same column, font and size as the prose, growing with its
-   text. Negative margins equal to its padding + border keep the text where the
-   rendered block had it. */
+/* The open block: the same column, font, size and line height as the prose,
+   growing with its text. It takes exactly the margins of the element it
+   replaces, so the page around it does not move; its frame is drawn outside
+   its box (::before) and takes no space. */
 .document-pane .markdown-prose .cm-editor-host.md-block-editor,
 .markdown-prose .cm-editor-host.md-block-editor {
+  position: relative;
+  isolation: isolate;
   height: auto;
   overflow: visible;
-  margin: -7px -13px calc(1.05rem - 7px);
   /* CodeMirror lines add 6px on the left and 2px on the right. */
-  padding: 6px 10px 6px 6px;
+  margin: 0 -2px 1.05rem -6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.markdown-prose .cm-editor-host.md-block-editor::before {
+  content: "";
+  position: absolute;
+  inset: -7px -11px -7px -7px;
+  z-index: -1;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-elevated);
   transition: border-color 120ms ease;
+  pointer-events: none;
 }
 
-.markdown-prose .cm-editor-host.md-block-editor:focus-within {
+.markdown-prose .cm-editor-host.md-block-editor:focus-within::before {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border-subtle));
 }
 
@@ -3886,21 +3899,74 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   margin: 0;
 }
 
+/* CodeMirror's base theme sets 1.4 here; the prose's 1.78 keeps lines as tall as the reader's. */
 .markdown-prose .cm-editor-host.md-block-editor .cm-scroller {
   overflow: visible;
+  font-family: inherit;
+  line-height: inherit;
+}
+
+/* List items are as far apart as the reader's (li margin 0.3rem). */
+.markdown-prose .cm-editor-host.md-block-editor .cm-line.cm-lp-li + .cm-line.cm-lp-li {
+  padding-top: 0.3rem;
+}
+
+/* The reader's margins per block type (.markdown-prose rules). */
+.markdown-prose .cm-editor-host.md-block-editor:is([data-kind="blockquote"], [data-kind="table"]) {
+  margin-top: 1.2rem;
+  margin-bottom: 1.2rem;
+}
+
+.markdown-prose .cm-editor-host.md-block-editor[data-kind="code"] {
+  margin-top: 1.25rem;
+  margin-bottom: 1.25rem;
+}
+
+.markdown-prose .cm-editor-host.md-block-editor[data-kind="hr"] {
+  margin-top: 1.8rem;
+  margin-bottom: 1.8rem;
 }
 
 .markdown-prose .cm-editor-host.md-block-editor[data-kind="frontmatter"] {
-  margin-bottom: calc(1.1rem - 7px);
+  margin-bottom: 1.1rem;
 }
 
-/* A heading's space above is padding on its editor line, slightly less than the reader's margin. */
+/* Headings: the reader's margins (and line heights), not the full editor's
+   line padding. */
+.markdown-prose .cm-editor-host.md-block-editor .cm-line:is(.cm-lp-line-h2, .cm-lp-line-h3, .cm-lp-line-h4) {
+  padding-top: 0;
+}
+
+.markdown-prose .cm-editor-host.md-block-editor .cm-lp-h1 {
+  line-height: 1.25;
+}
+
+.markdown-prose .cm-editor-host.md-block-editor .cm-lp-h2 {
+  line-height: 1.32;
+}
+
+.markdown-prose .cm-editor-host.md-block-editor .cm-lp-h3 {
+  line-height: inherit;
+}
+
+.markdown-prose .cm-editor-host.md-block-editor[data-kind="h1"] {
+  /* The reader's h1 also has padding-bottom 0.45rem and a 1px rule. */
+  margin-bottom: calc(1.45rem + 1px);
+}
+
 .markdown-prose .cm-editor-host.md-block-editor[data-kind="h2"] {
-  margin-top: calc(-7px - 0.6rem);
+  margin-top: 2rem;
+  margin-bottom: 0.75rem;
 }
 
-.markdown-prose .cm-editor-host.md-block-editor:is([data-kind="h3"], [data-kind="h4"]) {
-  margin-top: calc(-7px - 0.5rem);
+.markdown-prose .cm-editor-host.md-block-editor[data-kind="h3"] {
+  margin-top: 1.5rem;
+  margin-bottom: 0.55rem;
+}
+
+.markdown-prose .cm-editor-host.md-block-editor:is([data-kind="h4"], [data-kind="h5"], [data-kind="h6"]) {
+  margin-top: 1.2rem;
+  margin-bottom: 0.45rem;
 }
 
 /* A document with no blocks yet: one quiet line to start writing. */
