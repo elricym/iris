@@ -1,6 +1,7 @@
 import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Database, FileText, Lock, Plug, Plus, RefreshCw, Search, Settings2, X } from "lucide-react";
+import { Bookmark, BookmarkMinus, BookmarkPlus, ChevronRight, Database, Download, Ellipsis, FileText, Lock, Plug, Plus, RefreshCw, Search, Settings2, X } from "lucide-react";
+import { anchorBelow, BookmarkMenu, type MenuAnchor } from "./BookmarkFolderPicker";
 import type { NotionNode, NotionSidebarState } from "../mygo";
 import {
   ancestorsOf,
@@ -31,7 +32,21 @@ export interface NotionSidebarTreeProps {
   onOpenPicker: (query?: string) => void;
   /** Removes a mounted root from the sidebar. */
   onUnmount: (id: string) => void;
+  /**
+   * Whether a page is bookmarked. Absent without a knowledge base (bookmarks
+   * belong to a worktree): the bookmark actions are hidden then.
+   */
+  isBookmarked?: (id: string) => boolean;
+  onToggleBookmark?: (node: NotionNode) => void;
+  /** Imports a page (or a database's entries) into the repository. */
+  onImport?: (node: NotionNode) => void;
+  /** Why importing is impossible right now (no knowledge base), shown on the action. */
+  importBlockedReason?: string;
+  /** Starts dragging a page row (onto a bookmark folder). */
+  onRowPointerDown?: (node: NotionNode, e: React.PointerEvent) => void;
 }
+
+type RowMenu = { node: NotionNode; anchor: MenuAnchor };
 
 /**
  * The sidebar's Notion section: what the user mounted (pages, whole
@@ -39,8 +54,25 @@ export interface NotionSidebarTreeProps {
  * the local cache, with a quick filter over it, a manual sync button and the
  * way into the mount picker.
  */
-export function NotionSidebarTree({ state, activeId, open, onOpenChange, onOpenPage, onExpand, onSync, onOpenSettings, onOpenPicker, onUnmount }: NotionSidebarTreeProps) {
+export function NotionSidebarTree({
+  state,
+  activeId,
+  open,
+  onOpenChange,
+  onOpenPage,
+  onExpand,
+  onSync,
+  onOpenSettings,
+  onOpenPicker,
+  onUnmount,
+  isBookmarked,
+  onToggleBookmark,
+  onImport,
+  importBlockedReason,
+  onRowPointerDown,
+}: NotionSidebarTreeProps) {
   useLocale();
+  const [menu, setMenu] = useState<RowMenu | null>(null);
   const connected = Boolean(state?.connected);
   const syncing = Boolean(state?.syncing);
   const [expanded, setExpanded] = useState<Set<string>>(() => loadExpanded());
@@ -67,8 +99,22 @@ export function NotionSidebarTree({ state, activeId, open, onOpenChange, onOpenP
     if (!changed && connected) return;
     setFilter("");
     setLoading(new Set());
+    setMenu(null);
     attempted.current.clear();
   }, [connected, scopeKey]);
+
+  const openMenu = useCallback((node: NotionNode, e: React.MouseEvent<HTMLElement>) => {
+    e.preventDefault();
+    const trigger = e.currentTarget;
+    setMenu((cur) => {
+      if (e.type === "click" && cur?.anchor.trigger === trigger) return null;
+      return { node, anchor: e.type === "contextmenu" ? { x: e.clientX, y: e.clientY, trigger } : anchorBelow(trigger) };
+    });
+  }, []);
+  const hasRowActions = useCallback(
+    (node: NotionNode) => rowActions(node, Boolean(isBookmarked?.(node.id)), Boolean(onToggleBookmark), Boolean(onImport)).length > 0,
+    [isBookmarked, onImport, onToggleBookmark]
+  );
 
   const updateExpanded = useCallback((fn: (cur: Set<string>) => Set<string>) => {
     setExpanded((cur) => {
@@ -266,13 +312,30 @@ export function NotionSidebarTree({ state, activeId, open, onOpenChange, onOpenP
                       active={row.node.id === activeId}
                       loading={loading.has(row.node.id)}
                       mounted={row.depth === 0 && mountedIds.has(row.node.id)}
+                      bookmarked={Boolean(isBookmarked?.(row.node.id))}
+                      menuOpen={menu?.node.id === row.node.id}
                       onToggle={toggle}
                       onOpen={onOpenPage}
                       onUnmount={onUnmount}
+                      onMenu={hasRowActions(row.node) ? openMenu : undefined}
+                      onPointerDown={onRowPointerDown}
                     />
                   ))}
                   {rows.length === 0 ? <p className="notion-tree-hint">{filter.trim() ? tr("已挂载的页面中没有匹配项") : tr("没有可访问的页面")}</p> : null}
                 </div>
+
+                {menu ? (
+                  <NotionRowMenu
+                    menu={menu}
+                    bookmarked={Boolean(isBookmarked?.(menu.node.id))}
+                    canBookmark={Boolean(onToggleBookmark)}
+                    canImport={Boolean(onImport)}
+                    importBlockedReason={importBlockedReason}
+                    onClose={() => setMenu(null)}
+                    onToggleBookmark={(node) => onToggleBookmark?.(node)}
+                    onImport={(node) => onImport?.(node)}
+                  />
+                ) : null}
 
                 <button type="button" className="notion-more" onClick={() => onOpenPicker(filter.trim() || undefined)}>
                   <Plus size={12} aria-hidden="true" />
@@ -287,25 +350,97 @@ export function NotionSidebarTree({ state, activeId, open, onOpenChange, onOpenP
   );
 }
 
+export type NotionRowAction = "bookmark" | "unbookmark" | "import" | "import-database";
+
+/**
+ * The actions a row offers: pages can be bookmarked and imported, a database
+ * only imports its entries (it is never a page), and an inaccessible page can
+ * only lose its bookmark.
+ */
+export function rowActions(node: Pick<NotionNode, "kind" | "inaccessible">, bookmarked: boolean, canBookmark: boolean, canImport: boolean): NotionRowAction[] {
+  const out: NotionRowAction[] = [];
+  if (node.kind === "database") {
+    if (canImport && !node.inaccessible) out.push("import-database");
+    return out;
+  }
+  if (canBookmark && (bookmarked || !node.inaccessible)) out.push(bookmarked ? "unbookmark" : "bookmark");
+  if (canImport && !node.inaccessible) out.push("import");
+  return out;
+}
+
+function NotionRowMenu({ menu, bookmarked, canBookmark, canImport, importBlockedReason, onClose, onToggleBookmark, onImport }: {
+  menu: RowMenu;
+  bookmarked: boolean;
+  canBookmark: boolean;
+  canImport: boolean;
+  importBlockedReason?: string;
+  onClose: () => void;
+  onToggleBookmark: (node: NotionNode) => void;
+  onImport: (node: NotionNode) => void;
+}) {
+  const { node } = menu;
+  const run = (fn: (node: NotionNode) => void) => {
+    onClose();
+    fn(node);
+  };
+  return (
+    <BookmarkMenu anchor={menu.anchor} label={tr("{0} 的操作", nodeTitle(node))} onClose={onClose}>
+      {rowActions(node, bookmarked, canBookmark, canImport).map((action) => {
+        switch (action) {
+          case "bookmark":
+          case "unbookmark":
+            return (
+              <button key={action} type="button" role="menuitem" className="tree-context-item" onClick={() => run(onToggleBookmark)}>
+                {action === "bookmark" ? <BookmarkPlus size={13.5} aria-hidden="true" /> : <BookmarkMinus size={13.5} aria-hidden="true" />}
+                <span>{action === "bookmark" ? tr("加入书签") : tr("移除书签")}</span>
+              </button>
+            );
+          default:
+            return (
+              <button
+                key={action}
+                type="button"
+                role="menuitem"
+                className="tree-context-item"
+                aria-disabled={importBlockedReason ? true : undefined}
+                title={importBlockedReason || undefined}
+                onClick={() => run(onImport)}
+              >
+                <Download size={13.5} aria-hidden="true" />
+                <span>{action === "import-database" ? tr("导入数据库条目到仓库…") : tr("导入到仓库…")}</span>
+              </button>
+            );
+        }
+      })}
+    </BookmarkMenu>
+  );
+}
+
 interface NotionTreeRowProps {
   row: NotionRow;
   active: boolean;
   loading: boolean;
   /** A mounted root: offers "remove from sidebar". */
   mounted: boolean;
+  bookmarked: boolean;
+  menuOpen: boolean;
   onToggle: (node: NotionNode) => void;
   onOpen: (id: string) => void;
   onUnmount: (id: string) => void;
+  /** Opens the row's action menu; absent when the row has no actions. */
+  onMenu?: (node: NotionNode, e: React.MouseEvent<HTMLElement>) => void;
+  onPointerDown?: (node: NotionNode, e: React.PointerEvent) => void;
 }
 
-function NotionTreeRow({ row, active, loading, mounted, onToggle, onOpen, onUnmount }: NotionTreeRowProps) {
+function NotionTreeRow({ row, active, loading, mounted, bookmarked, menuOpen, onToggle, onOpen, onUnmount, onMenu, onPointerDown }: NotionTreeRowProps) {
   const { node, depth, expanded } = row;
   const title = nodeTitle(node);
   const expandable = isExpandable(node);
   const isDatabase = node.kind === "database";
   return (
     <div
-      className={`notion-row${active ? " active" : ""}${node.inaccessible ? " is-inaccessible" : ""}`}
+      className={`notion-row${active ? " active" : ""}${node.inaccessible ? " is-inaccessible" : ""}${menuOpen ? " context-target" : ""}`}
+      onContextMenu={onMenu ? (e) => onMenu(node, e) : undefined}
       role="treeitem"
       aria-level={depth + 1}
       aria-selected={active}
@@ -344,6 +479,7 @@ function NotionTreeRow({ row, active, loading, mounted, onToggle, onOpen, onUnmo
             onToggle(node);
           }
         }}
+        onPointerDown={!isDatabase && !node.inaccessible && onPointerDown ? (e) => onPointerDown(node, e) : undefined}
         aria-current={active ? "page" : undefined}
         aria-expanded={isDatabase && expandable ? expanded : undefined}
         title={node.inaccessible ? tr("{0}（无法访问）", title) : isDatabase ? tr("{0}（数据库，展开查看条目）", title) : title}
@@ -356,7 +492,21 @@ function NotionTreeRow({ row, active, loading, mounted, onToggle, onOpen, onUnmo
           <FileText size={13} className="notion-row-icon" aria-hidden="true" />
         )}
         <span className="nav-item-label">{title}</span>
+        {bookmarked ? <Bookmark size={11} fill="currentColor" className="notion-row-bookmark" aria-label={tr("已加书签")} /> : null}
       </button>
+      {onMenu ? (
+        <button
+          type="button"
+          className="notion-row-action"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          aria-label={tr("{0} 的操作", title)}
+          title={tr("书签与导入")}
+          onClick={(e) => onMenu(node, e)}
+        >
+          <Ellipsis size={13} aria-hidden="true" />
+        </button>
+      ) : null}
       {mounted ? (
         <button type="button" className="notion-unmount" onClick={() => onUnmount(node.id)} title={tr("从侧栏移除（取消挂载）")} aria-label={tr("取消挂载 {0}", title)}>
           <X size={11} />

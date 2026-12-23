@@ -6,7 +6,9 @@ import type { PaneSide } from "../lib/splitView";
 
 export type InternalDragPayload =
   | { kind: "tree-file"; path: string; name: string }
-  | { kind: "pane-header"; fromSide: PaneSide; path: string; name: string };
+  | { kind: "pane-header"; fromSide: PaneSide; path: string; name: string }
+  // A Notion page (bookmark key `notion:<id>`) dragged onto a bookmark folder.
+  | { kind: "notion-page"; path: string; name: string };
 
 interface SplitDropOverlayProps {
   drag: InternalDragPayload;
@@ -93,15 +95,17 @@ export function SplitDropOverlay({
 
   return (
     <>
-      <div
-        className="split-drop-overlay"
-        style={{ gridTemplateColumns }}
-        role="presentation"
-        aria-hidden="true"
-      >
-        {renderZone("left")}
-        {renderZone("right")}
-      </div>
+      {drag.kind !== "notion-page" ? (
+        <div
+          className="split-drop-overlay"
+          style={{ gridTemplateColumns }}
+          role="presentation"
+          aria-hidden="true"
+        >
+          {renderZone("left")}
+          {renderZone("right")}
+        </div>
+      ) : null}
 
       {createPortal(
         <div
@@ -109,7 +113,7 @@ export function SplitDropOverlay({
           style={{ transform: `translate3d(${Math.round(pointer.x + 14)}px, ${Math.round(pointer.y + 12)}px, 0)` }}
           aria-hidden="true"
         >
-          <FileText size={13} />
+          {drag.kind === "notion-page" ? <span className="notion-mark is-small">N</span> : <FileText size={13} />}
           <span className="drag-file-ghost-name">{drag.name}</span>
           {bookmarkLabel ? <span className="drag-file-ghost-side">{bookmarkLabel}</span> : null}
           {hoverSide && !(isSwap && drag.fromSide === hoverSide) ? (

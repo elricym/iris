@@ -110,6 +110,9 @@ import { ExternalSourcesDialog, NOTION, isSourceConnected } from "./components/E
 import { NotionSidebarTree } from "./components/NotionSidebarTree";
 import { NotionPageView } from "./components/NotionPageView";
 import { NotionMountPicker } from "./components/NotionMountPicker";
+import { NotionImportDialog } from "./components/NotionImportDialog";
+import { describeNotionBookmark, notionBookmarkKey, notionBookmarkProblem, parseNotionBookmark } from "./lib/notionBookmarks";
+import { importRequest, importSummary, repoFolders, type NotionImportForm, type NotionImportTarget } from "./lib/notionImport";
 import { removeMount } from "./lib/notionMounts";
 import { connectionChanged } from "./lib/notionTree";
 import { FilePreviewDialog } from "./components/FilePreviewDialog";
@@ -2075,6 +2078,146 @@ export function App() {
       });
   }, [notify, refreshNotionSidebar]);
 
+  // ---- Notion bookmarks: `notion:<id>` entries of the worktree's bookmark list ----
+  const describeNotion = useCallback(
+    (id: string) => describeNotionBookmark(id, notionSidebar, reading.notionTitle(id)),
+    // bookmarkVersion: a remembered title changed.
+    [notionSidebar, bookmarkVersion]
+  );
+  const isNotionBookmarked = useCallback((id: string) => bookmarks.includes(notionBookmarkKey(id)), [bookmarks]);
+  const rememberNotionTitle = useCallback((id: string, title: string) => {
+    if (reading.rememberNotionTitle(id, title, notionSidebarRef.current?.scopeKey || undefined)) setBookmarkVersion((v) => v + 1);
+  }, []);
+  // Bookmarked pages keep the title the sidebar last saw (renames in Notion follow).
+  useEffect(() => {
+    if (!notionSidebar?.connected) return;
+    let changed = false;
+    for (const key of bookmarks) {
+      const id = parseNotionBookmark(key);
+      const title = id ? notionSidebar.nodes[id]?.title?.trim() : "";
+      if (id && title && reading.rememberNotionTitle(id, title, notionSidebar.scopeKey || undefined)) changed = true;
+    }
+    if (changed) setBookmarkVersion((v) => v + 1);
+  }, [bookmarks, notionSidebar]);
+
+  /** Adds or removes a Notion page bookmark; returns true when it was added. */
+  const toggleNotionBookmark = useCallback(
+    (id: string, title?: string) => {
+      const key = notionBookmarkKey(id);
+      const root = activeRootDirRef.current;
+      if (!key || !root) return false;
+      const pageId = parseNotionBookmark(key)!;
+      if (title?.trim()) reading.rememberNotionTitle(pageId, title, notionSidebarRef.current?.scopeKey || undefined);
+      const adding = !reading.bookmarks(root).includes(key);
+      if (adding) setBookmarksOpen(true);
+      reading.toggle(root, key);
+      setBookmarkVersion((v) => v + 1);
+      return adding;
+    },
+    []
+  );
+
+  const handleSelectNotionBookmark = useCallback(
+    (id: string) => {
+      const problem = notionBookmarkProblem(describeNotion(id));
+      if (problem) {
+        notify(problem, "warning");
+        return;
+      }
+      handleOpenNotionPage(id);
+    },
+    [describeNotion, handleOpenNotionPage, notify]
+  );
+
+  const handleToggleNotionTreeBookmark = useCallback(
+    (node: { id: string; title: string }) => {
+      const title = node.title?.trim() || tr("无标题");
+      const added = toggleNotionBookmark(node.id, node.title);
+      notify(added ? tr("已将「{0}」加入书签", title) : tr("已移除书签「{0}」", title));
+    },
+    [notify, toggleNotionBookmark]
+  );
+
+  // ---- Import Notion into the repository ----
+  const [notionImportTarget, setNotionImportTarget] = useState<NotionImportTarget | null>(null);
+  const [importingNotion, setImportingNotion] = useState(false);
+  const notionImportBlocked = !repo
+    ? tr("请先打开一个本地知识库")
+    : !repo.isGitRepo
+      ? tr("请先将此文件夹初始化为 Git 仓库，再导入 Notion 内容")
+      : "";
+  const importDestination = editRoot
+    ? isEditableMain
+      ? tr("将直接导入到主分支（{0}）的工作目录，导入后可在变更中审阅。", mainBranchName)
+      : tr("将导入到当前草稿「{0}」。", activeTask?.title ?? "")
+    : tr("将自动新建草稿「{0}」并导入，审阅后再合并进主分支。", tr("导入 Notion：{0}", notionImportTarget?.title ?? ""));
+  const importFolders = useMemo(() => (notionImportTarget ? repoFolders(files) : []), [files, notionImportTarget]);
+
+  const openNotionImport = useCallback(
+    (target: NotionImportTarget) => {
+      if (notionImportBlocked) {
+        notify(notionImportBlocked, "info");
+        return;
+      }
+      setNotionImportTarget(target);
+    },
+    [notify, notionImportBlocked]
+  );
+
+  const handleImportNotionNode = useCallback(
+    (node: { id: string; kind: string; title: string; childrenLoaded?: boolean; childIds?: string[] }) => {
+      openNotionImport({
+        id: node.id,
+        kind: node.kind === "database" ? "database" : "page",
+        title: node.title?.trim() || tr("无标题"),
+        hasChildren: !node.childrenLoaded || (node.childIds?.length ?? 0) > 0,
+      });
+    },
+    [openNotionImport]
+  );
+
+  const handleSubmitNotionImport = useCallback(
+    async (form: NotionImportForm, dir: string) => {
+      const target = notionImportTarget;
+      if (!repo || !target || importingNotion) return;
+      setImportingNotion(true);
+      let autoTask: TaskInfo | null = null;
+      try {
+        if (!(await flushSave())) throw new Error(tr("请先保存当前文件"));
+        let root = editRoot;
+        if (!root) {
+          autoTask = await AppService.createTask(repo.path, tr("导入 Notion：{0}", target.title));
+          root = autoTask.worktreePath;
+        }
+        const result = await AppService.importNotionToRepo(root, importRequest(target, form, dir));
+        setNotionImportTarget(null);
+        await refreshTasks(repo.path);
+        const main = result.mainPath;
+        if (autoTask) {
+          setPendingScrolls({ left: null, right: null });
+          setPendingLinks({ left: null, right: null });
+          setSplitState((prev) => selectFileInActivePane(prev, main));
+          setActiveCtx({ kind: "task", taskId: autoTask.id });
+        } else {
+          setOverviewOpen(false);
+          await refreshTree(root, main);
+          setSplitState((prev) => selectFileInActivePane(prev, main));
+        }
+        const summary = importSummary(result, autoTask?.title);
+        notify(summary.message, summary.level);
+      } catch (err) {
+        if (autoTask) {
+          await AppService.discardTask(repo.path, autoTask.id).catch(() => {});
+          await refreshTasks(repo.path);
+        }
+        notify(tr("导入 Notion 失败：{0}", err instanceof Error ? err.message : String(err)), "error");
+      } finally {
+        setImportingNotion(false);
+      }
+    },
+    [editRoot, flushSave, importingNotion, notify, notionImportTarget, refreshTasks, refreshTree, repo, setActiveCtx, setOverviewOpen]
+  );
+
   const refreshDefaultAppStatus = useCallback(() => {
     void AppService.getDefaultMarkdownAppStatus()
       .then((st) => {
@@ -2939,9 +3082,13 @@ export function App() {
           window.setTimeout(() => {
             window.removeEventListener("click", suppressClick, true);
           }, 200);
-          if (!cancelled && payload.kind === "tree-file" && latestFolder !== null) {
+          if (!cancelled && (payload.kind === "tree-file" || payload.kind === "notion-page") && latestFolder !== null) {
+            const pageId = payload.kind === "notion-page" ? parseNotionBookmark(payload.path) : null;
+            const sidebarState = notionSidebarRef.current;
+            const title = pageId ? sidebarState?.nodes[pageId]?.title : "";
+            if (pageId && title) reading.rememberNotionTitle(pageId, title, sidebarState?.scopeKey || undefined);
             fileBookmark(payload.path, latestFolder || null);
-          } else if (!cancelled && latestHover) {
+          } else if (!cancelled && latestHover && payload.kind !== "notion-page") {
             if (payload.kind === "tree-file" && !treeContainsPath(filesRef.current, payload.path)) {
               // Bookmarks can outlive their file.
               notify(tr("文件已移动或删除：{0}", payload.path), "error");
@@ -2956,15 +3103,17 @@ export function App() {
 
       const updateHover = () => {
         const { x, y } = pointer;
-        const zone = payload.kind === "tree-file"
+        const filable = payload.kind === "tree-file" || payload.kind === "notion-page";
+        const zone = filable
           ? document.elementFromPoint(x, y)?.closest(`[${BOOKMARK_DROP_ATTR}]`)
           : null;
         const folder = zone?.getAttribute(BOOKMARK_DROP_ATTR) ?? null;
-        latestFolder = folder !== null && reading.canFile(activeRootDirRef.current, payload.path, folder || null)
+        latestFolder = filable && folder !== null && reading.canFile(activeRootDirRef.current, payload.path, folder || null)
           ? folder
           : null;
         const rect = splitStageRef.current?.getBoundingClientRect() ?? null;
-        latestHover = resolveDropSide(x, y, rect, splitStateRef.current.split, splitRatioRef.current);
+        // A Notion page only goes into bookmark folders, never into a pane.
+        latestHover = payload.kind === "notion-page" ? null : resolveDropSide(x, y, rect, splitStateRef.current.split, splitRatioRef.current);
         setInternalDrag({ payload, x, y, hoverSide: latestHover, bookmarkFolder: latestFolder });
       };
 
@@ -2985,9 +3134,10 @@ export function App() {
         if (!active) {
           if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
           active = true;
-          setOverviewOpen(false);
+          // Filing a Notion bookmark keeps the page that is open.
+          if (payload.kind !== "notion-page") setOverviewOpen(false);
           document.documentElement.classList.add("is-file-dragging");
-          if (payload.kind === "tree-file") scrollTimer = window.setInterval(scrollSidebar, 16);
+          if (payload.kind !== "pane-header") scrollTimer = window.setInterval(scrollSidebar, 16);
         }
         ev.preventDefault();
         pointer = { x: ev.clientX, y: ev.clientY };
@@ -3190,6 +3340,7 @@ export function App() {
               onOpenExternalURL={handleOpenExternalURL}
               onNotify={notify}
               onClose={() => setNotionView(null)}
+              importAction={{ onImport: () => {}, blockedReason: tr("请先打开一个本地知识库") }}
             />
           </div>
         ) : null}
@@ -3526,7 +3677,10 @@ export function App() {
               root={activeRootDir}
               bookmarks={bookmarks}
               folders={bookmarkFolders}
-              activePath={overviewOpen ? "" : activeFile}
+              activePath={overviewOpen || notionView ? "" : activeFile}
+              activeNotionId={notionView}
+              describeNotion={describeNotion}
+              onSelectNotion={handleSelectNotionBookmark}
               dropTarget={internalDrag?.bookmarkFolder ?? null}
               open={bookmarksOpen}
               onOpenChange={setBookmarksOpen}
@@ -3534,7 +3688,13 @@ export function App() {
                 if (treeContainsPath(files, path)) handleSelectFileClick(path);
                 else notify(tr("文件已移动或删除：{0}", path), "error");
               }}
-              onBookmarkPointerDown={(path, e) => startInternalDrag({ kind: "tree-file", path, name: fileBaseName(path) }, e)}
+              onBookmarkPointerDown={(path, e) => {
+                const notionId = parseNotionBookmark(path);
+                startInternalDrag(
+                  notionId ? { kind: "notion-page", path, name: describeNotion(notionId).title } : { kind: "tree-file", path, name: fileBaseName(path) },
+                  e
+                );
+              }}
               onRemove={toggleBookmark}
               onChanged={() => setBookmarkVersion(v => v + 1)}
             />
@@ -3627,6 +3787,15 @@ export function App() {
               onOpenSettings={() => setSourcesOpen(true)}
               onOpenPicker={handleOpenMountPicker}
               onUnmount={handleUnmount}
+              isBookmarked={activeRootDir ? isNotionBookmarked : undefined}
+              onToggleBookmark={activeRootDir ? handleToggleNotionTreeBookmark : undefined}
+              onImport={handleImportNotionNode}
+              importBlockedReason={notionImportBlocked}
+              onRowPointerDown={(node, e) => {
+                const key = notionBookmarkKey(node.id);
+                if (!key || !activeRootDir) return;
+                startInternalDrag({ kind: "notion-page", path: key, name: node.title?.trim() || tr("无标题") }, e);
+              }}
             />
           </div>
 
@@ -4017,6 +4186,35 @@ export function App() {
             onOpenPage={handleOpenNotionPage}
             onOpenExternalURL={handleOpenExternalURL}
             onNotify={notify}
+            onLoaded={(page) => {
+              if (isNotionBookmarked(page.id)) rememberNotionTitle(page.id, page.title);
+            }}
+            bookmark={
+              activeRootDir
+                ? {
+                    active: isNotionBookmarked(notionView),
+                    onToggle: (title, trigger) => {
+                      const added = toggleNotionBookmark(notionView, title);
+                      setFolderPicker(added ? { root: activeRootDir, path: notionBookmarkKey(notionView), anchor: anchorBelow(trigger) } : null);
+                    },
+                  }
+                : undefined
+            }
+            importAction={{
+              blockedReason: notionImportBlocked,
+              onImport: (title, hasChildren) => openNotionImport({ id: notionView, kind: "page", title, hasChildren }),
+            }}
+          />
+        ) : null}
+        {notionView && folderPicker && folderPicker.root === activeRootDir && folderPicker.path === notionBookmarkKey(notionView) && isNotionBookmarked(notionView) ? (
+          <BookmarkFolderPicker
+            root={folderPicker.root}
+            path={folderPicker.path}
+            folders={bookmarkFolders}
+            anchor={folderPicker.anchor}
+            heading={tr("已添加书签，选择文件夹")}
+            onClose={() => setFolderPicker(null)}
+            onChanged={() => setBookmarkVersion((v) => v + 1)}
           />
         ) : null}
         {/* Keep editor history, scroll and running conversations mounted behind the overview. */}
@@ -4301,6 +4499,15 @@ export function App() {
         onNotify={notify}
       />
 
+      <NotionImportDialog
+        target={notionImportTarget}
+        folders={importFolders}
+        blockedReason={notionImportBlocked}
+        destination={importDestination}
+        busy={importingNotion}
+        onClose={() => setNotionImportTarget(null)}
+        onSubmit={(form, dir) => void handleSubmitNotionImport(form, dir)}
+      />
       <NotionMountPicker
         open={mountPicker.open}
         onClose={() => setMountPicker((cur) => ({ ...cur, open: false }))}

@@ -7536,3 +7536,71 @@ html.is-file-dragging * {
 .mp-foot { display: flex; align-items: center; gap: 6px; }
 .mp-foot-note { color: var(--text-muted); font-size: 12px; }
 .mp-foot-spacer { flex: 1; }
+
+/* Notion bookmarks: the "N" mark stands in for the bookmark icon. */
+.notion-mark.is-small {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  font-size: 9.5px;
+}
+.bookmark-row .nav-item .notion-mark { color: var(--text-primary); }
+.bookmark-row.is-unavailable .nav-item { color: var(--text-muted); }
+.bookmark-row.is-unavailable .notion-mark { opacity: 0.55; }
+.drag-file-ghost .notion-mark.is-small { width: 14px; height: 14px; }
+
+/* Notion tree row actions (bookmark, import) */
+.notion-row.context-target { background: var(--bg-hover); color: var(--text-primary); }
+.notion-row-bookmark { flex-shrink: 0; margin-left: auto; color: var(--accent); }
+.notion-row-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.notion-row:not(:has(.notion-unmount)) .notion-row-action { margin-right: 3px; }
+.notion-row:hover .notion-row-action,
+.notion-row:focus-within .notion-row-action,
+.notion-row.context-target .notion-row-action { opacity: 1; }
+.notion-row-action:hover,
+.notion-row-action[aria-expanded="true"] { color: var(--text-primary); background: var(--bg-active); }
+.tree-context-item[aria-disabled="true"] { color: var(--text-muted); }
+
+/* Import Notion into the repository */
+.ni-source { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.ni-source > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ni-form { display: flex; flex-direction: column; gap: 14px; }
+.ni-form .field { margin-bottom: 0; }
+.ni-picks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ni-pick {
+  max-width: 180px;
+  padding: 2px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ni-pick:hover { background: var(--bg-hover); color: var(--text-primary); }
+.ni-pick.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--text-primary); }
+.ni-preview { margin-top: 6px; color: var(--text-muted); font-family: var(--font-mono); font-size: 11.5px; word-break: break-all; }
+.ni-options { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.ni-options legend { margin-bottom: 8px; padding: 0; color: var(--text-secondary); font-size: 12px; font-weight: 600; }
+.ni-options .wt-checkbox-row small { display: block; margin-top: 1px; color: var(--text-muted); font-size: 12px; line-height: 1.4; }
+.ni-note { margin: 0; color: var(--text-muted); font-size: 12.5px; line-height: 1.5; }
+.ni-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.ni-conflict-label { width: 100%; color: var(--text-secondary); font-size: 12.5px; }

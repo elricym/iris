@@ -23,6 +23,7 @@ import (
 	"iris/internal/fileassoc"
 	"iris/internal/gitcli"
 	"iris/internal/i18n"
+	"iris/internal/notionimport"
 	"iris/internal/updater"
 	"iris/internal/workspace"
 )
@@ -788,6 +789,35 @@ func (s *AppService) BrowseNotion(ctx context.Context, query string) ([]datasour
 // ListNotionDatabaseEntries lists the pages of a Notion database, to mount single entries.
 func (s *AppService) ListNotionDatabaseEntries(ctx context.Context, databaseID string) ([]datasource.RemoteItem, error) {
 	return s.notion.DatabaseEntries(ctx, databaseID)
+}
+
+// ImportNotionToRepo imports a Notion page (optionally with its subpages, at most 5 levels and 50
+// pages) or the entries of a database as Markdown files into rootDir, the draft worktree or
+// editable main checkout the UI chose. Pages are read fresh from Notion before anything is
+// written; images are optionally downloaded into <targetDir>/assets/ from public hosts only.
+func (s *AppService) ImportNotionToRepo(ctx context.Context, rootDir string, req notionimport.ImportRequest) (notionimport.ImportResult, error) {
+	if s.notion == nil {
+		return notionimport.ImportResult{}, errors.New(i18n.T("Notion 未连接"))
+	}
+	return notionimport.Import(ctx, notionImportSource{s.notion}, rootDir, req, notionimport.Options{})
+}
+
+// notionImportSource reads import nodes from the Notion library.
+type notionImportSource struct{ lib *notion.Library }
+
+func (s notionImportSource) Fetch(ctx context.Context, id string) (notionimport.Node, error) {
+	n, err := s.lib.ExportNode(ctx, id)
+	if err != nil {
+		if notion.IsInaccessible(err) {
+			return notionimport.Node{}, fmt.Errorf("%w: %w", notionimport.ErrInaccessible, err)
+		}
+		return notionimport.Node{}, err
+	}
+	out := notionimport.Node{ID: n.ID, Title: n.Title, Kind: n.Kind, URL: n.URL, Markdown: n.Markdown, Truncated: n.Truncated}
+	for _, c := range n.Children {
+		out.Children = append(out.Children, notionimport.Ref{ID: c.ID, Kind: c.Kind, Title: c.Title})
+	}
+	return out, nil
 }
 
 // CopyText copies text to the native system clipboard.

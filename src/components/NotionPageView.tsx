@@ -1,6 +1,6 @@
 import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ExternalLink, RefreshCw } from "lucide-react";
+import { ArrowLeft, Bookmark, BookmarkMinus, Download, ExternalLink, RefreshCw } from "lucide-react";
 import { AppService, type NotionPage, type NotionSidebarState } from "../mygo";
 import { MarkdownReader, type DocumentScrollHandle } from "./MarkdownReader";
 import type { Notify } from "../lib/notify";
@@ -22,6 +22,19 @@ export interface NotionPageViewProps {
   jump?: { line: number; seq: number } | null;
   /** Shows a back button (the page is open without a knowledge base around it). */
   onClose?: () => void;
+  /**
+   * The bookmark button (only with a knowledge base: bookmarks belong to a
+   * worktree). onToggle gets the page title and the button, to anchor the
+   * folder menu after adding.
+   */
+  bookmark?: { active: boolean; onToggle: (title: string, trigger: HTMLElement) => void };
+  /**
+   * "导入到仓库". blockedReason disables it with an explanation (no
+   * knowledge base open).
+   */
+  importAction?: { onImport: (title: string, hasChildren: boolean) => void; blockedReason?: string };
+  /** A page was read (its title is remembered for bookmarks). */
+  onLoaded?: (page: NotionPage) => void;
 }
 
 function errorText(err: unknown): string {
@@ -34,7 +47,7 @@ function errorText(err: unknown): string {
  * and a link to the page in Notion. Only the latest request for the latest
  * page may land, so switching pages (or leaving) never shows a stale page.
  */
-export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL, onNotify, jump, onClose }: NotionPageViewProps) {
+export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL, onNotify, jump, onClose, bookmark, importAction, onLoaded }: NotionPageViewProps) {
   useLocale();
   const readerRef = useRef<DocumentScrollHandle>(null);
   const appliedJump = useRef(0);
@@ -45,6 +58,8 @@ export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL,
   const [error, setError] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const node = sidebar?.nodes[pageId];
+  const onLoadedRef = useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
 
   const load = useCallback(
     async (force: boolean) => {
@@ -57,6 +72,7 @@ export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL,
       if (outcome.status === "ok") {
         setPage(outcome.value);
         setError("");
+        onLoadedRef.current?.(outcome.value);
         return;
       }
       const text = errorText(outcome.error);
@@ -114,6 +130,9 @@ export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL,
   const url = page?.url || node?.url;
   const syncedAt = page?.syncedAt || node?.syncedAt || "";
   const inaccessible = Boolean(node?.inaccessible);
+  // A database never opens here, but an old link could still point to one.
+  const isPage = page?.kind !== "database" && node?.kind !== "database";
+  const hasChildren = Boolean(node && (!node.childrenLoaded || (node.childIds?.length ?? 0) > 0));
 
   return (
     <section className="notion-view" aria-label={tr("Notion 页面：{0}", title)}>
@@ -133,6 +152,35 @@ export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL,
           {syncedAt ? <span>{syncedAgo(syncedAt, now)}</span> : null}
         </span>
         <span className="notion-view-spacer" />
+        {bookmark && isPage ? (
+          <button
+            type="button"
+            className={`icon-btn bookmark-toggle ${bookmark.active ? "is-active" : ""}`}
+            aria-label={tr("书签")}
+            aria-pressed={bookmark.active}
+            aria-haspopup="menu"
+            title={bookmark.active ? tr("取消书签") : tr("添加书签")}
+            onClick={(e) => bookmark.onToggle(title, e.currentTarget)}
+          >
+            <Bookmark size={16} fill={bookmark.active ? "currentColor" : "none"} aria-hidden="true" />
+            {bookmark.active && <BookmarkMinus size={16} aria-hidden="true" />}
+          </button>
+        ) : null}
+        {importAction && isPage ? (
+          <button
+            type="button"
+            className="btn btn-sm"
+            aria-disabled={Boolean(importAction.blockedReason) || undefined}
+            title={importAction.blockedReason || tr("把这个页面导入为仓库中的 Markdown 文件")}
+            onClick={() => {
+              if (importAction.blockedReason) onNotify(importAction.blockedReason, "info");
+              else importAction.onImport(title, hasChildren);
+            }}
+          >
+            <Download size={13} aria-hidden="true" />
+            {tr("导入到仓库")}
+          </button>
+        ) : null}
         <button type="button" className="btn btn-sm" onClick={() => void load(true)} disabled={refreshing || loading} title={tr("从 Notion 重新获取此页面")}>
           <RefreshCw size={13} className={refreshing ? "icon-spin" : ""} aria-hidden="true" />
           {refreshing ? tr("正在刷新…") : tr("刷新页面")}
