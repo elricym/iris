@@ -4,7 +4,7 @@ import { providerNames, providerIds, toggleProvider, type Plugins } from "../lib
 import { getRunnerIcon } from "../lib/codeIcons";
 import { Palette, Database, Sparkles, Settings2 } from "lucide-react";
 import type { DefaultAppStatus, ProviderStatus } from "../mygo";
-import type { ProseSize, ProseWidth, Settings, ThemePref } from "../lib/settings";
+import type { ProseSize, ProseWidth, Settings, ThemePref, ThemeStyle } from "../lib/settings";
 import { NativeDialog } from "./NativeDialog";
 
 interface SettingsPageProps {
@@ -216,6 +216,15 @@ export function SettingsPage({
                   { value: "auto", label: tr("跟随系统") },
                   { value: "light", label: tr("浅色") },
                   { value: "dark", label: tr("深色") },
+                ]}
+              />
+              <Segmented<ThemeStyle>
+                label={tr("界面风格")}
+                value={settings.themeStyle}
+                onChange={(v) => set("themeStyle", v)}
+                options={[
+                  { value: "default", label: tr("默认") },
+                  { value: "minimal", label: tr("极简") },
                 ]}
               />
               <Segmented<ProseSize>

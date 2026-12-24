@@ -252,6 +252,71 @@
   color-scheme: dark;
 }
 
+/*
+ * Minimal interface style. It keeps the information hierarchy and semantic
+ * status colours, while removing the lavender treatment, exaggerated radii and
+ * elevation that belong to the default style. light-dark() follows the
+ * existing explicit theme choice or the system preference in auto mode.
+ */
+:root[data-style="minimal"] {
+  --bg-canvas: light-dark(#ffffff, #101010);
+  --bg-sidebar: light-dark(#f7f7f7, #151515);
+  --bg-elevated: light-dark(#ffffff, #1c1c1c);
+  --bg-hover: light-dark(#f2f2f2, #222222);
+  --bg-active: light-dark(#e9e9e9, #292929);
+  --border-subtle: light-dark(#e5e5e5, #2d2d2d);
+  --border-strong: light-dark(#cfcfcf, #454545);
+
+  --text-primary: light-dark(#171717, #f1f1f1);
+  --text-secondary: light-dark(#525252, #b7b7b7);
+  --text-muted: light-dark(#737373, #858585);
+
+  --accent: light-dark(#252525, #f1f1f1);
+  --accent-hover: light-dark(#000000, #ffffff);
+  --accent-soft: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.1));
+  --accent-text: light-dark(#ffffff, #101010);
+  --accent-ink: light-dark(#303030, #f1f1f1);
+
+  --success: light-dark(#35665a, #82c2ac);
+  --success-soft: light-dark(rgba(53, 102, 90, 0.1), rgba(130, 194, 172, 0.14));
+  --warning: light-dark(#7a5c16, #d5b66b);
+  --warning-soft: light-dark(rgba(122, 92, 22, 0.1), rgba(213, 182, 107, 0.14));
+  --warning-text: light-dark(#6b4e0f, #d5b66b);
+  --agent: light-dark(#4c6073, #9db3c8);
+  --agent-soft: light-dark(rgba(76, 96, 115, 0.1), rgba(157, 179, 200, 0.14));
+  --danger: light-dark(#8b3f4c, #e09aa5);
+  --danger-soft: light-dark(rgba(139, 63, 76, 0.1), rgba(224, 154, 165, 0.14));
+
+  --code-bg: light-dark(#f5f5f5, #171717);
+  --console-bg: light-dark(#f8f8f8, #121212);
+  --console-bar: light-dark(#ededed, #1a1a1a);
+  --syn-keyword: light-dark(#454545, #d0d0d0);
+  --syn-string: light-dark(#2f5f4f, #9fcbb8);
+  --syn-number: light-dark(#785b2c, #d8b681);
+  --syn-comment: light-dark(#7a7a7a, #888888);
+  --syn-type: light-dark(#3b586c, #a8c3d4);
+  --syn-func: light-dark(#4c4c4c, #dedede);
+  --syn-prop: light-dark(#6a485c, #d1a9bd);
+  --scrollbar-thumb: light-dark(#a2a2a2, #606060);
+  --scrollbar-track: transparent;
+  --diff-add-bg: light-dark(rgba(53, 102, 90, 0.08), rgba(130, 194, 172, 0.11));
+  --diff-add-emph: light-dark(rgba(53, 102, 90, 0.22), rgba(130, 194, 172, 0.26));
+  --diff-del-bg: light-dark(rgba(139, 63, 76, 0.08), rgba(224, 154, 165, 0.11));
+  --diff-del-emph: light-dark(rgba(139, 63, 76, 0.22), rgba(224, 154, 165, 0.26));
+  --diff-empty-bg: light-dark(rgba(0, 0, 0, 0.025), rgba(255, 255, 255, 0.025));
+  --diff-empty-stripe: light-dark(rgba(0, 0, 0, 0.045), rgba(255, 255, 255, 0.045));
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --ease-out: linear;
+}
+
+/* Elevation is decorative in the default style and unnecessary in Minimal. */
+:root[data-style="minimal"] * {
+  box-shadow: none !important;
+}
+
 *, *::before, *::after {
   box-sizing: border-box;
 }
