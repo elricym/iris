@@ -254,7 +254,7 @@
 
 /*
  * Minimal interface style. It keeps the information hierarchy and semantic
- * status colours, while removing the lavender treatment, large radii and
+ * status colours, while removing the lavender treatment, exaggerated radii and
  * elevation that belong to the default style. light-dark() follows the
  * existing explicit theme choice or the system preference in auto mode.
  */
@@ -306,9 +306,9 @@
   --diff-empty-bg: light-dark(rgba(0, 0, 0, 0.025), rgba(255, 255, 255, 0.025));
   --diff-empty-stripe: light-dark(rgba(0, 0, 0, 0.045), rgba(255, 255, 255, 0.045));
 
-  --radius-sm: 2px;
-  --radius-md: 2px;
-  --radius-lg: 2px;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
   --ease-out: linear;
 }
 
