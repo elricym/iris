@@ -61,9 +61,15 @@ export function SelectionToolbar({
   onEdit,
   host,
   editor,
+  scrollRoot,
 }: NoteProps & {
   host: RefObject<HTMLDivElement | null>;
   editor?: RefObject<EditorView | null>;
+  /**
+   * The scroller around `host` when it is not `host` itself (several documents
+   * in one reading stream): scrolling it closes the popup too.
+   */
+  scrollRoot?: RefObject<HTMLElement | null>;
 }) {
   const [popup, setPopup] = useState<Popup>();
   const [color, setColor] = useState(() => localStorage.getItem("iris.highlight") || "yellow");
@@ -267,6 +273,8 @@ export function SelectionToolbar({
     root.addEventListener("keyup", keyup);
     root.addEventListener("click", click, true);
     root.addEventListener("scroll", dismiss, true);
+    const outer = scrollRoot?.current ?? null;
+    outer?.addEventListener("scroll", dismiss, { passive: true });
     window.addEventListener("pointerdown", down, true);
     window.addEventListener("keydown", keys, true);
     window.addEventListener("resize", dismiss);
@@ -277,11 +285,12 @@ export function SelectionToolbar({
       root.removeEventListener("keyup", keyup);
       root.removeEventListener("click", click, true);
       root.removeEventListener("scroll", dismiss, true);
+      outer?.removeEventListener("scroll", dismiss);
       window.removeEventListener("pointerdown", down, true);
       window.removeEventListener("keydown", keys, true);
       window.removeEventListener("resize", dismiss);
     };
-  }, [host, editor]);
+  }, [host, editor, scrollRoot]);
 
   useLayoutEffect(() => {
     const el = box.current;

@@ -5,6 +5,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
   ExternalLink,
   FileDiff,
@@ -52,6 +54,12 @@ import { prStateLabel } from "../lib/labels";
 import { agentLabel, MAIN_EDIT_TASK_ID } from "../lib/drafts";
 import type { Notify } from "../lib/notify";
 import { ConversationSwitcher } from "./ConversationSwitcher";
+import {
+  docOrdinal,
+  filterContinuousOutline,
+  type ContinuousOutlineDoc,
+  type ContinuousPosition,
+} from "../lib/fileSelection";
 
 function AgentLogCodeBlock({
   title,
@@ -162,7 +170,56 @@ interface RightPanelProps {
   onMainStatusChanged: () => Promise<void> | void;
   onMoveMainToDraft: () => Promise<void>;
   onRequestDiscardMain: () => void;
+  /**
+   * Continuous reading: the outline becomes two levels (each document, then its
+   * headings), and `position` is the document / heading being read.
+   */
+  continuousOutline?: ContinuousOutlineDoc[] | null;
+  continuousPosition?: ContinuousPosition | null;
+  onJumpContinuous?: (target: { path: string; headingId?: string }) => void;
+  /**
+   * The documents read together (continuous reading). With two or more, AI
+   * requests name them as the files to work around instead of `activeFile`.
+   */
+  focusFiles?: string[];
 }
+
+/**
+ * The quiet hint above the AI input while several documents are read together;
+ * it expands to the list of paths sent with the request.
+ */
+export function FocusFilesHint({ files }: { files: string[] }) {
+  const [open, setOpen] = useState(false);
+  if (files.length < 2) return null;
+  return (
+    <div className={`focus-hint ${open ? "is-open" : ""}`}>
+      <button
+        type="button"
+        className="focus-hint-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        title={open ? tr("收起路径列表") : tr("查看路径列表")}
+      >
+        {open ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
+        <ListTree size={12} aria-hidden="true" />
+        <span>{tr("当前聚焦连贯阅读中的 {0} 篇文档", files.length)}</span>
+      </button>
+      {open ? (
+        <ol className="focus-hint-list">
+          {files.map((f) => (
+            <li key={f} title={f}>{f}</li>
+          ))}
+        </ol>
+      ) : null}
+    </div>
+  );
+}
+
+const CONTINUOUS_PRESETS = () => [
+  { label: tr("总结这几篇"), text: tr("请通读这几篇文档，分别用两三句话概括每篇的要点，再总结它们之间的联系。只回答，不修改文件。") },
+  { label: tr("对比异同"), text: tr("请对比这几篇文档的观点与结构，用表格列出相同点与不同点。只回答，不修改文件。") },
+  { label: tr("统一术语"), text: tr("请检查这几篇文档中同一概念的不同叫法，统一为最常用的写法，并直接修改这些文件。") },
+];
 
 const changeLabels: Record<string, string> = {
   get added() { return tr("新增"); },
@@ -246,7 +303,12 @@ export const RightPanel = React.memo(function RightPanel({
   onMainStatusChanged,
   onMoveMainToDraft,
   onRequestDiscardMain,
+  continuousOutline = null,
+  continuousPosition = null,
+  onJumpContinuous,
+  focusFiles,
 }: RightPanelProps) {
+  const focus = focusFiles && focusFiles.length >= 2 ? focusFiles : null;
   useLocale();
   const [selectedRunner, setSelectedRunner] = useState<RunnerName>("agy");
   const [instruction, setInstruction] = useState("");
@@ -266,7 +328,7 @@ export const RightPanel = React.memo(function RightPanel({
 
   useEffect(() => {
     setOutlineQuery("");
-  }, [activeFile]);
+  }, [activeFile, continuousOutline === null]);
 
   useEffect(() => {
     setAllowDirectMainAI(false);
@@ -288,13 +350,22 @@ export const RightPanel = React.memo(function RightPanel({
     );
   }, [outline, outlineQuery]);
 
+  const filteredContinuous = useMemo(
+    () => (continuousOutline ? filterContinuousOutline(continuousOutline, outlineQuery) : null),
+    [continuousOutline, outlineQuery]
+  );
+  const continuousActiveId = continuousPosition
+    ? continuousPosition.headingId ?? `doc:${continuousPosition.path}`
+    : null;
+  const spyId = continuousOutline ? continuousActiveId : activeOutlineId;
+
   // Keep the active outline symbol gently visible inside the outline scroller
   useEffect(() => {
-    if (!open || tab !== "outline" || !activeOutlineId) return;
+    if (!open || tab !== "outline" || !spyId) return;
     const container = outlineBodyRef.current;
     if (!container) return;
     const activeEl = container.querySelector<HTMLElement>(
-      `[data-outline-id="${CSS.escape(activeOutlineId)}"]`
+      `[data-outline-id="${CSS.escape(spyId)}"]`
     );
     if (!activeEl) return;
     const cRect = container.getBoundingClientRect();
@@ -304,7 +375,7 @@ export const RightPanel = React.memo(function RightPanel({
     } else if (eRect.bottom > cRect.bottom - 12) {
       container.scrollTop += eRect.bottom - (cRect.bottom - 12);
     }
-  }, [activeOutlineId, open, tab]);
+  }, [spyId, open, tab]);
 
   // Per-task isolated Agent run states (fixes cross-task log bleed)
   const [editRuns, setEditRuns] = useState<Record<string, TaskRunState>>({});
@@ -707,14 +778,18 @@ export const RightPanel = React.memo(function RightPanel({
     }));
 
     try {
-      await AppService.runEditAgent(
-        tid,
-        selectedRunner,
-        workDir,
-        taskTitle,
-        activeFile,
-        text
-      );
+      if (focus) {
+        await AppService.runEditAgentWithFocus(tid, selectedRunner, workDir, taskTitle, focus, text);
+      } else {
+        await AppService.runEditAgent(
+          tid,
+          selectedRunner,
+          workDir,
+          taskTitle,
+          activeFile,
+          text
+        );
+      }
       setInstruction("");
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -812,13 +887,12 @@ export const RightPanel = React.memo(function RightPanel({
     }));
 
     try {
-      await AppService.resumeAgentSession(
-        skey,
-        activeSession.agent,
-        activeSession.sessionId,
-        activeSession.worktreePath || activeSession.cwd,
-        text
-      );
+      const workDir = activeSession.worktreePath || activeSession.cwd;
+      if (focus) {
+        await AppService.resumeAgentSessionWithFocus(skey, activeSession.agent, activeSession.sessionId, workDir, text, focus);
+      } else {
+        await AppService.resumeAgentSession(skey, activeSession.agent, activeSession.sessionId, workDir, text);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setSessionRuns((prev) => ({
@@ -1107,6 +1181,7 @@ export const RightPanel = React.memo(function RightPanel({
             </div>
 
             <div className="session-composer">
+              {focus ? <FocusFilesHint files={focus} /> : null}
               <textarea
                 ref={sessionInputRef}
                 id="session-followup-input"
@@ -1178,8 +1253,8 @@ export const RightPanel = React.memo(function RightPanel({
                 <div className="rp-section">
                   <div className="rp-label-row">
                     <span className="rp-label">{tr("AI 助手")}</span>
-                    <span className="rp-meta" title={activeFile || tr("整个知识库")}>
-                      {activeFile ? activeFile.split("/").pop() : tr("整个知识库")}
+                    <span className="rp-meta" title={focus ? focus.join("\n") : activeFile || tr("整个知识库")}>
+                      {focus ? tr("{0} 篇文档", focus.length) : activeFile ? activeFile.split("/").pop() : tr("整个知识库")}
                     </span>
                   </div>
                   <div className="runner-pills">
@@ -1239,7 +1314,7 @@ export const RightPanel = React.memo(function RightPanel({
                 <div className="rp-section">
                   <span className="rp-label">{tr("常用指令（选择后可编辑）")}</span>
                   <div className="quick-chips">
-                    {QUICK_EDIT_PRESETS().map((p) => (
+                    {(focus ? CONTINUOUS_PRESETS() : QUICK_EDIT_PRESETS()).map((p) => (
                       <button
                         key={p.label}
                         type="button"
@@ -1256,6 +1331,7 @@ export const RightPanel = React.memo(function RightPanel({
                   </div>
                 </div>
 
+                {focus ? <FocusFilesHint files={focus} /> : null}
                 <div className="field" style={{ marginBottom: 10 }}>
                   <label htmlFor="ai-edit-instruction">
                     {tr("编辑要求")} <span className="rp-label-hint">{tr("⌘↩ 发送")}</span>
@@ -1750,7 +1826,19 @@ export const RightPanel = React.memo(function RightPanel({
 
         {tab === "notes" && annotationProps && <AnnotationPanel key={activeFile} {...annotationProps} />}
         {/* TAB 3: Clickable Document / Code Symbol Outline */}
-        {tab === "outline" ? (
+        {tab === "outline" && continuousOutline && filteredContinuous ? (
+          <div ref={outlineBodyRef} className="right-panel-body scroller panel-fade">
+            <ContinuousOutlineList
+              docs={continuousOutline}
+              filtered={filteredContinuous}
+              query={outlineQuery}
+              onQueryChange={setOutlineQuery}
+              activeId={continuousActiveId}
+              activePath={continuousPosition?.path ?? null}
+              onJump={(target) => onJumpContinuous?.(target)}
+            />
+          </div>
+        ) : tab === "outline" ? (
           <div ref={outlineBodyRef} className="right-panel-body scroller panel-fade">
             {outline.length === 0 ? (
               <div style={{ fontSize: "12.5px", color: "var(--text-muted)", lineHeight: 1.55 }}>
@@ -1857,3 +1945,92 @@ export const RightPanel = React.memo(function RightPanel({
     </aside>
   );
 });
+
+interface ContinuousOutlineListProps {
+  docs: ContinuousOutlineDoc[];
+  filtered: ContinuousOutlineDoc[];
+  query: string;
+  onQueryChange: (query: string) => void;
+  /** A heading id, or `doc:<path>` above a document's first heading. */
+  activeId: string | null;
+  activePath: string | null;
+  onJump: (target: { path: string; headingId?: string }) => void;
+}
+
+/**
+ * The continuous reading outline: each document (`01 · name`), then its H1–H4
+ * headings indented below it. The filter keeps documents whose name matches, or
+ * just the matching headings of the others.
+ */
+export function ContinuousOutlineList({ docs, filtered, query, onQueryChange, activeId, activePath, onJump }: ContinuousOutlineListProps) {
+  const headingCount = docs.reduce((n, d) => n + d.headings.length, 0);
+  return (
+    <>
+      {docs.length + headingCount >= 6 ? (
+        <div className="outline-filter-bar">
+          <div className="outline-filter-input-wrap">
+            <Search size={12} className="outline-filter-icon" aria-hidden="true" />
+            <input
+              type="text"
+              className="outline-filter-input"
+              value={query}
+              onChange={(e) => onQueryChange(e.target.value)}
+              placeholder={tr("筛选 {0} 篇文档与标题…", docs.length)}
+              aria-label={tr("筛选连贯阅读大纲")}
+            />
+            {query ? (
+              <button type="button" className="outline-filter-clear" onClick={() => onQueryChange("")} aria-label={tr("清空大纲筛选")}>
+                <X size={11} />
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      {filtered.length === 0 ? (
+        <div style={{ fontSize: "12.5px", color: "var(--text-muted)", padding: "6px 2px" }}>{tr("未找到匹配的文档或标题")}</div>
+      ) : (
+        <nav aria-label={tr("连贯阅读大纲")} className="outline-list continuous-outline">
+          {filtered.map((doc) => {
+            const docActive = activeId === `doc:${doc.path}`;
+            return (
+              <div key={doc.path} className={`co-doc ${activePath === doc.path ? "is-current" : ""}`}>
+                <button
+                  type="button"
+                  data-outline-id={`doc:${doc.path}`}
+                  aria-current={docActive ? "location" : undefined}
+                  className={`outline-item co-doc-item ${docActive ? "is-active" : ""}`}
+                  title={doc.path}
+                  onClick={() => onJump({ path: doc.path })}
+                >
+                  <span className="co-doc-ordinal" aria-hidden="true">{docOrdinal(doc.index)}</span>
+                  <span className="outline-item-text">
+                    <span className="outline-item-label">{doc.title}</span>
+                  </span>
+                </button>
+                {doc.headings.map((h) => {
+                  const isActive = activeId === h.id;
+                  return (
+                    <button
+                      key={h.id}
+                      type="button"
+                      data-outline-id={h.id}
+                      aria-current={isActive ? "location" : undefined}
+                      className={`outline-item co-heading ${isActive ? "is-active" : ""}`}
+                      style={{ paddingLeft: `${(h.level - 1) * 12 + 26}px` }}
+                      title={h.text}
+                      onClick={() => onJump({ path: doc.path, headingId: h.id })}
+                    >
+                      <span className="outline-item-text">
+                        <span className="outline-item-label">{h.text}</span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </nav>
+      )}
+    </>
+  );
+}

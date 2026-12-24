@@ -13,10 +13,14 @@ func TestEnglishPrompts(t *testing.T) {
 	edit := BuildEditPrompt(EditPromptInput{IsMainBranch: true, WorktreePath: "/tmp/草稿", Instruction: "保留中文"})
 	merge := BuildMergePrompt(PromptInput{HasRemotePR: true, PRNumber: 42, BaseBranch: "main", WorktreePath: "/tmp/docs"})
 	ingest := BuildIngestPrompt(IngestPromptInput{BatchDir: ".iris-inbox/a", PlanPath: ".iris-inbox/a/plan.json", FallbackDir: "inbox"})
+	focused := BuildEditPrompt(EditPromptInput{WorktreePath: "/tmp/wt", Instruction: "x", FocusFiles: []string{"a.md", "b.md"}})
+	follow := WithFocusFiles("go", []string{"a.md"})
 	for prompt, fragments := range map[string][]string{
-		edit:   {"/tmp/草稿", "保留中文", "Never run git push, git commit", "English"},
-		merge:  {"gh pr merge 42 --squash", "git -C /tmp/docs merge origin/main", "stop without overwriting", "English"},
-		ingest: {".iris-inbox/a/plan.json", `"moves"`, `"consumed"`, "Do not move, delete or rewrite", "inbox/"},
+		focused: {"Focus documents** (2, read together", "  - `a.md`\n  - `b.md`\n"},
+		follow:  {"reading together (1)", "  - `a.md`\n\ngo"},
+		edit:    {"/tmp/草稿", "保留中文", "Never run git push, git commit", "English"},
+		merge:   {"gh pr merge 42 --squash", "git -C /tmp/docs merge origin/main", "stop without overwriting", "English"},
+		ingest:  {".iris-inbox/a/plan.json", `"moves"`, `"consumed"`, "Do not move, delete or rewrite", "inbox/"},
 	} {
 		for _, part := range fragments {
 			if !strings.Contains(prompt, part) {

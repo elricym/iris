@@ -425,3 +425,69 @@ func TestBuildIngestPrompt(t *testing.T) {
 		t.Fatalf("prompt without links should skip the link step:\n%s", noLinks)
 	}
 }
+
+func TestBuildEditPromptWithFocusFiles(t *testing.T) {
+	prompt := BuildEditPrompt(EditPromptInput{
+		WorktreePath: "/tmp/wt/draft-3",
+		TaskTitle:    "对比三篇方案",
+		ActiveFile:   "stale/single.md",
+		Instruction:  "总结这几篇的异同",
+		FocusFiles:   []string{"docs/a.md", " docs/b.md ", "docs/a.md", "../escape.md", "/etc/passwd", ".git/config", "notes\\c.md", "", "x/./y.md"},
+	})
+	for _, want := range []string{
+		"聚焦文档",
+		"共 4 篇",
+		"  - `docs/a.md`\n  - `docs/b.md`\n  - `notes/c.md`\n  - `x/y.md`\n",
+		"总结这几篇的异同",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("focused prompt missing %q:\n%s", want, prompt)
+		}
+	}
+	for _, banned := range []string{"stale/single.md", "escape.md", "/etc/passwd", ".git/config", "当前文档"} {
+		if strings.Contains(prompt, banned) {
+			t.Fatalf("focused prompt should not contain %q:\n%s", banned, prompt)
+		}
+	}
+
+	// Without (valid) focus files the single-document prompt is unchanged.
+	single := EditPromptInput{WorktreePath: "/tmp/wt", ActiveFile: "docs/arch.md", Instruction: "润色"}
+	withInvalid := single
+	withInvalid.FocusFiles = []string{"../x.md", "  "}
+	if BuildEditPrompt(single) != BuildEditPrompt(withInvalid) {
+		t.Fatal("invalid focus files must not change the single-document prompt")
+	}
+	if !strings.Contains(BuildEditPrompt(single), "- **当前文档**：`docs/arch.md`") {
+		t.Fatal("single-document prompt lost its current document")
+	}
+}
+
+func TestNormalizeFocusFilesCapAndOrder(t *testing.T) {
+	files := make([]string, 0, MaxFocusFiles+10)
+	for i := MaxFocusFiles + 9; i >= 0; i-- {
+		files = append(files, "d/"+strings.Repeat("x", i%7+1)+"-"+string(rune('a'+i%26))+".md")
+	}
+	got := NormalizeFocusFiles(files)
+	if len(got) > MaxFocusFiles {
+		t.Fatalf("cap exceeded: %d", len(got))
+	}
+	if got[0] != files[0] {
+		t.Fatalf("order not kept: %q vs %q", got[0], files[0])
+	}
+	if out := NormalizeFocusFiles([]string{"a`b.md", "c:\\x.md", "ok.md"}); len(out) != 1 || out[0] != "ok.md" {
+		t.Fatalf("unsafe names kept: %v", out)
+	}
+}
+
+func TestWithFocusFiles(t *testing.T) {
+	if got := WithFocusFiles("继续", nil); got != "继续" {
+		t.Fatalf("message changed without focus files: %q", got)
+	}
+	if got := WithFocusFiles("继续", []string{"../x.md"}); got != "继续" {
+		t.Fatalf("message changed with only invalid focus files: %q", got)
+	}
+	got := WithFocusFiles("请对比", []string{"a.md", "b/c.md"})
+	if !strings.HasPrefix(got, "（用户正在连贯阅读以下 2 篇文档") || !strings.Contains(got, "  - `a.md`\n  - `b/c.md`\n") || !strings.HasSuffix(got, "\n请对比") {
+		t.Fatalf("unexpected focused message:\n%s", got)
+	}
+}

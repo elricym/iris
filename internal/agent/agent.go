@@ -33,6 +33,77 @@ type EditPromptInput struct {
 	ActiveFile   string `json:"activeFile"`
 	Instruction  string `json:"instruction"`
 	IsMainBranch bool   `json:"isMainBranch,omitempty"`
+	// FocusFiles are the documents the user is reading together (continuous
+	// reading), relative to the worktree in file tree order. When set they
+	// replace ActiveFile as the documents the agent should work around.
+	FocusFiles []string `json:"focusFiles,omitempty"`
+}
+
+// MaxFocusFiles caps how many focus documents one prompt lists.
+const MaxFocusFiles = 50
+
+// NormalizeFocusFiles keeps the focus documents a prompt may name: relative,
+// slash-separated paths inside the worktree (no absolute paths, no `..`, no
+// `.git`), trimmed, without duplicates, in their original order, at most
+// MaxFocusFiles.
+func NormalizeFocusFiles(files []string) []string {
+	out := make([]string, 0, len(files))
+	seen := make(map[string]bool, len(files))
+	for _, raw := range files {
+		p := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+		if p == "" || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\x00\n\r`") || (len(p) > 1 && p[1] == ':') {
+			continue
+		}
+		parts := strings.Split(p, "/")
+		clean := make([]string, 0, len(parts))
+		ok := true
+		for _, seg := range parts {
+			if seg == "" || seg == "." {
+				continue
+			}
+			if seg == ".." || seg == ".git" {
+				ok = false
+				break
+			}
+			clean = append(clean, seg)
+		}
+		if !ok || len(clean) == 0 {
+			continue
+		}
+		p = strings.Join(clean, "/")
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+		if len(out) == MaxFocusFiles {
+			break
+		}
+	}
+	return out
+}
+
+// writeFocusFiles lists the focus documents as Markdown bullets.
+func writeFocusFiles(b *strings.Builder, files []string) {
+	for _, f := range files {
+		fmt.Fprintf(b, "  - `%s`\n", f)
+	}
+}
+
+// WithFocusFiles prefixes a follow-up message in an existing conversation with
+// the documents the user is reading together, so the agent works around them.
+// Without valid focus files the message is returned unchanged.
+func WithFocusFiles(message string, files []string) string {
+	focus := NormalizeFocusFiles(files)
+	if len(focus) == 0 {
+		return message
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, i18n.T("（用户正在连贯阅读以下 %d 篇文档，请优先围绕它们回答或修改：）\n"), len(focus))
+	writeFocusFiles(&b, focus)
+	b.WriteString("\n")
+	b.WriteString(message)
+	return b.String()
 }
 
 // LogEvent streams real-time progress from a local Agent CLI run to the frontend.
@@ -94,7 +165,11 @@ func BuildEditPrompt(in EditPromptInput) string {
 	if strings.TrimSpace(in.TaskTitle) != "" {
 		fmt.Fprintf(&b, i18n.T("- **当前任务**：%s\n"), strings.TrimSpace(in.TaskTitle))
 	}
-	if strings.TrimSpace(in.ActiveFile) != "" {
+	focus := NormalizeFocusFiles(in.FocusFiles)
+	if len(focus) > 0 {
+		fmt.Fprintf(&b, i18n.T("- **聚焦文档**（用户正在连贯阅读，共 %d 篇，按文件树顺序；请优先围绕这些文件进行总结、对比或跨篇修改，除非要求明确涉及其它文件）：\n"), len(focus))
+		writeFocusFiles(&b, focus)
+	} else if strings.TrimSpace(in.ActiveFile) != "" {
 		fmt.Fprintf(&b, i18n.T("- **当前文档**：`%s`\n"), strings.TrimSpace(in.ActiveFile))
 	}
 	b.WriteString(i18n.T("\n## 用户编辑要求\n"))

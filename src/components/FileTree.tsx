@@ -2,6 +2,7 @@ import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  BookOpenText,
   ChevronRight,
   File,
   FilePlus2,
@@ -16,10 +17,12 @@ import {
   PanelRight,
   RefreshCw,
   Table as TableIcon,
+  X,
 } from "lucide-react";
 import type { FileNode } from "../mygo";
 import { getCodeLanguageIcon } from "../lib/codeIcons";
 import type { PaneSide } from "../lib/splitView";
+import { clickModifiers, visibleTreeFiles, type TreeClickModifiers } from "../lib/fileSelection";
 
 export interface InlineCreateState {
   kind: "file" | "folder";
@@ -39,6 +42,16 @@ interface FileTreeProps {
   onSubmitInlineCreate: (kind: "file" | "folder", parentDir: string, name: string) => Promise<void>;
   onCancelInlineCreate: () => void;
   onRevealInFinder?: (relPath: string) => void;
+  /** Files selected for continuous reading (two or more), in tree order. */
+  selectedPaths?: readonly string[];
+  /**
+   * A ⌘ / Shift click on a file. `visible` lists the files a user can see
+   * (collapsed folders skipped), top to bottom, for Shift ranges.
+   */
+  onMultiSelect?: (path: string, mods: TreeClickModifiers, visible: string[]) => void;
+  onClearSelection?: () => void;
+  /** "连贯阅读此目录" in a folder's context menu. */
+  onReadFolder?: (folderPath: string) => void;
 }
 
 interface ContextMenuState {
@@ -252,8 +265,14 @@ export const FileTree = React.memo(function FileTree({
   onSubmitInlineCreate,
   onCancelInlineCreate,
   onRevealInFinder,
+  selectedPaths,
+  onMultiSelect,
+  onClearSelection,
+  onReadFolder,
 }: FileTreeProps) {
   useLocale();
+  const selectedSet = useMemo(() => new Set(selectedPaths ?? []), [selectedPaths]);
+  const multiCount = selectedSet.size >= 2 ? selectedSet.size : 0;
   // Collapse directories by default on large repositories (>80 nodes) so DOM stays small and responsive.
   const isLargeTree = useMemo(() => countTreeNodes(nodes, 81) > 80, [nodes]);
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
@@ -350,6 +369,33 @@ export const FileTree = React.memo(function FileTree({
     };
   }, [menu]);
 
+  // Whether a folder row is expanded; renderNodes and Shift ranges share it.
+  const isDirOpen = (dirPath: string): boolean => {
+    if (inlineCreate && inlineCreate.parentDir === dirPath) return true;
+    if (dirPath in toggled) return Boolean(toggled[dirPath]);
+    return isLargeTree ? Boolean(activePath && activePath.startsWith(dirPath + "/")) : true;
+  };
+
+  const expandDir = (dirPath: string) => {
+    const dirs = ancestorDirsOf(dirPath);
+    setToggled((prev) => {
+      if (dirs.every((d) => prev[d] === true)) return prev;
+      const next = { ...prev };
+      for (const d of dirs) next[d] = true;
+      return next;
+    });
+  };
+
+  const handleFileClick = (path: string, e: React.MouseEvent<HTMLButtonElement>) => {
+    const mods = clickModifiers(e);
+    if (onMultiSelect && (mods.toggle || mods.range)) {
+      e.preventDefault();
+      onMultiSelect(path, mods, visibleTreeFiles(nodes, isDirOpen));
+      return;
+    }
+    onSelect(path);
+  };
+
   const toggle = (path: string, currentlyOpen: boolean) => {
     setToggled((prev) => ({ ...prev, [path]: !currentlyOpen }));
   };
@@ -371,14 +417,7 @@ export const FileTree = React.memo(function FileTree({
     items.map((node) => {
       if (node.isDir) {
         const hasInlineInside = Boolean(inlineCreate && inlineCreate.parentDir === node.path);
-        const defaultOpen = isLargeTree
-          ? Boolean(activePath && activePath.startsWith(node.path + "/"))
-          : true;
-        const isOpen = hasInlineInside
-          ? true
-          : node.path in toggled
-          ? Boolean(toggled[node.path])
-          : defaultOpen;
+        const isOpen = isDirOpen(node.path);
         const isMenuTarget = Boolean(menu && menu.targetPath === node.path);
         return (
           <div key={node.path}>
@@ -423,17 +462,23 @@ export const FileTree = React.memo(function FileTree({
       const isSecondarySplit = !isActive && (inLeft || inRight);
       const isModified = changedPaths.has(node.path);
       const isMenuTarget = Boolean(menu && menu.targetPath === node.path);
+      const isMultiSelected = multiCount > 0 && selectedSet.has(node.path);
 
       return (
         <button
           key={node.path}
           type="button"
-          className={`tree-row tree-file-row ${isActive ? "active" : ""} ${isSecondarySplit ? "is-split-secondary" : ""} ${isMenuTarget ? "context-target" : ""}`}
+          className={`tree-row tree-file-row ${isActive && !multiCount ? "active" : ""} ${isMultiSelected ? "is-multi-selected" : ""} ${isSecondarySplit && !multiCount ? "is-split-secondary" : ""} ${isMenuTarget ? "context-target" : ""}`}
           style={{ paddingLeft: `${24 + depth * 14}px` }}
-          onClick={() => onSelect(node.path)}
+          data-multi-selected={isMultiSelected || undefined}
+          onMouseDown={(e) => {
+            // Shift-click selects files, not the row text.
+            if (e.shiftKey) e.preventDefault();
+          }}
+          onClick={(e) => handleFileClick(node.path, e)}
           onPointerDown={(e) => onFilePointerDown?.(node.path, node.name, e)}
           onContextMenu={(e) => openMenuAt(e, parentDirOf(node.path), node.path, true)}
-          title={tr("{0}（拖至任一分栏可并排查看）", node.path)}
+          title={isMultiSelected ? tr("{0}（连贯阅读中，⌘ 单击取消选中）", node.path) : tr("{0}（拖至任一分栏可并排查看；⌘ / Shift 单击多选连贯阅读）", node.path)}
         >
           {renderFileIconByKind(node.kind, node.path)}
           <span className="nav-item-label">{node.name}</span>
@@ -449,6 +494,23 @@ export const FileTree = React.memo(function FileTree({
       className="file-tree-root"
       onContextMenu={(e) => openMenuAt(e, "", "", false)}
     >
+      {multiCount ? (
+        <div className="tree-multi-bar" role="status">
+          <BookOpenText size={12.5} aria-hidden="true" />
+          <span className="tree-multi-count">{tr("已选 {0} 篇 · 连贯阅读", multiCount)}</span>
+          {onClearSelection ? (
+            <button
+              type="button"
+              className="tree-multi-clear"
+              onClick={onClearSelection}
+              title={tr("清空多选 (Esc)")}
+            >
+              <X size={11} aria-hidden="true" />
+              {tr("清空多选")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {hasRootInline && inlineCreate ? (
         <InlineCreateRow
           key={`${inlineCreate.kind}::root`}
@@ -504,6 +566,25 @@ export const FileTree = React.memo(function FileTree({
                   >
                     <PanelRight size={13.5} aria-hidden="true" />
                     <span>{tr("在右栏打开")}</span>
+                  </button>
+                  <div className="tree-context-sep" role="separator" />
+                </>
+              ) : null}
+              {!menu.isFile && menu.targetPath && onReadFolder ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tree-context-item"
+                    onClick={() => {
+                      const dir = menu.targetPath;
+                      setMenu(null);
+                      expandDir(dir);
+                      onReadFolder(dir);
+                    }}
+                  >
+                    <BookOpenText size={13.5} aria-hidden="true" />
+                    <span>{tr("连贯阅读此目录")}</span>
                   </button>
                   <div className="tree-context-sep" role="separator" />
                 </>

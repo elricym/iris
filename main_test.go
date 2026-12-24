@@ -265,6 +265,12 @@ func TestPluginGates(t *testing.T) {
 	if err := s.RunEditAgent("", "claude", "", "", "", ""); err != errPluginDisabled {
 		t.Fatalf("disabled edit: %v", err)
 	}
+	if err := s.RunEditAgentWithFocus("", "claude", "", "", []string{"a.md", "b.md"}, ""); err != errPluginDisabled {
+		t.Fatalf("disabled focused edit: %v", err)
+	}
+	if err := s.RunEditAgentWithFocus("", "codex", "", "", []string{"a.md"}, "x"); err == nil {
+		t.Fatal("focused edit without a working directory should fail")
+	}
 	if _, err := s.GetSessionMessages("claude", "", "", 1); err != errPluginDisabled {
 		t.Fatalf("disabled session read: %v", err)
 	}
@@ -274,5 +280,8 @@ func TestPluginGates(t *testing.T) {
 	}
 	if err := s.ResumeAgentSession("", "codex", "", "", ""); err != errPluginDisabled {
 		t.Fatalf("disabled session: %v", err)
+	}
+	if err := s.ResumeAgentSessionWithFocus("", "codex", "", "", "", []string{"a.md"}); err != errPluginDisabled {
+		t.Fatalf("disabled focused session: %v", err)
 	}
 }
