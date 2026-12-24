@@ -1,12 +1,14 @@
 import { tr, useLocale } from "../i18n";
-import React, { useEffect, useId, useRef } from "react";
+import React, { useEffect, useId } from "react";
 import { providerNames, providerIds, toggleProvider, type Plugins } from "../lib/plugins";
 import { getRunnerIcon } from "../lib/codeIcons";
-import { ArrowLeft, Palette, Database, Sparkles, Settings2 } from "lucide-react";
+import { Palette, Database, Sparkles, Settings2 } from "lucide-react";
 import type { DefaultAppStatus, ProviderStatus } from "../mygo";
 import type { ProseSize, ProseWidth, Settings, ThemePref } from "../lib/settings";
+import { NativeDialog } from "./NativeDialog";
 
 interface SettingsPageProps {
+  open: boolean;
   section: Section;
   onNavigate: (section: Section) => void;
   onClose: () => void;
@@ -96,6 +98,7 @@ export function SettingsButton({ onOpen }: { onOpen: () => void }) {
     <button
       type="button"
       className="icon-btn"
+      aria-haspopup="dialog"
       aria-label={tr("应用设置")}
       title={`${tr("应用设置")} (⌘,)`}
       onClick={onOpen}
@@ -149,6 +152,7 @@ export function SettingsPage({
   togglingDefaultApp,
   onRefreshDefaultApp,
   onToggleDefaultApp,
+  open,
   section,
   onNavigate,
   onClose,
@@ -161,17 +165,9 @@ export function SettingsPage({
 }: SettingsPageProps) {
   useLocale();
   const defaultAppLabelId = useId();
-  const back = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    const previous = document.activeElement;
-    back.current?.focus();
-    return () => {
-      if (previous instanceof HTMLElement) previous.focus();
-    };
-  }, []);
-  useEffect(() => {
-    onRefreshDefaultApp?.();
-  }, [onRefreshDefaultApp]);
+    if (open) onRefreshDefaultApp?.();
+  }, [open, onRefreshDefaultApp]);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value });
   const sections = [
     { id: "appearance", label: tr("外观"), icon: Palette, hint: tr("调整界面语言和阅读体验。") },
@@ -187,26 +183,18 @@ export function SettingsPage({
   ] as const;
   const current = sections.find((item) => item.id === section)!;
   return (
-    <div className="preferences-overlay" role="presentation">
-      <div className="preferences" role="dialog" aria-modal="true" aria-label={tr("应用设置")}>
-        <div className="drag-region preferences-strip" />
-        <nav aria-label={tr("应用设置")}>
-        <button ref={back} onClick={onClose}>
-          <ArrowLeft size={15} />
-          {tr("返回")}
-          <small>Esc</small>
-        </button>
-        <h2>{tr("应用设置")}</h2>
+    <NativeDialog open={open} onClose={onClose} title={tr("应用设置")} lightDismiss bodyClassName="preferences">
+      <nav aria-label={tr("应用设置")}>
         {sections.map(({ id, label, icon: Icon }) => (
           <button key={id} aria-current={section === id ? "page" : undefined} onClick={() => onNavigate(id)}>
             <Icon size={16} />
             {label}
           </button>
         ))}
-        </nav>
-        <main key={section} className="scroller">
+      </nav>
+      <main key={section} className="scroller">
         <div className="preferences-content">
-          <h1>{current.label}</h1>
+          <h2>{current.label}</h2>
           <p>{current.hint}</p>
           {section === "appearance" && (
             <section>
@@ -355,8 +343,7 @@ export function SettingsPage({
             </>
           )}
         </div>
-        </main>
-      </div>
-    </div>
+      </main>
+    </NativeDialog>
   );
 }

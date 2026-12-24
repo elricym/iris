@@ -380,7 +380,13 @@ function normalizeNewDirPath(raw: string): { path: string; error: string | null 
 export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const [plugins, setPlugins] = useState(initialPlugins);
   const [pluginBusy, setPluginBusy] = useState(false);
-  const [section, setSection] = useState<Section | null>(null);
+  // Keep the selected panel mounted while the native dialog animates out.
+  const [section, setSection] = useState<Section>("appearance");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const openSettings = useCallback((target: Section) => {
+    setSection(target);
+    setSettingsOpen(true);
+  }, []);
   const providers = useMemo(() => activeProviders(plugins), [plugins.ai, plugins.providers]);
   const providersRef = useRef(providers);
   providersRef.current = providers;
@@ -490,7 +496,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const [togglingDefaultApp, setTogglingDefaultApp] = useState(false);
 
   const [ingestJobs, setIngestJobs] = useState<InboxJob[]>([]);
-  const sourcesOpen = section === "sources";
+  const sourcesOpen = settingsOpen && section === "sources";
   const [notionStatus, setNotionStatus] = useState<AuthInfo | null>(null);
   const [notionSidebar, setNotionSidebar] = useState<NotionSidebarState | null>(null);
   // Global search covers the mounted Notion pages too, even without a knowledge base.
@@ -1064,11 +1070,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       if (document.querySelector("dialog[open]")) return;
       if ((e.metaKey || e.ctrlKey) && e.key === ",") {
         e.preventDefault();
-        setSection("appearance");
-        return;
-      }
-      if (section) {
-        if (e.key === "Escape") setSection(null);
+        openSettings("appearance");
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -1115,7 +1117,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [section, plugins.ai, activeCtx, overviewOpen, activeFile, flushSave, handleToggleSplit, notionSearchable, repo, revealRightTab, startInlineCreate, switchContext]);
+  }, [openSettings, plugins.ai, activeCtx, overviewOpen, activeFile, flushSave, handleToggleSplit, notionSearchable, repo, revealRightTab, startInlineCreate, switchContext]);
 
   const openRightTab = (tab: RightPanelTab) => {
     if (rightPanelOpen && rightPanelTab === tab) {
@@ -2446,7 +2448,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   // --- Dropped files: view them, unless they land on the inbox (its sheet or the 导入资料 button) ---
   const viewDroppedPaths = useCallback(
     async (paths: string[]) => {
-      if (section || !repo || paths.length === 0) return;
+      if (settingsOpen || !repo || paths.length === 0) return;
       const first = paths[0]!;
       const target = resolveDroppedFile(first, activeRootDir, repo.path);
       // Dot-folders like .github show in the file tree, so only what the tree never lists opens in the preview dialog.
@@ -2482,14 +2484,14 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         notify(tr("已切换至正式版并打开「{0}」", splitPath(first).name));
       }
     },
-    [activeCtx.kind, activeRootDir, notify, repo, switchContext, switchFile]
+    [activeCtx.kind, activeRootDir, notify, repo, settingsOpen, switchContext, switchFile]
   );
 
   const dropRouterRef = useRef<(paths: string[], x: number, y: number) => void>(() => {});
   dropRouterRef.current = (paths, x, y) => {
     const picked = lastDropZoneRef.current;
     lastDropZoneRef.current = null;
-    if (section || !repo || paths.length === 0) return;
+    if (settingsOpen || !repo || paths.length === 0) return;
     const inbox = inboxRef.current;
     const action = decideDropAction({
       sheetOpen: Boolean(inbox?.isOpen()),
@@ -3356,34 +3358,33 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   };
   const preferences = (
     <>
-      {section && (
-        <SettingsPage
-          settings={settings}
-          onChange={handleSettingsChange}
-          section={section}
-          onNavigate={setSection}
-          onClose={() => setSection(null)}
-          plugins={plugins}
-          onPlugins={changePlugins}
-          busy={pluginBusy}
-          running={Boolean(runningTaskIds.length || runningSessionKeys.length || ingestJobs.some(j => j.status === "running"))}
-          env={tools}
-          defaultAppStatus={defaultAppStatus}
-          togglingDefaultApp={togglingDefaultApp}
-          onRefreshDefaultApp={refreshDefaultAppStatus}
-          onToggleDefaultApp={handleToggleDefaultApp}
-        >
-          <NotionSettings
-            open={sourcesOpen}
-            status={notionStatus}
-            onStatusChange={setNotionStatus}
-            sidebar={notionSidebar}
-            onSyncNow={handleSyncNotion}
-            onOpenPicker={() => handleOpenMountPicker()}
-            onNotify={notify}
-          />
-        </SettingsPage>
-      )}
+      <SettingsPage
+        open={settingsOpen}
+        settings={settings}
+        onChange={handleSettingsChange}
+        section={section}
+        onNavigate={setSection}
+        onClose={() => setSettingsOpen(false)}
+        plugins={plugins}
+        onPlugins={changePlugins}
+        busy={pluginBusy}
+        running={Boolean(runningTaskIds.length || runningSessionKeys.length || ingestJobs.some(j => j.status === "running"))}
+        env={tools}
+        defaultAppStatus={defaultAppStatus}
+        togglingDefaultApp={togglingDefaultApp}
+        onRefreshDefaultApp={refreshDefaultAppStatus}
+        onToggleDefaultApp={handleToggleDefaultApp}
+      >
+        <NotionSettings
+          open={sourcesOpen}
+          status={notionStatus}
+          onStatusChange={setNotionStatus}
+          sidebar={notionSidebar}
+          onSyncNow={handleSyncNotion}
+          onOpenPicker={() => handleOpenMountPicker()}
+          onNotify={notify}
+        />
+      </SettingsPage>
       <NotionMountPicker
         open={mountPicker.open}
         onClose={() => setMountPicker((cur) => ({ ...cur, open: false }))}
@@ -3402,7 +3403,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
 
     return (
       <>
-      <div className="welcome-screen" inert={!!section}>
+      <div className="welcome-screen">
         <div className="welcome-drag-strip" aria-hidden="true" />
         <div className="welcome-top-actions">
           {notionSearchable && !notionView ? (
@@ -3420,7 +3421,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
             onDownload={() => void handleStartUpdateDownload()}
             onRelaunch={() => void handleRequestRelaunchUpdate()}
           />
-          <SettingsButton onOpen={() => setSection("appearance")} />
+          <SettingsButton onOpen={() => openSettings("appearance")} />
         </div>
         {openingTarget ? <div className="top-loading-bar" role="progressbar" aria-label={tr("正在打开知识库")} /> : null}
         {notionView ? (
@@ -3572,7 +3573,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   // --- Main App Shell ---
   return (
     <>
-    <div inert={!!section}
+    <div
       ref={appShellRef}
       className={`app-shell ${sidebarOpen ? "" : "sidebar-collapsed"} ${
         resizingSidebar ? "is-resizing-sidebar" : ""
@@ -3606,7 +3607,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               <PanelLeft size={15} />
             </button>
             <div className="sidebar-actions">
-              <SettingsButton onOpen={() => setSection("appearance")} />
+              <SettingsButton onOpen={() => openSettings("appearance")} />
             </div>
           </div>
 
@@ -3833,7 +3834,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                   {plugins.notion && <button
                     type="button"
                     className={`icon-btn nav-section-btn src-entry${sourcesOpen ? " is-active" : ""}`}
-                    onClick={() => setSection("sources")}
+                    onClick={() => openSettings("sources")}
                     title={notionConnected ? tr("Notion 设置 · 已连接") : tr("连接 Notion")}
                     aria-label={notionConnected ? tr("Notion 设置 · 已连接") : tr("连接 Notion")}
                     aria-haspopup="dialog"
@@ -3867,7 +3868,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               onOpenPage={handleOpenNotionPage}
               onExpand={handleExpandNotionNode}
               onSync={handleSyncNotion}
-              onOpenSettings={() => setSection("sources")}
+              onOpenSettings={() => openSettings("sources")}
               onOpenPicker={handleOpenMountPicker}
               onUnmount={handleUnmount}
               isBookmarked={activeRootDir ? isNotionBookmarked : undefined}
@@ -3933,7 +3934,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               </button>
             ) : null}
 
-            {!sidebarOpen && <SettingsButton onOpen={() => setSection("appearance")} />}
+            {!sidebarOpen && <SettingsButton onOpen={() => openSettings("appearance")} />}
             {notionView ? (
               <>
                 <button type="button" className="icon-btn" onClick={() => setNotionView(null)}
@@ -4558,7 +4559,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       <InboxCapture
         ref={inboxRef}
         providers={providers}
-        enabled={plugins.ai && !section}
+        enabled={plugins.ai && !settingsOpen}
         repoPath={repo.path}
         isGitRepo={isGitRepo}
         env={tools}

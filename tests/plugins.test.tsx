@@ -25,6 +25,7 @@ test("the settings page shows only the current section and mounts source control
   const render = (section: "appearance" | "sources" | "ai", notion = false) =>
     renderToStaticMarkup(
       <SettingsPage
+        open
         section={section}
         plugins={{ ...parsePlugins(null), notion }}
         onNavigate={noop}
@@ -39,6 +40,8 @@ test("the settings page shows only the current section and mounts source control
         <div>source-controls</div>
       </SettingsPage>,
     );
+  expect(render("appearance")).toContain("<dialog");
+  expect(render("appearance")).toContain('closedby="any"');
   expect(render("appearance")).toContain('role="radiogroup"');
   expect(render("sources")).not.toContain("source-controls");
   expect(render("sources", true)).toContain("source-controls");

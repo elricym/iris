@@ -366,17 +366,6 @@ a:focus-visible,
   }
 }
 
-@keyframes fr-scale-in {
-  from {
-    opacity: 0;
-    transform: scale(0.985);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
 @keyframes fr-toast-in {
   from {
     opacity: 0;
@@ -6647,39 +6636,23 @@ dialog.image-lightbox {
   font-weight: 500;
 }
 
-/* In-window settings. Keep the editor mounted while preferences are visible. */
-.preferences-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 45;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: color-mix(in srgb, var(--bg-canvas) 42%, transparent);
-  -webkit-backdrop-filter: blur(5px);
-  backdrop-filter: blur(5px);
-  animation: fr-fade-in 120ms var(--ease-out);
+/* Keep the native dialog's shared backdrop, transitions and closed display state. */
+dialog:has(> .preferences) {
+  max-width: min(1040px, calc(100vw - 48px));
+  height: min(720px, calc(100vh - 48px));
 }
-.preferences {
-  position: relative;
-  width: min(1040px, 100%);
-  height: min(720px, 100%);
+.dialog-body.preferences {
   display: grid;
-  grid-template-columns: clamp(190px, 21vw, 256px) minmax(0, 1fr);
-  background: var(--bg-canvas);
-  color: var(--text-primary);
-  font-size: 13px;
-  border: 1px solid var(--border-strong);
-  border-radius: 16px;
+  grid-template-columns: clamp(176px, 20vw, 224px) minmax(0, 1fr);
+  padding: 0;
   overflow: hidden;
-  box-shadow: 0 24px 80px rgba(18, 12, 34, 0.3);
-  animation: fr-scale-in 140ms var(--ease-out);
+  background: var(--bg-canvas);
+  font-size: 13px;
 }
-.preferences-strip { position: absolute; inset: 0 0 auto; height: 36px; }
 .preferences nav {
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border-subtle);
-  padding: 38px 12px 14px;
+  padding: 14px 12px;
 }
 .preferences nav button {
   display: flex;
@@ -6695,15 +6668,13 @@ dialog.image-lightbox {
   font: inherit;
   cursor: pointer;
 }
-.preferences nav small { margin-left: auto; color: var(--text-muted); }
 .preferences nav button:hover { background: var(--bg-hover); }
 .preferences nav button[aria-current] { color: var(--accent-ink); background: var(--bg-active); font-weight: 600; }
 .preferences nav button:focus-visible { border-color: var(--accent); background: var(--bg-active); }
-.preferences nav h2 { font-size: 17px; margin: 22px 10px 14px; }
-.preferences main { overflow: auto; padding: 38px 44px 32px; }
+.preferences main { overflow: auto; padding: 18px 26px 24px; }
 .preferences-content { max-width: 760px; margin: 0 auto; }
-.preferences h1 { font-size: 22px; letter-spacing: -0.025em; margin: 0; }
-.preferences h1 + p { color: var(--text-muted); line-height: 1.5; margin: 4px 0 16px; }
+.preferences-content > h2 { font-size: 17px; letter-spacing: -0.025em; margin: 0; }
+.preferences-content > h2 + p { color: var(--text-muted); line-height: 1.5; margin: 4px 0 16px; }
 .preferences-content > section {
   padding: 0;
   margin-bottom: 14px;
@@ -6732,11 +6703,10 @@ dialog.image-lightbox {
 .preferences .settings-switch:not(.is-on) .settings-switch-thumb { background: var(--text-muted); border-color: transparent; }
 .preferences .settings-switch:focus-visible { border-color: var(--text-primary); }
 @media (max-width: 640px) {
-  .preferences-overlay { padding: 12px; }
-  .preferences { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); height: min(720px, 100%); border-radius: 12px; }
-  .preferences nav { display: flex; flex-wrap: wrap; padding: 38px 8px 4px; }
+  dialog:has(> .preferences) { max-width: calc(100vw - 24px); }
+  .dialog-body.preferences { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .preferences nav { display: flex; flex-wrap: wrap; padding: 6px 8px 4px; }
   .preferences nav button { width: auto; padding: 7px; gap: 5px; }
-  .preferences nav :is(small, h2) { display: none; }
   .preferences main { padding: 22px 16px; }
 }
 
