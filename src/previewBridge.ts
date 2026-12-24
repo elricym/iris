@@ -2356,6 +2356,18 @@ index 0000000..c51f0a2
       send("running", `\x1b[36m▸\x1b[39m ${getLocale() === "en" ? `Started local ${runner} agent. Editing files…` : `${runner} 已启动，正在编辑文件…`}\n`);
       window.setTimeout(() => send("done", `\x1b[32m✓\x1b[39m ${getLocale() === "en" ? `Agent edits complete. Files refreshed.` : `Agent 编辑已完成，文档已刷新。`}\n`), 900);
     },
+    // Continuous reading: the same mock run, with the focus list in the first log line.
+    "AppService.RunEditAgentWithFocus": (taskId: string, runner: string, _workDir: string, _title: string, focusFiles: string[]) => {
+      emit("agent:log", {
+        taskId,
+        mode: "edit",
+        runner,
+        status: "running",
+        chunk: `${getLocale() === "en" ? "Focus documents" : "聚焦文档"}: ${focusFiles.join(", ")}\n`,
+        timestamp: new Date().toISOString(),
+      } satisfies LogEvent);
+      return handlers["AppService.RunEditAgent"]!(taskId, runner);
+    },
     "AppService.IngestToProject": (
       repoPath: string,
       runner: string,
@@ -2412,6 +2424,21 @@ index 0000000..c51f0a2
     "AppService.GetSessionMessages": (agent: string, sessionId: string): SessionMessage[] => [
       ...(mockSessionMessages[`${agent}:${sessionId}`] ?? []),
     ],
+    "AppService.ResumeAgentSessionWithFocus": (
+      sessionKey: string,
+      agentName: string,
+      sessionId: string,
+      workDir: string,
+      message: string,
+      focusFiles: string[]
+    ) =>
+      handlers["AppService.ResumeAgentSession"]!(
+        sessionKey,
+        agentName,
+        sessionId,
+        workDir,
+        focusFiles.length ? `(${focusFiles.join(", ")})\n\n${message}` : message
+      ),
     "AppService.ResumeAgentSession": (
       sessionKey: string,
       agentName: string,

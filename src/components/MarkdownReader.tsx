@@ -231,6 +231,172 @@ function renderSegments(segments: RenderedSegment[], keyPrefix = "seg"): React.R
 }
 
 /**
+ * Parses Markdown into reader segments. Headings H1–H4 get the ids `h-0`, `h-1`…
+ * (the outline's ids), behind `idPrefix` when several documents share one page.
+ */
+export function renderMarkdownSegments(content: string, idPrefix = ""): RenderedSegment[] {
+  const frontmatter = parseFrontmatter(content);
+  // Protect fenced code blocks and inline backtick code spans before converting [[WikiLink]]
+  const body = frontmatter ? content.slice(frontmatter.end) : content;
+  const parts = body.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g);
+  const transformed = parts
+    .map((part, idx) => {
+      if (idx % 2 === 1) return part;
+      return part.replace(/\[\[([^[\]]+)\]\]/g, (_m, inner: string) => {
+        const [rawTarget, rawAlias] = inner.split("|");
+        const target = (rawTarget ?? "").trim();
+        const label = (rawAlias ?? target).trim();
+        const safeTarget = target.replace(/"/g, "&quot;");
+        const safeLabel = label.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        return `<button type="button" class="wikilink-btn" data-wikilink="${safeTarget}">${safeLabel}</button>`;
+      });
+    })
+    .join("");
+
+  let headingIndex = 0;
+  const safePrefix = idPrefix.replace(/[^A-Za-z0-9_-]/g, "");
+  const renderer = new Renderer();
+  renderer.heading = function ({ tokens, depth }) {
+    const body = this.parser.parseInline(tokens);
+    const idAttr = depth <= 4 ? ` id="${safePrefix}h-${headingIndex++}"` : "";
+    return `<h${depth}${idAttr}>${body}</h${depth}>\n`;
+  };
+  renderer.link = function (token) {
+    const raw = Renderer.prototype.link.call(this, token);
+    const href = (token.href ?? "").trim();
+    if (/^(https?:\/\/|mailto:|\/\/)/i.test(href)) {
+      return raw.replace(/^<a\s/, '<a target="_blank" rel="noopener noreferrer" ');
+    }
+    if (/^file:\/\//i.test(href)) {
+      const safeFileHref = href.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+      return raw
+        .replace(/\shref="[^"]*"/, ' href="#local-file"')
+        .replace(/^<a\s/, `<a data-file-href="${safeFileHref}" `);
+    }
+    return raw;
+  };
+
+  const tokens = marked.lexer(transformed, { gfm: true, breaks: false });
+  return parseTokensToSegments(tokens, tokens.links, renderer);
+}
+
+export interface MarkdownArticleProps {
+  content: string;
+  /** Prefix for heading ids, so several documents on one page never collide. */
+  idPrefix?: string;
+  onWikiLink: (target: string) => void;
+  onOpenExternalURL: (url: string) => void;
+  onRelativeLink?: (href: string) => void;
+  /** A `#fragment` link inside the document. */
+  onAnchor: (fragment: string) => void;
+  /** An image was clicked (or activated with the keyboard): show it in the lightbox. */
+  onImage: (image: ReaderImage) => void;
+}
+
+/**
+ * One Markdown document as reader HTML: frontmatter bar, Shiki code blocks,
+ * bounded images, `[[wikilinks]]` and links routed to the callbacks. The
+ * single-document reader and the continuous reader both render through it.
+ */
+export function MarkdownArticle({ content, idPrefix = "", onWikiLink, onOpenExternalURL, onRelativeLink, onAnchor, onImage }: MarkdownArticleProps) {
+  const frontmatter = useMemo(() => parseFrontmatter(content), [content]);
+  const segments = useMemo(() => renderMarkdownSegments(content, idPrefix), [content, idPrefix]);
+
+  const handleClick = (e: React.MouseEvent<HTMLElement>) => {
+    const targetEl = e.target as HTMLElement;
+    const image = readerImageFromTarget(targetEl);
+    if (image) {
+      e.preventDefault();
+      onImage(image);
+      return;
+    }
+    const wikiBtn = targetEl.closest<HTMLButtonElement>("[data-wikilink]");
+    if (wikiBtn?.dataset.wikilink) {
+      e.preventDefault();
+      onWikiLink(wikiBtn.dataset.wikilink);
+      return;
+    }
+
+    const link = targetEl.closest<HTMLAnchorElement>("a[href]");
+    if (!link) return;
+
+    const rawHref = (link.dataset.fileHref ?? link.getAttribute("href") ?? "").trim();
+    e.preventDefault();
+    if (!rawHref) return;
+
+    if (/^(https?:\/\/|mailto:)/i.test(rawHref)) {
+      onOpenExternalURL(rawHref);
+      return;
+    }
+    if (rawHref.startsWith("//")) {
+      onOpenExternalURL(`https:${rawHref}`);
+      return;
+    }
+    if (/^file:\/\//i.test(rawHref)) {
+      onRelativeLink?.(rawHref);
+      return;
+    }
+    if (rawHref.startsWith("#")) {
+      onAnchor(rawHref);
+      return;
+    }
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(rawHref)) {
+      onRelativeLink?.(rawHref);
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const image = (e.target as HTMLElement).tagName === "IMG" ? readerImageFromTarget(e.target) : null;
+    if (!image) return;
+    e.preventDefault();
+    onImage(image);
+  };
+
+  return (
+    <article className="markdown-prose" onClick={handleClick} onKeyDown={handleKeyDown}>
+      {frontmatter ? <FrontmatterBar frontmatter={frontmatter} /> : null}
+      {renderSegments(segments)}
+    </article>
+  );
+}
+
+/** Scrolls a heading (or any target) into view and flashes it. */
+export function scrollToReaderElement(el: HTMLElement) {
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  el.classList.remove("heading-flash");
+  void el.offsetWidth;
+  el.classList.add("heading-flash");
+}
+
+/**
+ * The heading a `#fragment` points to inside `root`: an exact id (with or without
+ * the document's id prefix), else a heading whose text or slug matches.
+ */
+export function findFragmentHeading(root: HTMLElement, rawFragment: string, idPrefix = ""): HTMLElement | null {
+  let frag = rawFragment.replace(/^#/, "");
+  try {
+    frag = decodeURIComponent(frag);
+  } catch {
+    // keep raw fragment
+  }
+  const trimmedFrag = frag.trim();
+  if (!trimmedFrag) return null;
+  const byId =
+    (idPrefix ? root.querySelector<HTMLElement>(`#${CSS.escape(idPrefix + trimmedFrag)}`) : null) ??
+    root.querySelector<HTMLElement>(`#${CSS.escape(trimmedFrag)}`);
+  if (byId) return byId;
+  const targetSlug = slugifyHeading(trimmedFrag);
+  const lowerFrag = trimmedFrag.toLowerCase();
+  for (const h of root.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")) {
+    const text = (h.textContent ?? "").trim();
+    if (text.toLowerCase() === lowerFrag || (targetSlug && slugifyHeading(text) === targetSlug)) return h;
+  }
+  return null;
+}
+
+/**
  * Editorial read-only renderer for the Main Library and External Agent preview.
  * Routes fenced code blocks through shadcn-inspired `MarkdownCodeBlock` (Shiki + Lucide)
  * while keeping heading IDs deterministic for outline navigation and native text selection.
@@ -241,7 +407,6 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
     const [lightbox, setLightbox] = useState<ReaderImage | null>(null);
     // Decided once per mount, so typing-driven re-renders never restart it.
     const [enterClass] = useState(animateEnter ? " doc-enter" : "");
-    const frontmatter = useMemo(() => parseFrontmatter(content), [content]);
     const stopReanchor = useRef<(() => void) | null>(null);
     useEffect(() => () => stopReanchor.current?.(), []);
 
@@ -259,13 +424,7 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
       return true;
     };
 
-    const scrollToElement = (el: HTMLElement) => {
-      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
-      el.classList.remove("heading-flash");
-      void el.offsetWidth;
-      el.classList.add("heading-flash");
-    };
+    const scrollToElement = scrollToReaderElement;
 
     const scrollToLine = (line: number) => {
       if (!scrollRef.current) return;
@@ -284,23 +443,11 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
       }
       const trimmedFrag = frag.trim();
       if (!trimmedFrag) return;
-      let headingEl = root.querySelector<HTMLElement>(`#${CSS.escape(trimmedFrag)}`);
-      if (!headingEl && /^L[1-9]\d*$/i.test(trimmedFrag)) {
+      if (!root.querySelector(`#${CSS.escape(trimmedFrag)}`) && /^L[1-9]\d*$/i.test(trimmedFrag)) {
         scrollToLine(Number(trimmedFrag.slice(1)));
         return;
       }
-      if (!headingEl) {
-        const targetSlug = slugifyHeading(trimmedFrag);
-        const lowerFrag = trimmedFrag.toLowerCase();
-        const headings = root.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6");
-        for (const h of headings) {
-          const text = (h.textContent ?? "").trim();
-          if (text.toLowerCase() === lowerFrag || (targetSlug && slugifyHeading(text) === targetSlug)) {
-            headingEl = h;
-            break;
-          }
-        }
-      }
+      const headingEl = findFragmentHeading(root, rawFragment);
       if (headingEl) {
         scrollToElement(headingEl);
       }
@@ -356,50 +503,6 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
       },
     }));
 
-    const segments = useMemo(() => {
-      // Protect fenced code blocks and inline backtick code spans before converting [[WikiLink]]
-      const body = frontmatter ? content.slice(frontmatter.end) : content;
-      const parts = body.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g);
-      const transformed = parts
-        .map((part, idx) => {
-          if (idx % 2 === 1) return part;
-          return part.replace(/\[\[([^[\]]+)\]\]/g, (_m, inner: string) => {
-            const [rawTarget, rawAlias] = inner.split("|");
-            const target = (rawTarget ?? "").trim();
-            const label = (rawAlias ?? target).trim();
-            const safeTarget = target.replace(/"/g, "&quot;");
-            const safeLabel = label.replace(/</g, "&lt;").replace(/>/g, "&gt;");
-            return `<button type="button" class="wikilink-btn" data-wikilink="${safeTarget}">${safeLabel}</button>`;
-          });
-        })
-        .join("");
-
-      let headingIndex = 0;
-      const renderer = new Renderer();
-      renderer.heading = function ({ tokens, depth }) {
-        const body = this.parser.parseInline(tokens);
-        const idAttr = depth <= 4 ? ` id="h-${headingIndex++}"` : "";
-        return `<h${depth}${idAttr}>${body}</h${depth}>\n`;
-      };
-      renderer.link = function (token) {
-        const raw = Renderer.prototype.link.call(this, token);
-        const href = (token.href ?? "").trim();
-        if (/^(https?:\/\/|mailto:|\/\/)/i.test(href)) {
-          return raw.replace(/^<a\s/, '<a target="_blank" rel="noopener noreferrer" ');
-        }
-        if (/^file:\/\//i.test(href)) {
-          const safeFileHref = href.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
-          return raw
-            .replace(/\shref="[^"]*"/, ' href="#local-file"')
-            .replace(/^<a\s/, `<a data-file-href="${safeFileHref}" `);
-        }
-        return raw;
-      };
-
-      const tokens = marked.lexer(transformed, { gfm: true, breaks: false });
-      return parseTokensToSegments(tokens, tokens.links, renderer);
-    }, [content, frontmatter]);
-
     useEffect(() => {
       const root = scrollRef.current;
       if (!root) return;
@@ -412,65 +515,18 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
       return () => root.removeEventListener("animationend", onAnimEnd);
     }, []);
 
-    const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-      const targetEl = e.target as HTMLElement;
-      const image = readerImageFromTarget(targetEl);
-      if (image) {
-        e.preventDefault();
-        setLightbox(image);
-        return;
-      }
-      const wikiBtn = targetEl.closest<HTMLButtonElement>("[data-wikilink]");
-      if (wikiBtn?.dataset.wikilink) {
-        e.preventDefault();
-        onWikiLink(wikiBtn.dataset.wikilink);
-        return;
-      }
-
-      const link = targetEl.closest<HTMLAnchorElement>("a[href]");
-      if (!link) return;
-
-      const rawHref = (link.dataset.fileHref ?? link.getAttribute("href") ?? "").trim();
-      e.preventDefault();
-      if (!rawHref) return;
-
-      if (/^(https?:\/\/|mailto:)/i.test(rawHref)) {
-        onOpenExternalURL(rawHref);
-        return;
-      }
-      if (rawHref.startsWith("//")) {
-        onOpenExternalURL(`https:${rawHref}`);
-        return;
-      }
-      if (/^file:\/\//i.test(rawHref)) {
-        onRelativeLink?.(rawHref);
-        return;
-      }
-      if (rawHref.startsWith("#")) {
-        scrollToAnchorFragment(rawHref);
-        return;
-      }
-      if (!/^[a-z][a-z0-9+.-]*:/i.test(rawHref)) {
-        onRelativeLink?.(rawHref);
-      }
-    };
-
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
-      if (e.key !== "Enter" && e.key !== " ") return;
-      const image = (e.target as HTMLElement).tagName === "IMG" ? readerImageFromTarget(e.target) : null;
-      if (!image) return;
-      e.preventDefault();
-      setLightbox(image);
-    };
-
     return (
       <>
         <div ref={scrollRef} className={`document-scroll scroller${enterClass}`}>
           <div className="document-measure">
-            <article className="markdown-prose" onClick={handleClick} onKeyDown={handleKeyDown}>
-              {frontmatter ? <FrontmatterBar frontmatter={frontmatter} /> : null}
-              {renderSegments(segments)}
-            </article>
+            <MarkdownArticle
+              content={content}
+              onWikiLink={onWikiLink}
+              onOpenExternalURL={onOpenExternalURL}
+              onRelativeLink={onRelativeLink}
+              onAnchor={scrollToAnchorFragment}
+              onImage={setLightbox}
+            />
           </div>
         </div>
         {annotationProps && <SelectionToolbar host={scrollRef} {...annotationProps} />}

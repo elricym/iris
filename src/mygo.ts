@@ -640,10 +640,21 @@ export const AppService = {
   restoreDefaultMarkdownApp: bind<[], DefaultAppStatus>("AppService.RestoreDefaultMarkdownApp", () => []),
   /** ResumeAgentSession continues an existing local Agent CLI session (agy, claude, codex, gemini) with a follow-up message. */
   resumeAgentSession: bind<[string, string, string, string, string], void>("AppService.ResumeAgentSession", (sessionKey: string, agentName: string, sessionID: string, workDir: string, message: string) => [sessionKey, agentName, sessionID, workDir, message]),
+  /**
+   * ResumeAgentSessionWithFocus is ResumeAgentSession for a follow-up sent while
+   * several documents are read together: the message names the focus files first.
+   */
+  resumeAgentSessionWithFocus: bind<[string, string, string, string, string, string[]], void>("AppService.ResumeAgentSessionWithFocus", (sessionKey: string, agentName: string, sessionID: string, workDir: string, message: string, focusFiles: string[]) => [sessionKey, agentName, sessionID, workDir, message, focusFiles]),
   /** RevealInFinder reveals a file or worktree directory in Finder / file explorer. */
   revealInFinder: bind<[string], void>("AppService.RevealInFinder", (path: string) => [path]),
   /** RunEditAgent launches a local AI Agent CLI (e.g. agy, claude, codex) to edit files inside a Task worktree or main branch. */
   runEditAgent: bind<[string, string, string, string, string, string], void>("AppService.RunEditAgent", (taskID: string, runnerName: string, workDir: string, taskTitle: string, activeFile: string, instruction: string) => [taskID, runnerName, workDir, taskTitle, activeFile, instruction]),
+  /**
+   * RunEditAgentWithFocus is RunEditAgent for several documents read together
+   * (continuous reading): the prompt names the focus files, relative to workDir
+   * in file tree order, instead of a single current document.
+   */
+  runEditAgentWithFocus: bind<[string, string, string, string, string[], string], void>("AppService.RunEditAgentWithFocus", (taskID: string, runnerName: string, workDir: string, taskTitle: string, focusFiles: string[], instruction: string) => [taskID, runnerName, workDir, taskTitle, focusFiles, instruction]),
   /** RunMergeAgent launches a local AI Agent CLI (agy, claude, codex, gemini) to execute the merge prompt. */
   runMergeAgent: bind<[string, string, string, string], void>("AppService.RunMergeAgent", (taskID: string, runnerName: string, workDir: string, prompt: string) => [taskID, runnerName, workDir, prompt]),
   saveAnnotations: bind<[string, string, Annotation[]], void>("AppService.SaveAnnotations", (root: string, path: string, notes: Annotation[]) => [root, path, notes]),

@@ -511,6 +511,17 @@ func (s *AppService) RunMergeAgent(taskID, runnerName, workDir, prompt string) e
 
 // RunEditAgent launches a local AI Agent CLI (e.g. agy, claude, codex) to edit files inside a Task worktree or main branch.
 func (s *AppService) RunEditAgent(taskID, runnerName, workDir, taskTitle, activeFile, instruction string) error {
+	return s.runEditAgent(taskID, runnerName, workDir, taskTitle, activeFile, nil, instruction)
+}
+
+// RunEditAgentWithFocus is RunEditAgent for several documents read together
+// (continuous reading): the prompt names the focus files, relative to workDir
+// in file tree order, instead of a single current document.
+func (s *AppService) RunEditAgentWithFocus(taskID, runnerName, workDir, taskTitle string, focusFiles []string, instruction string) error {
+	return s.runEditAgent(taskID, runnerName, workDir, taskTitle, "", focusFiles, instruction)
+}
+
+func (s *AppService) runEditAgent(taskID, runnerName, workDir, taskTitle, activeFile string, focusFiles []string, instruction string) error {
 	if !s.enabledPlugins().providers[runnerName] {
 		return errPluginDisabled
 	}
@@ -526,6 +537,7 @@ func (s *AppService) RunEditAgent(taskID, runnerName, workDir, taskTitle, active
 		ActiveFile:   activeFile,
 		Instruction:  instruction,
 		IsMainBranch: taskID == "__main__",
+		FocusFiles:   focusFiles,
 	})
 	return s.runner.Start(taskID, "edit", runnerName, workDir, prompt, func(ev agent.LogEvent) {
 		if win := s.getWindow(); win != nil {
@@ -723,6 +735,12 @@ func (s *AppService) ResumeAgentSession(sessionKey, agentName, sessionID, workDi
 			_ = AgentLog.Emit(win, ev)
 		}
 	})
+}
+
+// ResumeAgentSessionWithFocus is ResumeAgentSession for a follow-up sent while
+// several documents are read together: the message names the focus files first.
+func (s *AppService) ResumeAgentSessionWithFocus(sessionKey, agentName, sessionID, workDir, message string, focusFiles []string) error {
+	return s.ResumeAgentSession(sessionKey, agentName, sessionID, workDir, agent.WithFocusFiles(message, focusFiles))
 }
 
 // StopAgentSession cancels an active resumed Agent session turn.

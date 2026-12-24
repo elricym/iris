@@ -4,6 +4,7 @@ import { currentWindow, isMyGo, onFileDrop } from "mygo-runtime";
 import {
   ArrowLeft,
   BookOpen,
+  BookOpenText,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -71,6 +72,18 @@ import { WorktreeStatusPage } from "./components/WorktreeStatusPage";
 import { anchorBelow, BookmarkFolderPicker, type MenuAnchor } from "./components/BookmarkFolderPicker";
 import { BOOKMARK_DROP_ATTR, BookmarkSection } from "./components/BookmarkSection";
 import { FileTree, type InlineCreateState } from "./components/FileTree";
+import { ContinuousReader, type ContinuousReaderHandle } from "./components/ContinuousReader";
+import {
+  applyTreeClick,
+  collectFolderFiles,
+  docTitle,
+  reconcileSelection,
+  removeFromSelection,
+  treeFileOrder,
+  type ContinuousOutlineDoc,
+  type ContinuousPosition,
+  type TreeClickModifiers,
+} from "./lib/fileSelection";
 import { IrisLogo } from "./components/IrisLogo";
 import {
   DocumentPane,
@@ -424,6 +437,18 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const splitStateRef = useRef(splitState);
   splitStateRef.current = splitState;
   const activeFile = activeFileOf(splitState);
+  // Continuous reading: two or more files selected in the tree (⌘ / Shift click,
+  // or a folder's "连贯阅读此目录"), read as one stream in tree order.
+  const [treeSelection, setTreeSelection] = useState<{ selected: string[]; anchor: string }>({ selected: [], anchor: "" });
+  const treeSelectionRef = useRef(treeSelection);
+  treeSelectionRef.current = treeSelection;
+  const selectedFiles = treeSelection.selected;
+  const continuousRef = useRef<ContinuousReaderHandle | null>(null);
+  const [continuousOutline, setContinuousOutline] = useState<ContinuousOutlineDoc[]>([]);
+  const [continuousPosition, setContinuousPosition] = useState<ContinuousPosition | null>(null);
+  const continuousPositionRef = useRef(continuousPosition);
+  continuousPositionRef.current = continuousPosition;
+  const [continuousReload, setContinuousReload] = useState(0);
   const [splitRatio, setSplitRatio] = useState<number>(() => loadSavedSplitRatio());
   const splitRatioRef = useRef(splitRatio);
   splitRatioRef.current = splitRatio;
@@ -751,9 +776,15 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const activeOutlineId = activeSnapshot.activeOutlineId;
   const saveState = activeSnapshot.saveState;
   const annotationProps = activeSnapshot.annotationProps;
+  const continuousActive = selectedFiles.length >= 2 && !overviewOpen && !notionView;
   const [aiSelection, setAISelection] = useState<{ text: string }>();
   useEffect(() => { setAISelection(undefined); }, [activeRootDir, activeFile, activePaneSide]);
-  const rightPanelOpen = (rightPanelTab !== "notes" || !!markdownPath) && rightPanelWanted && (rightPanelTab !== "outline" || outlineAvailable);
+  // Continuous reading always has its two-level outline; its notes stay with each file.
+  const panelOutlineAvailable = continuousActive || outlineAvailable;
+  const rightPanelOpen =
+    (rightPanelTab !== "notes" || (!!markdownPath && !continuousActive)) &&
+    rightPanelWanted &&
+    (rightPanelTab !== "outline" || panelOutlineAvailable);
 
   const getPaneRef = useCallback(
     (side: PaneSide): DocumentPaneHandle | null => (side === "right" ? rightPaneRef.current : leftPaneRef.current),
@@ -873,6 +904,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   );
 
   const reloadOpenPanes = useCallback(async () => {
+    setContinuousReload((n) => n + 1);
     await Promise.all([
       leftPaneRef.current?.reload(),
       splitStateRef.current.split ? rightPaneRef.current?.reload() : Promise.resolve(),
@@ -953,6 +985,8 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const switchFile = useCallback(
     async (relPath: string, linkTarget?: { line?: number; fragment?: string }) => {
       setOverviewOpen(false);
+      // Opening one file leaves continuous reading; it is the next Shift range's anchor.
+      setTreeSelection({ selected: [], anchor: relPath });
       const s = splitStateRef.current;
       const targetSide: PaneSide = s.split ? s.activePane : "left";
       if (relPath === fileOfPane(s, targetSide)) {
@@ -974,6 +1008,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const navigatePaneFile = useCallback(
     async (side: PaneSide, relPath: string, linkTarget?: { line?: number; fragment?: string }) => {
       setOverviewOpen(false);
+      setTreeSelection({ selected: [], anchor: relPath });
       const s = splitStateRef.current;
       const targetSide: PaneSide = s.split ? side : "left";
       if (relPath === fileOfPane(s, targetSide)) {
@@ -997,6 +1032,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     async (relPath: string, side: PaneSide) => {
       if (!relPath) return;
       setOverviewOpen(false);
+      setTreeSelection({ selected: [], anchor: relPath });
       const wasSplit = splitStateRef.current.split;
       if (!(await flushSave())) return;
       if (!wasSplit && window.innerWidth < 1200 && rightPanelOpen && rightPanelTab === "outline") {
@@ -1009,6 +1045,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
 
   const handleToggleSplit = useCallback(async () => {
     setOverviewOpen(false);
+    setTreeSelection((prev) => (prev.selected.length ? { ...prev, selected: [] } : prev));
     const wasSplit = splitStateRef.current.split;
     if (wasSplit) {
       if (!(await flushSave())) return;
@@ -1071,6 +1108,14 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     setRightPanelOpen(true);
     if (window.innerWidth < ((tab === "outline" || tab === "notes") ? 940 : NARROW_SHELL_WIDTH)) setSidebarOpen(false);
   }, []);
+
+  const handleContinuousAISelection = useCallback(
+    (filePath: string, text: string) => {
+      setAISelection({ text: tr("文件：{0}\n{1}", filePath, text) });
+      revealRightTab("ai");
+    },
+    [revealRightTab]
+  );
 
   const handlePaneAISelection = useCallback(
     (side: PaneSide, filePath: string, text: string) => {
@@ -1851,6 +1896,170 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     },
     [switchFile]
   );
+
+  // --- Continuous reading ---
+  const enterContinuous = useCallback(
+    (selected: string[], anchor: string) => {
+      setOverviewOpen(false);
+      setTreeSelection({ selected, anchor });
+      // The document behind the stream keeps its pending edits.
+      void flushSave();
+    },
+    [flushSave, setOverviewOpen]
+  );
+
+  const handleTreeMultiSelect = useCallback(
+    (path: string, mods: TreeClickModifiers, visible: string[]) => {
+      const cur = treeSelectionRef.current;
+      const result = applyTreeClick(
+        { selected: cur.selected, anchor: cur.anchor, activeFile: currentFile.current.activeFile },
+        path,
+        mods,
+        visible,
+        treeFileOrder(filesRef.current)
+      );
+      if (result.selected.length >= 2) {
+        enterContinuous(result.selected, result.anchor);
+        return;
+      }
+      setTreeSelection({ selected: [], anchor: result.anchor });
+      if (result.open) void switchFile(result.open);
+    },
+    [enterContinuous, switchFile]
+  );
+
+  const handleClearTreeSelection = useCallback(() => {
+    const cur = treeSelectionRef.current.selected;
+    const target = continuousPositionRef.current?.path || currentFile.current.activeFile || cur[0] || "";
+    if (target) void switchFile(target);
+    else setTreeSelection((prev) => ({ ...prev, selected: [] }));
+  }, [switchFile]);
+
+  const handleRemoveFromStream = useCallback(
+    (path: string) => {
+      const result = removeFromSelection(treeSelectionRef.current.selected, path);
+      if (result.selected.length >= 2) {
+        setTreeSelection((prev) => ({ ...prev, selected: result.selected }));
+        return;
+      }
+      if (result.open) void switchFile(result.open);
+      else setTreeSelection((prev) => ({ ...prev, selected: [] }));
+    },
+    [switchFile]
+  );
+
+  const handleReadFolder = useCallback(
+    (dir: string) => {
+      const { files: list, total, truncated } = collectFolderFiles(filesRef.current, dir);
+      if (list.length === 0) {
+        notify(tr("「{0}」中没有可阅读的文件", dir));
+        return;
+      }
+      if (list.length === 1) {
+        void switchFile(list[0]!);
+        return;
+      }
+      enterContinuous(list, list[0]!);
+      if (truncated) notify(tr("「{0}」共有 {1} 个文件，已按文件树顺序选取前 {2} 篇", dir, total, list.length), "warning");
+    },
+    [enterContinuous, notify, switchFile]
+  );
+
+  const handleContinuousWikiLink = useCallback(
+    async (_fromPath: string, target: string) => {
+      if (!activeRootDir) return;
+      try {
+        const resolved = await AppService.resolveWikiLink(activeRootDir, target);
+        // A document already in the stream is scrolled to, not opened.
+        if (treeSelectionRef.current.selected.includes(resolved) && continuousRef.current?.scrollToDoc(resolved)) return;
+        await switchFile(resolved);
+      } catch {
+        notify(tr("未找到双链引用的文档 [[{0}]]", target));
+      }
+    },
+    [activeRootDir, notify, switchFile]
+  );
+
+  const handleContinuousRelativeLink = useCallback(
+    async (fromPath: string, rawHref: string) => {
+      if (!activeRootDir) return;
+      try {
+        const resolved = await AppService.resolveLocalLink(activeRootDir, repo?.path ?? "", fromPath, rawHref);
+        if (resolved.isDir) {
+          void AppService.revealInFinder(resolved.path === "." ? activeRootDir : `${activeRootDir}/${resolved.path}`);
+          notify(tr("已在 Finder 中显示文件夹「{0}」", resolved.path));
+          return;
+        }
+        if (
+          treeSelectionRef.current.selected.includes(resolved.path) &&
+          continuousRef.current?.scrollToDoc(resolved.path, resolved.fragment || undefined)
+        ) {
+          return;
+        }
+        await switchFile(resolved.path, { line: resolved.line, fragment: resolved.fragment });
+      } catch (err) {
+        notify(err instanceof Error ? err.message : tr("未找到项目内文件：{0}", rawHref), "warning");
+      }
+    },
+    [activeRootDir, notify, repo?.path, switchFile]
+  );
+
+  const handleContinuousWikiLinkClick = useCallback(
+    (fromPath: string, target: string) => void handleContinuousWikiLink(fromPath, target),
+    [handleContinuousWikiLink]
+  );
+  const handleContinuousRelativeLinkClick = useCallback(
+    (fromPath: string, href: string) => void handleContinuousRelativeLink(fromPath, href),
+    [handleContinuousRelativeLink]
+  );
+
+  const handleJumpContinuous = useCallback((target: { path: string; headingId?: string }) => {
+    if (target.headingId) continuousRef.current?.scrollToHeading(target.headingId);
+    else continuousRef.current?.scrollToDoc(target.path);
+  }, []);
+
+  // Drop deleted or moved files from the selection whenever the tree reloads.
+  useEffect(() => {
+    const cur = treeSelectionRef.current.selected;
+    if (cur.length === 0) return;
+    const result = reconcileSelection(cur, treeFileOrder(files));
+    if (result.selected.length === cur.length && result.selected.every((p, i) => p === cur[i])) return;
+    if (result.selected.length >= 2) {
+      setTreeSelection((prev) => ({ ...prev, selected: result.selected }));
+    } else if (result.open) {
+      void switchFile(result.open);
+    } else {
+      setTreeSelection((prev) => ({ ...prev, selected: [] }));
+    }
+  }, [files, switchFile]);
+
+  // Another knowledge base starts without a selection. Drafts of the same one
+  // share relative paths (sending "用 AI 一起读" from the main version opens a
+  // new draft), so the stream follows into them and the tree reconcile above
+  // drops whatever the draft does not have.
+  useEffect(() => {
+    setTreeSelection({ selected: [], anchor: "" });
+  }, [repo?.path]);
+
+  // Notes stay with each file: the stream shows the outline instead.
+  useEffect(() => {
+    if (continuousActive && rightPanelTab === "notes") setRightPanelTab("outline");
+  }, [continuousActive, rightPanelTab]);
+
+  // Esc (outside inputs, menus and dialogs) returns to the document being read.
+  useEffect(() => {
+    if (!continuousActive) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      if (document.querySelector("dialog[open], .selection-box, .tree-context-menu")) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.("input, textarea, select, [contenteditable=''], [contenteditable='true'], .cm-editor")) return;
+      e.preventDefault();
+      handleClearTreeSelection();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [continuousActive, handleClearTreeSelection]);
 
   // "New conversation": forget the selected conversation of the current draft only
   const handleClearSession = useCallback(() => {
@@ -3874,6 +4083,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 onSubmitInlineCreate={handleSubmitInlineCreate}
                 onCancelInlineCreate={handleCancelInlineCreate}
                 onRevealInFinder={handleRevealTreePath}
+                selectedPaths={selectedFiles}
+                onMultiSelect={handleTreeMultiSelect}
+                onClearSelection={handleClearTreeSelection}
+                onReadFolder={handleReadFolder}
               />
             </div>
 
@@ -3992,6 +4205,24 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 </button>
                 <div className="breadcrumb"><strong>{tr("草稿总览")}</strong></div>
               </>
+            ) : continuousActive ? (
+              <>
+                <span className="mode-badge continuous">
+                  <BookOpenText size={12} aria-hidden="true" />
+                  {tr("连贯阅读")}
+                </span>
+                <span className="continuous-count">{tr("共 {0} 篇", selectedFiles.length)}</span>
+                {continuousPosition ? (
+                  <div className="breadcrumb" title={continuousPosition.path} aria-live="polite">
+                    <strong>{docTitle(continuousPosition.path)}</strong>
+                    {continuousPosition.path.includes("/") && (
+                      <span className="breadcrumb-folder">
+                        {continuousPosition.path.slice(0, continuousPosition.path.lastIndexOf("/"))}
+                      </span>
+                    )}
+                  </div>
+                ) : null}
+              </>
             ) : (
               <>
                 <span className={`mode-badge ${isEditableTask ? "task" : isExternalAgent ? "external" : isGitRepo ? "main" : "plain"}`}>
@@ -4083,6 +4314,48 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                     {tr("初始化 Git")}
                   </button>
                 )}
+              </>
+            ) : continuousActive ? (
+              <>
+                {!sidebarOpen ? (
+                  <UpdateButton
+                    compact
+                    state={updateState}
+                    relaunching={relaunchingUpdate}
+                    onDownload={() => void handleStartUpdateDownload()}
+                    onRelaunch={() => void handleRequestRelaunchUpdate()}
+                  />
+                ) : null}
+                {plugins.ai && (
+                  <button
+                    type="button"
+                    className={`btn ${rightPanelOpen && rightPanelTab === "ai" ? "btn-soft-active" : ""}`}
+                    onClick={() => revealRightTab("ai")}
+                    title={tr("让 AI 围绕这 {0} 篇文档总结、对比或修改 (⌘I)", selectedFiles.length)}
+                  >
+                    {hasAnyRunningAgent ? <span className="pulse-dot" aria-hidden="true" /> : <MessageSquareCode size={14} aria-hidden="true" />}
+                    {tr("用 AI 一起读")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={handleClearTreeSelection}
+                  title={tr("返回单篇阅读 (Esc)")}
+                >
+                  <X size={14} aria-hidden="true" />
+                  {tr("退出连贯阅读")}
+                </button>
+                <button
+                  type="button"
+                  className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
+                  onClick={() => openRightTab("outline")}
+                  title={tr("大纲")}
+                  aria-label={rightPanelOpen && rightPanelTab === "outline" ? tr("隐藏大纲") : tr("显示大纲")}
+                  aria-pressed={rightPanelOpen && rightPanelTab === "outline"}
+                >
+                  <ListTree size={16} />
+                </button>
               </>
             ) : (
               <>
@@ -4348,13 +4621,33 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               resizingSplit ? "is-resizing-split" : ""
             }`}
           >
+            {continuousActive ? (
+              <ContinuousReader
+                ref={continuousRef}
+                rootDir={activeRootDir}
+                files={selectedFiles}
+                reloadToken={continuousReload}
+                onOpenFile={handleSelectFileClick}
+                onRemove={handleRemoveFromStream}
+                onWikiLink={handleContinuousWikiLinkClick}
+                onRelativeLink={handleContinuousRelativeLinkClick}
+                onOpenExternalURL={handleOpenExternalURL}
+                onAISelection={plugins.ai ? handleContinuousAISelection : undefined}
+                onNotify={notify}
+                onOutlineChange={setContinuousOutline}
+                onPositionChange={setContinuousPosition}
+              />
+            ) : null}
+            {/* The documents stay mounted behind the stream, keeping their editor state. */}
             <div
               ref={splitPanesRef}
               className={`split-panes ${splitState.split ? "is-split" : "is-single"} ${
                 resizingSplit ? "is-resizing" : ""
               }`}
               style={
-                splitState.split
+                continuousActive
+                  ? { display: "none" }
+                  : splitState.split
                   ? ({ "--split-left-pct": `${(splitRatio * 100).toFixed(3)}%` } as React.CSSProperties)
                   : undefined
               }
@@ -4497,13 +4790,13 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           ) : null}
 
           <RightPanel
-            annotationProps={annotationProps}
+            annotationProps={continuousActive ? undefined : annotationProps}
             aiSelection={aiSelection}
             open={rightPanelOpen}
             tab={rightPanelTab}
             panelRef={rightPanelRef}
             onTabChange={revealRightTab}
-            outlineAvailable={outlineAvailable}
+            outlineAvailable={panelOutlineAvailable}
             onClose={handleCloseRightPanel}
             repoPath={repo.path}
             hasRemote={repo.hasRemote}
@@ -4543,6 +4836,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
             onMainStatusChanged={handleMainStatusChanged}
             onMoveMainToDraft={handleMoveMainToDraft}
             onRequestDiscardMain={() => setDiscardMainOpen(true)}
+            continuousOutline={continuousActive ? continuousOutline : null}
+            continuousPosition={continuousActive ? continuousPosition : null}
+            onJumpContinuous={handleJumpContinuous}
+            focusFiles={continuousActive ? selectedFiles : undefined}
           />
         </div>
       </main>
