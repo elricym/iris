@@ -8,6 +8,7 @@ import { locale, onLocaleChange } from "mygo-runtime";
 import { AppService } from "./mygo";
 import { activeProviders, loadPlugins, parsePlugins } from "./lib/plugins";
 import { App } from "./App";
+import { installSingleMediaPlayback } from "./lib/singlePlayback";
 
 async function bootstrap() {
   if (import.meta.env.DEV && !("mygo" in globalThis)) {
@@ -23,6 +24,8 @@ async function bootstrap() {
     console.error(error);
     plugins = parsePlugins(null);
   }
+  // Only one video or audio plays at a time, across the whole window.
+  installSingleMediaPlayback(document);
   const rootEl = document.getElementById("root");
   if (rootEl) {
     createRoot(rootEl).render(
