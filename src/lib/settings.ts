@@ -6,17 +6,25 @@
 import type { Language } from "../i18n";
 
 export type ThemePref = "auto" | "light" | "dark";
+export type ThemeStyle = "default" | "minimal";
 export type ProseSize = "small" | "standard" | "large";
 export type ProseWidth = "narrow" | "standard" | "wide";
 
 export interface Settings {
   language: Language;
   theme: ThemePref;
+  themeStyle: ThemeStyle;
   proseSize: ProseSize;
   proseWidth: ProseWidth;
 }
 
-export const DEFAULT_SETTINGS: Settings = { language: "auto", theme: "auto", proseSize: "standard", proseWidth: "standard" };
+export const DEFAULT_SETTINGS: Settings = {
+  language: "auto",
+  theme: "auto",
+  themeStyle: "default",
+  proseSize: "standard",
+  proseWidth: "standard",
+};
 
 export const SETTINGS_STORAGE_KEY = "iris:settings";
 
@@ -40,6 +48,7 @@ export function parseSettings(raw: string | null): Settings {
   return {
     language: pick(data.language, ["auto", "zh-CN", "en"], "auto"),
     theme: pick(data.theme, ["auto", "light", "dark"], DEFAULT_SETTINGS.theme),
+    themeStyle: pick(data.themeStyle, ["default", "minimal"], DEFAULT_SETTINGS.themeStyle),
     proseSize: pick(data.proseSize, ["small", "standard", "large"], DEFAULT_SETTINGS.proseSize),
     proseWidth: pick(data.proseWidth, ["narrow", "standard", "wide"], DEFAULT_SETTINGS.proseWidth),
   };

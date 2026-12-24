@@ -465,6 +465,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const [settings, setSettings] = useState<Settings>(() => loadSettings());
   const locale = useLocale();
   const theme = settings.theme;
+  const themeStyle = settings.themeStyle;
   const [syncing, setSyncing] = useState(false);
   const [openingTarget, setOpeningTarget] = useState<string | null>(null);
   const [creatingTask, setCreatingTask] = useState(false);
@@ -586,6 +587,15 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       root.setAttribute("data-theme", theme);
     }
   }, [theme]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (themeStyle === "minimal") {
+      root.setAttribute("data-style", "minimal");
+    } else {
+      root.removeAttribute("data-style");
+    }
+  }, [themeStyle]);
 
   // Body text size and width from 显示设置, shared by the reader and the editor.
   useEffect(() => {

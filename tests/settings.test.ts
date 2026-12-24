@@ -12,8 +12,17 @@ describe("parseSettings", () => {
     expect(parseSettings('{"theme":"dark","proseSize":"large","proseWidth":"wide"}')).toEqual({
       language: "auto",
       theme: "dark",
+      themeStyle: "default",
       proseSize: "large",
       proseWidth: "wide",
+    });
+  });
+
+  test("keeps the minimal interface style", () => {
+    expect(parseSettings('{"theme":"dark","themeStyle":"minimal"}')).toEqual({
+      ...DEFAULT_SETTINGS,
+      theme: "dark",
+      themeStyle: "minimal",
     });
   });
 });
