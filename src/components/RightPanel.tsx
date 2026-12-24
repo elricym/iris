@@ -27,7 +27,7 @@ import {
   AppService,
   events,
   type AgentSession,
-  type EnvStatus,
+  type ProviderStatus,
   type LogEvent,
   type MainBranchStatus,
   type SessionMessage,
@@ -46,6 +46,7 @@ import {
   CodeBlockTitle,
 } from "./CodeBlock";
 import { useHighlightedCode } from "../hooks/useHighlightedCode";
+import { providerNames, type ProviderId as RunnerName } from "../lib/plugins";
 import { getRunnerIcon, stripAnsi } from "../lib/codeIcons";
 import { prStateLabel } from "../lib/labels";
 import { agentLabel, MAIN_EDIT_TASK_ID } from "../lib/drafts";
@@ -105,7 +106,6 @@ function AgentLogCodeBlock({
 }
 
 export type RightPanelTab = "ai" | "submit" | "outline" | "notes";
-type RunnerName = "agy" | "claude" | "codex" | "gemini";
 
 interface TaskRunState {
   runner: string | null;
@@ -124,6 +124,7 @@ interface RightPanelProps {
   outlineAvailable: boolean;
   onClose: () => void;
   repoPath: string;
+  hasRemote: boolean;
   isGitRepo: boolean;
   onRequestInitGit: () => void;
   activeTask: TaskInfo | null;
@@ -133,7 +134,8 @@ interface RightPanelProps {
   outlineMode?: "markdown" | "code";
   outlineEmptyHint?: string;
   activeOutlineId?: string | null;
-  env: EnvStatus | null;
+  env: ProviderStatus | null;
+  providers: RunnerName[];
   /** Conversations of the open draft (or the main version), newest first. */
   contextSessions: AgentSession[];
   activeSession: AgentSession | null;
@@ -197,14 +199,6 @@ function runnerMissingHint(id: RunnerName, label: string): string {
   return tr("未检测到 {0} 命令行工具。请安装 {1} CLI 并重新打开 Iris。", id, label);
 }
 
-function defaultRunner(env: EnvStatus | null): RunnerName {
-  if (env?.agy.available) return "agy";
-  if (env?.claude.available) return "claude";
-  if (env?.codex.available) return "codex";
-  if (env?.gemini.available) return "gemini";
-  return "agy";
-}
-
 export const RightPanel = React.memo(function RightPanel({
   annotationProps,
   aiSelection,
@@ -215,6 +209,7 @@ export const RightPanel = React.memo(function RightPanel({
   outlineAvailable,
   onClose,
   repoPath,
+  hasRemote,
   isGitRepo,
   onRequestInitGit,
   activeTask,
@@ -225,6 +220,7 @@ export const RightPanel = React.memo(function RightPanel({
   outlineEmptyHint,
   activeOutlineId = null,
   env,
+  providers,
   contextSessions,
   activeSession,
   onSelectSession,
@@ -274,7 +270,7 @@ export const RightPanel = React.memo(function RightPanel({
 
   useEffect(() => {
     setAllowDirectMainAI(false);
-  }, [repoPath, isMainContext, activeTask?.id]);
+  }, [repoPath, isMainContext, activeTask?.id, selectedRunner, providers]);
 
   useEffect(() => {
     setMainPushError("");
@@ -368,9 +364,9 @@ export const RightPanel = React.memo(function RightPanel({
 
   useEffect(() => {
     if (env) {
-      setSelectedRunner(defaultRunner(env));
+      setSelectedRunner(providers.find(id => env[id].available) ?? providers[0] ?? "agy");
     }
-  }, [env]);
+  }, [env, providers]);
 
   // Report running taskIds to App ONLY when the set actually changes (prevents full-app re-render per log line)
   const lastRunningTasksSigRef = useRef("");
@@ -466,7 +462,10 @@ export const RightPanel = React.memo(function RightPanel({
     setTitle(activeTask.title);
     setNote(activeTask.note || "");
     setCopied(false);
+  }, [activeTask?.id, activeTask?.status, activeTask?.pr?.number, repoPath]);
 
+  useEffect(() => {
+    if (!providers.length || activeTask?.owner !== "user") return;
     if (
       (activeTask.status === "submitted" || activeTask.status === "merged" || activeTask.pr) &&
       !prompts[activeTask.id]
@@ -480,7 +479,7 @@ export const RightPanel = React.memo(function RightPanel({
         )
         .catch(() => {});
     }
-  }, [activeTask?.id, activeTask?.status, activeTask?.pr?.number, repoPath]);
+  }, [activeTask?.id, activeTask?.status, activeTask?.pr?.number, repoPath, providers]);
 
   // Subscribe to streaming agent logs strictly isolated by ev.taskId, with rAF batching for running chunks
   const onEditDoneRef = useRef(onAgentEditFinished);
@@ -669,21 +668,17 @@ export const RightPanel = React.memo(function RightPanel({
   }, [curMergeRun?.logs]);
 
   const runnerOptions = useMemo(
-    () => [
-      { id: "agy" as RunnerName, label: "agy", available: Boolean(env?.agy.available), path: env?.agy.path },
-      { id: "claude" as RunnerName, label: "Claude", available: Boolean(env?.claude.available), path: env?.claude.path },
-      { id: "codex" as RunnerName, label: "Codex", available: Boolean(env?.codex.available), path: env?.codex.path },
-      { id: "gemini" as RunnerName, label: "Gemini", available: Boolean(env?.gemini.available), path: env?.gemini.path },
-    ],
-    [env]
+    () => providers.map(id => ({ id, label: providerNames[id], available: Boolean(env?.[id].available), path: env?.[id].path })),
+    [env, providers]
   );
+  const canRun = runnerOptions.some(r => r.id === selectedRunner && r.available);
   const selectedRunnerLabel =
     runnerOptions.find((r) => r.id === selectedRunner)?.label ?? selectedRunner;
 
   // --- AI Edit Handlers ---
   const handleStartAIEdit = async () => {
     const text = instruction.trim();
-    if (!text) return;
+    if (!text || !canRun) return;
 
     let tid = "";
     let workDir = "";
@@ -876,7 +871,7 @@ export const RightPanel = React.memo(function RightPanel({
       if (mergeRunner) {
         onNotify(tr("已提交，{0} 正在合并…", mergeRunner.label));
         await handleRunMergeAgent(mergeRunner.id, res.prompt, task);
-      } else {
+      } else if (providers.length) {
         onNotify(tr("已提交。未检测到可用的本地 AI 助手，请复制合并指令并在外部助手中执行。"), "warning");
       }
     } catch (err) {
@@ -887,9 +882,9 @@ export const RightPanel = React.memo(function RightPanel({
   };
 
   const handleCopyPrompt = async () => {
-    await AppService.copyText(curPrompt);
+    await AppService.copyText(providers.length ? curPrompt : activeTask?.branch ?? "");
     setCopied(true);
-    onNotify(tr("合并指令已复制"));
+    onNotify(providers.length ? tr("合并指令已复制") : tr("分支名已复制"));
     setTimeout(() => setCopied(false), 2000);
   };
 
@@ -940,7 +935,8 @@ export const RightPanel = React.memo(function RightPanel({
             aria-label={tr("右侧栏")}
             onKeyDown={(e) => {
               // Arrow keys move between tabs and activate them.
-              const order: RightPanelTab[] = outlineAvailable ? ["ai", "submit", "outline"] : ["ai", "submit"];
+              const order: RightPanelTab[] = providers.length ? ["ai", "submit"] : ["submit"];
+              if (outlineAvailable) order.push("outline");
               if (annotationProps) order.push("notes");
               const idx = Math.max(0, order.indexOf(tab));
               let next = -1;
@@ -957,7 +953,7 @@ export const RightPanel = React.memo(function RightPanel({
               );
             }}
           >
-            <button
+            {providers.length > 0 && <button
               type="button"
               role="tab"
               data-tab="ai"
@@ -973,7 +969,7 @@ export const RightPanel = React.memo(function RightPanel({
               )}
               <span>{activeSession ? tr("AI 对话") : tr("AI 编辑")}</span>
               {editRunning || sessionRunning ? <span className="pulse-dot" /> : null}
-            </button>
+            </button>}
             <button
               type="button"
               role="tab"
@@ -988,7 +984,7 @@ export const RightPanel = React.memo(function RightPanel({
               ) : (
                 <GitMerge size={13} aria-hidden="true" />
               )}
-              <span>{isMainContext ? tr("提交") : tr("合并")}</span>
+              <span>{isMainContext || !providers.length ? tr("提交") : tr("合并")}</span>
               {mergeRunning ? <span className="pulse-dot" /> : null}
             </button>
             <button
@@ -1287,7 +1283,7 @@ export const RightPanel = React.memo(function RightPanel({
                     type="button"
                     className="btn btn-primary"
                     style={{ flex: 1 }}
-                    disabled={editRunning || !instruction.trim()}
+                    disabled={!canRun || editRunning || !instruction.trim()}
                     onClick={() => void handleStartAIEdit()}
                   >
                     {editRunning ? (
@@ -1564,9 +1560,12 @@ export const RightPanel = React.memo(function RightPanel({
               </div>
             ) : !isSubmittedStage ? (
               <form onSubmit={handleSubmitPR}>
-                <div className="notice-banner">
+                {!mergeRunner && <div className="notice-banner">
+                  {hasRemote ? tr("提交会推送草稿分支并尝试创建 PR，请在审核后手动合并。") : tr("变更会提交到本地草稿分支，请在审核后手动合并。")}
+                </div>}
+                {mergeRunner && <div className="notice-banner">
                   {tr("选择「合并到正式版」后，AI 将执行合并。遇到需要人工确认的冲突时，AI 将暂停并说明差异。")}
-                </div>
+                </div>}
 
                 <div className="field">
                   <label htmlFor="rp-pr-title">{tr("标题")}</label>
@@ -1623,7 +1622,7 @@ export const RightPanel = React.memo(function RightPanel({
                   )}
                 </div>
 
-                <div className="field">
+                {providers.length > 0 && <div className="field">
                   <label>{tr("合并助手")}</label>
                   <div className="runner-pills">
                     {runnerOptions.map((r) => {
@@ -1643,7 +1642,7 @@ export const RightPanel = React.memo(function RightPanel({
                       );
                     })}
                   </div>
-                </div>
+                </div>}
 
                 <button
                   type="submit"
@@ -1726,7 +1725,7 @@ export const RightPanel = React.memo(function RightPanel({
                     </button>
                   ) : (
                     <>
-                      <button
+                      {providers.length > 0 && <button
                         type="button"
                         className="btn btn-primary btn-sm"
                         disabled={!mergeRunner}
@@ -1736,10 +1735,10 @@ export const RightPanel = React.memo(function RightPanel({
                         <GitMerge size={12.5} />
                         {curMergeRun ? tr("重试合并") : tr("开始合并")}
                         {mergeRunner ? ` (${mergeRunner.label})` : ""}
-                      </button>
+                      </button>}
                       <button type="button" className="btn btn-sm" onClick={handleCopyPrompt}>
                         {copied ? <Check size={12} /> : <Copy size={12} />}
-                        {copied ? tr("已复制") : tr("复制指令")}
+                        {copied ? tr("已复制") : providers.length ? tr("复制指令") : tr("复制分支名")}
                       </button>
                     </>
                   )}

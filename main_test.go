@@ -130,6 +130,7 @@ echo organized
 		t.Fatal(err)
 	}
 	svc := &AppService{wm: wm, runner: agent.NewRunner()}
+	svc.ConfigurePlugins(false, []string{"claude"})
 	res, err := svc.IngestToProject(repo, "claude", workspace.IngestInput{
 		Paths: []string{filepath.Join(src, "report.pdf")},
 		URLs:  []string{"https://example.com/post"},
@@ -243,5 +244,35 @@ func TestSearchAllNotionHelpers(t *testing.T) {
 	got := dropStaleNotionHits(append([]workspace.SearchHit(nil), hits...), true)
 	if len(got) != 2 || got[0].Path != "a.md" || got[1].Path != "b.md" {
 		t.Errorf("stale connection kept Notion hits: %+v", got)
+	}
+}
+
+func TestPluginGates(t *testing.T) {
+	s := &AppService{}
+	if _, err := s.IngestToProject("", "codex", workspace.IngestInput{}); err != errPluginDisabled {
+		t.Fatalf("disabled import: %v", err)
+	}
+	if sessions, err := s.ListAgentSessions("/unused"); err != nil || len(sessions) != 0 {
+		t.Fatal(sessions, err)
+	}
+	if _, err := s.SyncNotionNow(context.Background()); err != errPluginDisabled {
+		t.Fatalf("disabled sync: %v", err)
+	}
+	s.ConfigurePlugins(true, []string{"codex", "bash"})
+	if p := s.enabledPlugins(); !p.notion || !p.providers["codex"] || len(p.providers) != 1 {
+		t.Fatalf("unexpected allowed plugins: %+v", p)
+	}
+	if err := s.RunEditAgent("", "claude", "", "", "", ""); err != errPluginDisabled {
+		t.Fatalf("disabled edit: %v", err)
+	}
+	if _, err := s.GetSessionMessages("claude", "", "", 1); err != errPluginDisabled {
+		t.Fatalf("disabled session read: %v", err)
+	}
+	s.ConfigurePlugins(false, nil)
+	if err := s.RunMergeAgent("", "codex", "", ""); err != errPluginDisabled {
+		t.Fatalf("disabled merge: %v", err)
+	}
+	if err := s.ResumeAgentSession("", "codex", "", "", ""); err != errPluginDisabled {
+		t.Fatalf("disabled session: %v", err)
 	}
 }

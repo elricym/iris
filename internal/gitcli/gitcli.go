@@ -29,6 +29,10 @@ type EnvStatus struct {
 	GH     ToolStatus `json:"gh"`
 	GHAuth bool       `json:"ghAuth"`
 	GHUser string     `json:"ghUser"`
+}
+
+// ProviderStatus reports installed tools independently of Git and GitHub.
+type ProviderStatus struct {
 	Agy    ToolStatus `json:"agy"`
 	Claude ToolStatus `json:"claude"`
 	Codex  ToolStatus `json:"codex"`
@@ -224,16 +228,21 @@ func probeTool(ctx context.Context, name string, versionArgs ...string) ToolStat
 	}
 }
 
-// CheckEnv inspects availability of git, gh, and local AI coding agents.
-func CheckEnv(ctx context.Context) EnvStatus {
-	st := EnvStatus{
-		Git:    probeTool(ctx, "git", "--version"),
-		GH:     probeTool(ctx, "gh", "--version"),
-		Agy:    probeTool(ctx, "agy", "--version"),
-		Claude: probeTool(ctx, "claude", "--version"),
-		Codex:  probeTool(ctx, "codex", "--version"),
-		Gemini: probeTool(ctx, "gemini", "--version"),
+// CheckProviders locates enabled commands without executing them.
+func CheckProviders(enabled map[string]bool) ProviderStatus {
+	provider := func(name string) ToolStatus {
+		if !enabled[name] {
+			return ToolStatus{}
+		}
+		path := LookBinary(name)
+		return ToolStatus{Available: path != "", Path: path}
 	}
+	return ProviderStatus{Agy: provider("agy"), Claude: provider("claude"), Codex: provider("codex"), Gemini: provider("gemini")}
+}
+
+// CheckEnv inspects availability of git and gh.
+func CheckEnv(ctx context.Context) EnvStatus {
+	st := EnvStatus{Git: probeTool(ctx, "git", "--version"), GH: probeTool(ctx, "gh", "--version")}
 	if st.GH.Available {
 		tctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 		defer cancel()

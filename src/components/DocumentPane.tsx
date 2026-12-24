@@ -89,7 +89,7 @@ export interface DocumentPaneProps {
   onWikiLink: (side: PaneSide, target: string) => void;
   onOpenExternalURL: (url: string) => void;
   onRelativeLink: (side: PaneSide, fromFile: string, href: string) => void;
-  onAISelection: (side: PaneSide, filePath: string, text: string) => void;
+  onAISelection?: (side: PaneSide, filePath: string, text: string) => void;
   onNotify: Notify;
   onDismissSaveErrors: () => void;
   onRequestCreateFile: () => void;
@@ -361,7 +361,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
 
   const handleSelectionAI = useCallback(
     (text: string) => {
-      onAISelection(side, filePath, text);
+      onAISelection?.(side, filePath, text);
     },
     [filePath, onAISelection, side]
   );
@@ -369,7 +369,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
   const annotationProps: NoteProps = useMemo(
     () => ({
       notes: annotations,
-      onAI: handleSelectionAI,
+      onAI: onAISelection ? handleSelectionAI : undefined,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [

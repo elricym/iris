@@ -2,13 +2,13 @@ import { getLocale, tr } from "../i18n";
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { isMyGo } from "mygo-runtime";
 import { ArrowRight, File as FileIcon, FileText, Folder, GitBranch, Inbox, Link2, RefreshCw, X } from "lucide-react";
-import { AppService, type EnvStatus, type IngestBlob, type IngestResult } from "../mygo";
+import { AppService, type ProviderStatus, type IngestBlob, type IngestResult } from "../mygo";
 import { NativeDialog } from "./NativeDialog";
+import { providerNames } from "../lib/plugins";
 import { getRunnerIcon } from "../lib/codeIcons";
 import type { Notify } from "../lib/notify";
 import {
   INBOX_DROP_ZONE_ATTR,
-  INBOX_RUNNERS,
   MAX_INBOX_BLOB_BYTES,
   basename,
   blobDisplayName,
@@ -46,9 +46,10 @@ export interface InboxCaptureHandle {
 interface InboxCaptureProps {
   /** Take pastes only while a knowledge base is open. */
   enabled: boolean;
+  providers: InboxRunner[];
   repoPath: string;
   isGitRepo: boolean;
-  env: EnvStatus | null;
+  env: ProviderStatus | null;
   jobs: InboxJob[];
   onOpenChange?: (open: boolean) => void;
   onRequestInitGit: () => void;
@@ -57,7 +58,6 @@ interface InboxCaptureProps {
   onNotify: Notify;
 }
 
-const RUNNER_LABEL: Record<InboxRunner, string> = { agy: "agy", claude: "Claude", codex: "Codex", gemini: "Gemini" };
 const JOB_STATUS_LABEL: Record<InboxJob["status"], string> = {
   get running() { return tr("整理中"); },
   get done() { return tr("已完成"); },
@@ -72,14 +72,14 @@ const JOB_STATUS_LABEL: Record<InboxJob["status"], string> = {
  * Confirming hands everything to the inbox agent, which files it into a fresh isolated draft.
  */
 export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(function InboxCapture(
-  { enabled, repoPath, isGitRepo, env, jobs, onOpenChange, onRequestInitGit, onStarted, onOpenJob, onNotify },
+  { providers, enabled, repoPath, isGitRepo, env, jobs, onOpenChange, onRequestInitGit, onStarted, onOpenJob, onNotify },
   ref
 ) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const [zoneActive, setZoneActive] = useState(false);
   const [payload, setPayload] = useState<InboxPayload>(() => emptyPayload());
   const [note, setNote] = useState("");
-  const [runner, setRunner] = useState<InboxRunner>(() => pickDefaultRunner(env));
+  const [runner, setRunner] = useState<InboxRunner>(() => pickDefaultRunner(env, providers));
   const [runnerTouched, setRunnerTouched] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -92,8 +92,8 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
   const startButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (!runnerTouched) setRunner(pickDefaultRunner(env));
-  }, [env, runnerTouched]);
+    if (!runnerTouched || !providers.includes(runner)) setRunner(pickDefaultRunner(env, providers));
+  }, [env, runnerTouched, providers, runner]);
 
   useEffect(() => {
     onOpenChange?.(sheetOpen && enabled);
@@ -207,8 +207,8 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
   };
 
   const count = payloadCount(payload);
-  const runnerAvailable = Boolean(env?.[runner]?.available);
-  const anyRunner = INBOX_RUNNERS.some((r) => env?.[r]?.available);
+  const runnerAvailable = providers.includes(runner) && Boolean(env?.[runner]?.available);
+  const anyRunner = providers.some((r) => env?.[r]?.available);
   const recentJobs = useMemo(() => jobs.slice(0, 5), [jobs]);
 
   useEffect(() => {
@@ -339,7 +339,7 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
           />
 
           <div className="runner-pills" style={{ marginTop: 12 }} role="radiogroup" aria-label={tr("选择导入资料的 Agent")}>
-            {INBOX_RUNNERS.map((r) => {
+            {providers.map((r) => {
               const RunnerIcon = getRunnerIcon(r);
               const available = Boolean(env?.[r]?.available);
               return (
@@ -354,10 +354,10 @@ export const InboxCapture = forwardRef<InboxCaptureHandle, InboxCaptureProps>(fu
                     setRunner(r);
                     setRunnerTouched(true);
                   }}
-                  title={available ? `${RUNNER_LABEL[r]} (${env?.[r]?.path})` : tr("本机未检测到 {0}", RUNNER_LABEL[r])}
+                  title={available ? `${providerNames[r]} (${env?.[r]?.path})` : tr("本机未检测到 {0}", providerNames[r])}
                 >
                   <RunnerIcon size={12.5} strokeWidth={1.9} aria-hidden="true" />
-                  {RUNNER_LABEL[r]}
+                  {providerNames[r]}
                 </button>
               );
             })}

@@ -45,9 +45,11 @@ var DefaultAppChanged = mygo.NewEvent[fileassoc.DefaultAppChangeEvent]("default-
 
 // AppService exposes repository, worktree task, file, and Agent merge operations to the frontend.
 type AppService struct {
-	wm     *workspace.Manager
-	runner *agent.Runner
-	upd    *updater.Manager
+	pluginMu sync.Mutex
+	plugins  atomic.Pointer[pluginState]
+	wm       *workspace.Manager
+	runner   *agent.Runner
+	upd      *updater.Manager
 	// sources routes external data source calls (Notion) under appCtx.
 	sources *datasource.Manager
 	// notion mirrors the connected Notion workspace read-only for the sidebar.
@@ -132,10 +134,6 @@ func (s *AppService) startBackgroundUpdates() {
 	if s.upd != nil {
 		s.upd.StartBackgroundLoop(s.appCtx)
 	}
-	if s.notion != nil {
-		// Syncs every 15 minutes while Notion is connected; stops with appCtx.
-		s.notion.Start()
-	}
 }
 
 func (s *AppService) shutdown() {
@@ -179,7 +177,12 @@ func (s *AppService) ensureAssetServer() (*assetserver.Server, error) {
 	return started, nil
 }
 
-// CheckEnv inspects local git, gh, and AI coding CLI availability.
+// CheckProviders reports local availability of enabled AI providers.
+func (s *AppService) CheckProviders() gitcli.ProviderStatus {
+	return gitcli.CheckProviders(s.enabledPlugins().providers)
+}
+
+// CheckEnv inspects local git and gh availability.
 func (s *AppService) CheckEnv() gitcli.EnvStatus {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
@@ -291,12 +294,16 @@ func (s *AppService) SearchFiles(rootDir, query string) ([]workspace.SearchHit, 
 // as one list. Notion hits carry source "notion", the page id in sourceId and the breadcrumb
 // as path. Not connected or nothing mounted leaves the local results unchanged.
 func (s *AppService) SearchAll(ctx context.Context, rootDir, query string) ([]workspace.SearchHit, error) {
-	docs, current := notionSearchDocs(ctx, s.notion)
+	lib := s.notion
+	if !s.enabledPlugins().notion {
+		lib = nil
+	}
+	docs, current := notionSearchDocs(ctx, lib)
 	hits, err := s.wm.SearchAll(rootDir, docs, query)
 	if err != nil {
 		return nil, err
 	}
-	return dropStaleNotionHits(hits, len(docs) > 0 && !current()), nil
+	return dropStaleNotionHits(hits, len(docs) > 0 && (!s.enabledPlugins().notion || !current())), nil
 }
 
 // notionSearchSource tags Notion hits of the global search.
@@ -475,6 +482,9 @@ func (s *AppService) MoveMainChangesToDraft(repoPath, title string) (workspace.T
 
 // RunMergeAgent launches a local AI Agent CLI (agy, claude, codex, gemini) to execute the merge prompt.
 func (s *AppService) RunMergeAgent(taskID, runnerName, workDir, prompt string) error {
+	if !s.enabledPlugins().providers[runnerName] {
+		return errPluginDisabled
+	}
 	if workDir == "" || prompt == "" {
 		return errors.New(i18n.T("缺少任务目录或合并指令"))
 	}
@@ -501,6 +511,9 @@ func (s *AppService) RunMergeAgent(taskID, runnerName, workDir, prompt string) e
 
 // RunEditAgent launches a local AI Agent CLI (e.g. agy, claude, codex) to edit files inside a Task worktree or main branch.
 func (s *AppService) RunEditAgent(taskID, runnerName, workDir, taskTitle, activeFile, instruction string) error {
+	if !s.enabledPlugins().providers[runnerName] {
+		return errPluginDisabled
+	}
 	if workDir == "" {
 		return errors.New(i18n.T("缺少工作目录"))
 	}
@@ -535,6 +548,9 @@ type IngestResult struct {
 // decides where everything belongs. Iris then applies the Agent's move plan; anything unplaced
 // lands in inbox/. Progress streams as "edit" AgentLog events for the new draft's task ID.
 func (s *AppService) IngestToProject(repoPath, runnerName string, input workspace.IngestInput) (IngestResult, error) {
+	if !s.enabledPlugins().providers[runnerName] {
+		return IngestResult{}, errPluginDisabled
+	}
 	if input.IsEmpty() {
 		return IngestResult{}, errors.New(i18n.T("请添加需要整理的资料"))
 	}
@@ -670,15 +686,22 @@ func (s *AppService) StopMergeAgent(taskID, mode string) bool {
 // ListAgentSessions discovers local agy, claude, and codex CLI sessions related to repoPath and its Git worktrees.
 // Sessions bound to an active Git worktree are prioritized first.
 func (s *AppService) ListAgentSessions(repoPath string) ([]agent.AgentSession, error) {
+	enabled := s.enabledPlugins().providers
+	if len(enabled) == 0 {
+		return []agent.AgentSession{}, nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
 	refs, _ := s.wm.ListWorktreeRefs(ctx, repoPath)
-	return agent.DiscoverSessions(ctx, repoPath, refs, agent.DiscoverOptions{}), nil
+	return agent.DiscoverSessions(ctx, repoPath, refs, agent.DiscoverOptions{Enabled: enabled}), nil
 }
 
 // GetSessionMessages loads the most recent cleaned user/assistant messages for a discovered Agent session.
 func (s *AppService) GetSessionMessages(agentName, sessionID, workDir string, limit int) ([]agent.SessionMessage, error) {
+	if !s.enabledPlugins().providers[agentName] {
+		return nil, errPluginDisabled
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	return agent.ReadSessionMessages(ctx, agentName, sessionID, workDir, limit, agent.DiscoverOptions{})
@@ -686,6 +709,9 @@ func (s *AppService) GetSessionMessages(agentName, sessionID, workDir string, li
 
 // ResumeAgentSession continues an existing local Agent CLI session (agy, claude, codex, gemini) with a follow-up message.
 func (s *AppService) ResumeAgentSession(sessionKey, agentName, sessionID, workDir, message string) error {
+	if !s.enabledPlugins().providers[agentName] {
+		return errPluginDisabled
+	}
 	if workDir == "" {
 		return errors.New(i18n.T("缺少会话工作目录"))
 	}
@@ -707,6 +733,9 @@ func (s *AppService) StopAgentSession(sessionKey string) bool {
 // GetSourceAuthStatus reports whether an external data source (e.g. "notion") is connected,
 // through which driver, and what that driver can and cannot do. Credentials are never returned.
 func (s *AppService) GetSourceAuthStatus(ctx context.Context, provider string) (datasource.AuthInfo, error) {
+	if provider != notion.ProviderID || !s.enabledPlugins().notion {
+		return datasource.AuthInfo{}, errPluginDisabled
+	}
 	return s.sources.AuthStatus(ctx, provider)
 }
 
@@ -714,6 +743,9 @@ func (s *AppService) GetSourceAuthStatus(ctx context.Context, provider string) (
 // and waits for it (CancelSourceAuth stops it); mode "rest-token" validates and stores token
 // in the Keychain. The token is never logged or returned.
 func (s *AppService) ConnectSource(ctx context.Context, provider, mode, token string) (datasource.AuthInfo, error) {
+	if provider != notion.ProviderID || !s.enabledPlugins().notion {
+		return datasource.AuthInfo{}, errPluginDisabled
+	}
 	info, err := s.sources.Connect(ctx, provider, mode, token)
 	if err == nil && provider == notion.ProviderID && s.notion != nil {
 		// Adopt the new account's cache and sync it right away.
@@ -725,6 +757,9 @@ func (s *AppService) ConnectSource(ctx context.Context, provider, mode, token st
 // DisconnectSource revokes (where supported) and deletes the source's stored credentials.
 // For Notion it also stops the background sync and deletes the local page cache.
 func (s *AppService) DisconnectSource(ctx context.Context, provider string) (datasource.DisconnectResult, error) {
+	if provider != notion.ProviderID || !s.enabledPlugins().notion {
+		return datasource.DisconnectResult{}, errPluginDisabled
+	}
 	res, err := s.sources.Disconnect(ctx, provider)
 	if err == nil && provider == notion.ProviderID && s.notion != nil {
 		s.notion.OnDisconnected()
@@ -740,36 +775,54 @@ func (s *AppService) CancelSourceAuth(provider string) bool {
 // SearchRemoteSource searches pages and databases of a connected source. A newer search
 // for the same source cancels this one.
 func (s *AppService) SearchRemoteSource(ctx context.Context, provider, query string) ([]datasource.RemoteItem, error) {
+	if provider != notion.ProviderID || !s.enabledPlugins().notion {
+		return nil, errPluginDisabled
+	}
 	return s.sources.Search(ctx, provider, query)
 }
 
 // InspectRemoteTree previews the subtree under rootID (an id or link) down to maxDepth levels
 // (default 6, at most 150 nodes), reporting truncation and inaccessible nodes.
 func (s *AppService) InspectRemoteTree(ctx context.Context, provider, rootID string, maxDepth int) (datasource.RemoteTree, error) {
+	if provider != notion.ProviderID || !s.enabledPlugins().notion {
+		return datasource.RemoteTree{}, errPluginDisabled
+	}
 	return s.sources.InspectTree(ctx, provider, rootID, maxDepth)
 }
 
 // GetNotionSidebarState returns the Notion sidebar tree from the local cache (no network):
 // connection, sync status, root ids and every cached node.
 func (s *AppService) GetNotionSidebarState(ctx context.Context) (datasource.NotionSidebarState, error) {
+	if !s.enabledPlugins().notion {
+		return datasource.NotionSidebarState{}, errPluginDisabled
+	}
 	return s.notion.State(ctx)
 }
 
 // ExpandNotionNode loads a page's immediate children once (later expansions come from the
 // cache, which the background sync keeps fresh) and returns the updated sidebar state.
 func (s *AppService) ExpandNotionNode(ctx context.Context, pageID string) (datasource.NotionSidebarState, error) {
+	if !s.enabledPlugins().notion {
+		return datasource.NotionSidebarState{}, errPluginDisabled
+	}
 	return s.notion.Expand(ctx, pageID)
 }
 
 // ReadNotionPage returns a Notion page as Markdown for the read-only reader: the cached copy
 // unless forceRefresh is set (or nothing is cached yet), otherwise a fresh fetch that is cached.
 func (s *AppService) ReadNotionPage(ctx context.Context, pageID string, forceRefresh bool) (datasource.NotionPage, error) {
+	if !s.enabledPlugins().notion {
+		return datasource.NotionPage{}, errPluginDisabled
+	}
 	return s.notion.Read(ctx, pageID, forceRefresh)
 }
 
 // SyncNotionNow runs an incremental Notion sync now (joining one already running) and returns
 // the resulting sidebar state; sync failures are reported in its lastError.
 func (s *AppService) SyncNotionNow(ctx context.Context) (datasource.NotionSidebarState, error) {
+	if !s.enabledPlugins().notion {
+		return datasource.NotionSidebarState{}, errPluginDisabled
+	}
 	return s.notion.SyncNow(ctx)
 }
 
@@ -777,17 +830,26 @@ func (s *AppService) SyncNotionNow(ctx context.Context) (datasource.NotionSideba
 // databases (their entries), or single database entries. Unmounted content is removed from
 // the local cache; new mounts sync right away.
 func (s *AppService) SetNotionMounts(ctx context.Context, mounts []datasource.NotionMount) (datasource.NotionSidebarState, error) {
+	if !s.enabledPlugins().notion {
+		return datasource.NotionSidebarState{}, errPluginDisabled
+	}
 	return s.notion.SetMounts(ctx, mounts)
 }
 
 // BrowseNotion lists pages and databases to mount: matches for query, or (empty query) the
 // user's favorite, private and recent pages plus databases. Entries of a database carry parentId.
 func (s *AppService) BrowseNotion(ctx context.Context, query string) ([]datasource.RemoteItem, error) {
+	if !s.enabledPlugins().notion {
+		return nil, errPluginDisabled
+	}
 	return s.notion.Browse(ctx, query)
 }
 
 // ListNotionDatabaseEntries lists the pages of a Notion database, to mount single entries.
 func (s *AppService) ListNotionDatabaseEntries(ctx context.Context, databaseID string) ([]datasource.RemoteItem, error) {
+	if !s.enabledPlugins().notion {
+		return nil, errPluginDisabled
+	}
 	return s.notion.DatabaseEntries(ctx, databaseID)
 }
 
@@ -796,6 +858,9 @@ func (s *AppService) ListNotionDatabaseEntries(ctx context.Context, databaseID s
 // editable main checkout the UI chose. Pages are read fresh from Notion before anything is
 // written; images are optionally downloaded into <targetDir>/assets/ from public hosts only.
 func (s *AppService) ImportNotionToRepo(ctx context.Context, rootDir string, req notionimport.ImportRequest) (notionimport.ImportResult, error) {
+	if !s.enabledPlugins().notion {
+		return notionimport.ImportResult{}, errPluginDisabled
+	}
 	if s.notion == nil {
 		return notionimport.ImportResult{}, errors.New(i18n.T("Notion 未连接"))
 	}

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FileDropOverlay } from "../src/components/FileDropOverlay";
-import { SettingsMenu } from "../src/components/SettingsMenu";
+import { SettingsButton } from "../src/components/SettingsPage";
 import { resolveLocale, setLocale, tr } from "../src/i18n";
 import en from "../src/i18n/en.json";
 import { colors } from "../src/lib/annotations";
@@ -32,7 +32,7 @@ test("English messages preserve all argument positions and have valid plural for
 });
 
 test("switching in place updates helper labels, counts and accessibility text", () => {
-  const settings = () => renderToStaticMarkup(<SettingsMenu settings={DEFAULT_SETTINGS} onChange={() => {}} />);
+  const settings = () => renderToStaticMarkup(<SettingsButton onOpen={() => {}} />);
   const overlay = () => renderToStaticMarkup(<FileDropOverlay hoverZone="import" itemCount={2} isGitRepo
     onDragOverZone={() => {}} onDropZone={() => {}} />);
   expect(settings()).toContain('aria-label="应用设置"');

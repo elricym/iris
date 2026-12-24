@@ -47,7 +47,7 @@ export function AnnotationPanel({ notes, onAI }: NoteProps) {
           </button>
         </div>
       ))}
-      {linked.length > 0 && (
+      {onAI && linked.length > 0 && (
         <button
           className="btn"
           onClick={() =>
