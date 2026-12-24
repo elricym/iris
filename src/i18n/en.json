@@ -1025,5 +1025,17 @@
   "筛选连贯阅读大纲": "Filter continuous reading outline",
   "清空大纲筛选": "Clear outline filter",
   "未找到匹配的文档或标题": "No matching documents or headings",
-  "连贯阅读大纲": "Continuous reading outline"
+  "连贯阅读大纲": "Continuous reading outline",
+  "Iris 无法播放此文件，可能是系统不支持的编码。": "Iris can't play this file; the system may not support its codec.",
+  "单独打开": "Open on its own",
+  "无法使用默认应用打开：{0}": "Could not open with the default app: {0}",
+  "无法加载「{0}」：{1}": "Could not load “{0}”: {1}",
+  "无法读取媒体文件": "Could not read the media file",
+  "正在加载媒体…": "Loading media…",
+  "源码过大（{0}），请单独打开查看": "Source too large to show here ({0}); open it on its own",
+  "点击进入交互": "Click to interact",
+  "点击进入交互：{0}": "Click to interact: {0}",
+  "锁定后滚轮继续滚动长文 (Esc)": "Lock so the wheel scrolls the page again (Esc)",
+  "锁定滚动": "Lock scrolling",
+  "默认应用打开": "Open in default app"
 }

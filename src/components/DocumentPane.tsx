@@ -349,6 +349,10 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
       ? filePath
       : "";
 
+  const localMediaSource = useMemo(
+    () => (rootDir && markdownPath ? { rootDir, filePath: markdownPath } : undefined),
+    [markdownPath, rootDir]
+  );
   const handleAnnotationError = useCallback((msg: string) => onNotify(msg, "error"), [onNotify]);
   const annotations = useAnnotations(rootDir, markdownPath, content, handleAnnotationError);
 
@@ -633,6 +637,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
               ref={docScrollRef}
               content={content}
               animateEnter={editedKeyRef.current !== loadedKey}
+              localMedia={localMediaSource}
               onWikiLink={handlePaneWikiLink}
               onOpenExternalURL={onOpenExternalURL}
               onRelativeLink={handlePaneRelativeLink}

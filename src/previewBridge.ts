@@ -37,7 +37,7 @@ function classifyPreviewFile(name: string): { kind: string; ext: string } {
   if ([".html", ".htm"].includes(ext)) return { kind: "html", ext };
   if (ext === ".pdf") return { kind: "pdf", ext };
   if ([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"].includes(ext)) return { kind: "image", ext };
-  if ([".mp4", ".mov", ".webm", ".mp3", ".wav"].includes(ext)) return { kind: "media", ext };
+  if ([".mp4", ".mov", ".webm", ".m4v", ".mp3", ".wav", ".m4a", ".ogg", ".flac"].includes(ext)) return { kind: "media", ext };
   if ([".csv", ".tsv"].includes(ext)) return { kind: "table", ext };
   return { kind: "code", ext };
 }
@@ -1500,6 +1500,8 @@ func (s *Server) Search(query string) ([]string, error) {
       const map = filesByRoot[rootDir] ?? {};
       const { kind, ext } = classifyPreviewFile(relPath);
       if (kind === "pdf") return samplePdfUrl;
+      // Embedded HTML in the continuous reader loads by URL; a data URL stands in for the asset server.
+      if (kind === "html") return `data:text/html;charset=utf-8,${encodeURIComponent(map[relPath] ?? "")}`;
       if (ext === ".svg") {
         return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(map[relPath] ?? "")}`;
       }

@@ -1,6 +1,6 @@
 import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, File, FileText, Film, Image as ImageIcon, RefreshCw, X } from "lucide-react";
+import { ArrowUpRight, Code2, ExternalLink, File, FileText, Film, Globe, Image as ImageIcon, PanelTop, RefreshCw, X } from "lucide-react";
 import { AppService, type FileStat } from "../mygo";
 import { useAnnotations } from "../hooks/useAnnotations";
 import type { Notify } from "../lib/notify";
@@ -27,6 +27,8 @@ import {
   type OutlineHeading,
 } from "./MarkdownReader";
 import { SelectionToolbar } from "./SelectionToolbar";
+import { MediaPlayer, ScrollTrapFrame } from "./Embeds";
+import { mediaKindOf } from "../lib/localMedia";
 
 /** Text larger than this is not inlined in the stream (it opens on its own instead). */
 export const CONTINUOUS_MAX_TEXT_BYTES = 1024 * 1024;
@@ -39,7 +41,7 @@ export type ContinuousDoc =
   | { status: "loading" }
   | { status: "error"; message: string }
   | { status: "ready"; kind: "markdown" | "text"; stat: FileStat; content: string }
-  | { status: "ready"; kind: "image"; stat: FileStat; url: string }
+  | { status: "ready"; kind: "image" | "media" | "html" | "pdf"; stat: FileStat; url: string }
   | { status: "ready"; kind: "card"; stat: FileStat };
 
 export interface ContinuousReaderHandle {
@@ -82,7 +84,7 @@ function isAbort(err: unknown, signal: AbortSignal): boolean {
 async function loadContinuousDoc(rootDir: string, path: string, signal: AbortSignal): Promise<ContinuousDoc> {
   const stat = await AppService.statFile.with({ signal })(rootDir, path);
   const kind: ContinuousDocKind = continuousDocKind(stat, CONTINUOUS_MAX_TEXT_BYTES);
-  if (kind === "image") {
+  if (kind === "image" || kind === "media" || kind === "html" || kind === "pdf") {
     const url = await AppService.getFileURL.with({ signal })(rootDir, path);
     return url ? { status: "ready", kind, stat, url } : { status: "ready", kind: "card", stat };
   }
@@ -107,6 +109,95 @@ function cardReason(stat: FileStat): string {
   if (stat.kind === "image") return tr("图片过大，无法内嵌");
   if (stat.isBinary) return tr("二进制文件");
   return tr("文件过大（{0}），无法内嵌", formatSize(stat.size));
+}
+
+/** Opens a file with the system's default application. */
+function openExternal(rootDir: string, path: string, onNotify: Notify) {
+  void AppService.openFileExternal(rootDir, path).catch((err) =>
+    onNotify(tr("无法使用默认应用打开：{0}", errorText(err)), "error")
+  );
+}
+
+/** An HTML page in the stream: sandboxed preview (scroll-locked) or its source. */
+function HtmlEmbed({ rootDir, path, url, stat, onOpenFile }: { rootDir: string; path: string; url: string; stat: FileStat; onOpenFile: (path: string) => void }) {
+  const [mode, setMode] = useState<"preview" | "source">("preview");
+  const [source, setSource] = useState<{ status: "idle" | "loading" | "ready" | "error"; text: string }>({ status: "idle", text: "" });
+  const tooLarge = stat.size > CONTINUOUS_MAX_TEXT_BYTES;
+  useEffect(() => {
+    if (mode !== "source" || source.status !== "idle" || tooLarge) return;
+    const controller = new AbortController();
+    setSource({ status: "loading", text: "" });
+    AppService.readFile
+      .with({ signal: controller.signal })(rootDir, path)
+      .then((text) => !controller.signal.aborted && setSource({ status: "ready", text }))
+      .catch((err) => !controller.signal.aborted && setSource({ status: "error", text: errorText(err) }));
+    return () => controller.abort();
+    // Loaded once per section; later toggles reuse it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+  return (
+    <div className="cr-embed">
+      <div className="cr-embed-bar">
+        <div className="segmented-control" role="tablist" aria-label={tr("切换 HTML 视图")}>
+          <button type="button" role="tab" aria-selected={mode === "preview"} className={`seg-btn ${mode === "preview" ? "active" : ""}`} onClick={() => setMode("preview")}>
+            <Globe size={12} aria-hidden="true" />
+            {tr("预览")}
+          </button>
+          <button type="button" role="tab" aria-selected={mode === "source"} className={`seg-btn ${mode === "source" ? "active" : ""}`} onClick={() => setMode("source")}>
+            <Code2 size={12} aria-hidden="true" />
+            {tr("源码")}
+          </button>
+        </div>
+        <span className="cr-embed-spacer" />
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => onOpenFile(path)}>
+          <PanelTop size={13} aria-hidden="true" />
+          {tr("单独打开")}
+        </button>
+      </div>
+      {mode === "preview" ? (
+        <ScrollTrapFrame variant="html" src={url} title={docTitle(path)} sandbox="allow-scripts allow-forms allow-popups" />
+      ) : tooLarge ? (
+        <div className="cr-doc-status">{tr("源码过大（{0}），请单独打开查看", formatSize(stat.size))}</div>
+      ) : source.status === "ready" ? (
+        <div className="markdown-prose">
+          <MarkdownCodeBlock code={source.text} info="html" />
+        </div>
+      ) : source.status === "error" ? (
+        <div className="cr-doc-status">
+          <div className="notice-banner warn" role="alert">{tr("无法读取此文件：{0}", source.text)}</div>
+        </div>
+      ) : (
+        <div className="cr-doc-status" role="status">
+          <RefreshCw size={13} className="icon-spin" aria-hidden="true" />
+          {tr("正在读取…")}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A PDF in the stream: WebKit's own viewer in a scroll-locked frame. */
+function PdfEmbed({ rootDir, path, url, onOpenFile, onNotify }: { rootDir: string; path: string; url: string; onOpenFile: (path: string) => void; onNotify: Notify }) {
+  return (
+    <div className="cr-embed">
+      <div className="cr-embed-bar">
+        <span className="cr-embed-kind">
+          <FileText size={12} aria-hidden="true" />
+          PDF
+        </span>
+        <span className="cr-embed-spacer" />
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => onOpenFile(path)}>
+          <PanelTop size={13} aria-hidden="true" />
+          {tr("单独打开")}
+        </button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => openExternal(rootDir, path, onNotify)}>
+          <ExternalLink size={13} aria-hidden="true" />
+          {tr("默认应用打开")}
+        </button>
+      </div>
+      <ScrollTrapFrame variant="pdf" src={url} title={docTitle(path)} />
+    </div>
+  );
 }
 
 function CardIcon({ stat }: { stat: FileStat }) {
@@ -173,6 +264,7 @@ function MarkdownSection({ index, path, content, rootDir, scrollRoot, onWikiLink
   const handleError = useCallback((msg: string) => onNotify(msg, "error"), [onNotify]);
   const notes = useAnnotations(rootDir, path, content, handleError);
   const prefix = docHeadingPrefix(index);
+  const localMedia = useMemo(() => ({ rootDir, filePath: path }), [rootDir, path]);
   const handleAI = useMemo(
     () => (onAISelection ? (text: string) => onAISelection(path, text) : undefined),
     [onAISelection, path]
@@ -190,6 +282,7 @@ function MarkdownSection({ index, path, content, rootDir, scrollRoot, onWikiLink
       <div ref={hostRef} className="cr-doc-body">
         <MarkdownArticle
           content={content}
+          localMedia={localMedia}
           idPrefix={prefix}
           onWikiLink={(target) => onWikiLink(path, target)}
           onRelativeLink={(href) => onRelativeLink(path, href)}
@@ -206,7 +299,7 @@ function MarkdownSection({ index, path, content, rootDir, scrollRoot, onWikiLink
 
 /** The body of one document, by kind; Markdown goes through MarkdownSection. */
 export function ContinuousDocBody(props: SectionProps) {
-  const { doc, path, onOpenFile, onImage } = props;
+  const { doc, path, rootDir, onOpenFile, onImage, onNotify } = props;
   if (doc.status === "loading") {
     return (
       <div className="cr-doc-status" role="status">
@@ -234,6 +327,21 @@ export function ContinuousDocBody(props: SectionProps) {
         <MarkdownCodeBlock code={doc.content} info={info} />
       </div>
     );
+  }
+  if (doc.kind === "media") {
+    // Video unless the extension says audio.
+    const kind = mediaKindOf(path) ?? "video";
+    return (
+      <div className="cr-doc-body">
+        <MediaPlayer src={doc.url} kind={kind} title={path.split("/").pop() ?? path} onOpenExternal={() => openExternal(rootDir, path, onNotify)} />
+      </div>
+    );
+  }
+  if (doc.kind === "html") {
+    return <HtmlEmbed rootDir={rootDir} path={path} url={doc.url} stat={doc.stat} onOpenFile={onOpenFile} />;
+  }
+  if (doc.kind === "pdf") {
+    return <PdfEmbed rootDir={rootDir} path={path} url={doc.url} onOpenFile={onOpenFile} onNotify={onNotify} />;
   }
   if (doc.kind === "image") {
     const image = { src: doc.url, alt: docTitle(path) };

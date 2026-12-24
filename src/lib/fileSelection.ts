@@ -296,18 +296,23 @@ export function positionAt(
   return { path: current.path, headingId };
 }
 
-export type ContinuousDocKind = "markdown" | "image" | "text" | "card";
+export type ContinuousDocKind = "markdown" | "image" | "text" | "media" | "html" | "pdf" | "card";
 
 /**
  * How the stream shows a file: Markdown through the reader, images inline,
- * code / text / CSV as a plain block; PDFs, media, HTML, binaries and files
- * over the size limit as a card that opens the file on its own.
+ * code / text / CSV as a plain block, audio / video in a player, HTML and PDF
+ * in a scroll-locked frame; binaries and files over the size limit as a card
+ * that opens the file on its own. Players and frames stream from the local
+ * asset server, so their size does not matter.
  */
 export function continuousDocKind(
   stat: { kind: string; size: number; isBinary: boolean; ext: string },
   maxTextBytes: number
 ): ContinuousDocKind {
   if (stat.kind === "image") return stat.size <= 20 * 1024 * 1024 ? "image" : "card";
+  if (stat.kind === "media") return "media";
+  if (stat.kind === "pdf") return "pdf";
+  if (stat.kind === "html") return "html";
   if (stat.isBinary || stat.size > maxTextBytes) return "card";
   if (stat.kind === "markdown") return "markdown";
   if (stat.kind === "code" || stat.kind === "table") return "text";

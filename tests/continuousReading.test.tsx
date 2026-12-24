@@ -269,9 +269,9 @@ describe("continuous reader rendering", () => {
     expect(continuousDocKind(stat("a.csv", "table"), CONTINUOUS_MAX_TEXT_BYTES)).toBe("text");
     expect(continuousDocKind(stat("a.png", "image", 5_000_000, true), CONTINUOUS_MAX_TEXT_BYTES)).toBe("image");
     expect(continuousDocKind(stat("a.png", "image", 30_000_000, true), CONTINUOUS_MAX_TEXT_BYTES)).toBe("card");
-    expect(continuousDocKind(stat("a.pdf", "pdf", 100, true), CONTINUOUS_MAX_TEXT_BYTES)).toBe("card");
-    expect(continuousDocKind(stat("a.mp4", "media", 100, true), CONTINUOUS_MAX_TEXT_BYTES)).toBe("card");
-    expect(continuousDocKind(stat("a.html", "html"), CONTINUOUS_MAX_TEXT_BYTES)).toBe("card");
+    expect(continuousDocKind(stat("a.pdf", "pdf", 100, true), CONTINUOUS_MAX_TEXT_BYTES)).toBe("pdf");
+    expect(continuousDocKind(stat("a.mp4", "media", 900_000_000, true), CONTINUOUS_MAX_TEXT_BYTES)).toBe("media");
+    expect(continuousDocKind(stat("a.html", "html", CONTINUOUS_MAX_TEXT_BYTES * 4), CONTINUOUS_MAX_TEXT_BYTES)).toBe("html");
     expect(continuousDocKind(stat("big.md", "markdown", CONTINUOUS_MAX_TEXT_BYTES + 1), CONTINUOUS_MAX_TEXT_BYTES)).toBe("card");
     expect(continuousDocKind(stat("a.bin", "code", 10, true), CONTINUOUS_MAX_TEXT_BYTES)).toBe("card");
   });
