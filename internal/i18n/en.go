@@ -32,6 +32,7 @@ var en = map[string]string{
 	"网页链接无效":                             "Invalid web link",
 	"电子邮件链接无效":                           "Invalid email link",
 	"不支持此链接协议：%s":                        "Unsupported link scheme: %s",
+	"最新版本的更新文件尚未就绪，请稍后重试":                "The latest release’s update files are not ready yet. Try again later.",
 	"更新模块未初始化":                           "Updater is not initialized",
 	"检查更新…":                              "Check for updates…",
 	"将 Iris 设为默认应用":                      "Set Iris as the default app",
