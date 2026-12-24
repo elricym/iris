@@ -125,7 +125,7 @@ import { prStateLabel } from "./lib/labels";
 import { Toaster } from "./components/Toaster";
 import { SettingsPage, SettingsButton, type Section } from "./components/SettingsPage";
 import { activeProviders, pluginKey, providerNames, type Plugins } from "./lib/plugins";
-import { loadSettings, PROSE_SIZE_VALUE, PROSE_WIDTH_VALUE, saveSettings, type Settings } from "./lib/settings";
+import { loadSettings, PROSE_SIZE_VALUE, PROSE_WIDTH_VALUE, resolveTheme, saveSettings, type Settings } from "./lib/settings";
 import { pushNotice, toNotice, type Notice, type Notify } from "./lib/notify";
 import { updateFollowUp } from "./lib/updateFlow";
 
@@ -581,11 +581,18 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   // Theme application
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === "auto") {
-      root.removeAttribute("data-theme");
-    } else {
-      root.setAttribute("data-theme", theme);
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => root.setAttribute("data-theme", resolveTheme(theme, media.matches));
+    apply();
+    if (theme !== "auto") return;
+
+    const onChange = () => apply();
+    if (typeof media.addEventListener === "function") {
+      media.addEventListener("change", onChange);
+      return () => media.removeEventListener("change", onChange);
     }
+    media.addListener(onChange);
+    return () => media.removeListener(onChange);
   }, [theme]);
 
   useEffect(() => {

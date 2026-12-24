@@ -32,6 +32,12 @@ export const SETTINGS_STORAGE_KEY = "iris:settings";
 export const PROSE_SIZE_VALUE: Record<ProseSize, string> = { small: "14.5px", standard: "15.5px", large: "17px" };
 export const PROSE_WIDTH_VALUE: Record<ProseWidth, string> = { narrow: "60ch", standard: "72ch", wide: "90ch" };
 
+/** Resolves the saved preference to the concrete theme used by the DOM. */
+export function resolveTheme(theme: ThemePref, prefersDark: boolean): "light" | "dark" {
+  if (theme === "auto") return prefersDark ? "dark" : "light";
+  return theme;
+}
+
 function pick<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
   return allowed.includes(value as T) ? (value as T) : fallback;
 }
