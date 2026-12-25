@@ -19,6 +19,7 @@ import {
   positionAt,
   reconcileSelection,
   removeFromSelection,
+  selectionJoins,
   treeFileOrder,
   visibleTreeFiles,
   type TreeSelectionState,
@@ -85,6 +86,31 @@ describe("file tree selection model", () => {
     expect(visibleTreeFiles(TREE, (d) => d !== "docs/deep")).toEqual(["README.md", "docs/a.md", "docs/b.md", "notes/e.md", "z.csv"]);
     expect(visibleTreeFiles(TREE, (d) => d !== "docs")).toEqual(["README.md", "notes/e.md", "z.csv"]);
     expect(inTreeOrder(["z.csv", "README.md", "z.csv", "gone.md", "docs/a.md"], ORDER)).toEqual(["README.md", "docs/a.md", "z.csv"]);
+  });
+
+  test("adjacent selected rows join into one block; folder rows and gaps end it", () => {
+    const joins = (selected: string[], isOpen: (d: string) => boolean = () => true) =>
+      Object.fromEntries([...selectionJoins(TREE, isOpen, new Set(selected))].map(([p, j]) => [p, `${j.above ? "above" : ""}${j.below ? "below" : ""}`]));
+    expect(joins(["README.md", "docs/a.md", "docs/b.md", "docs/deep/c.md"])).toEqual({
+      "README.md": "",
+      "docs/a.md": "below",
+      "docs/b.md": "above",
+      "docs/deep/c.md": "",
+    });
+    // The last file of an open folder touches the file below the folder.
+    expect(joins(["notes/e.md", "z.csv"])).toEqual({ "notes/e.md": "below", "z.csv": "above" });
+    // A collapsed folder hides its files, and its own row still separates.
+    expect(joins(["notes/e.md", "z.csv", "README.md"], () => false)).toEqual({ "README.md": "", "z.csv": "" });
+    const flat = [file("1.md"), file("2.md"), file("3.md")];
+    expect([...selectionJoins(flat, () => true, new Set(["1.md", "2.md", "3.md"])).values()]).toEqual([
+      { above: false, below: true },
+      { above: true, below: true },
+      { above: true, below: false },
+    ]);
+    expect([...selectionJoins(flat, () => true, new Set(["1.md", "3.md"])).values()]).toEqual([
+      { above: false, below: false },
+      { above: false, below: false },
+    ]);
   });
 
   test("platform modifiers: ⌘ toggles on macOS, Ctrl elsewhere", () => {
@@ -367,7 +393,7 @@ describe("continuous reader rendering", () => {
     expect(hint).toContain('aria-expanded="false"');
   });
 
-  test("the file tree marks the selection and shows its count", () => {
+  test("the file tree marks the selection as one block, without a bar over the files", () => {
     const html = renderToStaticMarkup(
       <FileTree
         nodes={TREE}
@@ -378,15 +404,16 @@ describe("continuous reader rendering", () => {
         onRequestCreate={noop}
         onSubmitInlineCreate={async () => {}}
         onCancelInlineCreate={noop}
-        selectedPaths={["docs/a.md", "notes/e.md"]}
+        selectedPaths={["docs/a.md", "docs/b.md", "notes/e.md"]}
         onMultiSelect={noop}
-        onClearSelection={noop}
         onReadFolder={noop}
       />
     );
-    expect(html).toContain("已选 2 篇 · 连贯阅读");
-    expect(html).toContain("清空多选");
-    expect(html.match(/is-multi-selected/g)?.length).toBe(2);
+    expect(html).not.toContain("tree-multi-bar");
+    expect(html).not.toContain("清空多选");
+    expect(html.match(/is-multi-selected/g)?.length).toBe(3);
+    expect(html.match(/joins-above/g)?.length).toBe(1);
+    expect(html.match(/joins-below/g)?.length).toBe(1);
     // The single-file highlight steps back while several files are selected.
     expect(html).not.toMatch(/tree-file-row active/);
 
@@ -394,7 +421,7 @@ describe("continuous reader rendering", () => {
       <FileTree nodes={TREE} activePath="README.md" changedPaths={new Set()} inlineCreate={null} onSelect={noop}
         onRequestCreate={noop} onSubmitInlineCreate={async () => {}} onCancelInlineCreate={noop} selectedPaths={[]} />
     );
-    expect(single).not.toContain("tree-multi-bar");
+    expect(single).not.toContain("is-multi-selected");
     expect(single).toMatch(/tree-file-row active/);
   });
 });

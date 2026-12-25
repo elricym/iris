@@ -7967,36 +7967,10 @@ html.is-file-dragging * {
   color: var(--text-primary);
   font-weight: 500;
 }
-.tree-row.is-multi-selected:hover { background: var(--accent-soft); color: var(--accent); }
-.tree-multi-bar {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 4px;
-  padding: 4px 6px 4px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 12px;
-}
-.tree-multi-count { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.tree-multi-clear {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex-shrink: 0;
-  padding: 1px 6px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--accent);
-  font-size: 11.5px;
-  cursor: pointer;
-}
-.tree-multi-clear:hover { background: var(--bg-canvas); }
+.tree-row.is-multi-selected:hover { background: var(--accent-soft); color: var(--text-primary); }
+/* Adjacent selected rows merge into one block */
+.tree-row.joins-above { border-top-left-radius: 0; border-top-right-radius: 0; }
+.tree-row.joins-below { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 
 /* Two-level outline */
 .continuous-outline .co-doc + .co-doc { margin-top: 6px; }
