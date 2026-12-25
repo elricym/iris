@@ -1,8 +1,9 @@
 import { tr, useLocale } from "../i18n";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { ArrowLeft, Download, ExternalLink, RefreshCw } from "lucide-react";
 import { AppService, type NotionPage, type NotionSidebarState } from "../mygo";
 import { MarkdownReader, type DocumentScrollHandle } from "./MarkdownReader";
+import { DocumentFindBar, useDocumentFind, type DocumentFindHandle } from "./DocumentFindBar";
 import type { Notify } from "../lib/notify";
 import { nodeTitle, notionPageId, syncedAgo } from "../lib/notionTree";
 import { LatestRequest, isSafeNotionURL, runLatest } from "../lib/sourceSearch";
@@ -45,8 +46,12 @@ function errorText(err: unknown): string {
  * and a link to the page in Notion. Only the latest request for the latest
  * page may land, so switching pages (or leaving) never shows a stale page.
  */
-export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL, onNotify, jump, onClose, importAction, onLoaded }: NotionPageViewProps) {
+export const NotionPageView = React.forwardRef<DocumentFindHandle, NotionPageViewProps>(function NotionPageView(
+  { pageId, sidebar, onOpenPage, onOpenExternalURL, onNotify, jump, onClose, importAction, onLoaded },
+  ref
+) {
   useLocale();
+  const bodyRef = useRef<HTMLDivElement>(null);
   const readerRef = useRef<DocumentScrollHandle>(null);
   const appliedJump = useRef(0);
   const req = useRef(new LatestRequest()).current;
@@ -58,6 +63,24 @@ export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL,
   const node = sidebar?.nodes[pageId];
   const onLoadedRef = useRef(onLoaded);
   onLoadedRef.current = onLoaded;
+
+  const find = useDocumentFind({
+    containerRef: bodyRef,
+    contentKey: page ? `${page.id}:${page.lastEditedAt ?? ""}:${page.markdown.length}` : "",
+    scopeKey: page?.id ?? "",
+    enabled: Boolean(page),
+  });
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      openFind: find.openFind,
+      findStep: find.step,
+      closeFind: find.closeFind,
+      isFindOpen: find.isOpen,
+    }),
+    [find.closeFind, find.isOpen, find.openFind, find.step]
+  );
 
   const load = useCallback(
     async (force: boolean) => {
@@ -193,7 +216,8 @@ export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL,
         </div>
       ) : null}
 
-      <div className="notion-view-body">
+      <div ref={bodyRef} className="notion-view-body">
+        <DocumentFindBar find={find} />
         {page ? (
           <MarkdownReader ref={readerRef} key={page.id} content={page.markdown} onWikiLink={() => {}} onOpenExternalURL={handleLink} onRelativeLink={() => {}} />
         ) : loading ? (
@@ -215,4 +239,4 @@ export function NotionPageView({ pageId, sidebar, onOpenPage, onOpenExternalURL,
       </div>
     </section>
   );
-}
+});

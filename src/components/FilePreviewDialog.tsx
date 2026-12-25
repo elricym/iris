@@ -1,11 +1,12 @@
 import { tr } from "../i18n";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ExternalLink, Eye, FolderOpen, Inbox, RefreshCw } from "lucide-react";
 import { AppService, type DefaultAppStatus, type FileStat } from "../mygo";
 import { NativeDialog } from "./NativeDialog";
-import { MarkdownReader } from "./MarkdownReader";
+import { MarkdownReader, type DocumentScrollHandle } from "./MarkdownReader";
 import { CodeViewer } from "./CodeViewer";
 import { RichFileViewer } from "./RichFileViewer";
+import { DocumentFindBar, useDocumentFind } from "./DocumentFindBar";
 import { splitPath } from "../lib/inbox";
 import type { Notify } from "../lib/notify";
 
@@ -51,6 +52,8 @@ export function FilePreviewDialog({
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const findHostRef = useRef<HTMLDivElement>(null);
+  const viewerRef = useRef<DocumentScrollHandle | null>(null);
 
   const { dir, name } = path ? splitPath(path) : { dir: "", name: "" };
 
@@ -89,6 +92,37 @@ export function FilePreviewDialog({
     };
   }, [dir, name, path]);
 
+  const stat = loaded?.stat;
+  const canFind = Boolean(path && loaded && stat && !stat.isDir);
+  const find = useDocumentFind({
+    containerRef: findHostRef,
+    getFindTarget: () => viewerRef.current?.find,
+    contentKey: loaded ? `${path ?? ""}:${stat?.kind ?? ""}:${loaded.content.length}` : "",
+    scopeKey: path ?? "",
+    enabled: canFind,
+  });
+
+  useEffect(() => {
+    if (!canFind) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        e.stopPropagation();
+        find.openFind();
+      } else if (
+        find.isOpen() &&
+        (((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "g") ||
+          (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === "F3"))
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        find.step(e.shiftKey ? -1 : 1);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [canFind, find]);
+
   const copy = (text: string) => {
     void AppService.copyText(text);
     onNotify(tr("已复制到剪贴板"));
@@ -100,7 +134,6 @@ export function FilePreviewDialog({
     if (path) void AppService.revealInFinder(path);
   };
 
-  const stat = loaded?.stat;
   let body: React.ReactNode;
   if (loading) {
     body = (
@@ -131,6 +164,7 @@ export function FilePreviewDialog({
     if (stat.kind === "markdown") {
       body = (
         <MarkdownReader
+          ref={viewerRef}
           content={loaded.content}
           onWikiLink={() => onNotify(tr("外部文件不支持双链跳转"), "warning")}
           onOpenExternalURL={(url) => void AppService.openExternalURL(url)}
@@ -138,10 +172,11 @@ export function FilePreviewDialog({
         />
       );
     } else if (stat.kind === "code") {
-      body = <CodeViewer value={loaded.content} filePath={name} fileKey={fileKey} readOnly onCopy={copy} />;
+      body = <CodeViewer ref={viewerRef} value={loaded.content} filePath={name} fileKey={fileKey} readOnly onCopy={copy} />;
     } else {
       body = (
         <RichFileViewer
+          ref={viewerRef}
           stat={stat}
           content={loaded.content}
           fileUrl={loaded.url}
@@ -210,7 +245,10 @@ export function FilePreviewDialog({
         </>
       }
     >
-      {body}
+      <div ref={findHostRef} className="file-preview-find-shell">
+        <DocumentFindBar find={find} />
+        {body}
+      </div>
     </NativeDialog>
   );
 }

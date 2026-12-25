@@ -48,6 +48,10 @@
   --diff-del-emph-light: rgba(190, 59, 82, 0.23);
   --diff-empty-bg-light: rgba(124, 92, 191, 0.035);
   --diff-empty-stripe-light: rgba(124, 92, 191, 0.055);
+  --find-match-bg-light: #fef08a;
+  --find-match-text-light: #1e1a28;
+  --find-current-bg-light: #f59e0b;
+  --find-current-text-light: #1e1a28;
 
   /* Dark palette (Twilight Lavender) */
   --bg-canvas-dark: #14121a;
@@ -95,6 +99,10 @@
   --diff-del-emph-dark: rgba(239, 118, 138, 0.3);
   --diff-empty-bg-dark: rgba(183, 156, 237, 0.04);
   --diff-empty-stripe-dark: rgba(183, 156, 237, 0.065);
+  --find-match-bg-dark: #6b5314;
+  --find-match-text-dark: #fef9c3;
+  --find-current-bg-dark: #f59e0b;
+  --find-current-text-dark: #14121a;
 
   /* Default (light) fallbacks */
   --bg-canvas: var(--bg-canvas-light);
@@ -139,6 +147,10 @@
   --diff-del-emph: var(--diff-del-emph-light);
   --diff-empty-bg: var(--diff-empty-bg-light);
   --diff-empty-stripe: var(--diff-empty-stripe-light);
+  --find-match-bg: var(--find-match-bg-light);
+  --find-match-text: var(--find-match-text-light);
+  --find-current-bg: var(--find-current-bg-light);
+  --find-current-text: var(--find-current-text-light);
 
   /* Fallback for browsers without light-dark() */
   @media (prefers-color-scheme: dark) {
@@ -184,6 +196,10 @@
     --diff-del-emph: var(--diff-del-emph-dark);
     --diff-empty-bg: var(--diff-empty-bg-dark);
     --diff-empty-stripe: var(--diff-empty-stripe-dark);
+    --find-match-bg: var(--find-match-bg-dark);
+    --find-match-text: var(--find-match-text-dark);
+    --find-current-bg: var(--find-current-bg-dark);
+    --find-current-text: var(--find-current-text-dark);
   }
 
   /* Progressive enhancement with light-dark() */
@@ -230,6 +246,10 @@
     --diff-del-emph: light-dark(var(--diff-del-emph-light), var(--diff-del-emph-dark));
     --diff-empty-bg: light-dark(var(--diff-empty-bg-light), var(--diff-empty-bg-dark));
     --diff-empty-stripe: light-dark(var(--diff-empty-stripe-light), var(--diff-empty-stripe-dark));
+    --find-match-bg: light-dark(var(--find-match-bg-light), var(--find-match-bg-dark));
+    --find-match-text: light-dark(var(--find-match-text-light), var(--find-match-text-dark));
+    --find-current-bg: light-dark(var(--find-current-bg-light), var(--find-current-bg-dark));
+    --find-current-text: light-dark(var(--find-current-text-light), var(--find-current-text-dark));
   }
 
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", system-ui, sans-serif;
@@ -6945,6 +6965,7 @@ html.is-file-dragging * {
 }
 
 .document-pane-content {
+  position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -8140,3 +8161,261 @@ html.is-file-dragging * {
   cursor: pointer;
   opacity: 1;
 }
+
+/* ==========================================================================
+   In-file find bar (Cmd+F) and match highlights
+   ========================================================================== */
+
+.continuous-reader-shell,
+.file-preview-find-shell {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.file-preview-find-shell > .document-scroll,
+.file-preview-find-shell > .rich-viewer-shell,
+.file-preview-find-shell > .file-preview-state {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.doc-find-bar {
+  position: absolute;
+  top: 10px;
+  right: 16px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  padding: 5px 6px 5px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--bg-elevated) 96%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 24px rgba(18, 12, 34, 0.14), 0 1px 3px rgba(18, 12, 34, 0.08);
+  transform-origin: top right;
+  opacity: 1;
+  transition:
+    opacity 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 140ms ease;
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.doc-find-bar[data-closing] {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 1, 1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .doc-find-bar {
+    transform: translateY(0) scale(1);
+    transition:
+      opacity 200ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 140ms ease;
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(-12px) scale(0.96);
+    }
+  }
+
+  .doc-find-bar[data-closing] {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.96);
+    transition-duration: 160ms;
+    transition-timing-function: cubic-bezier(0.4, 0, 1, 1);
+  }
+}
+
+.document-pane-content:has(> .rich-viewer-shell > .viewer-toolbar) > .doc-find-bar,
+.file-preview-find-shell:has(> .rich-viewer-shell > .viewer-toolbar) > .doc-find-bar {
+  top: 48px;
+}
+
+.doc-find-bar:focus-within {
+  border-color: var(--accent);
+}
+
+.doc-find-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 190px;
+}
+
+.doc-find-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  transition: color 140ms ease;
+}
+
+.doc-find-bar:focus-within .doc-find-icon {
+  color: var(--accent);
+}
+
+.doc-find-input {
+  width: 170px;
+  min-width: 90px;
+  max-width: 240px;
+  flex: 1 1 auto;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 2px 0;
+}
+
+.doc-find-input::placeholder {
+  color: var(--text-muted);
+}
+
+.doc-find-input::-webkit-search-cancel-button,
+.doc-find-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.doc-find-count {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  white-space: nowrap;
+  padding: 0 2px;
+  opacity: 1;
+  transition: opacity 150ms ease, color 140ms ease;
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.doc-find-count.is-empty {
+  color: var(--danger);
+}
+
+.doc-find-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.doc-find-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border-subtle);
+  margin: 0 2px;
+}
+
+.doc-find-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background 130ms ease,
+    color 130ms ease,
+    border-color 130ms ease,
+    transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.doc-find-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.doc-find-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.doc-find-btn:focus-visible {
+  border-color: var(--accent);
+  background: var(--bg-hover);
+}
+
+.doc-find-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.doc-find-case {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.doc-find-case.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+/* CSS Custom Highlight API (primary path for DOM views) */
+::highlight(iris-find-match) {
+  background-color: var(--find-match-bg);
+  color: var(--find-match-text);
+  text-decoration: underline;
+  text-decoration-color: rgba(180, 120, 0, 0.45);
+}
+
+::highlight(iris-find-current) {
+  background-color: var(--find-current-bg);
+  color: var(--find-current-text);
+}
+
+/* Fallback <mark> highlights when CSS.highlights is unavailable */
+.iris-find-mark {
+  background-color: var(--find-match-bg);
+  color: var(--find-match-text);
+  border-radius: 2px;
+  padding: 0;
+  text-decoration: underline;
+  text-decoration-color: rgba(180, 120, 0, 0.45);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.iris-find-mark.is-current {
+  background-color: var(--find-current-bg);
+  color: var(--find-current-text);
+  text-decoration: none;
+}
+
+/* CodeMirror 6 virtualized find highlights */
+.cm-iris-find-match {
+  background-color: var(--find-match-bg);
+  color: var(--find-match-text);
+  border-radius: 2px;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.cm-iris-find-match.cm-iris-find-current {
+  background-color: var(--find-current-bg);
+  color: var(--find-current-text);
+}
+

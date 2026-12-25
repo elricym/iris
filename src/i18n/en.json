@@ -1034,5 +1034,16 @@
   "点击进入交互：{0}": "Click to interact: {0}",
   "锁定后滚轮继续滚动长文 (Esc)": "Lock so the wheel scrolls the page again (Esc)",
   "锁定滚动": "Lock scrolling",
-  "默认应用打开": "Open in default app"
+  "默认应用打开": "Open in default app",
+  "无结果": "No results",
+  "在当前文档中查找": "Find in current document",
+  "在文档中查找…": "Find in document…",
+  "查找文本": "Find text",
+  "区分大小写": "Match case",
+  "上一个匹配": "Previous match",
+  "上一个匹配 (⇧↩)": "Previous match (⇧↩)",
+  "下一个匹配": "Next match",
+  "下一个匹配 (↩)": "Next match (↩)",
+  "关闭查找": "Close find",
+  "关闭查找 (Esc)": "Close find (Esc)"
 }

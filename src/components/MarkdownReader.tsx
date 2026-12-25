@@ -11,6 +11,7 @@ import { ImageLightbox } from "./ImageLightbox";
 import { constrainReaderImage, readerImageFromTarget, type ReaderImage } from "../lib/readerImages";
 import type { OutlineHeading, OutlineSymbolKind } from "../lib/codeOutline";
 import { resolveLocalMediaPath, type MediaKind } from "../lib/localMedia";
+import type { DocumentFindTarget } from "../lib/inFileFind";
 import { LocalMedia } from "./Embeds";
 
 export type { OutlineHeading, OutlineSymbolKind };
@@ -25,6 +26,8 @@ export interface DocumentScrollHandle {
   getScrollAnchor?: () => ScrollAnchor | null;
   /** Scrolls so the anchor's text sits where it was; false when it can't be located. */
   setScrollAnchor?: (anchor: ScrollAnchor) => boolean;
+  /** Virtualized in-file find adapter (provided by CodeMirror editors). */
+  find?: DocumentFindTarget;
 }
 
 interface MarkdownReaderProps {
