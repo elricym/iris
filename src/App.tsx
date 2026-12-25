@@ -4085,7 +4085,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 onRevealInFinder={handleRevealTreePath}
                 selectedPaths={selectedFiles}
                 onMultiSelect={handleTreeMultiSelect}
-                onClearSelection={handleClearTreeSelection}
                 onReadFolder={handleReadFolder}
               />
             </div>
