@@ -8201,7 +8201,44 @@ html.is-file-dragging * {
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   box-shadow: 0 8px 24px rgba(18, 12, 34, 0.14), 0 1px 3px rgba(18, 12, 34, 0.08);
-  animation: doc-find-enter 140ms var(--ease-out);
+  transform-origin: top right;
+  opacity: 1;
+  transition:
+    opacity 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 140ms ease;
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.doc-find-bar[data-closing] {
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: 150ms;
+  transition-timing-function: cubic-bezier(0.4, 0, 1, 1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .doc-find-bar {
+    transform: translateY(0) scale(1);
+    transition:
+      opacity 200ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 140ms ease;
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(-12px) scale(0.96);
+    }
+  }
+
+  .doc-find-bar[data-closing] {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.96);
+    transition-duration: 160ms;
+    transition-timing-function: cubic-bezier(0.4, 0, 1, 1);
+  }
 }
 
 .document-pane-content:has(> .rich-viewer-shell > .viewer-toolbar) > .doc-find-bar,
@@ -8211,23 +8248,6 @@ html.is-file-dragging * {
 
 .doc-find-bar:focus-within {
   border-color: var(--accent);
-}
-
-@keyframes doc-find-enter {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .doc-find-bar {
-    animation: none;
-  }
 }
 
 .doc-find-input-wrap {
@@ -8241,6 +8261,11 @@ html.is-file-dragging * {
 .doc-find-icon {
   color: var(--text-muted);
   flex-shrink: 0;
+  transition: color 140ms ease;
+}
+
+.doc-find-bar:focus-within .doc-find-icon {
+  color: var(--accent);
 }
 
 .doc-find-input {
@@ -8274,6 +8299,12 @@ html.is-file-dragging * {
   color: var(--text-muted);
   white-space: nowrap;
   padding: 0 2px;
+  opacity: 1;
+  transition: opacity 150ms ease, color 140ms ease;
+
+  @starting-style {
+    opacity: 0;
+  }
 }
 
 .doc-find-count.is-empty {
@@ -8306,12 +8337,20 @@ html.is-file-dragging * {
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition:
+    background 130ms ease,
+    color 130ms ease,
+    border-color 130ms ease,
+    transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .doc-find-btn:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+.doc-find-btn:active:not(:disabled) {
+  transform: scale(0.92);
 }
 
 .doc-find-btn:focus-visible {
@@ -8358,6 +8397,7 @@ html.is-file-dragging * {
   padding: 0;
   text-decoration: underline;
   text-decoration-color: rgba(180, 120, 0, 0.45);
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .iris-find-mark.is-current {
@@ -8371,6 +8411,7 @@ html.is-file-dragging * {
   background-color: var(--find-match-bg);
   color: var(--find-match-text);
   border-radius: 2px;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
 .cm-iris-find-match.cm-iris-find-current {

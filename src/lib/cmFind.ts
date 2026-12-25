@@ -107,14 +107,55 @@ export function cmFindExtension(): Extension {
   return [cmFindField, cmFindHighlighter];
 }
 
+function cmScrollerOf(view: EditorView): HTMLElement | null {
+  return view.dom.closest<HTMLElement>(".cm-editor-host, .code-cm-host") ?? view.scrollDOM;
+}
+
 function visibleTopDocPos(view: EditorView): number {
-  const scroller = view.dom.closest<HTMLElement>(".cm-editor-host, .code-cm-host") ?? view.scrollDOM;
-  const rect = scroller.getBoundingClientRect();
-  if (rect.width > 0 && rect.height > 0) {
-    const pos = view.posAtCoords({ x: rect.left + 40, y: rect.top + 56 });
-    if (pos !== null) return pos;
+  const scroller = cmScrollerOf(view);
+  if (scroller) {
+    const rect = scroller.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      const pos = view.posAtCoords({ x: rect.left + 40, y: rect.top + 56 });
+      if (pos !== null) return pos;
+    }
   }
   return view.viewport.from;
+}
+
+function smoothScrollCmToRange(view: EditorView, from: number, to: number): boolean {
+  if (typeof window === "undefined") return false;
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return false;
+  const scroller = cmScrollerOf(view);
+  if (!scroller || scroller.clientHeight <= 0 || scroller.scrollHeight <= scroller.clientHeight) {
+    return false;
+  }
+  const block = view.lineBlockAt(from);
+  const sRect = scroller.getBoundingClientRect();
+  const cRect = view.contentDOM.getBoundingClientRect();
+  if (sRect.height <= 0) return false;
+  const contentTop = cRect.top - sRect.top + scroller.scrollTop;
+  const matchTop = contentTop + block.top;
+  const matchBottom = contentTop + block.bottom;
+
+  const topPad = 76;
+  const bottomPad = 48;
+  const visTop = scroller.scrollTop + topPad;
+  const visBottom = scroller.scrollTop + scroller.clientHeight - bottomPad;
+
+  if (matchTop < visTop || matchBottom > visBottom) {
+    const desired = Math.max(topPad, scroller.clientHeight * 0.35);
+    const nextTop = Math.max(0, Math.min(matchTop - desired, scroller.scrollHeight - scroller.clientHeight));
+    scroller.scrollTo({ top: nextTop, behavior: "smooth" });
+  }
+  // If horizontally scrollable, ensure horizontal match position is visible too.
+  if (scroller.scrollWidth > scroller.clientWidth) {
+    const coords = view.coordsAtPos(from);
+    if (coords && (coords.left < sRect.left + 24 || coords.right > sRect.right - 24)) {
+      view.dispatch({ effects: EditorView.scrollIntoView(EditorSelection.range(from, to), { x: "center" }) });
+    }
+  }
+  return true;
 }
 
 /**
@@ -144,7 +185,10 @@ export function createCmFindTarget(getView: () => EditorView | null): DocumentFi
       ),
     ];
     if (shouldScroll && active) {
-      effects.push(EditorView.scrollIntoView(EditorSelection.range(active.start, active.end), { y: "center" }));
+      const scrolledSmoothly = smoothScrollCmToRange(view, active.start, active.end);
+      if (!scrolledSmoothly) {
+        effects.push(EditorView.scrollIntoView(EditorSelection.range(active.start, active.end), { y: "center" }));
+      }
     }
     view.dispatch({ effects });
   };

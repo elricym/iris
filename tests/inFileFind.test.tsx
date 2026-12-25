@@ -299,6 +299,7 @@ describe("DocumentFindBar UI and i18n", () => {
     caseSensitive: false,
     result: { total: 5, current: 1, capped: false },
     focusNonce: 1,
+    shakeNonce: 0,
     setQuery: () => {},
     toggleCaseSensitive: () => {},
     openFind: () => {},

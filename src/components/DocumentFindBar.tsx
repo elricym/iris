@@ -37,6 +37,7 @@ export interface UseDocumentFindState {
   caseSensitive: boolean;
   result: DocumentFindResult;
   focusNonce: number;
+  shakeNonce: number;
   setQuery: (next: string) => void;
   toggleCaseSensitive: () => void;
   openFind: () => void;
@@ -72,6 +73,7 @@ export function useDocumentFind({
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [result, setResult] = useState<DocumentFindResult>(EMPTY_FIND_RESULT);
   const [focusNonce, setFocusNonce] = useState(0);
+  const [shakeNonce, setShakeNonce] = useState(0);
 
   const openRef = useRef(open);
   openRef.current = open;
@@ -245,15 +247,18 @@ export function useDocumentFind({
     (delta: 1 | -1): boolean => {
       if (!openRef.current || !enabledRef.current) return false;
       const { target } = resolveActiveTarget();
+      let next: DocumentFindResult;
       if (lastTargetRef.current !== target) {
         if (lastTargetRef.current) lastTargetRef.current.clear(false);
         lastTargetRef.current = target;
-        const initial = target.search(queryRef.current, { caseSensitive: caseRef.current }, false);
-        setResult(initial);
-        return true;
+        next = target.search(queryRef.current, { caseSensitive: caseRef.current }, false);
+      } else {
+        next = target.step(delta);
       }
-      const next = target.step(delta);
       setResult(next);
+      if (queryRef.current.length > 0 && next.total === 0) {
+        setShakeNonce((n) => n + 1);
+      }
       return true;
     },
     [resolveActiveTarget]
@@ -271,6 +276,7 @@ export function useDocumentFind({
     caseSensitive,
     result,
     focusNonce,
+    shakeNonce,
     setQuery,
     toggleCaseSensitive,
     openFind,
@@ -288,10 +294,22 @@ export interface DocumentFindBarProps {
  * Floating top-right in-file search bar shared across Markdown reader/editor,
  * CodeViewer, RichFileViewer tables, ContinuousReader, NotionPageView, and
  * FilePreviewDialog.
+ *
+ * Uses `@starting-style` for entry and a `[data-closing]` transition before
+ * unmounting so opening and closing animate smoothly across WebKit/WKWebView,
+ * Chromium, and Firefox.
  */
 export function DocumentFindBar({ find }: DocumentFindBarProps) {
   useLocale();
+  const barRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [rendered, setRendered] = useState(find.open);
+  const [closing, setClosing] = useState(false);
+
+  if (find.open && (!rendered || closing)) {
+    setRendered(true);
+    setClosing(false);
+  }
 
   useLayoutEffect(() => {
     if (!find.open) return;
@@ -301,7 +319,61 @@ export function DocumentFindBar({ find }: DocumentFindBarProps) {
     el.select();
   }, [find.open, find.focusNonce]);
 
-  if (!find.open) return null;
+  useEffect(() => {
+    if (find.open || !rendered) return;
+    setClosing(true);
+    let cancelled = false;
+    let timer = 0;
+
+    // Wait one frame so `[data-closing]` is committed and starts its CSS transition.
+    const frame = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      const el = barRef.current;
+      const animations = el?.getAnimations?.() ?? [];
+      if (animations.length === 0) {
+        setRendered(false);
+        setClosing(false);
+        return;
+      }
+      void Promise.race([
+        Promise.allSettled(animations.map((a) => a.finished)),
+        new Promise<void>((resolve) => {
+          timer = window.setTimeout(resolve, 240);
+        }),
+      ]).then(() => {
+        if (cancelled) return;
+        setRendered(false);
+        setClosing(false);
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [find.open, rendered]);
+
+  // Subtle horizontal nudge when stepping with zero matches.
+  useEffect(() => {
+    if (!find.shakeNonce || !find.open) return;
+    const el = barRef.current;
+    if (!el || typeof el.animate !== "function") return;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    el.animate(
+      [
+        { transform: "translateX(0)" },
+        { transform: "translateX(-4px)" },
+        { transform: "translateX(4px)" },
+        { transform: "translateX(-2.5px)" },
+        { transform: "translateX(2px)" },
+        { transform: "translateX(0)" },
+      ],
+      { duration: 260, easing: "cubic-bezier(0.36, 0.07, 0.19, 0.97)" }
+    );
+  }, [find.open, find.shakeNonce]);
+
+  if (!rendered) return null;
 
   const hasQuery = find.query.length > 0;
   const countText = !hasQuery
@@ -324,10 +396,14 @@ export function DocumentFindBar({ find }: DocumentFindBarProps) {
 
   return (
     <div
+      ref={barRef}
       className="doc-find-bar"
       role="search"
       aria-label={tr("在当前文档中查找")}
+      aria-hidden={closing || undefined}
+      data-closing={closing ? "" : undefined}
       data-find-ignore="true"
+      {...(closing ? ({ inert: "" } as Record<string, string>) : {})}
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div className="doc-find-input-wrap">
