@@ -490,6 +490,9 @@ func friendlyError(err error) string {
 		return i18n.T("连接更新服务器超时，请稍后重试")
 	case strings.Contains(lower, "no such host") || strings.Contains(lower, "connection refused") || strings.Contains(lower, "network is unreachable"):
 		return i18n.T("无法连接更新服务器，请检查网络或代理")
+	case strings.Contains(lower, "404 not found"):
+		// The release is public but CI has not uploaded its update files yet.
+		return i18n.T("最新版本的更新文件尚未就绪，请稍后重试")
 	case strings.Contains(lower, "not signed"):
 		return i18n.T("更新包签名校验失败，已中止安装")
 	case strings.Contains(lower, "cannot write next to the app"):

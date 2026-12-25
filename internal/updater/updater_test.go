@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"iris/internal/i18n"
 )
 
 type fakeRelease struct {
@@ -307,4 +309,21 @@ func TestManagerBackgroundLoopFindsReleasePublishedLater(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("background loop did not surface the later release, state %+v", m.State())
+}
+
+func TestManagerCheckExplainsMissingUpdateFeed(t *testing.T) {
+	fb := &fakeBackend{
+		enabled:        true,
+		currentVersion: "0.1.29",
+		checkFn: func(ctx context.Context) (Release, error) {
+			return nil, errors.New("mygo: checking for updates: GET https://github.com/elricym/iris/releases/latest/download/update-darwin-arm64.json: 404 Not Found")
+		},
+	}
+	st := NewManager(Options{Backend: fb}).Check(context.Background(), true)
+	if st.Status != StatusError || !st.ManualCheck {
+		t.Fatalf("expected a manual error state, got %+v", st)
+	}
+	if want := i18n.T("最新版本的更新文件尚未就绪，请稍后重试"); st.Error != want {
+		t.Fatalf("Error = %q, want %q", st.Error, want)
+	}
 }

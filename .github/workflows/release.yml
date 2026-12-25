@@ -21,8 +21,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A release published by hand becomes "latest" before its update feed exists, and
+  # installed apps then get a 404 from releases/latest/download/update-*.json. Keep it a
+  # prerelease (so "latest" stays on the previous version) until the feed is uploaded.
+  # Runs on Linux because macOS runners can be queued for a long time.
+  hold:
+    name: Hold release until the update feed is ready
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          HAS_FEED="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq 'any(.assets[]; .name == "update-darwin-arm64.json")')"
+          if [ "$HAS_FEED" = "true" ]; then
+            echo "Release ${TAG} already has its update feed."
+          else
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease
+          fi
+
   release:
     name: Build & Release (darwin/arm64)
+    needs: hold
+    # `hold` is skipped for tag pushes and manual runs.
+    if: ${{ !cancelled() && needs.hold.result != 'failure' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -260,6 +285,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           TAG: ${{ steps.version.outputs.tag }}
           UPDATER_ENABLED: ${{ steps.updater.outputs.enabled }}
+          PROMOTE: ${{ github.event_name == 'release' && !github.event.release.prerelease }}
         run: |
           set -euo pipefail
           DMG_NAME="iris-${VERSION}-arm64.dmg"
@@ -282,6 +308,12 @@ jobs:
                 --title "Iris ${TAG}" \
                 --generate-notes
             fi
+          fi
+
+          # Undo the `hold` job now that every asset is there.
+          if [ "$PROMOTE" = "true" ] &&
+            [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease -q .isPrerelease)" = "true" ]; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
           fi
 
           RELEASE_URL="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url -q .url)"
