@@ -200,3 +200,102 @@ func TestServesContentTypesAndRejectsInvalidRequests(t *testing.T) {
 		t.Fatalf("expected 404 for malformed path, got %d", recShort.Code)
 	}
 }
+
+// A previewed page knows its own URL, token included. Opened outside the preview
+// iframe it must still be sandboxed, or it could read its sibling files.
+func TestServedDocumentsAreSandboxed(t *testing.T) {
+	srv, err := Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	for name, wantCSP := range map[string]string{
+		"page.html":  documentCSP,
+		"page.HTM":   documentCSP,
+		"icon.svg":   documentCSP,
+		"page.xhtml": documentCSP,
+		"feed.xml":   documentCSP,
+		"noext":      documentCSP, // sniffed as text/html
+		"doc.pdf":    "",
+	} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("<html><script>1</script></html>"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := srv.URLFor(root, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.Get(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			t.Errorf("%s: status %d", name, res.StatusCode)
+		}
+		if got := res.Header.Get("Content-Security-Policy"); got != wantCSP {
+			t.Errorf("%s: CSP = %q, want %q", name, got, wantCSP)
+		}
+	}
+	if strings.Contains(documentCSP, "allow-same-origin") || strings.Contains(documentCSP, "escape-sandbox") {
+		t.Errorf("documentCSP must keep documents in an opaque origin: %q", documentCSP)
+	}
+}
+
+func TestRejectsForeignHost(t *testing.T) {
+	srv, err := Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := srv.URLFor(root, "a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := strings.Cut(srv.addr, ":")
+	for host, want := range map[string]int{
+		srv.addr:               http.StatusOK,
+		"evil.example:" + port: http.StatusForbidden,
+		"evil.example":         http.StatusForbidden,
+	} {
+		req, _ := http.NewRequest(http.MethodGet, raw, nil)
+		req.Host = host
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != want {
+			t.Errorf("Host %q: status %d, want %d", host, res.StatusCode, want)
+		}
+	}
+}
+
+func TestOwns(t *testing.T) {
+	srv := &Server{addr: "127.0.0.1:4321"}
+	for raw, want := range map[string]bool{
+		"http://127.0.0.1:4321/v/t/r/a.html": true,
+		"http://localhost:4321/v/t/r/a.html": true,
+		"http://LOCALHOST.:4321/":            true,
+		"http://[::1]:4321/":                 true,
+		"http://0.0.0.0:4321/":               true,
+		"http://127.0.0.1:3000/":             false,
+		"http://localhost/":                  false,
+		"https://example.com:4321/":          false,
+		"mailto:a@example.com":               false,
+	} {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := srv.Owns(u); got != want {
+			t.Errorf("Owns(%q) = %v, want %v", raw, got, want)
+		}
+	}
+	if (*Server)(nil).Owns(&url.URL{}) {
+		t.Error("a nil server owns nothing")
+	}
+}
