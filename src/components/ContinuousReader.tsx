@@ -28,6 +28,7 @@ import {
 } from "./MarkdownReader";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { MediaPlayer, ScrollTrapFrame } from "./Embeds";
+import { DocumentFindBar, useDocumentFind, type DocumentFindHandle } from "./DocumentFindBar";
 import { mediaKindOf } from "../lib/localMedia";
 
 /** Text larger than this is not inlined in the stream (it opens on its own instead). */
@@ -44,7 +45,7 @@ export type ContinuousDoc =
   | { status: "ready"; kind: "image" | "media" | "html" | "pdf"; stat: FileStat; url: string }
   | { status: "ready"; kind: "card"; stat: FileStat };
 
-export interface ContinuousReaderHandle {
+export interface ContinuousReaderHandle extends DocumentFindHandle {
   /** Scrolls to a document (and a `#fragment` inside it); false when it is not in the stream. */
   scrollToDoc: (path: string, fragment?: string) => boolean;
   /** Scrolls to a heading by its prefixed id (`doc-0-h-2`). */
@@ -404,11 +405,25 @@ export const ContinuousReader = React.forwardRef<ContinuousReaderHandle, Continu
   ref
 ) {
   useLocale();
+  const shellRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [docs, setDocs] = useState<Record<string, ContinuousDoc>>({});
   const [lightbox, setLightbox] = useState<ReaderImage | null>(null);
   // Requests belong to one root and one reload: changing either starts over.
   const gen = useRef({ key: "", requested: new Set<string>(), controllers: new Map<string, AbortController>() });
+
+  const readyDocsCount = useMemo(
+    () => files.reduce((n, p) => (docs[p]?.status === "ready" ? n + 1 : n), 0),
+    [docs, files]
+  );
+
+  const find = useDocumentFind({
+    containerRef: shellRef,
+    getScroller: () => scrollRef.current,
+    contentKey: `${rootDir}:${reloadToken}:${files.join("\n")}:${readyDocsCount}`,
+    scopeKey: `${rootDir}:${files.join("\n")}`,
+    enabled: files.length > 0,
+  });
 
   useEffect(() => {
     const key = `${rootDir}\n${reloadToken}`;
@@ -577,12 +592,17 @@ export const ContinuousReader = React.forwardRef<ContinuousReaderHandle, Continu
         const el = scrollRef.current?.querySelector<HTMLElement>(`#${CSS.escape(headingId)}`);
         if (el) scrollToReaderElement(el);
       },
+      openFind: find.openFind,
+      findStep: find.step,
+      closeFind: find.closeFind,
+      isFindOpen: find.isOpen,
     }),
-    [files]
+    [files, find.closeFind, find.isOpen, find.openFind, find.step]
   );
 
   return (
-    <>
+    <div ref={shellRef} className="continuous-reader-shell">
+      <DocumentFindBar find={find} />
       <div ref={scrollRef} className="document-scroll scroller continuous-reader" aria-label={tr("连贯阅读：共 {0} 篇", files.length)}>
         <div className="document-measure">
           {files.map((path, index) => (
@@ -607,6 +627,6 @@ export const ContinuousReader = React.forwardRef<ContinuousReaderHandle, Continu
         </div>
       </div>
       {lightbox ? <ImageLightbox image={lightbox} onClose={() => setLightbox(null)} /> : null}
-    </>
+    </div>
   );
 });

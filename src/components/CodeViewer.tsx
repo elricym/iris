@@ -23,7 +23,7 @@ import {
   syntaxTree,
 } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { searchKeymap } from "@codemirror/search";
+import { cmFindExtension, createCmFindTarget, editorSearchKeymap } from "../lib/cmFind";
 import { tags } from "@lezer/highlight";
 import { Check, Copy, WrapText } from "lucide-react";
 import { getCodeLanguageIcon } from "../lib/codeIcons";
@@ -142,6 +142,11 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
     }
   };
 
+  const findTargetRef = useRef<ReturnType<typeof createCmFindTarget> | null>(null);
+  if (!findTargetRef.current) {
+    findTargetRef.current = createCmFindTarget(() => viewRef.current);
+  }
+
   useImperativeHandle(ref, () => ({
     scrollToHeading(heading: OutlineHeading) {
       jumpToLine(heading.lineNumber, true);
@@ -159,6 +164,7 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
       if (!el || el.scrollHeight <= el.clientHeight) return;
       el.scrollTop = Math.max(0, Math.min(1, ratio)) * (el.scrollHeight - el.clientHeight);
     },
+    find: findTargetRef.current ?? undefined,
   }));
 
   const [wordWrap, setWordWrap] = useState(false);
@@ -212,10 +218,11 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
       highlightActiveLine(),
       highlightActiveLineGutter(),
       flashLineField,
+      cmFindExtension(),
       syntaxHighlighting(codeHighlightStyle),
       langComp.of([]),
       wrapComp.of(wordWrap ? EditorView.lineWrapping : []),
-      keymap.of([...defaultKeymap, ...searchKeymap, ...foldKeymap]),
+      keymap.of([...defaultKeymap, ...editorSearchKeymap, ...foldKeymap]),
       EditorView.updateListener.of((update) => {
         if (update.docChanged) {
           scheduleOutline(update.view, 180);

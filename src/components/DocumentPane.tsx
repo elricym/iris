@@ -35,6 +35,7 @@ import {
 import { CodeViewer } from "./CodeViewer";
 import { RichFileViewer } from "./RichFileViewer";
 import type { NoteProps } from "./SelectionToolbar";
+import { DocumentFindBar, useDocumentFind, type DocumentFindHandle } from "./DocumentFindBar";
 
 export const MAX_TEXT_BYTES = 3 * 1024 * 1024;
 
@@ -56,7 +57,7 @@ export interface PaneSnapshot {
   annotationProps?: NoteProps;
 }
 
-export interface DocumentPaneHandle {
+export interface DocumentPaneHandle extends DocumentFindHandle {
   flushSave: () => Promise<boolean>;
   reload: () => Promise<void>;
   getScrollRatio: () => number;
@@ -76,6 +77,7 @@ export interface DocumentPaneProps {
   filePath: string;
   editRoot: string;
   isActive: boolean;
+  visible?: boolean;
   showHeader: boolean;
   isModified: boolean;
   siblingFile?: string;
@@ -135,6 +137,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     filePath,
     editRoot,
     isActive,
+    visible = true,
     showHeader,
     isModified,
     siblingFile,
@@ -455,6 +458,15 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     side,
   ]);
 
+  const documentLoaded = Boolean(filePath && fileStat && loadedKey === `${rootDir}::${filePath}`);
+  const find = useDocumentFind({
+    containerRef: contentRef,
+    getFindTarget: () => docScrollRef.current?.find,
+    contentKey: `${loadedKey}:${markdownEditing ? "edit" : "read"}:${fileStat?.kind ?? ""}:${content.length}`,
+    scopeKey: loadedKey,
+    enabled: visible && documentLoaded,
+  });
+
   useImperativeHandle(
     ref,
     () => ({
@@ -478,8 +490,12 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
         }
       },
       isDirty: () => saves.dirty,
+      openFind: find.openFind,
+      findStep: find.step,
+      closeFind: find.closeFind,
+      isFindOpen: find.isOpen,
     }),
-    [flushSave, loadFileContent, markdownMode, saves]
+    [find.closeFind, find.isOpen, find.openFind, find.step, flushSave, loadFileContent, markdownMode, saves]
   );
 
   const handlePaneWikiLink = useCallback(
@@ -579,6 +595,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
       ) : null}
 
       <div ref={contentRef} className="document-pane-content">
+        <DocumentFindBar find={find} />
         {!filePath ? (
           <div className="document-scroll scroller document-pane-empty">
             {showHeader ? (
