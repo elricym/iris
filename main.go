@@ -911,7 +911,23 @@ func (s *AppService) CopyText(text string) {
 // OpenExternalURL opens a URL (e.g. a link in Markdown or a GitHub PR) in Google Chrome on macOS
 // (falling back to the system default browser if Chrome is unavailable).
 func (s *AppService) OpenExternalURL(rawURL string) error {
+	if s.isAssetURL(rawURL) {
+		return errors.New(i18n.T("无法在外部打开本地预览"))
+	}
 	return openExternalURL(rawURL)
+}
+
+// isAssetURL reports whether rawURL points at the local asset server. Its URLs
+// carry the session token, so a previewed page must not get them opened outside
+// the sandboxed preview.
+func (s *AppService) isAssetURL(rawURL string) bool {
+	u, err := parseExternalURL(rawURL)
+	if err != nil {
+		return false
+	}
+	s.assetMu.RLock()
+	defer s.assetMu.RUnlock()
+	return s.assets.Owns(u)
 }
 
 func parseExternalURL(rawURL string) (*url.URL, error) {
@@ -1169,7 +1185,7 @@ func main() {
 			if req.UserInitiated {
 				if u, err := parseExternalURL(req.URL); err == nil {
 					go func(target string) {
-						_ = openExternalURL(target)
+						_ = svc.OpenExternalURL(target)
 					}(u.String())
 				}
 			}
@@ -1179,7 +1195,7 @@ func main() {
 			if target, ok := shouldInterceptNavigation(e.URL, e.UserInitiated, mygo.IsDev()); ok {
 				e.PreventDefault()
 				go func(u string) {
-					_ = openExternalURL(u)
+					_ = svc.OpenExternalURL(u)
 				}(target)
 			}
 		})

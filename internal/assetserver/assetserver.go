@@ -24,6 +24,12 @@ var (
 	errOutOfBounds = errors.New(i18n.T("文件路径超出仓库范围"))
 )
 
+// documentCSP sandboxes every served document exactly like the preview iframes
+// do. The iframe attribute only holds inside Iris: without this header, the same
+// URL opened as a top-level page would run its scripts with the server's origin
+// and could read every file under the registered root.
+const documentCSP = "sandbox allow-scripts allow-forms allow-popups"
+
 // Server serves files from registered local repository/worktree roots over 127.0.0.1
 // with a per-session random token so WKWebView can natively render PDFs, HTML pages
 // (including their relative CSS/JS/image assets), images, and audio/video with Range support.
@@ -55,11 +61,41 @@ func Start() (*Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v/", s.handleFile)
 
-	srv := &http.Server{Handler: mux}
+	srv := &http.Server{Handler: s.requireOwnHost(mux)}
 	go func() {
 		_ = srv.Serve(ln)
 	}()
 	return s, nil
+}
+
+// requireOwnHost rejects requests addressed to any other host name, so a domain
+// rebound to 127.0.0.1 (DNS rebinding) cannot become same-origin with the files.
+func (s *Server) requireOwnHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != s.addr {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// Owns reports whether u points at this server. Such URLs carry the session
+// token and must never be handed to another application.
+func (s *Server) Owns(u *url.URL) bool {
+	if s == nil || u == nil {
+		return false
+	}
+	_, port, err := net.SplitHostPort(s.addr)
+	if err != nil || u.Port() != port {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
 }
 
 func isWithinRoot(absRoot, candidate string) bool {
@@ -175,6 +211,11 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Cache-Control", "no-store")
 	ext := strings.ToLower(filepath.Ext(realFull))
+	// Not only HTML: SVG, XHTML, XML and sniffed files can run scripts too. PDFs
+	// are exempt because browsers' built-in viewers do not load when sandboxed.
+	if ext != ".pdf" {
+		w.Header().Set("Content-Security-Policy", documentCSP)
+	}
 	switch ext {
 	case ".pdf":
 		w.Header().Set("Content-Type", "application/pdf")
