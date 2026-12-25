@@ -199,4 +199,11 @@ func TestServesContentTypesAndRejectsInvalidRequests(t *testing.T) {
 	if recShort.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for malformed path, got %d", recShort.Code)
 	}
+
+	// 6. UnregisterRoot immediately stops serving the root.
+	srv.UnregisterRoot(root)
+	recGone := fetch(pdfURL)
+	if recGone.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 after UnregisterRoot, got %d", recGone.Code)
+	}
 }

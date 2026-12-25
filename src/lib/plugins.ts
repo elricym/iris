@@ -4,18 +4,20 @@ export const providerIds = Object.keys(providerNames) as ProviderId[];
 export const pluginKey = "iris:plugins";
 export interface Plugins {
   notion: boolean;
+  gdrive: boolean;
   ai: boolean;
   providers: ProviderId[];
 }
 
 export function parsePlugins(raw: string | null): Plugins {
-  const defaults = { notion: false, ai: false, providers: providerIds };
+  const defaults = { notion: false, gdrive: false, ai: false, providers: providerIds };
   try {
     const saved = JSON.parse(raw ?? "null");
     if (!saved) return defaults;
     const providers = providerIds.filter((id) => Array.isArray(saved.providers) && saved.providers.includes(id));
     return {
       notion: saved.notion === true,
+      gdrive: saved.gdrive === true,
       ai: saved.ai === true && providers.length > 0,
       providers: providers.length ? providers : providerIds,
     };

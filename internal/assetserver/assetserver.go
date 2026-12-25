@@ -134,6 +134,36 @@ func (s *Server) URLFor(rootDir, relPath string) (string, error) {
 	), nil
 }
 
+// UnregisterRoot stops serving files under rootDir (e.g. when an external source
+// disconnects or switches accounts). Unknown roots are a no-op.
+func (s *Server) UnregisterRoot(rootDir string) {
+	if s == nil || rootDir == "" {
+		return
+	}
+	candidates := []string{rootDir}
+	if abs, err := filepath.Abs(rootDir); err == nil {
+		candidates = append(candidates, abs)
+		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+			candidates = append(candidates, resolved)
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range candidates {
+		sum := sha256.Sum256([]byte(c))
+		rootID := hex.EncodeToString(sum[:6])
+		delete(s.roots, rootID)
+	}
+	for id, stored := range s.roots {
+		for _, c := range candidates {
+			if stored == c {
+				delete(s.roots, id)
+				break
+			}
+		}
+	}
+}
+
 func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 	// Expected path: /v/<token>/<rootID>/<relPath...>
 	rest := strings.TrimPrefix(r.URL.Path, "/v/")
