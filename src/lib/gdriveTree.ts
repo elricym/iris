@@ -38,7 +38,7 @@ export function gdriveKindLabel(kind: string): string {
     case "slide":
       return "Google Slides";
     default:
-      return tr("文件");
+      return tr("普通文件");
   }
 }
 

@@ -1,8 +1,9 @@
 import { tr, useLocale } from "../i18n";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Download, ExternalLink, File, RefreshCw } from "lucide-react";
 import { AppService, type FileStat, type GDriveFile, type GDriveSidebarState } from "../mygo";
 import { MarkdownReader, type DocumentScrollHandle } from "./MarkdownReader";
+import { DocumentFindBar, useDocumentFind, type DocumentFindHandle } from "./DocumentFindBar";
 import { RichFileViewer } from "./RichFileViewer";
 import type { Notify } from "../lib/notify";
 import { syncedAgo } from "../lib/notionTree";
@@ -54,18 +55,22 @@ function fileStatFromGDrive(file: GDriveFile): FileStat {
  *  - Google Sheets (CSV), Google Slides (PDF), uploaded PDF/image/media/HTML/code → RichFileViewer
  *  - Unsupported / oversized files → clean metadata card with Open in Drive & Import actions
  */
-export function GDriveFileView({
-  fileId,
-  sidebar,
-  onOpenFile,
-  onOpenExternalURL,
-  onNotify,
-  jump,
-  onClose,
-  importAction,
-  onLoaded,
-}: GDriveFileViewProps) {
+export const GDriveFileView = React.forwardRef<DocumentFindHandle, GDriveFileViewProps>(function GDriveFileView(
+  {
+    fileId,
+    sidebar,
+    onOpenFile,
+    onOpenExternalURL,
+    onNotify,
+    jump,
+    onClose,
+    importAction,
+    onLoaded,
+  },
+  ref
+) {
   useLocale();
+  const bodyRef = useRef<HTMLDivElement>(null);
   const readerRef = useRef<DocumentScrollHandle>(null);
   const appliedJump = useRef(0);
   const req = useRef(new LatestRequest()).current;
@@ -77,6 +82,25 @@ export function GDriveFileView({
   const node = sidebar?.nodes[fileId];
   const onLoadedRef = useRef(onLoaded);
   onLoadedRef.current = onLoaded;
+
+  const findEnabled = Boolean(file && (file.renderMode === "markdown" || file.renderMode === "csv" || file.renderMode === "code"));
+  const find = useDocumentFind({
+    containerRef: bodyRef,
+    contentKey: file ? `${file.id}:${file.syncedAt ?? ""}:${(file.content ?? "").length}` : "",
+    scopeKey: file?.id ?? "",
+    enabled: findEnabled,
+  });
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      openFind: find.openFind,
+      findStep: find.step,
+      closeFind: find.closeFind,
+      isFindOpen: find.isOpen,
+    }),
+    [find.closeFind, find.isOpen, find.openFind, find.step]
+  );
 
   const load = useCallback(
     async (force: boolean) => {
@@ -155,7 +179,7 @@ export function GDriveFileView({
             {tr("返回")}
           </button>
         ) : null}
-        <span className="notion-mark gdrive-mark" aria-hidden="true">
+        <span className="notion-mark" aria-hidden="true">
           G
         </span>
         <span className="notion-view-meta">
@@ -214,7 +238,8 @@ export function GDriveFileView({
         </div>
       ) : null}
 
-      <div className="notion-view-body">
+      <div ref={bodyRef} className="notion-view-body">
+        <DocumentFindBar find={find} />
         {file ? (
           file.renderMode === "markdown" ? (
             <MarkdownReader
@@ -296,4 +321,4 @@ export function GDriveFileView({
       </div>
     </section>
   );
-}
+});

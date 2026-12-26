@@ -407,9 +407,11 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const [pluginBusy, setPluginBusy] = useState(false);
   // Keep the selected panel mounted while the native dialog animates out.
   const [section, setSection] = useState<Section>("appearance");
+  const [settingsFocusSource, setSettingsFocusSource] = useState<"notion" | "gdrive" | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const openSettings = useCallback((target: Section) => {
+  const openSettings = useCallback((target: Section, source?: "notion" | "gdrive") => {
     setSection(target);
+    setSettingsFocusSource(source ?? null);
     setSettingsOpen(true);
   }, []);
   const providers = useMemo(() => activeProviders(plugins), [plugins.ai, plugins.providers]);
@@ -431,6 +433,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   // The page NotionPageView last loaded: the top bar's bookmark uses its title and kind.
   const [notionLoaded, setNotionLoaded] = useState<LoadedNotionPage | null>(null);
   const [gdriveView, setGDriveView] = useState<string | null>(null);
+  const gdriveViewRef = useRef<DocumentFindHandle | null>(null);
   const [gdriveLoaded, setGDriveLoaded] = useState<LoadedGDriveFile | null>(null);
   // Every navigation goes through here (open a file, switch context, the
   // overview…), so it also leaves any Notion or Google Drive view.
@@ -1165,10 +1168,11 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
 
   const getActiveFindHandle = useCallback((): DocumentFindHandle | null => {
     if (notionView) return notionViewRef.current;
+    if (gdriveView) return gdriveViewRef.current;
     if (!repo || overviewOpen) return null;
     if (continuousActive) return continuousRef.current;
     return getActivePaneRef();
-  }, [continuousActive, getActivePaneRef, notionView, overviewOpen, repo]);
+  }, [continuousActive, gdriveView, getActivePaneRef, notionView, overviewOpen, repo]);
 
   // Global keyboard shortcuts (Cmd+F in-file find, Cmd+K search, Cmd+N new file, Cmd+\ sidebar, Cmd+Shift+\ split view, Cmd+I AI Edit panel, Cmd+Shift+G worktree tracker, Cmd+W hide window on macOS)
   useEffect(() => {
@@ -3937,8 +3941,12 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         settings={settings}
         onChange={handleSettingsChange}
         section={section}
-        onNavigate={setSection}
+        onNavigate={(next) => {
+          setSection(next);
+          setSettingsFocusSource(null);
+        }}
         onClose={() => setSettingsOpen(false)}
+        focusSource={settingsFocusSource}
         plugins={plugins}
         onPlugins={changePlugins}
         busy={pluginBusy}
@@ -4044,6 +4052,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         ) : gdriveView ? (
           <div className="welcome-notion-reader">
             <GDriveFileView
+              ref={gdriveViewRef}
               key={`${gdriveScopeKey}:${gdriveView}`}
               fileId={gdriveView}
               sidebar={gdriveSidebar}
@@ -4496,7 +4505,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               onOpenPage={handleOpenNotionPage}
               onExpand={handleExpandNotionNode}
               onSync={handleSyncNotion}
-              onOpenSettings={() => openSettings("sources")}
+              onOpenSettings={() => openSettings("sources", "notion")}
               onOpenPicker={handleOpenMountPicker}
               onUnmount={handleUnmount}
               isBookmarked={activeRootDir ? isNotionBookmarked : undefined}
@@ -4518,7 +4527,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               onOpenFile={handleOpenGDriveFile}
               onExpand={handleExpandGDriveFolder}
               onSync={handleSyncGDrive}
-              onOpenSettings={() => openSettings("sources")}
+              onOpenSettings={() => openSettings("sources", "gdrive")}
               onPickFiles={() => void handlePickGDriveFiles()}
               onOpenPicker={handleOpenGDriveMountPicker}
               onUnmount={handleUnmountGDrive}
@@ -5042,6 +5051,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           />
         ) : gdriveView ? (
           <GDriveFileView
+            ref={gdriveViewRef}
             key={`${gdriveScopeKey}:${gdriveView}`}
             fileId={gdriveView}
             sidebar={gdriveSidebar}

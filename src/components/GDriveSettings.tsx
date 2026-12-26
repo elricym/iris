@@ -1,6 +1,6 @@
 import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { FolderPlus, KeyRound, Plug, RefreshCw, Unplug } from "lucide-react";
+import { KeyRound, Plug, RefreshCw, Unplug } from "lucide-react";
 import { AppService, type AuthInfo, type GDriveOAuthClientStatus, type GDriveSidebarState, type Warning } from "../mygo";
 import type { Notify } from "../lib/notify";
 import { syncStatusText } from "../lib/notionTree";
@@ -191,13 +191,15 @@ function GDriveConnectPanel({
     <div className="src-connect">
       <div className="src-connect-card">
         <div className="src-connect-head">
-          <div className="src-provider-mark gdrive-mark" aria-hidden="true">
+          <span className="src-provider-mark" aria-hidden="true">
             G
-          </div>
+          </span>
           <div className="src-connect-text">
-            <h3 className="src-connect-title">{tr("连接 Google Drive")}</h3>
+            <h2 className="src-connect-title">Google Drive</h2>
             <p className="src-connect-copy">
-              {tr("在浏览器中登录 Google 并直接挑选要挂载的文档、表格、幻灯片或 PDF；文件缓存为只读副本并每 15 分钟自动增量同步，绝不修改原文件或污染 Git 仓库。")}
+              {status?.backend === "keychain"
+                ? tr("在浏览器中登录 Google 并挑选要挂载的文档、表格、幻灯片或 PDF，文件会出现在侧边栏中并定时同步。凭证只保存在本机钥匙串中，Iris 不经过任何服务器。")
+                : tr("在浏览器中登录 Google 并挑选要挂载的文档、表格、幻灯片或 PDF，文件会出现在侧边栏中并定时同步。凭证只保存在本机仅你可读的 ~/.iris/credentials 中，Iris 不经过任何服务器。")}
             </p>
           </div>
         </div>
@@ -219,27 +221,16 @@ function GDriveConnectPanel({
             </button>
           </div>
         ) : (
-          <div className="gdrive-connect-actions">
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={!clientReady}
-              title={!clientReady ? tr("请先在下方配置 Google OAuth 客户端") : undefined}
-              onClick={() => void startConnect("google-picker")}
-            >
-              <Plug size={14} aria-hidden="true" />
-              {status?.state === "reauth-required" ? tr("重新登录并选择文件") : tr("连接并选择 Google Drive 文件")}
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={!clientReady}
-              onClick={() => void startConnect("google-oauth")}
-              title={tr("需要已获批 drive.readonly 权限或自建 Google Cloud 客户端，支持全盘搜索与整文件夹挂载")}
-            >
-              {tr("全盘只读模式（drive.readonly）")}
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!clientReady}
+            title={!clientReady ? tr("请先在下方配置 Google OAuth 客户端") : undefined}
+            onClick={() => void startConnect("google-picker")}
+          >
+            <Plug size={14} aria-hidden="true" />
+            {status?.state === "reauth-required" ? tr("重新登录并选择文件") : tr("连接 Google Drive")}
+          </button>
         )}
       </div>
 
@@ -248,6 +239,14 @@ function GDriveConnectPanel({
         onClientStatusChange={onClientStatusChange}
         onNotify={onNotify}
         defaultOpen={clientStatus !== null && !clientStatus.configured}
+        readonlyAction={
+          !waiting
+            ? {
+                disabled: !clientReady,
+                onConnect: () => void startConnect("google-oauth"),
+              }
+            : undefined
+        }
       />
     </div>
   );
@@ -258,11 +257,13 @@ function OAuthClientSection({
   onClientStatusChange,
   onNotify,
   defaultOpen = false,
+  readonlyAction,
 }: {
   clientStatus: GDriveOAuthClientStatus | null;
   onClientStatusChange: (next: GDriveOAuthClientStatus) => void;
   onNotify: Notify;
   defaultOpen?: boolean;
+  readonlyAction?: { disabled: boolean; onConnect: () => void };
 }) {
   useLocale();
   const [rawJSON, setRawJSON] = useState("");
@@ -317,45 +318,65 @@ function OAuthClientSection({
       <summary>
         <KeyRound size={13} aria-hidden="true" />
         <span>
-          {tr("Google OAuth 客户端配置")} · {sourceLabel}
+          {tr("高级设置与 OAuth 客户端")} · {sourceLabel}
           {clientStatus?.clientIdHint ? ` (${clientStatus.clientIdHint})` : ""}
         </span>
       </summary>
-      <form className="src-token-form" onSubmit={(e) => void handleSave(e)}>
-        <p className="src-connect-copy">
-          {clientStatus?.configured
-            ? tr("当前已就绪，可直接点击上方按钮登录。如需切换为你自己的 Google Cloud Desktop OAuth 客户端，可在下方粘贴 credentials.json 覆盖。")
-            : tr("当前构建未内置官方客户端 ID。请粘贴 Google Cloud Console 中创建的 Desktop app credentials.json（仅保存在本机私密凭据目录，不会明文回显）。")}
-        </p>
-        <textarea
-          className="input gdrive-json-input"
-          rows={3}
-          placeholder='{"installed":{"client_id":"…","client_secret":"…"}}'
-          value={rawJSON}
-          onChange={(e) => {
-            setRawJSON(e.target.value);
-            if (fieldError) setFieldError("");
-          }}
-          disabled={saving}
-          spellCheck={false}
-          aria-label={tr("Google OAuth credentials.json")}
-        />
-        {fieldError ? (
-          <p className="src-field-error" role="alert">
-            {fieldError}
-          </p>
+      <div className="src-token-form">
+        {readonlyAction ? (
+          <div className="gdrive-readonly-block">
+            <p className="src-connect-copy">
+              {tr("需要已获批 drive.readonly 权限或自建 Google Cloud 客户端，支持全盘搜索与整文件夹挂载")}
+            </p>
+            <div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={readonlyAction.disabled}
+                onClick={readonlyAction.onConnect}
+              >
+                <Plug size={12} aria-hidden="true" />
+                {tr("使用全盘只读模式连接（drive.readonly）")}
+              </button>
+            </div>
+          </div>
         ) : null}
-        <div className="gdrive-client-actions">
-          <button type="submit" className="btn btn-sm" disabled={saving || !rawJSON.trim()}>
-            {saving ? tr("正在保存…") : tr("保存配置")}
-          </button>
-          {clientStatus?.source === "custom" ? (
-            <button type="button" className="btn btn-sm btn-ghost" disabled={saving} onClick={() => void handleClear()}>
-              {tr("清除自定义配置")}
-            </button>
+        <form className="gdrive-client-form" onSubmit={(e) => void handleSave(e)}>
+          <p className="src-connect-copy">
+            {clientStatus?.configured
+              ? tr("当前已就绪，可直接点击上方按钮登录。如需切换为你自己的 Google Cloud Desktop OAuth 客户端，可在下方粘贴 credentials.json 覆盖。")
+              : tr("当前构建未内置官方客户端 ID。请粘贴 Google Cloud Console 中创建的 Desktop app credentials.json（仅保存在本机私密凭据目录，不会明文回显）。")}
+          </p>
+          <textarea
+            className="input gdrive-json-input"
+            rows={3}
+            placeholder='{"installed":{"client_id":"…","client_secret":"…"}}'
+            value={rawJSON}
+            onChange={(e) => {
+              setRawJSON(e.target.value);
+              if (fieldError) setFieldError("");
+            }}
+            disabled={saving}
+            spellCheck={false}
+            aria-label={tr("Google OAuth credentials.json")}
+          />
+          {fieldError ? (
+            <p className="src-field-error" role="alert">
+              {fieldError}
+            </p>
           ) : null}
-        </div>
-      </form>
+          <div className="gdrive-client-actions">
+            <button type="submit" className="btn btn-sm" disabled={saving || !rawJSON.trim()}>
+              {saving ? tr("正在保存…") : tr("保存配置")}
+            </button>
+            {clientStatus?.source === "custom" ? (
+              <button type="button" className="btn btn-sm btn-ghost" disabled={saving} onClick={() => void handleClear()}>
+                {tr("清除自定义配置")}
+              </button>
+            ) : null}
+          </div>
+        </form>
+      </div>
     </details>
   );
 }
@@ -376,13 +397,11 @@ interface GDriveConnectedViewProps {
 
 export function gdriveFeatureNotes(status: AuthInfo): string[] {
   const f = status.features ?? {};
-  const notes: string[] = [];
-  if (f.pickerAuth) notes.push(tr("文件级按需授权（drive.file）"));
-  else if (f.workspaceWide) notes.push(tr("全盘只读访问（drive.readonly）"));
-  if (f.incrementalSync) notes.push(tr("Changes API 增量同步"));
-  if (f.fetchMarkdown) notes.push(tr("Docs 转 Markdown · 表格/幻灯片/PDF 预览"));
-  if (f.remoteRevocation) notes.push(tr("断开时自动远程撤销授权"));
-  return notes;
+  return [
+    f.pickerAuth ? tr("按文件授权（drive.file）") : tr("全盘只读（drive.readonly）"),
+    tr("Changes API 增量同步"),
+    f.remoteRevocation ? tr("断开时会撤销授权") : tr("断开不会撤销 Token"),
+  ];
 }
 
 function GDriveConnectedView({
@@ -392,36 +411,37 @@ function GDriveConnectedView({
   clientStatus,
   onClientStatusChange,
   onSyncNow,
-  onPickFiles,
   onOpenPicker,
   onStatusChange,
   onRefreshStatus,
   onNotify,
 }: GDriveConnectedViewProps) {
   useLocale();
+  const [confirming, setConfirming] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
-  const [picking, setPicking] = useState(false);
   const [warnings, setWarnings] = useState<Warning[]>(status.warnings ?? []);
   const [now, setNow] = useState(() => Date.now());
   const disconnectReq = useRef(new LatestRequest()).current;
 
   useEffect(() => setWarnings(status.warnings ?? []), [status.warnings]);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setConfirming(false);
+      disconnectReq.invalidate();
+      return;
+    }
     setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
-  }, [open, sidebar?.lastSyncedAt, sidebar?.syncing]);
-  useEffect(() => {
-    if (!open) disconnectReq.invalidate();
-    return () => disconnectReq.invalidate();
-  }, [open, disconnectReq]);
+  }, [open, sidebar?.lastSyncedAt, sidebar?.syncing, disconnectReq]);
+  useEffect(() => () => disconnectReq.invalidate(), [disconnectReq]);
 
   const handleDisconnect = async () => {
     setDisconnecting(true);
     const outcome = await runLatest(disconnectReq, (signal) => AppService.disconnectSource.with({ signal })(GDRIVE));
     if (outcome.status === "stale") return;
     setDisconnecting(false);
+    setConfirming(false);
     if (outcome.status === "error") {
       onNotify(errorText(outcome.error), "error");
       void onRefreshStatus();
@@ -431,19 +451,10 @@ function GDriveConnectedView({
     onStatusChange({ provider: GDRIVE, state: "disconnected" });
     onNotify(
       res.remoteRevoked ? tr("已断开 Google Drive 并撤销远程授权") : tr("已断开 Google Drive"),
-      res.remoteRevoked ? "success" : "info"
+      res.remoteRevoked ? "info" : "warning"
     );
     if (!res.remoteRevoked && res.remoteDetail) onNotify(res.remoteDetail, "info");
     for (const w of res.warnings ?? []) onNotify(w.message, "warning");
-  };
-
-  const handlePickMore = async () => {
-    setPicking(true);
-    try {
-      await Promise.resolve(onPickFiles());
-    } finally {
-      setPicking(false);
-    }
   };
 
   const pickerOnly = status.method !== "google-oauth";
@@ -451,83 +462,102 @@ function GDriveConnectedView({
   const syncing = Boolean(sidebar?.syncing);
   const interval = sidebar?.intervalMinutes || 15;
   const mountCount = sidebar?.mounts?.length ?? 0;
+  const who = [status.workspaceName, status.accountLabel]
+    .filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i)
+    .join(" · ");
 
   return (
     <div className="src-connected">
       <div className="src-status-card">
+        <span className="src-provider-mark" aria-hidden="true">
+          G
+        </span>
         <div className="src-status-main">
           <div className="src-status-line">
+            <strong>Google Drive</strong>
             <span className="src-badge is-success">
               <span className="src-dot-inline" aria-hidden="true" />
               {tr("已连接")}
             </span>
-            <strong>{status.workspaceName || status.accountLabel || "Google Drive"}</strong>
             <span className="src-badge is-muted">
               {pickerOnly ? tr("文件选择模式") : tr("全盘只读模式")}
             </span>
           </div>
-          {status.accountLabel && status.accountLabel !== status.workspaceName ? (
-            <div className="src-status-sub">{status.accountLabel}</div>
-          ) : null}
-          {features.length > 0 ? (
-            <ul className="src-feature-list">
-              {features.map((note) => (
-                <li key={note}>{note}</li>
-              ))}
-            </ul>
-          ) : null}
+          <div className="src-status-sub" title={who || undefined}>
+            {who || "Google Drive"}
+          </div>
+          <ul className="src-feature-list" aria-label={tr("当前连接方式的能力")}>
+            {features.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
         </div>
         <div className="src-status-actions">
-          <button type="button" className="btn btn-sm" onClick={() => void handleDisconnect()} disabled={disconnecting}>
-            <Unplug size={13} aria-hidden="true" />
-            {disconnecting ? tr("正在断开…") : tr("断开连接")}
-          </button>
+          {confirming ? (
+            <>
+              <button type="button" className="btn btn-sm btn-danger" onClick={() => void handleDisconnect()} disabled={disconnecting}>
+                {disconnecting ? <RefreshCw size={12} className="icon-spin" aria-hidden="true" /> : <Unplug size={12} aria-hidden="true" />}
+                {tr("确认断开")}
+              </button>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => setConfirming(false)} disabled={disconnecting}>
+                {tr("取消")}
+              </button>
+            </>
+          ) : (
+            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setConfirming(true)} title={tr("断开后会删除本机缓存的 Google Drive 文件")}>
+              <Unplug size={12} aria-hidden="true" />
+              {tr("断开连接")}
+            </button>
+          )}
         </div>
       </div>
+
+      {status.detail ? (
+        <div className="notice-banner warn" role="status">
+          {status.detail}
+        </div>
+      ) : null}
+      {warnings.map((w, i) => (
+        <div key={`${w.code}-${i}`} className="notice-banner warn" role="status">
+          {w.message}
+        </div>
+      ))}
 
       <div className="src-sync-card">
         <div className="src-sync-main">
           <div className="src-status-line">
-            <strong>{tr("本地缓存与同步")}</strong>
-            <span className="src-sync-time">{syncStatusText(sidebar, now)}</span>
+            <strong>{tr("同步")}</strong>
+            <span className="src-sync-time" role="status">
+              {syncStatusText(sidebar, now)}
+            </span>
           </div>
           <p className="src-connect-copy">
-            {tr("已挂载 {0} 项。每 {1} 分钟通过 Changes API 增量同步一次，只刷新已挂载和已打开的文档（二进制预览缓存上限 200 MB），绝不写入 Git 仓库。", mountCount, interval)}
+            {tr("已挂载 {0} 项。每 {1} 分钟自动增量同步已挂载的内容，不会遍历整个云端硬盘。文件缓存在 ~/.iris/sources/gdrive/，断开连接时一并删除。", mountCount, interval)}
           </p>
+          {sidebar?.lastError ? (
+            <p className="src-field-error" role="alert">
+              {sidebar.lastError}
+            </p>
+          ) : null}
         </div>
         <div className="src-sync-actions">
-          {pickerOnly ? (
-            <button type="button" className="btn btn-sm btn-primary" onClick={() => void handlePickMore()} disabled={picking}>
-              <FolderPlus size={13} aria-hidden="true" />
-              {picking ? tr("正在等待选择…") : tr("选择更多文件")}
-            </button>
-          ) : null}
-          <button type="button" className="btn btn-sm" onClick={onOpenPicker}>
-            {tr("管理挂载内容")}
+          <button type="button" className="btn btn-sm btn-primary" onClick={onOpenPicker}>
+            {tr("选择挂载内容…")}
           </button>
           <button type="button" className="btn btn-sm" onClick={onSyncNow} disabled={syncing}>
-            <RefreshCw size={13} className={syncing ? "icon-spin" : ""} aria-hidden="true" />
+            <RefreshCw size={12} className={syncing ? "icon-spin" : ""} aria-hidden="true" />
             {syncing ? tr("正在同步…") : tr("立即同步")}
           </button>
         </div>
       </div>
 
-      {sidebar?.lastError ? (
-        <div className="notice-banner warn" role="alert">
-          {sidebar.lastError}
-        </div>
+      {clientStatus?.source === "custom" ? (
+        <OAuthClientSection
+          clientStatus={clientStatus}
+          onClientStatusChange={onClientStatusChange}
+          onNotify={onNotify}
+        />
       ) : null}
-      {warnings.map((w, i) => (
-        <div key={`${w.code}-${i}`} className="notice-banner warn" role="alert">
-          {w.message}
-        </div>
-      ))}
-
-      <OAuthClientSection
-        clientStatus={clientStatus}
-        onClientStatusChange={onClientStatusChange}
-        onNotify={onNotify}
-      />
     </div>
   );
 }

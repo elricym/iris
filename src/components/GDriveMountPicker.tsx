@@ -1,6 +1,6 @@
 import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronRight, File, FileText, Folder, FolderPlus, HardDrive, Presentation, RefreshCw, Search, Table, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, File, FileText, Folder, Plus, Presentation, RefreshCw, Search, Table, X } from "lucide-react";
 import { AppService, type GDriveBrowseItem, type GDriveMount } from "../mygo";
 import { NativeDialog } from "./NativeDialog";
 import type { Notify } from "../lib/notify";
@@ -21,19 +21,27 @@ export interface GDriveMountPickerProps {
 type BrowseScope = "my-drive" | "shared-with-me" | "shared-drives";
 type MimeFilter = "all" | "folder" | "doc" | "sheet" | "slide" | "pdf";
 
-function GDriveItemIcon({ kind }: { kind: string }) {
+function GDriveItemIcon({ kind, size = 14 }: { kind: string; size?: number }) {
   switch (kind) {
     case "folder":
-      return <Folder size={14} aria-hidden="true" />;
+      return <Folder size={size} className="mp-row-icon" aria-hidden="true" />;
     case "doc":
-      return <FileText size={14} aria-hidden="true" />;
+      return <FileText size={size} className="mp-row-icon" aria-hidden="true" />;
     case "sheet":
-      return <Table size={14} aria-hidden="true" />;
+      return <Table size={size} className="mp-row-icon" aria-hidden="true" />;
     case "slide":
-      return <Presentation size={14} aria-hidden="true" />;
+      return <Presentation size={size} className="mp-row-icon" aria-hidden="true" />;
     default:
-      return <File size={14} aria-hidden="true" />;
+      return <File size={size} className="mp-row-icon" aria-hidden="true" />;
   }
+}
+
+function sameGDriveMounts(a: readonly GDriveMount[], b: readonly GDriveMount[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]?.id !== b[i]?.id) return false;
+  }
+  return true;
 }
 
 function errorText(err: unknown): string {
@@ -41,7 +49,8 @@ function errorText(err: unknown): string {
 }
 
 /**
- * Mount manager for Google Drive:
+ * Mount manager for Google Drive using the same two-pane `.mp-*` layout as
+ * NotionMountPicker:
  *  - In google-picker mode (drive.file): lets the user trigger Google's browser
  *    OnePick dialog to authorize additional files, and manage/remove current mounts.
  *  - In google-oauth mode (drive.readonly): supports browsing My Drive, Shared with
@@ -112,6 +121,7 @@ export function GDriveMountPicker({
   }, [open, scope, currentFolder?.id, query, mimeFilter, loadItems]);
 
   const selectedIds = useMemo(() => new Set(selected.map((m) => m.id)), [selected]);
+  const dirty = !sameGDriveMounts(selected, mounts);
 
   const handleSave = async () => {
     setSaving(true);
@@ -119,7 +129,7 @@ export function GDriveMountPicker({
       await onSave(selected);
       onClose();
     } catch (err) {
-      onNotify(errorText(err), "error");
+      onNotify(tr("无法保存挂载：{0}", errorText(err)), "error");
     } finally {
       setSaving(false);
     }
@@ -146,196 +156,211 @@ export function GDriveMountPicker({
         if (!saving && !picking) onClose();
       }}
       lightDismiss={!saving && !picking}
-      title={
-        <>
-          <HardDrive size={16} aria-hidden="true" />
-          {tr("管理挂载的 Google Drive 内容")}
-        </>
+      size="wide"
+      title={tr("选择要挂载的 Google Drive 内容")}
+      subtitle={
+        pickerOnly
+          ? tr("在浏览器中勾选要授权给 Iris 的文件，或在下方管理已挂载的内容；文件会缓存在本机并定时增量同步。")
+          : tr("挂载的文档、表格、幻灯片、PDF 和文件夹会出现在侧栏中并定时同步。")
       }
-      footer={
-        <>
-          <button type="button" className="btn" onClick={onClose} disabled={saving || picking}>
-            {tr("取消")}
-          </button>
-          <button type="button" className="btn btn-primary" onClick={() => void handleSave()} disabled={saving || picking}>
-            {saving ? tr("正在保存…") : tr("保存挂载（{0}）", selected.length)}
-          </button>
-        </>
-      }
+      bodyClassName="mp-body"
     >
-      <div className="mount-picker">
-        {pickerOnly ? (
-          <div className="notice-banner gdrive-picker-banner">
-            <span>{tr("当前使用 Google 文件选择模式（drive.file）。点击右侧按钮在浏览器中勾选新文件，或在下方管理已授权的文件。")}</span>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              disabled={picking}
-              onClick={() => void handleGooglePick()}
-            >
-              <FolderPlus size={13} aria-hidden="true" />
-              {picking ? tr("正在等待选择…") : tr("从 Google Drive 选择文件")}
-            </button>
-          </div>
-        ) : (
-          <div className="gdrive-picker-tabs" role="tablist" aria-label={tr("云端硬盘视图")}>
-            {(
-              [
-                ["my-drive", tr("我的云端硬盘")],
-                ["shared-with-me", tr("与我共享")],
-                ["shared-drives", tr("共享云端硬盘")],
-              ] as [BrowseScope, string][]
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={scope === id}
-                className={`seg-btn ${scope === id ? "active" : ""}`}
-                onClick={() => {
-                  setScope(id);
-                  setTrail([]);
-                  setQuery("");
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className="mount-picker-bar">
-          <div className="mount-search-wrap">
-            <Search size={13} className="mount-search-icon" aria-hidden="true" />
-            <input
-              type="search"
-              className="input mount-search-input"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={pickerOnly ? tr("筛选已授权的 Google Drive 文件…") : tr("搜索 Google Drive 文件和文件夹…")}
-              aria-label={tr("搜索 Google Drive")}
-            />
-          </div>
-          <div className="mount-type-pills" role="group" aria-label={tr("文件类型筛选")}>
-            {(
-              [
-                ["all", tr("全部")],
-                ...(!pickerOnly ? ([["folder", tr("文件夹")]] as [MimeFilter, string][]) : []),
-                ["doc", "Docs"],
-                ["sheet", "Sheets"],
-                ["slide", "Slides"],
-                ["pdf", "PDF"],
-              ] as [MimeFilter, string][]
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                className={`ni-pick${mimeFilter === id ? " is-active" : ""}`}
-                aria-pressed={mimeFilter === id}
-                onClick={() => setMimeFilter(id)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+      {pickerOnly ? (
+        <div className="notice-banner gdrive-picker-banner">
+          <span>{tr("当前使用 Google 文件选择模式（drive.file）。点击右侧按钮在浏览器中勾选新文件，或在下方管理已授权的文件。")}</span>
+          <button type="button" className="btn btn-sm btn-primary" disabled={picking} onClick={() => void handleGooglePick()}>
+            <Plus size={12} aria-hidden="true" />
+            {picking ? tr("正在等待选择…") : tr("从 Google Drive 选择文件")}
+          </button>
         </div>
+      ) : null}
 
-        {trail.length > 0 && !query.trim() ? (
-          <div className="gdrive-breadcrumb" aria-label={tr("文件夹路径")}>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => setTrail([])}>
-              {scope === "shared-drives" ? tr("共享云端硬盘") : scope === "shared-with-me" ? tr("与我共享") : tr("我的云端硬盘")}
+      <div className="mp-toolbar">
+        <div className="mp-search">
+          <Search size={14} className="mp-search-icon" aria-hidden="true" />
+          <input
+            type="search"
+            className="input mp-search-input"
+            data-autofocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={pickerOnly ? tr("筛选已授权的 Google Drive 文件…") : tr("搜索 Google Drive 文件和文件夹…")}
+            aria-label={tr("搜索 Google Drive")}
+            spellCheck={false}
+          />
+          {loading ? <RefreshCw size={13} className="icon-spin mp-search-spinner" aria-label={tr("正在搜索…")} /> : null}
+        </div>
+        <div className="mp-kinds" role="radiogroup" aria-label={tr("文件类型筛选")}>
+          {(
+            [
+              ["all", tr("全部")],
+              ...(!pickerOnly ? ([["folder", tr("文件夹")]] as [MimeFilter, string][]) : []),
+              ["doc", "Docs"],
+              ["sheet", "Sheets"],
+              ["slide", "Slides"],
+              ["pdf", "PDF"],
+            ] as [MimeFilter, string][]
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="radio"
+              aria-checked={mimeFilter === id}
+              className={`mp-kind${mimeFilter === id ? " is-active" : ""}`}
+              onClick={() => setMimeFilter(id)}
+            >
+              {label}
             </button>
-            {trail.map((crumb, idx) => (
-              <React.Fragment key={crumb.id}>
-                <ChevronRight size={12} aria-hidden="true" />
-                <button type="button" className="btn btn-sm btn-ghost" onClick={() => setTrail(trail.slice(0, idx + 1))}>
-                  {crumb.title}
-                </button>
-              </React.Fragment>
-            ))}
-          </div>
-        ) : null}
+          ))}
+        </div>
+      </div>
 
-        {error ? (
-          <div className="notice-banner warn" role="alert">
-            {error}
-          </div>
-        ) : null}
+      {!pickerOnly ? (
+        <div className="mp-kinds gdrive-scope-bar" role="tablist" aria-label={tr("云端硬盘视图")}>
+          {(
+            [
+              ["my-drive", tr("我的云端硬盘")],
+              ["shared-with-me", tr("与我共享")],
+              ["shared-drives", tr("共享云端硬盘")],
+            ] as [BrowseScope, string][]
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={scope === id}
+              className={`mp-kind${scope === id ? " is-active" : ""}`}
+              onClick={() => {
+                setScope(id);
+                setTrail([]);
+                setQuery("");
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : null}
 
-        <div className="mount-picker-list scroller" role="list">
-          {loading ? (
-            <div className="src-empty" role="status">
-              <RefreshCw size={14} className="icon-spin" aria-hidden="true" />
-              {tr("正在加载 Google Drive…")}
+      <div className="mp-panes">
+        <section className="mp-results" aria-label={tr("搜索结果")} aria-busy={loading}>
+          {currentFolder && !query.trim() ? (
+            <div className="mp-db-head gdrive-mp-crumb">
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setTrail((cur) => cur.slice(0, -1))}
+                aria-label={tr("返回上级文件夹")}
+                title={tr("返回上级文件夹")}
+              >
+                <ArrowLeft size={14} />
+              </button>
+              <Folder size={14} className="mp-row-icon" aria-hidden="true" />
+              <strong className="mp-db-title" title={trail.map((t) => t.title).join(" › ")}>
+                {trail.map((t) => t.title).join(" › ")}
+              </strong>
             </div>
+          ) : null}
+
+          {error ? (
+            <div className="notice-banner warn" role="alert">
+              {error}
+            </div>
+          ) : loading && items.length === 0 ? (
+            <p className="mp-hint" role="status">
+              <RefreshCw size={12} className="icon-spin" aria-hidden="true" />
+              {tr("正在加载 Google Drive…")}
+            </p>
           ) : items.length === 0 ? (
-            <div className="src-empty">
+            <p className="mp-hint">
               {pickerOnly
                 ? tr("暂无已授权的文件。点击上方「从 Google Drive 选择文件」添加。")
                 : tr("当前目录或搜索条件下没有找到文件。")}
-            </div>
+            </p>
           ) : (
-            items.map((item) => {
-              const checked = selectedIds.has(item.id);
-              const isFolder = item.kind === "folder";
-              return (
-                <div key={item.id} className={`mount-row${checked ? " is-selected" : ""}`} role="listitem">
-                  <button
-                    type="button"
-                    className="mount-row-check"
-                    role="checkbox"
-                    aria-checked={checked}
-                    onClick={() => setSelected((cur) => toggleGDriveMount(cur, gdriveMountFromItem(item, currentFolder?.title)))}
-                  >
-                    <span className={`mount-checkbox${checked ? " is-checked" : ""}`}>
-                      {checked ? <Check size={11} aria-hidden="true" /> : null}
-                    </span>
-                    <span className="mount-row-icon">
-                      <GDriveItemIcon kind={item.kind} />
-                    </span>
-                    <span className="mount-row-title">{item.title || tr("无标题")}</span>
-                    <span className="src-badge is-muted">{gdriveKindLabel(item.kind)}</span>
-                  </button>
-                  {isFolder && !pickerOnly ? (
+            <ul className="mp-list">
+              {items.map((item) => {
+                const checked = selectedIds.has(item.id);
+                const isFolder = item.kind === "folder";
+                const title = item.title || tr("无标题");
+                return (
+                  <li key={item.id} className={`mp-row${checked ? " is-checked" : ""}`}>
                     <button
                       type="button"
-                      className="btn btn-sm btn-ghost"
-                      onClick={() => {
-                        setQuery("");
-                        setTrail((cur) => [...cur, { id: item.id, title: item.title || tr("无标题") }]);
-                      }}
-                      title={tr("进入文件夹查看子项")}
+                      role="checkbox"
+                      aria-checked={checked}
+                      className="mp-row-main"
+                      onClick={() => setSelected((cur) => toggleGDriveMount(cur, gdriveMountFromItem(item, currentFolder?.title)))}
+                      title={title}
                     >
-                      {tr("打开")}
-                      <ChevronRight size={12} aria-hidden="true" />
+                      <span className={`mp-check${checked ? " is-checked" : ""}`} aria-hidden="true">
+                        {checked ? <Check size={11} /> : null}
+                      </span>
+                      <GDriveItemIcon kind={item.kind} />
+                      <span className="mp-row-text">
+                        <span className="mp-row-title">{title}</span>
+                      </span>
+                      <span className={`src-badge${isFolder ? " is-database" : " is-muted"}`}>{gdriveKindLabel(item.kind)}</span>
                     </button>
-                  ) : null}
-                </div>
-              );
-            })
+                    {isFolder && !pickerOnly ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost mp-drill"
+                        onClick={() => {
+                          setQuery("");
+                          setTrail((cur) => [...cur, { id: item.id, title }]);
+                        }}
+                        title={tr("进入文件夹查看子项")}
+                      >
+                        {tr("打开")}
+                        <ChevronRight size={12} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
           )}
-        </div>
+        </section>
 
-        {selected.length > 0 ? (
-          <div className="mount-selected-strip">
-            <span className="mount-selected-label">{tr("已选挂载（{0}）", selected.length)}</span>
-            <div className="mount-selected-chips">
+        <section className="mp-selected" aria-label={tr("已选择")}>
+          <h3 className="mp-selected-title">{tr("已选择 {0} 项", selected.length)}</h3>
+          {selected.length === 0 ? (
+            <p className="mp-hint">{tr("勾选左侧的文件或文件夹。")}</p>
+          ) : (
+            <ul className="mp-selected-list">
               {selected.map((m) => (
-                <span key={m.id} className="mount-chip">
-                  <span>{m.title || tr("无标题")}</span>
+                <li key={m.id} className="mp-chip">
+                  <GDriveItemIcon kind={m.kind} size={12} />
+                  <span className="mp-chip-title" title={m.title}>
+                    {m.title || tr("无标题")}
+                    {m.parentTitle ? <span className="mp-chip-meta"> · {m.parentTitle}</span> : null}
+                  </span>
                   <button
                     type="button"
-                    className="mount-chip-remove"
-                    aria-label={tr("移除 {0}", m.title || tr("无标题"))}
+                    className="mp-chip-remove"
                     onClick={() => setSelected((cur) => removeGDriveMount(cur, m.id))}
+                    aria-label={tr("取消挂载 {0}", m.title || tr("无标题"))}
                   >
-                    <X size={11} aria-hidden="true" />
+                    <X size={11} />
                   </button>
-                </span>
+                </li>
               ))}
-            </div>
-          </div>
-        ) : null}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      <div className="mp-foot">
+        <span className="mp-foot-note">{tr("取消挂载会删除本机缓存的对应文件。")}</span>
+        <span className="mp-foot-spacer" />
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose} disabled={saving || picking}>
+          {tr("取消")}
+        </button>
+        <button type="button" className="btn btn-sm btn-primary" onClick={() => void handleSave()} disabled={saving || picking || !dirty}>
+          {saving ? <RefreshCw size={12} className="icon-spin" aria-hidden="true" /> : <Check size={12} aria-hidden="true" />}
+          {tr("保存挂载")}
+        </button>
       </div>
     </NativeDialog>
   );

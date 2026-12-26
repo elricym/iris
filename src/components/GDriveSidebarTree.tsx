@@ -10,7 +10,6 @@ import {
   File,
   FileText,
   Folder,
-  FolderPlus,
   Lock,
   Plug,
   Plus,
@@ -221,93 +220,99 @@ export function GDriveSidebarTree({
     [state, filter, expanded]
   );
   const mountedIds = useMemo(() => new Set((state?.mounts ?? []).map((m) => m.id)), [state?.mounts]);
-  const hasMounts = (state?.rootIds?.length ?? 0) > 0;
-  const syncLabel = connected ? syncStatusText(state, now) : "";
+  const hasMounts = mountedIds.size > 0;
+  const workspace = state?.workspaceName || state?.accountLabel || "";
+  const statusText = connected ? syncStatusText(state, now) : "";
 
   return (
-    <section className="sidebar-section notion-section" aria-label="Google Drive">
-      <div className="sidebar-section-header notion-header">
+    <section className="nav-section notion-section" aria-label="Google Drive">
+      <div className="nav-section-header file-tree-header notion-header">
         <button
           type="button"
           className="notion-header-toggle"
           aria-expanded={open}
+          aria-controls="gdrive-section-body"
           onClick={() => onOpenChange(!open)}
+          title={workspace ? `Google Drive · ${workspace}` : "Google Drive"}
         >
-          <ChevronRight size={13} className={`tree-chevron ${open ? "open" : ""}`} aria-hidden="true" />
-          <span>Google Drive</span>
-          {connected && state?.accountLabel ? (
-            <span className="notion-workspace" title={state.accountLabel}>
-              {state.workspaceName || state.accountLabel}
-            </span>
-          ) : null}
+          <ChevronRight size={12} className={`tree-chevron ${open ? "open" : ""}`} aria-hidden="true" />
+          <span className="nav-item-label">
+            Google Drive
+            {workspace ? <span className="notion-workspace"> · {workspace}</span> : null}
+          </span>
         </button>
         {connected ? (
-          <div className="notion-header-actions">
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={onSync}
-              disabled={syncing}
-              title={syncLabel ? `${tr("立即同步 Google Drive")}（${syncLabel}）` : tr("立即同步 Google Drive")}
-              aria-label={tr("立即同步 Google Drive")}
-            >
-              <RefreshCw size={12} className={syncing ? "icon-spin" : ""} />
-            </button>
+          <span className={`notion-sync-time${state?.lastError ? " is-error" : ""}`} role="status" title={state?.lastError || statusText}>
+            {statusText}
+          </span>
+        ) : null}
+        <div className="file-tree-actions">
+          {connected ? (
             <button
               type="button"
               className="icon-btn"
               onClick={pickerOnly ? onPickFiles : () => onOpenPicker()}
               title={pickerOnly ? tr("从 Google Drive 选择文件") : tr("管理挂载的 Google Drive 内容")}
               aria-label={pickerOnly ? tr("从 Google Drive 选择文件") : tr("管理挂载的 Google Drive 内容")}
+              aria-haspopup="dialog"
             >
-              <Plus size={12} />
+              <Plus size={13} />
             </button>
+          ) : null}
+          {connected ? (
             <button
               type="button"
               className="icon-btn"
-              onClick={onOpenSettings}
-              title={tr("Google Drive 设置")}
-              aria-label={tr("Google Drive 设置")}
+              onClick={onSync}
+              disabled={syncing}
+              title={syncing ? tr("正在同步…") : tr("立即同步 Google Drive（每 {0} 分钟自动同步）", state?.intervalMinutes || 15)}
+              aria-label={tr("立即同步 Google Drive")}
             >
-              <Settings2 size={12} />
+              <RefreshCw size={13} className={syncing ? "icon-spin" : ""} />
             </button>
-          </div>
-        ) : null}
+          ) : null}
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenSettings}
+            title={tr("Google Drive 设置")}
+            aria-label={tr("Google Drive 设置")}
+            aria-haspopup="dialog"
+          >
+            <Settings2 size={13} />
+          </button>
+        </div>
       </div>
 
-      <div className="notion-section-body" hidden={!open}>
+      <div id="gdrive-section-body" hidden={!open} className="notion-section-body">
         {!connected ? (
-          <div className="notion-connect-card">
+          <div className="sidebar-init-card notion-connect-card">
+            <p>{tr("连接后，Google Drive 文档会出现在这里，并在本地缓存、定时同步。")}</p>
             <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
               <Plug size={12} aria-hidden="true" />
-              {tr("连接 Google Drive…")}
+              {tr("连接 Google Drive")}
             </button>
           </div>
         ) : (
           <>
             {state?.needsReauth ? (
               <div className="notion-alert" role="alert">
-                <span>{tr("Google Drive 授权已失效，请重新登录")}</span>
-                <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
+                <span>{state.lastError || tr("Google Drive 授权已失效，请重新登录")}</span>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenSettings}>
                   {tr("重新连接")}
                 </button>
               </div>
-            ) : state?.lastError ? (
-              <div className="notion-sync-time is-error" title={state.lastError}>
-                {state.lastError}
-              </div>
-            ) : syncLabel ? (
-              <div className="notion-sync-time">{syncLabel}</div>
             ) : null}
 
             {!hasMounts ? (
-              <div className="notion-connect-card">
+              <div className="sidebar-init-card notion-connect-card">
+                <p>{tr("还没有挂载 Google Drive 内容。选择文档、表格、幻灯片或 PDF 后，它们会出现在这里并定时同步。")}</p>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="btn btn-sm btn-primary"
                   onClick={pickerOnly ? onPickFiles : () => onOpenPicker()}
                 >
-                  <FolderPlus size={12} aria-hidden="true" />
+                  <Plus size={12} aria-hidden="true" />
                   {pickerOnly ? tr("选择 Google Drive 文件…") : tr("选择要挂载的 Google Drive 内容…")}
                 </button>
               </div>
@@ -316,12 +321,20 @@ export function GDriveSidebarTree({
                 <div className="notion-filter">
                   <Search size={12} className="notion-filter-icon" aria-hidden="true" />
                   <input
-                    type="search"
                     className="notion-filter-input"
+                    type="search"
                     value={filter}
-                    onChange={(e) => setFilter(e.target.value)}
-                    placeholder={tr("筛选 Google Drive 文件…")}
+                    placeholder={tr("筛选已挂载的文件")}
                     aria-label={tr("筛选 Google Drive 文件")}
+                    spellCheck={false}
+                    onChange={(e) => setFilter(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape" && filter) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setFilter("");
+                      }
+                    }}
                   />
                   {filter ? (
                     <button
@@ -334,28 +347,31 @@ export function GDriveSidebarTree({
                     </button>
                   ) : null}
                 </div>
-                <div className="notion-tree" role="tree" aria-label="Google Drive">
+
+                <div className="notion-tree" role="tree" aria-label={tr("Google Drive 文件")} aria-busy={syncing}>
+                  {rows.map((row) => (
+                    <GDriveTreeRow
+                      key={row.node.id}
+                      row={row}
+                      active={row.node.id === activeId}
+                      loading={loading.has(row.node.id)}
+                      mounted={row.depth === 0 && mountedIds.has(row.node.id)}
+                      bookmarked={Boolean(isBookmarked?.(row.node.id))}
+                      menuOpen={menu?.node.id === row.node.id}
+                      onToggle={toggle}
+                      onOpen={onOpenFile}
+                      onUnmount={onUnmount}
+                      onMenu={hasRowActions(row.node) ? openMenu : undefined}
+                      onPointerDown={onRowPointerDown}
+                    />
+                  ))}
                   {rows.length === 0 ? (
-                    <div className="notion-empty">{tr("没有匹配的文件")}</div>
-                  ) : (
-                    rows.map((row) => (
-                      <GDriveTreeRow
-                        key={row.node.id}
-                        row={row}
-                        active={row.node.id === activeId}
-                        loading={loading.has(row.node.id)}
-                        mounted={mountedIds.has(row.node.id)}
-                        bookmarked={Boolean(isBookmarked?.(row.node.id))}
-                        menuOpen={menu?.node.id === row.node.id}
-                        onToggle={toggle}
-                        onOpen={onOpenFile}
-                        onUnmount={onUnmount}
-                        onMenu={hasRowActions(row.node) ? openMenu : undefined}
-                        onPointerDown={onRowPointerDown}
-                      />
-                    ))
-                  )}
+                    <p className="notion-tree-hint">
+                      {filter.trim() ? tr("没有匹配的文件") : tr("没有可访问的文件")}
+                    </p>
+                  ) : null}
                 </div>
+
                 {menu ? (
                   <BookmarkMenu anchor={menu.anchor} label={tr("{0} 的操作", gdriveNodeTitle(menu.node))} onClose={() => setMenu(null)}>
                     {gdriveRowActions(
@@ -402,6 +418,7 @@ export function GDriveSidebarTree({
                     })}
                   </BookmarkMenu>
                 ) : null}
+
                 <button
                   type="button"
                   className="notion-more"
