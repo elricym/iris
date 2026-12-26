@@ -44,6 +44,23 @@ export function isSafeNotionURL(raw: string | undefined | null): boolean {
   }
 }
 
+/** Google Drive / Docs / Sheets / Slides hosts Iris opens links on (https only). */
+const GDRIVE_HOSTS = /^(?:drive|docs|sheets|slides)\.google\.com$/i;
+
+/**
+ * True for an https link on a Google Drive/Docs/Sheets/Slides host without
+ * embedded credentials. Links outside this allow-list are never opened as Drive links.
+ */
+export function isSafeGDriveURL(raw: string | undefined | null): boolean {
+  if (!raw) return false;
+  try {
+    const u = new URL(raw.trim());
+    return u.protocol === "https:" && !u.username && !u.password && GDRIVE_HOSTS.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** True when the error is our own abort (not worth showing). */
 export function isAbortError(err: unknown): boolean {
   return err instanceof DOMException ? err.name === "AbortError" : (err as { name?: string } | null)?.name === "AbortError";

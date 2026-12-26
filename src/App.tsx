@@ -39,6 +39,8 @@ import {
   events,
   type AgentSession,
   type AuthInfo,
+  type GDriveMount,
+  type GDriveSidebarState,
   type NotionMount,
   type NotionSidebarState,
   type DefaultAppChangeEvent,
@@ -122,6 +124,14 @@ import type { DocumentFindHandle } from "./components/DocumentFindBar";
 import { NotionMountPicker } from "./components/NotionMountPicker";
 import { NotionImportDialog } from "./components/NotionImportDialog";
 import { describeNotionBookmark, notionBookmarkKey, notionBookmarkProblem, notionTopbarBookmark, parseNotionBookmark, type LoadedNotionPage } from "./lib/notionBookmarks";
+import { GDriveSettings, GDRIVE } from "./components/GDriveSettings";
+import { GDriveSidebarTree } from "./components/GDriveSidebarTree";
+import { GDriveFileView } from "./components/GDriveFileView";
+import { GDriveMountPicker } from "./components/GDriveMountPicker";
+import { GDriveImportDialog } from "./components/GDriveImportDialog";
+import { describeGDriveBookmark, gdriveBookmarkKey, gdriveBookmarkProblem, gdriveTopbarBookmark, parseGDriveBookmark, type LoadedGDriveFile } from "./lib/gdriveBookmarks";
+import { gdriveImportRequest, gdriveImportSummary, type GDriveImportForm, type GDriveImportTarget } from "./lib/gdriveImport";
+import { removeGDriveMount } from "./lib/gdriveTree";
 import { BookmarkToggle } from "./components/BookmarkToggle";
 import { importRequest, importSummary, repoFolders, type NotionImportForm, type NotionImportTarget } from "./lib/notionImport";
 import { removeMount } from "./lib/notionMounts";
@@ -174,6 +184,7 @@ const EMPTY_PANE_SNAPSHOT: PaneSnapshot = {
 const REPO_SESSIONS_STORAGE_KEY = "iris:repo-sessions:v1";
 const SIDEBAR_WIDTH_STORAGE_KEY = "iris:sidebar-width:v1";
 const NOTION_SECTION_OPEN_KEY = "iris:notion-section-open:v1";
+const GDRIVE_SECTION_OPEN_KEY = "iris:gdrive-section-open:v1";
 const SIDEBAR_MIN_WIDTH = 200;
 const SIDEBAR_MAX_WIDTH = 520;
 const SIDEBAR_DEFAULT_WIDTH = 276;
@@ -413,16 +424,19 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   // The overview sits above the current document, preserving its editor and AI sessions.
   const [draftsExpanded, setDraftsExpanded] = useState(true);
   const [overviewOpen, setOverviewOpenState] = useState(false);
-  // A Notion page open in the main pane (read-only); like the overview it sits
-  // above the documents, which stay mounted behind it.
+  // A Notion page or Google Drive file open in the main pane (read-only); like the overview
+  // they sit above the documents, which stay mounted behind them.
   const [notionView, setNotionView] = useState<string | null>(null);
   const notionViewRef = useRef<DocumentFindHandle | null>(null);
   // The page NotionPageView last loaded: the top bar's bookmark uses its title and kind.
   const [notionLoaded, setNotionLoaded] = useState<LoadedNotionPage | null>(null);
+  const [gdriveView, setGDriveView] = useState<string | null>(null);
+  const [gdriveLoaded, setGDriveLoaded] = useState<LoadedGDriveFile | null>(null);
   // Every navigation goes through here (open a file, switch context, the
-  // overview…), so it also leaves the Notion page.
+  // overview…), so it also leaves any Notion or Google Drive view.
   const setOverviewOpen = useCallback((open: boolean) => {
     setNotionView(null);
+    setGDriveView(null);
     setOverviewOpenState(open);
   }, []);
   const [activeCtx, setDocumentContext] = useState<Exclude<ActiveContext, { kind: "worktrees" }>>({ kind: "main" });
@@ -544,6 +558,27 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     setNotionOpenState(open);
     try {
       window.localStorage.setItem(NOTION_SECTION_OPEN_KEY, open ? "1" : "0");
+    } catch {
+      // Not remembered; the section still toggles.
+    }
+  }, []);
+  const [gdriveStatus, setGDriveStatus] = useState<AuthInfo | null>(null);
+  const [gdriveSidebar, setGDriveSidebar] = useState<GDriveSidebarState | null>(null);
+  const gdriveSearchable = Boolean(plugins.gdrive && gdriveSidebar?.connected && (gdriveSidebar.rootIds?.length ?? 0) > 0);
+  const [gdriveJump, setGDriveJump] = useState<{ line: number; seq: number } | null>(null);
+  const gdriveJumpSeq = useRef(0);
+  const [gdriveMountPicker, setGDriveMountPicker] = useState<{ open: boolean; query: string }>({ open: false, query: "" });
+  const [gdriveOpen, setGDriveOpenState] = useState(() => {
+    try {
+      return window.localStorage.getItem(GDRIVE_SECTION_OPEN_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const setGDriveOpen = useCallback((open: boolean) => {
+    setGDriveOpenState(open);
+    try {
+      window.localStorage.setItem(GDRIVE_SECTION_OPEN_KEY, open ? "1" : "0");
     } catch {
       // Not remembered; the section still toggles.
     }
@@ -778,7 +813,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const activeOutlineId = activeSnapshot.activeOutlineId;
   const saveState = activeSnapshot.saveState;
   const annotationProps = activeSnapshot.annotationProps;
-  const continuousActive = selectedFiles.length >= 2 && !overviewOpen && !notionView;
+  const continuousActive = selectedFiles.length >= 2 && !overviewOpen && !notionView && !gdriveView;
   const [aiSelection, setAISelection] = useState<{ text: string }>();
   useEffect(() => { setAISelection(undefined); }, [activeRootDir, activeFile, activePaneSide]);
   // Continuous reading always has its two-level outline; its notes stay with each file.
@@ -1165,7 +1200,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        if (repo || notionSearchable) setSearchOpen(true);
+        if (repo || notionSearchable || gdriveSearchable) setSearchOpen(true);
       } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "g") {
         e.preventDefault();
         if (repo) {
@@ -1207,7 +1242,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openSettings, plugins.ai, activeCtx, overviewOpen, activeFile, flushSave, getActiveFindHandle, handleToggleSplit, notionSearchable, repo, revealRightTab, startInlineCreate, switchContext]);
+  }, [openSettings, plugins.ai, activeCtx, overviewOpen, activeFile, flushSave, getActiveFindHandle, handleToggleSplit, notionSearchable, gdriveSearchable, repo, revealRightTab, startInlineCreate, switchContext]);
 
   const openRightTab = (tab: RightPanelTab) => {
     if (rightPanelOpen && rightPanelTab === tab) {
@@ -2313,6 +2348,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         return;
       }
       setOverviewOpenState(false);
+      setGDriveView(null);
       setNotionJump(null);
       setNotionView(id);
     },
@@ -2515,6 +2551,260 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       }
     },
     [editRoot, flushSave, importingNotion, notify, notionImportTarget, refreshTasks, refreshTree, repo, setActiveCtx, setOverviewOpen]
+  );
+
+  // ---- Google Drive sidebar mirror, OnePick, bookmarks, and repo import ----
+  useEffect(() => {
+    if (!plugins.gdrive) return;
+    let active = true;
+    void AppService.getSourceAuthStatus(GDRIVE)
+      .then((info) => {
+        if (active) setGDriveStatus(info);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [plugins.gdrive]);
+
+  const refreshGDriveSidebar = useCallback(() => {
+    if (!plugins.gdrive) return;
+    void AppService.getGDriveSidebarState()
+      .then(setGDriveSidebar)
+      .catch(() => {});
+  }, [plugins.gdrive]);
+  useEffect(() => {
+    if (!plugins.gdrive) return;
+    refreshGDriveSidebar();
+    return events.gdriveSync.on((ev) => setGDriveSidebar(ev.state));
+  }, [plugins.gdrive, refreshGDriveSidebar]);
+  useEffect(() => {
+    if (gdriveStatus) refreshGDriveSidebar();
+  }, [gdriveStatus?.state, gdriveStatus?.method, refreshGDriveSidebar]);
+
+  const gdriveScopeRef = useRef<string | null>(null);
+  const gdriveScopeKey = gdriveSidebar?.scopeKey ?? "";
+  useEffect(() => {
+    if (!gdriveSidebar) return;
+    if (!gdriveSidebar.connected || connectionChanged(gdriveScopeRef.current, gdriveScopeKey)) setGDriveView(null);
+    gdriveScopeRef.current = gdriveScopeKey;
+  }, [gdriveSidebar, gdriveScopeKey]);
+  useEffect(() => {
+    setGDriveView(null);
+  }, [repo?.path]);
+
+  const gdriveSidebarRef = useRef(gdriveSidebar);
+  gdriveSidebarRef.current = gdriveSidebar;
+  const handleOpenGDriveFile = useCallback(
+    (id: string) => {
+      if (gdriveSidebarRef.current?.nodes[id]?.kind === "folder") {
+        notify(tr("这是一个文件夹：请在侧栏中展开它查看其中的文件。"));
+        return;
+      }
+      setOverviewOpenState(false);
+      setNotionView(null);
+      setGDriveJump(null);
+      setGDriveView(id);
+    },
+    [notify]
+  );
+
+  const handleSearchGDriveFile = useCallback(
+    (id: string, line?: number) => {
+      handleOpenGDriveFile(id);
+      if (line && line > 0) setGDriveJump({ line, seq: ++gdriveJumpSeq.current });
+    },
+    [handleOpenGDriveFile]
+  );
+
+  const handleOpenGDriveMountPicker = useCallback((query?: string) => {
+    setGDriveMountPicker({ open: true, query: query ?? "" });
+  }, []);
+
+  const handlePickGDriveFiles = useCallback(async () => {
+    try {
+      const st = await AppService.pickGDriveFiles();
+      setGDriveSidebar(st);
+      notify(tr("已更新 Google Drive 挂载文件"), "success");
+    } catch (err) {
+      const text = err instanceof Error ? err.message : String(err);
+      if (text !== tr("已取消连接")) notify(text, "error");
+    }
+  }, [notify]);
+
+  const handleSaveGDriveMounts = useCallback(async (mounts: GDriveMount[]) => {
+    const st = await AppService.setGDriveMounts(mounts);
+    setGDriveSidebar(st);
+    setGDriveView((cur) => (cur && !st.nodes[cur] ? null : cur));
+  }, []);
+
+  const handleUnmountGDrive = useCallback(
+    (id: string) => {
+      const cur = gdriveSidebarRef.current?.mounts ?? [];
+      void handleSaveGDriveMounts(removeGDriveMount(cur, id)).catch((err) =>
+        notify(tr("无法保存挂载：{0}", err instanceof Error ? err.message : String(err)), "error")
+      );
+    },
+    [handleSaveGDriveMounts, notify]
+  );
+
+  const handleExpandGDriveFolder = useCallback(
+    async (id: string) => {
+      try {
+        setGDriveSidebar(await AppService.expandGDriveFolder(id));
+      } catch (err) {
+        notify(tr("无法展开 Google Drive 文件夹：{0}", err instanceof Error ? err.message : String(err)), "error");
+        refreshGDriveSidebar();
+        throw err;
+      }
+    },
+    [notify, refreshGDriveSidebar]
+  );
+
+  const handleSyncGDrive = useCallback(() => {
+    setGDriveSidebar((cur) => (cur ? { ...cur, syncing: true } : cur));
+    void AppService.syncGDriveNow()
+      .then((st) => {
+        setGDriveSidebar(st);
+        if (st.lastError) notify(tr("Google Drive 同步失败：{0}", st.lastError), "error");
+      })
+      .catch((err) => {
+        notify(tr("Google Drive 同步失败：{0}", err instanceof Error ? err.message : String(err)), "error");
+        refreshGDriveSidebar();
+      });
+  }, [notify, refreshGDriveSidebar]);
+
+  // Google Drive bookmarks (`gdrive:<fileId>`)
+  const describeGDrive = useCallback(
+    (id: string) => describeGDriveBookmark(id, gdriveSidebar, reading.gdriveTitle(id)),
+    [gdriveSidebar, bookmarkVersion]
+  );
+  const isGDriveBookmarked = useCallback((id: string) => bookmarks.includes(gdriveBookmarkKey(id)), [bookmarks]);
+  const gdriveBookmarkTarget = gdriveView
+    ? gdriveTopbarBookmark(gdriveView, activeRootDir, gdriveSidebar, gdriveLoaded, reading.gdriveTitle(gdriveView))
+    : null;
+  const rememberGDriveTitle = useCallback((id: string, title: string) => {
+    if (reading.rememberGDriveTitle(id, title, gdriveSidebarRef.current?.scopeKey || undefined)) setBookmarkVersion((v) => v + 1);
+  }, []);
+  useEffect(() => {
+    if (!gdriveSidebar?.connected) return;
+    let changed = false;
+    for (const key of bookmarks) {
+      const id = parseGDriveBookmark(key);
+      const title = id ? gdriveSidebar.nodes[id]?.title?.trim() : "";
+      if (id && title && reading.rememberGDriveTitle(id, title, gdriveSidebar.scopeKey || undefined)) changed = true;
+    }
+    if (changed) setBookmarkVersion((v) => v + 1);
+  }, [bookmarks, gdriveSidebar]);
+
+  const toggleGDriveBookmark = useCallback((id: string, title?: string) => {
+    const key = gdriveBookmarkKey(id);
+    const root = activeRootDirRef.current;
+    if (!key || !root) return false;
+    const fileId = parseGDriveBookmark(key)!;
+    if (title?.trim()) reading.rememberGDriveTitle(fileId, title, gdriveSidebarRef.current?.scopeKey || undefined);
+    const adding = !reading.bookmarks(root).includes(key);
+    if (adding) setBookmarksOpen(true);
+    reading.toggle(root, key);
+    setBookmarkVersion((v) => v + 1);
+    return adding;
+  }, []);
+
+  const handleSelectGDriveBookmark = useCallback(
+    (id: string) => {
+      const problem = gdriveBookmarkProblem(describeGDrive(id));
+      if (problem) {
+        notify(problem, "warning");
+        return;
+      }
+      handleOpenGDriveFile(id);
+    },
+    [describeGDrive, handleOpenGDriveFile, notify]
+  );
+
+  const handleToggleGDriveTreeBookmark = useCallback(
+    (node: { id: string; title: string }) => {
+      const title = node.title?.trim() || tr("无标题");
+      const added = toggleGDriveBookmark(node.id, node.title);
+      notify(added ? tr("已将「{0}」加入书签", title) : tr("已移除书签「{0}」", title));
+    },
+    [notify, toggleGDriveBookmark]
+  );
+
+  // Import Google Drive into the repository
+  const [gdriveImportTarget, setGDriveImportTarget] = useState<GDriveImportTarget | null>(null);
+  const [importingGDrive, setImportingGDrive] = useState(false);
+  const gdriveImportBlocked = !repo
+    ? tr("请先打开一个本地知识库")
+    : !repo.isGitRepo
+      ? tr("请先将此文件夹初始化为 Git 仓库，再导入 Google Drive 内容")
+      : "";
+  const gdriveImportDestination = editRoot
+    ? isEditableMain
+      ? tr("将直接导入到主分支（{0}）的工作目录，导入后可在变更中审阅。", mainBranchName)
+      : tr("将导入到当前草稿「{0}」。", activeTask?.title ?? "")
+    : tr("将自动新建草稿「{0}」并导入，审阅后再合并进主分支。", tr("导入 Google Drive：{0}", gdriveImportTarget?.title ?? ""));
+  const gdriveImportFolders = useMemo(() => (gdriveImportTarget ? repoFolders(files) : []), [files, gdriveImportTarget]);
+
+  const openGDriveImport = useCallback(
+    (target: GDriveImportTarget) => {
+      if (gdriveImportBlocked) {
+        notify(gdriveImportBlocked, "info");
+        return;
+      }
+      setGDriveImportTarget(target);
+    },
+    [notify, gdriveImportBlocked]
+  );
+
+  const handleImportGDriveNode = useCallback(
+    (node: { id: string; kind: string; title: string }) => {
+      const k = (node.kind === "folder" || node.kind === "doc" || node.kind === "sheet" || node.kind === "slide" ? node.kind : "file") as GDriveImportTarget["kind"];
+      openGDriveImport({ id: node.id, kind: k, title: node.title?.trim() || tr("无标题") });
+    },
+    [openGDriveImport]
+  );
+
+  const handleSubmitGDriveImport = useCallback(
+    async (form: GDriveImportForm, dir: string) => {
+      const target = gdriveImportTarget;
+      if (!repo || !target || importingGDrive) return;
+      setImportingGDrive(true);
+      let autoTask: TaskInfo | null = null;
+      try {
+        if (!(await flushSave())) throw new Error(tr("请先保存当前文件"));
+        let root = editRoot;
+        if (!root) {
+          autoTask = await AppService.createTask(repo.path, tr("导入 Google Drive：{0}", target.title));
+          root = autoTask.worktreePath;
+        }
+        const result = await AppService.importGDriveToRepo(root, gdriveImportRequest(target, form, dir));
+        setGDriveImportTarget(null);
+        await refreshTasks(repo.path);
+        const main = result.mainPath;
+        if (autoTask) {
+          setPendingScrolls({ left: null, right: null });
+          setPendingLinks({ left: null, right: null });
+          setSplitState((prev) => selectFileInActivePane(prev, main));
+          setActiveCtx({ kind: "task", taskId: autoTask.id });
+        } else {
+          setOverviewOpen(false);
+          await refreshTree(root, main);
+          setSplitState((prev) => selectFileInActivePane(prev, main));
+        }
+        const summary = gdriveImportSummary(result, autoTask?.title);
+        notify(summary.message, summary.level);
+      } catch (err) {
+        if (autoTask) {
+          await AppService.discardTask(repo.path, autoTask.id).catch(() => {});
+          await refreshTasks(repo.path);
+        }
+        notify(tr("导入 Google Drive 失败：{0}", err instanceof Error ? err.message : String(err)), "error");
+      } finally {
+        setImportingGDrive(false);
+      }
+    },
+    [editRoot, flushSave, gdriveImportTarget, importingGDrive, notify, refreshTasks, refreshTree, repo, setActiveCtx, setOverviewOpen]
   );
 
   const refreshDefaultAppStatus = useCallback(() => {
@@ -3381,13 +3671,21 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           window.setTimeout(() => {
             window.removeEventListener("click", suppressClick, true);
           }, 200);
-          if (!cancelled && (payload.kind === "tree-file" || payload.kind === "notion-page") && latestFolder !== null) {
-            const pageId = payload.kind === "notion-page" ? parseNotionBookmark(payload.path) : null;
-            const sidebarState = notionSidebarRef.current;
-            const title = pageId ? sidebarState?.nodes[pageId]?.title : "";
-            if (pageId && title) reading.rememberNotionTitle(pageId, title, sidebarState?.scopeKey || undefined);
+          const isExternalDrag = payload.kind === "notion-page" || payload.kind === "gdrive-file";
+          if (!cancelled && (payload.kind === "tree-file" || isExternalDrag) && latestFolder !== null) {
+            if (payload.kind === "notion-page") {
+              const pageId = parseNotionBookmark(payload.path);
+              const sidebarState = notionSidebarRef.current;
+              const title = pageId ? sidebarState?.nodes[pageId]?.title : "";
+              if (pageId && title) reading.rememberNotionTitle(pageId, title, sidebarState?.scopeKey || undefined);
+            } else if (payload.kind === "gdrive-file") {
+              const fileId = parseGDriveBookmark(payload.path);
+              const sidebarState = gdriveSidebarRef.current;
+              const title = fileId ? sidebarState?.nodes[fileId]?.title : "";
+              if (fileId && title) reading.rememberGDriveTitle(fileId, title, sidebarState?.scopeKey || undefined);
+            }
             fileBookmark(payload.path, latestFolder || null);
-          } else if (!cancelled && latestHover && payload.kind !== "notion-page") {
+          } else if (!cancelled && latestHover && !isExternalDrag) {
             if (payload.kind === "tree-file" && !treeContainsPath(filesRef.current, payload.path)) {
               // Bookmarks can outlive their file.
               notify(tr("文件已移动或删除：{0}", payload.path), "error");
@@ -3402,7 +3700,8 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
 
       const updateHover = () => {
         const { x, y } = pointer;
-        const filable = payload.kind === "tree-file" || payload.kind === "notion-page";
+        const isExternalDrag = payload.kind === "notion-page" || payload.kind === "gdrive-file";
+        const filable = payload.kind === "tree-file" || isExternalDrag;
         const zone = filable
           ? document.elementFromPoint(x, y)?.closest(`[${BOOKMARK_DROP_ATTR}]`)
           : null;
@@ -3411,8 +3710,8 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           ? folder
           : null;
         const rect = splitStageRef.current?.getBoundingClientRect() ?? null;
-        // A Notion page only goes into bookmark folders, never into a pane.
-        latestHover = payload.kind === "notion-page" ? null : resolveDropSide(x, y, rect, splitStateRef.current.split, splitRatioRef.current);
+        // External source items only go into bookmark folders, never into a split pane.
+        latestHover = isExternalDrag ? null : resolveDropSide(x, y, rect, splitStateRef.current.split, splitRatioRef.current);
         setInternalDrag({ payload, x, y, hoverSide: latestHover, bookmarkFolder: latestFolder });
       };
 
@@ -3433,8 +3732,8 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         if (!active) {
           if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
           active = true;
-          // Filing a Notion bookmark keeps the page that is open.
-          if (payload.kind !== "notion-page") setOverviewOpen(false);
+          // Filing an external bookmark keeps the view that is open.
+          if (payload.kind !== "notion-page" && payload.kind !== "gdrive-file") setOverviewOpen(false);
           document.documentElement.classList.add("is-file-dragging");
           if (payload.kind !== "pane-header") scrollTimer = window.setInterval(scrollSidebar, 16);
         }
@@ -3533,11 +3832,21 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       onClose={() => setSearchOpen(false)}
       rootDir={repo ? activeRootDir : ""}
       scopeLabel={
-        !repo ? tr("已挂载的 Notion 页面") : notionSearchable ? tr("{0} 与已挂载的 Notion 页面", searchScopeLabel) : searchScopeLabel
+        !repo
+          ? notionSearchable && gdriveSearchable
+            ? tr("已挂载的 Notion 与 Google Drive")
+            : gdriveSearchable
+              ? tr("已挂载的 Google Drive 文件")
+              : tr("已挂载的 Notion 页面")
+          : notionSearchable || gdriveSearchable
+            ? tr("{0} 与外部数据源", searchScopeLabel)
+            : searchScopeLabel
       }
       includesNotion={notionSearchable}
+      includesGDrive={gdriveSearchable}
       onSelectFile={(p, line) => void switchFile(p, line && line > 0 ? { line } : undefined)}
       onSelectNotionPage={handleSearchNotionPage}
+      onSelectGDriveFile={handleSearchGDriveFile}
     />
   );
 
@@ -3599,12 +3908,19 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const changePlugins = async (next: Plugins) => {
     setPluginBusy(true);
     try {
-      await AppService.configurePlugins(next.notion, activeProviders(next));
+      await AppService.configurePlugins(next.notion, next.gdrive, activeProviders(next));
       setPlugins(next);
       if (!next.notion) {
         setNotionView(null);
         setNotionSidebar(null);
         setNotionStatus(null);
+      }
+      if (!next.gdrive) {
+        setGDriveView(null);
+        setGDriveSidebar(null);
+        setGDriveStatus(null);
+        setGDriveMountPicker({ open: false, query: "" });
+        setGDriveImportTarget(null);
       }
       if (!next.ai && rightPanelTab === "ai") setRightPanelTab("outline");
       localStorage.setItem(pluginKey, JSON.stringify(next));
@@ -3632,6 +3948,18 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         togglingDefaultApp={togglingDefaultApp}
         onRefreshDefaultApp={refreshDefaultAppStatus}
         onToggleDefaultApp={handleToggleDefaultApp}
+        gdriveChildren={
+          <GDriveSettings
+            open={sourcesOpen}
+            status={gdriveStatus}
+            onStatusChange={setGDriveStatus}
+            sidebar={gdriveSidebar}
+            onSyncNow={handleSyncGDrive}
+            onPickFiles={() => void handlePickGDriveFiles()}
+            onOpenPicker={() => handleOpenGDriveMountPicker()}
+            onNotify={notify}
+          />
+        }
       >
         <NotionSettings
           open={sourcesOpen}
@@ -3651,6 +3979,16 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         onSave={handleSaveMounts}
         onNotify={notify}
       />
+      <GDriveMountPicker
+        open={gdriveMountPicker.open}
+        pickerOnly={Boolean(gdriveSidebar?.pickerOnly)}
+        onClose={() => setGDriveMountPicker((cur) => ({ ...cur, open: false }))}
+        initialQuery={gdriveMountPicker.query}
+        mounts={gdriveSidebar?.mounts ?? []}
+        onSave={handleSaveGDriveMounts}
+        onPickViaGoogle={handlePickGDriveFiles}
+        onNotify={notify}
+      />
       <Toaster notices={notices} onDismiss={dismissNotice} />
     </>
   );
@@ -3658,17 +3996,23 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   // --- Welcome Screen ---
   if (!repo) {
     const readyAgents = providers.filter(id => tools?.[id].available).map(id => providerNames[id]);
+    const externalSearchable = notionSearchable || gdriveSearchable;
+    const externalWelcomeOpen = Boolean(notionView || gdriveView);
 
     return (
       <>
       <div className="welcome-screen">
         <div className="welcome-drag-strip" aria-hidden="true" />
         <div className="welcome-top-actions">
-          {notionSearchable && !notionView ? (
+          {externalSearchable && !externalWelcomeOpen ? (
             <button type="button" className="search-trigger welcome-search-trigger" onClick={() => setSearchOpen(true)}>
               <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
                 <Search size={13} aria-hidden="true" />
-                {tr("搜索 Notion 页面…")}
+                {notionSearchable && gdriveSearchable
+                  ? tr("搜索外部数据源…")
+                  : gdriveSearchable
+                    ? tr("搜索 Google Drive 文件…")
+                    : tr("搜索 Notion 页面…")}
               </span>
               <span className="kbd-hint">⌘K</span>
             </button>
@@ -3697,8 +4041,22 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               importAction={{ onImport: () => {}, blockedReason: tr("请先打开一个本地知识库") }}
             />
           </div>
+        ) : gdriveView ? (
+          <div className="welcome-notion-reader">
+            <GDriveFileView
+              key={`${gdriveScopeKey}:${gdriveView}`}
+              fileId={gdriveView}
+              sidebar={gdriveSidebar}
+              jump={gdriveJump}
+              onOpenFile={handleOpenGDriveFile}
+              onOpenExternalURL={handleOpenExternalURL}
+              onNotify={notify}
+              onClose={() => setGDriveView(null)}
+              importAction={{ onImport: () => {}, blockedReason: tr("请先打开一个本地知识库") }}
+            />
+          </div>
         ) : null}
-        <div className="welcome-panel" hidden={Boolean(notionView)}>
+        <div className="welcome-panel" hidden={externalWelcomeOpen}>
           <div>
             <div className="welcome-brand">
               <IrisLogo size={42} className="welcome-logo" />
@@ -4018,12 +4376,15 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
             <BookmarkSection
               key={activeRootDir}
               root={activeRootDir}
-              bookmarks={plugins.notion ? bookmarks : bookmarks.filter(path => !parseNotionBookmark(path))}
+              bookmarks={bookmarks.filter((path) => (plugins.notion || !parseNotionBookmark(path)) && (plugins.gdrive || !parseGDriveBookmark(path)))}
               folders={bookmarkFolders}
-              activePath={overviewOpen || notionView ? "" : activeFile}
+              activePath={overviewOpen || notionView || gdriveView ? "" : activeFile}
               activeNotionId={notionView}
               describeNotion={describeNotion}
               onSelectNotion={handleSelectNotionBookmark}
+              activeGDriveId={gdriveView}
+              describeGDrive={describeGDrive}
+              onSelectGDrive={handleSelectGDriveBookmark}
               dropTarget={internalDrag?.bookmarkFolder ?? null}
               open={bookmarksOpen}
               onOpenChange={setBookmarksOpen}
@@ -4033,8 +4394,13 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               }}
               onBookmarkPointerDown={(path, e) => {
                 const notionId = parseNotionBookmark(path);
+                const gdriveId = notionId ? null : parseGDriveBookmark(path);
                 startInternalDrag(
-                  notionId ? { kind: "notion-page", path, name: describeNotion(notionId).title } : { kind: "tree-file", path, name: fileBaseName(path) },
+                  notionId
+                    ? { kind: "notion-page", path, name: describeNotion(notionId).title }
+                    : gdriveId
+                      ? { kind: "gdrive-file", path, name: describeGDrive(gdriveId).title }
+                      : { kind: "tree-file", path, name: fileBaseName(path) },
                   e
                 );
               }}
@@ -4090,22 +4456,22 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                   >
                     <Inbox size={13} />
                   </button>}
-                  {plugins.notion && <button
+                  {(plugins.notion || plugins.gdrive) && <button
                     type="button"
                     className={`icon-btn nav-section-btn src-entry${sourcesOpen ? " is-active" : ""}`}
                     onClick={() => openSettings("sources")}
-                    title={notionConnected ? tr("Notion 设置 · 已连接") : tr("连接 Notion")}
-                    aria-label={notionConnected ? tr("Notion 设置 · 已连接") : tr("连接 Notion")}
+                    title={notionConnected || Boolean(gdriveSidebar?.connected) || isSourceConnected(gdriveStatus) ? tr("数据源设置 · 已连接") : tr("连接外部数据源")}
+                    aria-label={notionConnected || Boolean(gdriveSidebar?.connected) || isSourceConnected(gdriveStatus) ? tr("数据源设置 · 已连接") : tr("连接外部数据源")}
                     aria-haspopup="dialog"
                   >
                     <Plug size={13} />
-                    {notionConnected ? <span className="src-entry-dot" aria-hidden="true" /> : null}
+                    {notionConnected || Boolean(gdriveSidebar?.connected) || isSourceConnected(gdriveStatus) ? <span className="src-entry-dot" aria-hidden="true" /> : null}
                   </button>}
                 </div>
               </div>
               <FileTree
                 nodes={files}
-                activePath={activeFile}
+                activePath={overviewOpen || notionView || gdriveView ? "" : activeFile}
                 splitFiles={splitTreeFiles}
                 changedPaths={changedFileSet}
                 inlineCreate={inlineCreate}
@@ -4141,6 +4507,29 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 const key = notionBookmarkKey(node.id);
                 if (!key || !activeRootDir) return;
                 startInternalDrag({ kind: "notion-page", path: key, name: node.title?.trim() || tr("无标题") }, e);
+              }}
+            />}
+
+            {plugins.gdrive && <GDriveSidebarTree
+              state={gdriveSidebar}
+              activeId={gdriveView}
+              open={gdriveOpen}
+              onOpenChange={setGDriveOpen}
+              onOpenFile={handleOpenGDriveFile}
+              onExpand={handleExpandGDriveFolder}
+              onSync={handleSyncGDrive}
+              onOpenSettings={() => openSettings("sources")}
+              onPickFiles={() => void handlePickGDriveFiles()}
+              onOpenPicker={handleOpenGDriveMountPicker}
+              onUnmount={handleUnmountGDrive}
+              isBookmarked={activeRootDir ? isGDriveBookmarked : undefined}
+              onToggleBookmark={activeRootDir ? handleToggleGDriveTreeBookmark : undefined}
+              onImport={handleImportGDriveNode}
+              importBlockedReason={gdriveImportBlocked}
+              onRowPointerDown={(node, e) => {
+                const key = gdriveBookmarkKey(node.id);
+                if (!key || !activeRootDir) return;
+                startInternalDrag({ kind: "gdrive-file", path: key, name: node.title?.trim() || tr("无标题") }, e);
               }}
             />}
           </div>
@@ -4229,6 +4618,38 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                   {notionSidebar?.workspaceName ? <span className="breadcrumb-folder">{notionSidebar.workspaceName}</span> : null}
                 </div>
               </>
+            ) : gdriveView ? (
+              <>
+                <button type="button" className="icon-btn" onClick={() => setGDriveView(null)}
+                  aria-label={tr("返回文档")} title={tr("返回 {0}", activeFile || tr("工作区"))}>
+                  <ArrowLeft size={16} />
+                </button>
+                <span className="mode-badge gdrive">{tr("Google Drive · 只读")}</span>
+                {gdriveBookmarkTarget ? (
+                  <BookmarkToggle
+                    active={isGDriveBookmarked(gdriveView)}
+                    onToggle={(trigger) => {
+                      const added = toggleGDriveBookmark(gdriveView, gdriveBookmarkTarget.title);
+                      setFolderPicker(added ? { root: activeRootDir, path: gdriveBookmarkKey(gdriveView), anchor: anchorBelow(trigger) } : null);
+                    }}
+                  />
+                ) : null}
+                {folderPicker && folderPicker.root === activeRootDir && folderPicker.path === gdriveBookmarkKey(gdriveView) && isGDriveBookmarked(gdriveView) ? (
+                  <BookmarkFolderPicker
+                    root={folderPicker.root}
+                    path={folderPicker.path}
+                    folders={bookmarkFolders}
+                    anchor={folderPicker.anchor}
+                    heading={tr("已添加书签，选择文件夹")}
+                    onClose={() => setFolderPicker(null)}
+                    onChanged={() => setBookmarkVersion((v) => v + 1)}
+                  />
+                ) : null}
+                <div className="breadcrumb" title={gdriveSidebar?.nodes[gdriveView]?.title}>
+                  <strong>{gdriveSidebar?.nodes[gdriveView]?.title || gdriveLoaded?.title || tr("无标题")}</strong>
+                  {gdriveSidebar?.accountLabel ? <span className="breadcrumb-folder">{gdriveSidebar.accountLabel}</span> : null}
+                </div>
+              </>
             ) : overviewOpen ? (
               <>
                 <button type="button" className="icon-btn" onClick={() => setOverviewOpen(false)}
@@ -4292,7 +4713,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           </div>
 
           <div className="topbar-right">
-            {notionView ? (
+            {notionView || gdriveView ? (
               !sidebarOpen ? (
                 <UpdateButton
                   compact
@@ -4524,7 +4945,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
 
         {/* Smooth Grid-Animated Task / External Agent / Direct Main-Branch Warning Context Banner */}
         <div
-          style={overviewOpen || notionView ? { display: "none" } : undefined}
+          style={overviewOpen || notionView || gdriveView ? { display: "none" } : undefined}
           className={`context-banner-wrap ${
             (activeTask && activeCtx.kind === "task") || (activeCtx.kind === "main" && showMainInProgress)
               ? "open"
@@ -4619,6 +5040,27 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               onImport: (title, hasChildren) => openNotionImport({ id: notionView, kind: "page", title, hasChildren }),
             }}
           />
+        ) : gdriveView ? (
+          <GDriveFileView
+            key={`${gdriveScopeKey}:${gdriveView}`}
+            fileId={gdriveView}
+            sidebar={gdriveSidebar}
+            jump={gdriveJump}
+            onOpenFile={handleOpenGDriveFile}
+            onOpenExternalURL={handleOpenExternalURL}
+            onNotify={notify}
+            onLoaded={(file) => {
+              setGDriveLoaded({ id: file.id, title: file.title, kind: file.kind });
+              if (isGDriveBookmarked(file.id)) rememberGDriveTitle(file.id, file.title);
+            }}
+            importAction={{
+              blockedReason: gdriveImportBlocked,
+              onImport: (title, kind, extension) => {
+                const k = (kind === "folder" || kind === "doc" || kind === "sheet" || kind === "slide" ? kind : "file") as GDriveImportTarget["kind"];
+                openGDriveImport({ id: gdriveView, kind: k, title, extension });
+              },
+            }}
+          />
         ) : null}
         {/* Keep editor history, scroll and running conversations mounted behind the overview. */}
         {overviewOpen ? (
@@ -4646,7 +5088,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           className={`${bodyGridClass} ${splitState.split ? "is-split-mode" : ""} ${
             resizingRightPanel ? "is-resizing-right-panel" : ""
           }`}
-          style={overviewOpen || notionView ? { ...documentBodyStyle, display: "none" } : documentBodyStyle}
+          style={overviewOpen || notionView || gdriveView ? { ...documentBodyStyle, display: "none" } : documentBodyStyle}
         >
           <div
             ref={splitStageRef}
@@ -4929,6 +5371,16 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         busy={importingNotion}
         onClose={() => setNotionImportTarget(null)}
         onSubmit={(form, dir) => void handleSubmitNotionImport(form, dir)}
+      />
+
+      <GDriveImportDialog
+        target={gdriveImportTarget}
+        folders={gdriveImportFolders}
+        blockedReason={gdriveImportBlocked}
+        destination={gdriveImportDestination}
+        busy={importingGDrive}
+        onClose={() => setGDriveImportTarget(null)}
+        onSubmit={(form, dir) => void handleSubmitGDriveImport(form, dir)}
       />
 
       {/* Auxiliary Light-Dismiss Modals */}

@@ -18,6 +18,7 @@ interface SettingsPageProps {
   running: boolean;
   env: ProviderStatus | null;
   children: React.ReactNode;
+  gdriveChildren?: React.ReactNode;
   settings: Settings;
   onChange: (next: Settings) => void;
   defaultAppStatus?: DefaultAppStatus | null;
@@ -162,6 +163,7 @@ export function SettingsPage({
   running,
   env,
   children,
+  gdriveChildren,
 }: SettingsPageProps) {
   useLocale();
   const defaultAppLabelId = useId();
@@ -302,6 +304,16 @@ export function SettingsPage({
                 />
               </section>
               {plugins.notion && children}
+              <section>
+                <Toggle
+                  label="Google Drive"
+                  checked={plugins.gdrive}
+                  disabled={busy}
+                  hint={tr("关闭会暂停同步并隐藏文件，保留登录信息和本地缓存。")}
+                  onToggle={() => onPlugins({ ...plugins, gdrive: !plugins.gdrive })}
+                />
+              </section>
+              {plugins.gdrive && gdriveChildren}
             </>
           )}
           {section === "ai" && (

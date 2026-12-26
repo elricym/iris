@@ -19,8 +19,10 @@ import (
 	"iris/internal/agent"
 	"iris/internal/assetserver"
 	"iris/internal/datasource"
+	"iris/internal/datasource/gdrive"
 	"iris/internal/datasource/notion"
 	"iris/internal/fileassoc"
+	"iris/internal/gdriveimport"
 	"iris/internal/gitcli"
 	"iris/internal/i18n"
 	"iris/internal/notionimport"
@@ -40,6 +42,9 @@ var FileOpened = mygo.NewEvent[string]("file:opened")
 // NotionSync streams Notion sidebar sync transitions and cache updates (with the resulting state).
 var NotionSync = mygo.NewEvent[datasource.NotionSyncEvent]("notion:sync")
 
+// GDriveSync streams Google Drive sidebar sync transitions and cache updates (with the resulting state).
+var GDriveSync = mygo.NewEvent[datasource.GDriveSyncEvent]("gdrive:sync")
+
 // DefaultAppChanged notifies the frontend when macOS default Markdown app status changes from the native menu.
 var DefaultAppChanged = mygo.NewEvent[fileassoc.DefaultAppChangeEvent]("default-app:changed")
 
@@ -50,10 +55,13 @@ type AppService struct {
 	wm       *workspace.Manager
 	runner   *agent.Runner
 	upd      *updater.Manager
-	// sources routes external data source calls (Notion) under appCtx.
+	// sources routes external data source calls (Notion, Google Drive) under appCtx.
 	sources *datasource.Manager
 	// notion mirrors the connected Notion workspace read-only for the sidebar.
 	notion *notion.Library
+	// gdriveProvider and gdrive mirror authorized Google Drive files read-only for the sidebar.
+	gdriveProvider *gdrive.Provider
+	gdrive         *gdrive.Library
 
 	appCtx    context.Context
 	appCancel context.CancelFunc
@@ -81,11 +89,34 @@ func newAppService() (*AppService, error) {
 		appCtx:    appCtx,
 		appCancel: appCancel,
 	}
-	svc.sources, svc.notion, err = newSourceManager(appCtx, func(ev datasource.NotionSyncEvent) {
-		if win := svc.getWindow(); win != nil {
-			_ = NotionSync.Emit(win, ev)
-		}
-	})
+	svc.sources, svc.notion, svc.gdriveProvider, svc.gdrive, err = newSourceManager(
+		appCtx,
+		func(ev datasource.NotionSyncEvent) {
+			if win := svc.getWindow(); win != nil {
+				_ = NotionSync.Emit(win, ev)
+			}
+		},
+		func(ev datasource.GDriveSyncEvent) {
+			if win := svc.getWindow(); win != nil {
+				_ = GDriveSync.Emit(win, ev)
+			}
+		},
+		func(rootDir, relPath string) (string, error) {
+			srv, err := svc.ensureAssetServer()
+			if err != nil {
+				return "", err
+			}
+			return srv.URLFor(rootDir, relPath)
+		},
+		func(scopeDir string) {
+			svc.assetMu.RLock()
+			srv := svc.assets
+			svc.assetMu.RUnlock()
+			if srv != nil {
+				srv.UnregisterRoot(scopeDir)
+			}
+		},
+	)
 	if err != nil {
 		appCancel()
 		return nil, err
@@ -100,23 +131,42 @@ func newAppService() (*AppService, error) {
 	return svc, nil
 }
 
-// newSourceManager registers the external data source providers and the
-// Notion sidebar library. OAuth consent pages open through the same external
+// newSourceManager registers the external data source providers and their
+// sidebar libraries. OAuth consent pages open through the same external
 // browser helper as links.
-func newSourceManager(appCtx context.Context, onNotionSync func(datasource.NotionSyncEvent)) (*datasource.Manager, *notion.Library, error) {
+func newSourceManager(
+	appCtx context.Context,
+	onNotionSync func(datasource.NotionSyncEvent),
+	onGDriveSync func(datasource.GDriveSyncEvent),
+	assetURL func(rootDir, relPath string) (string, error),
+	onScopeDropped func(scopeDir string),
+) (*datasource.Manager, *notion.Library, *gdrive.Provider, *gdrive.Library, error) {
 	reg := datasource.NewRegistry()
+	openBrowser := func(_ context.Context, authURL string) error {
+		return openExternalURL(authURL)
+	}
 	np := notion.New(notion.Options{OpenStore: openDesktopCredentialStore})
 	if err := reg.Register(np); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	lib, err := notion.NewLibrary(appCtx, np, notion.LibraryOptions{OnChange: onNotionSync})
+	nlib, err := notion.NewLibrary(appCtx, np, notion.LibraryOptions{OnChange: onNotionSync})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	mgr := datasource.NewManager(appCtx, reg, func(_ context.Context, authURL string) error {
-		return openExternalURL(authURL)
+	gp := gdrive.New(gdrive.Options{OpenStore: openDesktopCredentialStore, OpenBrowser: openBrowser})
+	if err := reg.Register(gp); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	glib, err := gdrive.NewLibrary(appCtx, gp, gdrive.LibraryOptions{
+		OnChange:       onGDriveSync,
+		AssetURL:       assetURL,
+		OnScopeDropped: onScopeDropped,
 	})
-	return mgr, lib, nil
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	mgr := datasource.NewManager(appCtx, reg, openBrowser)
+	return mgr, nlib, gp, glib, nil
 }
 
 // desktopStoreOptions picks the credential store: the private file store under
@@ -289,25 +339,42 @@ func (s *AppService) SearchFiles(rootDir, query string) ([]workspace.SearchHit, 
 	return s.wm.SearchFiles(rootDir, query)
 }
 
-// SearchAll is the global search: files inside rootDir ("" for none) together with the
-// mounted Notion pages from the local cache (titles, breadcrumbs and cached page text), ranked
-// as one list. Notion hits carry source "notion", the page id in sourceId and the breadcrumb
+// SearchAll is the global search: files inside rootDir ("" for none) together with
+// mounted external documents (Notion pages and Google Drive files) from their local
+// caches (titles, breadcrumbs and cached text), ranked as one list. External hits
+// carry source ("notion" | "gdrive"), the remote id in sourceId and the breadcrumb
 // as path. Not connected or nothing mounted leaves the local results unchanged.
 func (s *AppService) SearchAll(ctx context.Context, rootDir, query string) ([]workspace.SearchHit, error) {
-	lib := s.notion
-	if !s.enabledPlugins().notion {
-		lib = nil
+	p := s.enabledPlugins()
+	var nlib *notion.Library
+	if p.notion {
+		nlib = s.notion
 	}
-	docs, current := notionSearchDocs(ctx, lib)
+	var glib *gdrive.Library
+	if p.gdrive {
+		glib = s.gdrive
+	}
+	ndocs, nCurrent := notionSearchDocs(ctx, nlib)
+	gdocs, gCurrent := gdriveSearchDocs(ctx, glib)
+	docs := make([]workspace.ExternalDoc, 0, len(ndocs)+len(gdocs))
+	docs = append(docs, ndocs...)
+	docs = append(docs, gdocs...)
+
 	hits, err := s.wm.SearchAll(rootDir, docs, query)
 	if err != nil {
 		return nil, err
 	}
-	return dropStaleNotionHits(hits, len(docs) > 0 && (!s.enabledPlugins().notion || !current())), nil
+	after := s.enabledPlugins()
+	hits = dropStaleSourceHits(hits, notionSearchSource, len(ndocs) > 0 && (!after.notion || !nCurrent()))
+	hits = dropStaleSourceHits(hits, gdriveSearchSource, len(gdocs) > 0 && (!after.gdrive || !gCurrent()))
+	return hits, nil
 }
 
-// notionSearchSource tags Notion hits of the global search.
-const notionSearchSource = "notion"
+// External search source tags.
+const (
+	notionSearchSource = "notion"
+	gdriveSearchSource = "gdrive"
+)
 
 // notionSearchDocs adapts the mounted Notion pages for workspace.SearchAll; current reports
 // whether the connection they were listed under is still the active one.
@@ -329,19 +396,43 @@ func notionSearchDocs(ctx context.Context, lib *notion.Library) ([]workspace.Ext
 	return docs, current
 }
 
-// dropStaleNotionHits removes every Notion hit when the connection changed during the search,
-// so pages of a previous account never show up.
-func dropStaleNotionHits(hits []workspace.SearchHit, stale bool) []workspace.SearchHit {
+// gdriveSearchDocs adapts the mounted Google Drive files for workspace.SearchAll.
+func gdriveSearchDocs(ctx context.Context, lib *gdrive.Library) ([]workspace.ExternalDoc, func() bool) {
+	if lib == nil {
+		return nil, func() bool { return true }
+	}
+	files, current := lib.SearchDocs(ctx)
+	docs := make([]workspace.ExternalDoc, 0, len(files))
+	for _, f := range files {
+		docs = append(docs, workspace.ExternalDoc{
+			Source: gdriveSearchSource,
+			ID:     f.ID,
+			Name:   f.Title,
+			Dir:    strings.Join(f.Path, "/"),
+			Load:   f.Load,
+		})
+	}
+	return docs, current
+}
+
+// dropStaleSourceHits removes every hit from source when its connection changed
+// during the search, so documents of a previous account never show up.
+func dropStaleSourceHits(hits []workspace.SearchHit, source string, stale bool) []workspace.SearchHit {
 	if !stale {
 		return hits
 	}
 	out := hits[:0]
 	for _, h := range hits {
-		if h.Source != notionSearchSource {
+		if h.Source != source {
 			out = append(out, h)
 		}
 	}
 	return out
+}
+
+// dropStaleNotionHits is kept as a helper wrapper for existing tests.
+func dropStaleNotionHits(hits []workspace.SearchHit, stale bool) []workspace.SearchHit {
+	return dropStaleSourceHits(hits, notionSearchSource, stale)
 }
 
 // ResolveWikiLink resolves [[Target]] links to a file path inside rootDir.
@@ -748,39 +839,58 @@ func (s *AppService) StopAgentSession(sessionKey string) bool {
 	return s.runner.Stop(sessionKey, "session")
 }
 
-// GetSourceAuthStatus reports whether an external data source (e.g. "notion") is connected,
+// GetSourceAuthStatus reports whether an external data source (e.g. "notion", "gdrive") is connected,
 // through which driver, and what that driver can and cannot do. Credentials are never returned.
 func (s *AppService) GetSourceAuthStatus(ctx context.Context, provider string) (datasource.AuthInfo, error) {
-	if provider != notion.ProviderID || !s.enabledPlugins().notion {
+	if !s.sourcePluginEnabled(provider) {
 		return datasource.AuthInfo{}, errPluginDisabled
 	}
 	return s.sources.AuthStatus(ctx, provider)
 }
 
-// ConnectSource connects an external data source. mode "mcp-oauth" opens the browser sign-in
-// and waits for it (CancelSourceAuth stops it); mode "rest-token" validates and stores token
-// in the Keychain. The token is never logged or returned.
+// ConnectSource connects an external data source. mode "mcp-oauth" / "google-picker" / "google-oauth"
+// opens the browser sign-in and waits for it (CancelSourceAuth stops it); mode "rest-token"
+// validates and stores token securely. Tokens are never logged or returned.
 func (s *AppService) ConnectSource(ctx context.Context, provider, mode, token string) (datasource.AuthInfo, error) {
-	if provider != notion.ProviderID || !s.enabledPlugins().notion {
+	if !s.sourcePluginEnabled(provider) {
 		return datasource.AuthInfo{}, errPluginDisabled
 	}
 	info, err := s.sources.Connect(ctx, provider, mode, token)
-	if err == nil && provider == notion.ProviderID && s.notion != nil {
-		// Adopt the new account's cache and sync it right away.
-		go s.notion.OnConnected()
+	if err == nil {
+		switch provider {
+		case notion.ProviderID:
+			if s.notion != nil {
+				// Adopt the new account's cache and sync it right away.
+				go s.notion.OnConnected()
+			}
+		case gdrive.ProviderID:
+			if s.gdrive != nil {
+				// Adopt the new account's cache, mount OnePick files, and sync.
+				go s.gdrive.OnConnected()
+			}
+		}
 	}
 	return info, err
 }
 
 // DisconnectSource revokes (where supported) and deletes the source's stored credentials.
-// For Notion it also stops the background sync and deletes the local page cache.
+// It also stops the background sync and deletes the local page/blob cache.
 func (s *AppService) DisconnectSource(ctx context.Context, provider string) (datasource.DisconnectResult, error) {
-	if provider != notion.ProviderID || !s.enabledPlugins().notion {
+	if !s.sourcePluginEnabled(provider) {
 		return datasource.DisconnectResult{}, errPluginDisabled
 	}
 	res, err := s.sources.Disconnect(ctx, provider)
-	if err == nil && provider == notion.ProviderID && s.notion != nil {
-		s.notion.OnDisconnected()
+	if err == nil {
+		switch provider {
+		case notion.ProviderID:
+			if s.notion != nil {
+				s.notion.OnDisconnected()
+			}
+		case gdrive.ProviderID:
+			if s.gdrive != nil {
+				s.gdrive.OnDisconnected()
+			}
+		}
 	}
 	return res, err
 }
@@ -790,10 +900,10 @@ func (s *AppService) CancelSourceAuth(provider string) bool {
 	return s.sources.CancelAuth(provider)
 }
 
-// SearchRemoteSource searches pages and databases of a connected source. A newer search
+// SearchRemoteSource searches items of a connected source. A newer search
 // for the same source cancels this one.
 func (s *AppService) SearchRemoteSource(ctx context.Context, provider, query string) ([]datasource.RemoteItem, error) {
-	if provider != notion.ProviderID || !s.enabledPlugins().notion {
+	if !s.sourcePluginEnabled(provider) {
 		return nil, errPluginDisabled
 	}
 	return s.sources.Search(ctx, provider, query)
@@ -802,7 +912,7 @@ func (s *AppService) SearchRemoteSource(ctx context.Context, provider, query str
 // InspectRemoteTree previews the subtree under rootID (an id or link) down to maxDepth levels
 // (default 6, at most 150 nodes), reporting truncation and inaccessible nodes.
 func (s *AppService) InspectRemoteTree(ctx context.Context, provider, rootID string, maxDepth int) (datasource.RemoteTree, error) {
-	if provider != notion.ProviderID || !s.enabledPlugins().notion {
+	if !s.sourcePluginEnabled(provider) {
 		return datasource.RemoteTree{}, errPluginDisabled
 	}
 	return s.sources.InspectTree(ctx, provider, rootID, maxDepth)
@@ -899,6 +1009,135 @@ func (s notionImportSource) Fetch(ctx context.Context, id string) (notionimport.
 	out := notionimport.Node{ID: n.ID, Title: n.Title, Kind: n.Kind, URL: n.URL, Markdown: n.Markdown, Truncated: n.Truncated}
 	for _, c := range n.Children {
 		out.Children = append(out.Children, notionimport.Ref{ID: c.ID, Kind: c.Kind, Title: c.Title})
+	}
+	return out, nil
+}
+
+// ---- Google Drive bindings ----
+
+// GetGDriveOAuthClientStatus reports whether a Google Desktop OAuth client is configured
+// (built-in, env, or custom) without ever returning secrets.
+func (s *AppService) GetGDriveOAuthClientStatus(ctx context.Context) (datasource.GDriveOAuthClientStatus, error) {
+	if !s.enabledPlugins().gdrive {
+		return datasource.GDriveOAuthClientStatus{}, errPluginDisabled
+	}
+	return s.gdriveProvider.OAuthClientStatus(ctx)
+}
+
+// ConfigureGDriveOAuthClient saves a custom Google Desktop OAuth client from credentials.json
+// or explicit Client ID + Client Secret into the private credential store.
+func (s *AppService) ConfigureGDriveOAuthClient(ctx context.Context, rawJSON, clientID, clientSecret string) (datasource.GDriveOAuthClientStatus, error) {
+	if !s.enabledPlugins().gdrive {
+		return datasource.GDriveOAuthClientStatus{}, errPluginDisabled
+	}
+	return s.gdriveProvider.ConfigureOAuthClient(ctx, rawJSON, clientID, clientSecret)
+}
+
+// ClearGDriveOAuthClient deletes any user-configured custom Google OAuth client.
+func (s *AppService) ClearGDriveOAuthClient(ctx context.Context) (datasource.GDriveOAuthClientStatus, error) {
+	if !s.enabledPlugins().gdrive {
+		return datasource.GDriveOAuthClientStatus{}, errPluginDisabled
+	}
+	return s.gdriveProvider.ClearOAuthClient(ctx)
+}
+
+// PickGDriveFiles opens Google's Desktop OnePick OAuth flow in the browser to authorize and
+// mount additional files additively into the Google Drive sidebar.
+func (s *AppService) PickGDriveFiles(ctx context.Context) (datasource.GDriveSidebarState, error) {
+	if !s.enabledPlugins().gdrive {
+		return datasource.GDriveSidebarState{}, errPluginDisabled
+	}
+	ids, err := s.gdriveProvider.PickFiles(ctx)
+	if err != nil {
+		return datasource.GDriveSidebarState{}, err
+	}
+	return s.gdrive.AddPickedMounts(ctx, ids)
+}
+
+// GetGDriveSidebarState returns the Google Drive sidebar tree from local cache (no network).
+func (s *AppService) GetGDriveSidebarState(ctx context.Context) (datasource.GDriveSidebarState, error) {
+	if !s.enabledPlugins().gdrive {
+		return datasource.GDriveSidebarState{}, errPluginDisabled
+	}
+	return s.gdrive.State(ctx)
+}
+
+// ExpandGDriveFolder loads a folder's immediate children once and caches them locally.
+func (s *AppService) ExpandGDriveFolder(ctx context.Context, folderID string) (datasource.GDriveSidebarState, error) {
+	if !s.enabledPlugins().gdrive {
+		return datasource.GDriveSidebarState{}, errPluginDisabled
+	}
+	return s.gdrive.Expand(ctx, folderID)
+}
+
+// ReadGDriveFile returns a Google Drive file for the read-only viewer (Markdown, CSV, code,
+// or a loopback assetserver URL for PDF/Slides/images/media/HTML).
+func (s *AppService) ReadGDriveFile(ctx context.Context, fileID string, forceRefresh bool) (datasource.GDriveFile, error) {
+	if !s.enabledPlugins().gdrive {
+		return datasource.GDriveFile{}, errPluginDisabled
+	}
+	return s.gdrive.Read(ctx, fileID, forceRefresh)
+}
+
+// SyncGDriveNow runs an incremental Google Drive sync now via Changes API and returns the state.
+func (s *AppService) SyncGDriveNow(ctx context.Context) (datasource.GDriveSidebarState, error) {
+	if !s.enabledPlugins().gdrive {
+		return datasource.GDriveSidebarState{}, errPluginDisabled
+	}
+	return s.gdrive.SyncNow(ctx)
+}
+
+// SetGDriveMounts replaces the mounted Google Drive files/folders in the sidebar.
+func (s *AppService) SetGDriveMounts(ctx context.Context, mounts []datasource.GDriveMount) (datasource.GDriveSidebarState, error) {
+	if !s.enabledPlugins().gdrive {
+		return datasource.GDriveSidebarState{}, errPluginDisabled
+	}
+	return s.gdrive.SetMounts(ctx, mounts)
+}
+
+// BrowseGDrive lists Google Drive files, folders, or shared drives for the mount picker.
+func (s *AppService) BrowseGDrive(ctx context.Context, browseScope, parentID, query, mimeFilter string) ([]datasource.GDriveBrowseItem, error) {
+	if !s.enabledPlugins().gdrive {
+		return nil, errPluginDisabled
+	}
+	return s.gdrive.Browse(ctx, browseScope, parentID, query, mimeFilter)
+}
+
+// ImportGDriveToRepo imports a Google Drive file or folder into rootDir atomically.
+func (s *AppService) ImportGDriveToRepo(ctx context.Context, rootDir string, req gdriveimport.GDriveImportRequest) (gdriveimport.GDriveImportResult, error) {
+	if !s.enabledPlugins().gdrive {
+		return gdriveimport.GDriveImportResult{}, errPluginDisabled
+	}
+	if s.gdrive == nil {
+		return gdriveimport.GDriveImportResult{}, errors.New(i18n.T("Google Drive 未连接"))
+	}
+	return gdriveimport.Import(ctx, gdriveImportSource{s.gdrive}, rootDir, req, gdriveimport.Options{})
+}
+
+type gdriveImportSource struct{ lib *gdrive.Library }
+
+func (s gdriveImportSource) Fetch(ctx context.Context, id string) (gdriveimport.Node, error) {
+	n, err := s.lib.ExportNode(ctx, id)
+	if err != nil {
+		if gdrive.IsInaccessible(err) {
+			return gdriveimport.Node{}, fmt.Errorf("%w: %w", gdriveimport.ErrInaccessible, err)
+		}
+		return gdriveimport.Node{}, err
+	}
+	out := gdriveimport.Node{
+		ID:         n.ID,
+		Title:      n.Title,
+		Kind:       n.Kind,
+		MimeType:   n.MimeType,
+		URL:        n.URL,
+		Extension:  n.Extension,
+		IsMarkdown: n.IsMarkdown,
+		Markdown:   n.Markdown,
+		RawBytes:   n.RawBytes,
+		Truncated:  n.Truncated,
+	}
+	for _, c := range n.Children {
+		out.Children = append(out.Children, gdriveimport.Ref{ID: c.ID, Kind: c.Kind, Title: c.Title})
 	}
 	return out, nil
 }

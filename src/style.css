@@ -8162,6 +8162,231 @@ html.is-file-dragging * {
   opacity: 1;
 }
 
+/* Google Drive external source accents & layout helpers */
+.gdrive-mark {
+  background: color-mix(in srgb, #1a73e8 14%, transparent);
+  color: #1a73e8;
+}
+[data-theme="dark"] .gdrive-mark {
+  background: color-mix(in srgb, #8ab4f8 18%, transparent);
+  color: #8ab4f8;
+}
+.mode-badge.gdrive {
+  background: color-mix(in srgb, #1a73e8 12%, transparent);
+  color: #1a73e8;
+}
+[data-theme="dark"] .mode-badge.gdrive {
+  background: color-mix(in srgb, #8ab4f8 16%, transparent);
+  color: #8ab4f8;
+}
+.gdrive-connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.gdrive-json-input {
+  width: 100%;
+  min-height: 68px;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.gdrive-client-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gdrive-picker-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gdrive-picker-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  align-self: flex-start;
+}
+.gdrive-breadcrumb {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.gdrive-unsupported-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  max-width: 420px;
+  margin: 48px auto;
+  padding: 28px 24px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+.gdrive-unsupported-card h3 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--text-primary);
+}
+.gdrive-unsupported-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.mount-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: min(560px, 84vw);
+}
+.mount-picker-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mount-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.mount-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+.mount-search-input {
+  width: 100%;
+  padding-left: 30px;
+}
+.mount-type-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mount-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 300px;
+  min-height: 160px;
+  padding: 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  overflow-y: auto;
+}
+.mount-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--radius-sm);
+}
+.mount-row:hover {
+  background: var(--bg-hover);
+}
+.mount-row-check {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.mount-checkbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  color: var(--accent-text);
+}
+.mount-checkbox.is-checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.mount-row-icon {
+  display: inline-flex;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.mount-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mount-selected-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+}
+.mount-selected-label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.mount-selected-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 76px;
+  overflow-y: auto;
+}
+.mount-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.mount-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.mount-chip-remove:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
 /* ==========================================================================
    In-file find bar (Cmd+F) and match highlights
    ========================================================================== */
@@ -8418,4 +8643,3 @@ html.is-file-dragging * {
   background-color: var(--find-current-bg);
   color: var(--find-current-text);
 }
-
