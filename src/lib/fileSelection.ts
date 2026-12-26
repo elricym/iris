@@ -85,6 +85,44 @@ export function visibleTreeFiles(nodes: FileNode[], isOpen: (dirPath: string) =>
   return out;
 }
 
+export interface SelectionJoin {
+  /** The row right above is selected too. */
+  above: boolean;
+  /** The row right below is selected too. */
+  below: boolean;
+}
+
+/**
+ * Which selected files touch another selected file on screen, so a run of them
+ * reads as one block. Folder rows (open or collapsed) end a run; leaving an
+ * open folder for the file below it does not.
+ */
+export function selectionJoins(
+  nodes: FileNode[],
+  isOpen: (dirPath: string) => boolean,
+  selected: ReadonlySet<string>
+): Map<string, SelectionJoin> {
+  const joins = new Map<string, SelectionJoin>();
+  let prev: SelectionJoin | null = null;
+  const walk = (items: FileNode[]) => {
+    for (const n of items) {
+      if (n.isDir) {
+        prev = null;
+        if (n.children && isOpen(n.path)) walk(n.children);
+      } else if (selected.has(n.path)) {
+        const join: SelectionJoin = { above: prev !== null, below: false };
+        if (prev) prev.below = true;
+        joins.set(n.path, join);
+        prev = join;
+      } else {
+        prev = null;
+      }
+    }
+  };
+  walk(nodes);
+  return joins;
+}
+
 /** Deduplicates paths and puts them in tree order; paths not in the tree are dropped. */
 export function inTreeOrder(paths: Iterable<string>, order: readonly string[]): string[] {
   const wanted = new Set(paths);

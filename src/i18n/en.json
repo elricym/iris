@@ -1007,9 +1007,6 @@
   "— 共 {0} 篇 · 已读完 —": "— End of {0} {0:document|documents} —",
   "{0}（连贯阅读中，⌘ 单击取消选中）": "{0} (in continuous reading; ⌘-click to deselect)",
   "{0}（拖至任一分栏可并排查看；⌘ / Shift 单击多选连贯阅读）": "{0} (drag to either pane to compare; ⌘ or Shift-click to read several together)",
-  "已选 {0} 篇 · 连贯阅读": "{0} selected · Continuous reading",
-  "清空多选 (Esc)": "Clear selection (Esc)",
-  "清空多选": "Clear selection",
   "连贯阅读此目录": "Read folder continuously",
   "收起路径列表": "Hide paths",
   "查看路径列表": "Show paths",
@@ -1154,5 +1151,16 @@
   "选择要挂载的 Google Drive 内容…": "Choose Google Drive items to mount…",
   "递归导入子文件夹": "Import subfolders recursively",
   "重新登录并选择文件": "Sign in again & pick files",
-  "需要已获批 drive.readonly 权限或自建 Google Cloud 客户端，支持全盘搜索与整文件夹挂载": "Requires an approved drive.readonly client or your own Google Cloud client for full-drive search and folder mounting"
+  "需要已获批 drive.readonly 权限或自建 Google Cloud 客户端，支持全盘搜索与整文件夹挂载": "Requires an approved drive.readonly client or your own Google Cloud client for full-drive search and folder mounting",
+  "无结果": "No results",
+  "在当前文档中查找": "Find in current document",
+  "在文档中查找…": "Find in document…",
+  "查找文本": "Find text",
+  "区分大小写": "Match case",
+  "上一个匹配": "Previous match",
+  "上一个匹配 (⇧↩)": "Previous match (⇧↩)",
+  "下一个匹配": "Next match",
+  "下一个匹配 (↩)": "Next match (↩)",
+  "关闭查找": "Close find",
+  "关闭查找 (Esc)": "Close find (Esc)"
 }

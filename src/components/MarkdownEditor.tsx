@@ -22,7 +22,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
-import { searchKeymap } from "@codemirror/search";
+import { cmFindExtension, createCmFindTarget, editorSearchKeymap } from "../lib/cmFind";
 import {
   extractOutline,
   slugifyHeading,
@@ -854,6 +854,11 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
       }
     };
 
+    const findTargetRef = useRef<ReturnType<typeof createCmFindTarget> | null>(null);
+    if (!findTargetRef.current) {
+      findTargetRef.current = createCmFindTarget(() => viewRef.current);
+    }
+
     useImperativeHandle(ref, () => ({
       getScrollAnchor() {
         const view = viewRef.current;
@@ -886,6 +891,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
         if (!el || el.scrollHeight <= el.clientHeight) return;
         el.scrollTop = Math.max(0, Math.min(1, ratio)) * (el.scrollHeight - el.clientHeight);
       },
+      find: findTargetRef.current ?? undefined,
     }));
 
     // A layout effect: the editor is created, scrolled and focused before the
@@ -951,7 +957,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
           language,
           history(),
           saveKeymap,
-          keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+          keymap.of([...defaultKeymap, ...historyKeymap, ...editorSearchKeymap, indentWithTab]),
           keymap.of([{
             key: "Escape",
             run: (view) => {
@@ -966,6 +972,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
           frontmatterField,
           livePreviewPlugin,
           annotationLayer,
+          cmFindExtension(),
           linkClickHandler,
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !update.transactions.some((tr) => tr.annotation(Transaction.remote))) {

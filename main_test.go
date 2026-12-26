@@ -67,6 +67,32 @@ func TestShouldInterceptNavigation(t *testing.T) {
 	}
 }
 
+// Preview URLs carry the asset server's token, so they never leave the app.
+func TestOpenExternalURLRefusesAssetURLs(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "page.html"), []byte("<p>hi</p>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	svc := &AppService{}
+	if svc.isAssetURL("http://127.0.0.1:3000/") {
+		t.Fatal("no URL is an asset URL before the server starts")
+	}
+	raw, err := svc.GetFileURL(root, "page.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Asserted first, so a regression fails here instead of opening a browser.
+	if !svc.isAssetURL(raw) {
+		t.Fatalf("isAssetURL(%q) = false", raw)
+	}
+	if err := svc.OpenExternalURL(raw); err == nil {
+		t.Fatal("OpenExternalURL opened a local preview URL")
+	}
+	if svc.isAssetURL("https://example.com/") {
+		t.Fatal("ordinary links must stay openable")
+	}
+}
+
 func TestIngestTitle(t *testing.T) {
 	cases := []struct {
 		in   workspace.IngestInput

@@ -120,6 +120,7 @@ import { InboxCapture, type InboxCaptureHandle, type InboxJob } from "./componen
 import { NotionSettings, NOTION, isSourceConnected } from "./components/NotionSettings";
 import { NotionSidebarTree } from "./components/NotionSidebarTree";
 import { NotionPageView } from "./components/NotionPageView";
+import type { DocumentFindHandle } from "./components/DocumentFindBar";
 import { NotionMountPicker } from "./components/NotionMountPicker";
 import { NotionImportDialog } from "./components/NotionImportDialog";
 import { describeNotionBookmark, notionBookmarkKey, notionBookmarkProblem, notionTopbarBookmark, parseNotionBookmark, type LoadedNotionPage } from "./lib/notionBookmarks";
@@ -426,6 +427,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   // A Notion page or Google Drive file open in the main pane (read-only); like the overview
   // they sit above the documents, which stay mounted behind them.
   const [notionView, setNotionView] = useState<string | null>(null);
+  const notionViewRef = useRef<DocumentFindHandle | null>(null);
   // The page NotionPageView last loaded: the top bar's bookmark uses its title and kind.
   const [notionLoaded, setNotionLoaded] = useState<LoadedNotionPage | null>(null);
   const [gdriveView, setGDriveView] = useState<string | null>(null);
@@ -1161,7 +1163,14 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     [revealRightTab]
   );
 
-  // Global keyboard shortcuts (Cmd+K search, Cmd+N new file, Cmd+\ sidebar, Cmd+Shift+\ split view, Cmd+I AI Edit panel, Cmd+Shift+G worktree tracker, Cmd+W hide window on macOS)
+  const getActiveFindHandle = useCallback((): DocumentFindHandle | null => {
+    if (notionView) return notionViewRef.current;
+    if (!repo || overviewOpen) return null;
+    if (continuousActive) return continuousRef.current;
+    return getActivePaneRef();
+  }, [continuousActive, getActivePaneRef, notionView, overviewOpen, repo]);
+
+  // Global keyboard shortcuts (Cmd+F in-file find, Cmd+K search, Cmd+N new file, Cmd+\ sidebar, Cmd+Shift+\ split view, Cmd+I AI Edit panel, Cmd+Shift+G worktree tracker, Cmd+W hide window on macOS)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (document.querySelector("dialog[open]")) return;
@@ -1169,6 +1178,25 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         e.preventDefault();
         openSettings("appearance");
         return;
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
+        const target = getActiveFindHandle();
+        if (target) {
+          e.preventDefault();
+          target.openFind();
+        }
+        return;
+      }
+      if (
+        ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "g") ||
+        (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === "F3")
+      ) {
+        const target = getActiveFindHandle();
+        if (target?.isFindOpen()) {
+          e.preventDefault();
+          target.findStep(e.shiftKey ? -1 : 1);
+          return;
+        }
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -1214,7 +1242,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [openSettings, plugins.ai, activeCtx, overviewOpen, activeFile, flushSave, handleToggleSplit, notionSearchable, gdriveSearchable, repo, revealRightTab, startInlineCreate, switchContext]);
+  }, [openSettings, plugins.ai, activeCtx, overviewOpen, activeFile, flushSave, getActiveFindHandle, handleToggleSplit, notionSearchable, gdriveSearchable, repo, revealRightTab, startInlineCreate, switchContext]);
 
   const openRightTab = (tab: RightPanelTab) => {
     if (rightPanelOpen && rightPanelTab === tab) {
@@ -2087,6 +2115,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       if (document.querySelector("dialog[open], .selection-box, .tree-context-menu")) return;
+      if (continuousRef.current?.closeFind()) {
+        e.preventDefault();
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (target?.closest?.("input, textarea, select, [contenteditable=''], [contenteditable='true'], .cm-editor")) return;
       e.preventDefault();
@@ -3997,6 +4029,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         {notionView ? (
           <div className="welcome-notion-reader">
             <NotionPageView
+              ref={notionViewRef}
               key={`${notionScopeKey}:${notionView}`}
               pageId={notionView}
               sidebar={notionSidebar}
@@ -4451,7 +4484,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 onRevealInFinder={handleRevealTreePath}
                 selectedPaths={selectedFiles}
                 onMultiSelect={handleTreeMultiSelect}
-                onClearSelection={handleClearTreeSelection}
                 onReadFolder={handleReadFolder}
               />
             </div>
@@ -4991,6 +5023,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
 
         {notionView ? (
           <NotionPageView
+            ref={notionViewRef}
             key={`${notionScopeKey}:${notionView}`}
             pageId={notionView}
             sidebar={notionSidebar}
@@ -5102,6 +5135,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 filePath={splitState.leftFile}
                 editRoot={editRoot}
                 isActive={!splitState.split || activePaneSide === "left"}
+                visible={!overviewOpen && !notionView && !continuousActive}
                 showHeader={splitState.split}
                 isModified={Boolean(splitState.leftFile && changedFileSet.has(splitState.leftFile))}
                 siblingFile={splitState.split ? splitState.rightFile : undefined}
@@ -5160,6 +5194,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                     filePath={splitState.rightFile}
                     editRoot={editRoot}
                     isActive={activePaneSide === "right"}
+                    visible={!overviewOpen && !notionView && !continuousActive}
                     showHeader
                     isModified={Boolean(splitState.rightFile && changedFileSet.has(splitState.rightFile))}
                     siblingFile={splitState.leftFile}
