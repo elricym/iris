@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { reading, type BookmarkFolder } from "../lib/reading";
 import { parseNotionBookmark, type NotionBookmarkInfo } from "../lib/notionBookmarks";
+import { parseGDriveBookmark, type GDriveBookmarkInfo } from "../lib/gdriveBookmarks";
 import { anchorBelow, BookmarkFolderPicker, BookmarkMenu, FolderNameInput, type MenuAnchor } from "./BookmarkFolderPicker";
 
 /** Marks a drop area. The value is the folder name, or "" for unfiled. */
@@ -39,13 +40,30 @@ interface BookmarkSectionProps {
   describeNotion?: (id: string) => NotionBookmarkInfo;
   /** Opens a Notion bookmark. */
   onSelectNotion?: (id: string) => void;
+  /** The Google Drive file open in the main pane (its bookmark is highlighted). */
+  activeGDriveId?: string | null;
+  /** Title and availability of a Google Drive bookmark (`gdrive:<id>`). */
+  describeGDrive?: (id: string) => GDriveBookmarkInfo;
+  /** Opens a Google Drive bookmark. */
+  onSelectGDrive?: (id: string) => void;
 }
 
-/** Opens a bookmark: a Notion page (`notion:<id>`) in the Notion reader, anything else as a file. */
-export function openBookmark(path: string, handlers: { onSelect: (path: string) => void; onSelectNotion?: (id: string) => void }) {
+/** Opens a bookmark: Notion (`notion:<id>`), Google Drive (`gdrive:<id>`), or local file. */
+export function openBookmark(
+  path: string,
+  handlers: { onSelect: (path: string) => void; onSelectNotion?: (id: string) => void; onSelectGDrive?: (id: string) => void }
+) {
   const notionId = parseNotionBookmark(path);
-  if (notionId) handlers.onSelectNotion?.(notionId);
-  else handlers.onSelect(path);
+  if (notionId) {
+    handlers.onSelectNotion?.(notionId);
+    return;
+  }
+  const gdriveId = parseGDriveBookmark(path);
+  if (gdriveId) {
+    handlers.onSelectGDrive?.(gdriveId);
+    return;
+  }
+  handlers.onSelect(path);
 }
 
 type MenuTarget = { kind: "bookmark"; path: string } | { kind: "folder"; name: string };
@@ -68,6 +86,9 @@ export function BookmarkSection({
   activeNotionId = null,
   describeNotion,
   onSelectNotion,
+  activeGDriveId = null,
+  describeGDrive,
+  onSelectGDrive,
 }: BookmarkSectionProps) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [edit, setEdit] = useState<EditState | null>(null);
@@ -105,6 +126,7 @@ export function BookmarkSection({
   const renderBookmark = (path: string) => {
     const isMenuTarget = menu?.kind === "bookmark" && menu.path === path;
     const notionId = parseNotionBookmark(path);
+    const gdriveId = notionId ? null : parseGDriveBookmark(path);
     let label: string;
     let detail: string;
     let tooltip: string;
@@ -117,6 +139,13 @@ export function BookmarkSection({
       tooltip = tr("Notion 页面：{0}（{1}）", info.title, info.hint);
       active = notionId === activeNotionId;
       unavailable = info.status === "disconnected" || info.status === "inaccessible";
+    } else if (gdriveId) {
+      const info = describeGDrive?.(gdriveId) ?? { id: gdriveId, title: tr("Google Drive 文件"), status: "ok" as const, hint: "Google Drive" };
+      label = info.title;
+      detail = info.hint;
+      tooltip = tr("Google Drive 文件：{0}（{1}）", info.title, info.hint);
+      active = gdriveId === activeGDriveId;
+      unavailable = info.status === "disconnected" || info.status === "inaccessible";
     } else {
       const slash = path.lastIndexOf("/");
       label = path.slice(slash + 1);
@@ -124,6 +153,7 @@ export function BookmarkSection({
       tooltip = path;
       active = path === activePath;
     }
+    const isExternal = Boolean(notionId || gdriveId);
     return (
       <div className={`nav-action-row bookmark-row ${isMenuTarget ? "context-target" : ""} ${unavailable ? "is-unavailable" : ""}`} key={path}>
         <button
@@ -131,12 +161,14 @@ export function BookmarkSection({
           className={`nav-item ${active ? "active" : ""}`}
           title={tooltip}
           aria-current={active ? "page" : undefined}
-          onClick={() => openBookmark(path, { onSelect, onSelectNotion })}
+          onClick={() => openBookmark(path, { onSelect, onSelectNotion, onSelectGDrive })}
           onPointerDown={(e) => onBookmarkPointerDown(path, e)}
           onContextMenu={(e) => openMenu(e, { kind: "bookmark", path })}
         >
           {notionId ? (
             <span className="notion-mark is-small" aria-hidden="true">N</span>
+          ) : gdriveId ? (
+            <span className="notion-mark gdrive-mark is-small" aria-hidden="true">G</span>
           ) : (
             <Bookmark size={13} fill="currentColor" aria-hidden="true" />
           )}
@@ -150,7 +182,7 @@ export function BookmarkSection({
           className="icon-btn"
           aria-haspopup="menu"
           aria-expanded={isMenuTarget}
-          aria-label={tr("移动书签 {0}", notionId ? label : path)}
+          aria-label={tr("移动书签 {0}", isExternal ? label : path)}
           title={tr("移动到文件夹")}
           onClick={(e) => openMenu(e, { kind: "bookmark", path })}
         >
@@ -159,7 +191,7 @@ export function BookmarkSection({
         <button
           type="button"
           className="icon-btn"
-          aria-label={tr("移除书签 {0}", notionId ? label : path)}
+          aria-label={tr("移除书签 {0}", isExternal ? label : path)}
           title={tr("移除书签")}
           onClick={() => onRemove(path)}
         >

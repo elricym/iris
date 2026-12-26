@@ -18,6 +18,8 @@ interface SettingsPageProps {
   running: boolean;
   env: ProviderStatus | null;
   children: React.ReactNode;
+  gdriveChildren?: React.ReactNode;
+  focusSource?: "notion" | "gdrive" | null;
   settings: Settings;
   onChange: (next: Settings) => void;
   defaultAppStatus?: DefaultAppStatus | null;
@@ -162,12 +164,20 @@ export function SettingsPage({
   running,
   env,
   children,
+  gdriveChildren,
+  focusSource,
 }: SettingsPageProps) {
   useLocale();
   const defaultAppLabelId = useId();
+  const sourcesRef = React.useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (open) onRefreshDefaultApp?.();
   }, [open, onRefreshDefaultApp]);
+  useEffect(() => {
+    if (!open || section !== "sources" || !focusSource) return;
+    const el = sourcesRef.current?.querySelector<HTMLElement>(`[data-source="${focusSource}"]`);
+    el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [open, section, focusSource]);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value });
   const sections = [
     { id: "appearance", label: tr("外观"), icon: Palette, hint: tr("调整界面语言和阅读体验。") },
@@ -291,18 +301,43 @@ export function SettingsPage({
             </section>
           )}
           {section === "sources" && (
-            <>
-              <section>
-                <Toggle
-                  label="Notion"
-                  checked={plugins.notion}
-                  disabled={busy}
-                  hint={tr("关闭会暂停同步并隐藏页面，保留登录信息和本地缓存。")}
-                  onToggle={() => onPlugins({ ...plugins, notion: !plugins.notion })}
-                />
-              </section>
-              {plugins.notion && children}
-            </>
+            <div ref={sourcesRef} className="settings-sources-stack">
+              <div className={`settings-source-card${plugins.notion ? " is-enabled" : ""}`} data-source="notion">
+                <div className="settings-source-head">
+                  <Toggle
+                    icon={
+                      <span className="src-provider-mark is-sm" aria-hidden="true">
+                        N
+                      </span>
+                    }
+                    label="Notion"
+                    checked={plugins.notion}
+                    disabled={busy}
+                    hint={tr("关闭会暂停同步并隐藏页面，保留登录信息和本地缓存。")}
+                    onToggle={() => onPlugins({ ...plugins, notion: !plugins.notion })}
+                  />
+                </div>
+                {plugins.notion && <div className="settings-source-body">{children}</div>}
+              </div>
+
+              <div className={`settings-source-card${plugins.gdrive ? " is-enabled" : ""}`} data-source="gdrive">
+                <div className="settings-source-head">
+                  <Toggle
+                    icon={
+                      <span className="src-provider-mark is-sm" aria-hidden="true">
+                        G
+                      </span>
+                    }
+                    label="Google Drive"
+                    checked={plugins.gdrive}
+                    disabled={busy}
+                    hint={tr("关闭会暂停同步并隐藏文件，保留登录信息和本地缓存。")}
+                    onToggle={() => onPlugins({ ...plugins, gdrive: !plugins.gdrive })}
+                  />
+                </div>
+                {plugins.gdrive && <div className="settings-source-body">{gdriveChildren}</div>}
+              </div>
+            </div>
           )}
           {section === "ai" && (
             <>

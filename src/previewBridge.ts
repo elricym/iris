@@ -15,6 +15,14 @@ import type {
   MatchRange,
   RecentRepo,
   RemoteItem,
+  GDriveBrowseItem,
+  GDriveFile,
+  GDriveImportRequest,
+  GDriveImportResult,
+  GDriveMount,
+  GDriveNode,
+  GDriveOAuthClientStatus,
+  GDriveSidebarState,
   NotionMount,
   NotionNode,
   NotionPage,
@@ -159,6 +167,7 @@ const mockMessages = {
   "风险清单": "Risk register",
   "尚未连接 Notion": "Notion is not connected",
   "Notion 连接已更换，请重试": "The Notion connection changed. Try again.",
+  "当前展示首个工作表；完整多工作表请在 Google Sheets 中查看": "Showing the first sheet; open in Google Sheets to view all tabs",
 };
 function mockText(source: keyof typeof mockMessages) {
   return getLocale() === "en" ? mockMessages[source] : source;
@@ -1290,12 +1299,142 @@ func (s *Server) Search(query string) ([]string, error) {
   seedMockMounts();
 
   let notionEnabled = false;
+  let gdriveEnabled = false;
+  let mockGDriveClient: GDriveOAuthClientStatus = {
+    configured: true,
+    source: "builtin",
+    clientIdHint: "82910412….apps.googleusercontent.com",
+  };
+  let mockGDriveScope = 1;
+  const gdriveDisconnected = (): AuthInfo => ({ provider: "gdrive", state: "disconnected" });
+  const gdriveInfo = (method: "google-picker" | "google-oauth"): AuthInfo => ({
+    provider: "gdrive",
+    state: "connected",
+    method,
+    workspaceName: "Ada Lovelace",
+    accountLabel: "ada@example.com",
+    backend: "file",
+    features: {
+      pickerAuth: method === "google-picker",
+      workspaceWide: method === "google-oauth",
+      incrementalSync: true,
+      fetchMarkdown: true,
+      remoteRevocation: true,
+      workspaceIdentity: true,
+    },
+  });
+  let mockGDrive: AuthInfo = gdriveInfo("google-picker");
+  const mockGDriveCatalog: Array<{
+    id: string;
+    kind: "folder" | "doc" | "sheet" | "slide" | "file";
+    mimeType: string;
+    title: string;
+    url: string;
+    content?: string;
+    renderMode: GDriveFile["renderMode"];
+    extension?: string;
+    note?: string;
+  }> = [
+    {
+      id: "1GDriveDoc_Roadmap_01",
+      kind: "doc",
+      mimeType: "application/vnd.google-apps.document",
+      title: "2026 Q4 Product Roadmap",
+      url: "https://docs.google.com/document/d/1GDriveDoc_Roadmap_01/edit",
+      renderMode: "markdown",
+      extension: ".md",
+      content: "# 2026 Q4 Product Roadmap\n\nThis Google Doc is cached locally as **clean read-only Markdown** and refreshed incrementally every 15 minutes via the Drive Changes API.\n\n## Milestones\n\n- Desktop OnePick zero-config sign-in (`drive.file`)\n- Multi-format viewer (Docs, Sheets CSV, Slides PDF)\n- Global `⌘K` search & one-click import into a Git draft\n",
+    },
+    {
+      id: "1GDriveSheet_Metrics_02",
+      kind: "sheet",
+      mimeType: "application/vnd.google-apps.spreadsheet",
+      title: "Weekly Active Users",
+      url: "https://docs.google.com/spreadsheets/d/1GDriveSheet_Metrics_02/edit",
+      renderMode: "csv",
+      extension: ".csv",
+      note: mockText("当前展示首个工作表；完整多工作表请在 Google Sheets 中查看"),
+      content: "Week,Active Users,Retention\nW48,1420,64%\nW49,1680,67%\nW50,1950,71%\n",
+    },
+    {
+      id: "1GDriveFile_Spec_03",
+      kind: "file",
+      mimeType: "application/json",
+      title: "drive-sync-config.json",
+      url: "https://drive.google.com/file/d/1GDriveFile_Spec_03/view",
+      renderMode: "code",
+      extension: ".json",
+      content: '{\n  "syncIntervalMinutes": 15,\n  "maxBlobCacheMB": 200,\n  "mode": "google-picker"\n}\n',
+    },
+  ];
+  let mockGDriveMounts: GDriveMount[] = mockGDriveCatalog.slice(0, 2).map((it) => ({
+    id: it.id,
+    kind: it.kind,
+    mimeType: it.mimeType,
+    title: it.title,
+    url: it.url,
+  }));
+  let mockGDriveSyncing = false;
+  let mockGDriveLastSynced = new Date(Date.now() - 4 * 60_000).toISOString();
+  const mockGDriveSidebar = (): GDriveSidebarState => {
+    const connected = mockGDrive.state === "connected";
+    const nodes: Record<string, GDriveNode> = {};
+    if (connected) {
+      for (const m of mockGDriveMounts) {
+        const cat = mockGDriveCatalog.find((c) => c.id === m.id);
+        nodes[m.id] = {
+          id: m.id,
+          title: cat?.title ?? m.title ?? "Untitled",
+          kind: m.kind,
+          mimeType: m.mimeType,
+          url: m.url,
+          hasChildren: m.kind === "folder",
+          childrenLoaded: m.kind !== "folder",
+          cached: m.kind !== "folder",
+          syncedAt: mockGDriveLastSynced,
+        };
+      }
+    }
+    return {
+      connected,
+      scopeKey: connected ? `mock-gdrive-${mockGDriveScope}` : undefined,
+      needsReauth: mockGDrive.state === "reauth-required",
+      method: mockGDrive.method,
+      pickerOnly: mockGDrive.method !== "google-oauth",
+      workspaceName: connected ? mockGDrive.workspaceName : undefined,
+      accountLabel: connected ? mockGDrive.accountLabel : undefined,
+      syncing: mockGDriveSyncing,
+      lastSyncedAt: connected ? mockGDriveLastSynced : undefined,
+      mounts: connected ? [...mockGDriveMounts] : [],
+      rootsLoaded: connected,
+      rootIds: connected ? mockGDriveMounts.map((m) => m.id) : [],
+      nodes,
+      intervalMinutes: 15,
+    };
+  };
+  const emitGDrive = (kind: string) => {
+    const state = mockGDriveSidebar();
+    emit("gdrive:sync", { kind, scopeKey: state.scopeKey, state });
+  };
+
   const handlers: Record<string, (...args: any[]) => any> = {
-    "AppService.GetSourceAuthStatus": async () => {
+    "AppService.GetSourceAuthStatus": async (provider: string) => {
       await sleep(180);
+      if (provider === "gdrive") return { ...mockGDrive };
       return { ...mockNotion };
     },
-    "AppService.ConnectSource": async (_provider: string, mode: string, token: string) => {
+    "AppService.ConnectSource": async (provider: string, mode: string, token: string) => {
+      if (provider === "gdrive") {
+        await new Promise<void>((resolve, reject) => {
+          mockAuthWait = { timer: window.setTimeout(resolve, 1200), reject };
+        }).finally(() => {
+          mockAuthWait = null;
+        });
+        mockGDrive = gdriveInfo(mode === "google-oauth" ? "google-oauth" : "google-picker");
+        mockGDriveScope++;
+        window.setTimeout(() => emitGDrive("updated"), 0);
+        return { ...mockGDrive };
+      }
       if (mode === "rest-token") {
         await sleep(700);
         if (!/^(ntn|secret)_[A-Za-z0-9]{20,}$/.test(token.trim())) throw new Error(mockText("Token 格式无效：应以 ntn_ 或 secret_ 开头"));
@@ -1322,8 +1461,14 @@ func (s *Server) Search(query string) ([]string, error) {
       mockAuthWait.reject(new Error(mockText("已取消连接")));
       return true;
     },
-    "AppService.DisconnectSource": async () => {
+    "AppService.DisconnectSource": async (provider: string) => {
       await sleep(300);
+      if (provider === "gdrive") {
+        mockGDrive = gdriveDisconnected();
+        mockGDriveScope++;
+        emitGDrive("disconnected");
+        return { localCleared: true, remoteRevoked: true };
+      }
       const wasRest = mockNotion.method === "rest-token";
       mockNotion = notionDisconnected();
       resetMockMirror(false);
@@ -1331,6 +1476,92 @@ func (s *Server) Search(query string) ([]string, error) {
       return wasRest
         ? { localCleared: true, remoteRevoked: false, remoteDetail: mockText("Internal Integration Token 无法远程撤销。如需彻底停用，请在 Notion 集成设置中重新生成或删除该 Token。") }
         : { localCleared: true, remoteRevoked: true };
+    },
+    "AppService.GetGDriveOAuthClientStatus": async (): Promise<GDriveOAuthClientStatus> => ({ ...mockGDriveClient }),
+    "AppService.ConfigureGDriveOAuthClient": async (rawJSON: string): Promise<GDriveOAuthClientStatus> => {
+      if (!rawJSON.includes("client_id")) throw new Error("Invalid OAuth JSON");
+      mockGDriveClient = { configured: true, source: "custom", clientIdHint: "custom01….apps.googleusercontent.com" };
+      return { ...mockGDriveClient };
+    },
+    "AppService.ClearGDriveOAuthClient": async (): Promise<GDriveOAuthClientStatus> => {
+      mockGDriveClient = { configured: true, source: "builtin", clientIdHint: "82910412….apps.googleusercontent.com" };
+      return { ...mockGDriveClient };
+    },
+    "AppService.PickGDriveFiles": async (): Promise<GDriveSidebarState> => {
+      await sleep(600);
+      for (const it of mockGDriveCatalog) {
+        if (!mockGDriveMounts.some((m) => m.id === it.id)) {
+          mockGDriveMounts = [...mockGDriveMounts, { id: it.id, kind: it.kind, mimeType: it.mimeType, title: it.title, url: it.url }];
+          break;
+        }
+      }
+      emitGDrive("updated");
+      return mockGDriveSidebar();
+    },
+    "AppService.GetGDriveSidebarState": async (): Promise<GDriveSidebarState> => mockGDriveSidebar(),
+    "AppService.ExpandGDriveFolder": async (): Promise<GDriveSidebarState> => mockGDriveSidebar(),
+    "AppService.SetGDriveMounts": async (mounts: GDriveMount[]): Promise<GDriveSidebarState> => {
+      mockGDriveMounts = [...mounts];
+      emitGDrive("updated");
+      return mockGDriveSidebar();
+    },
+    "AppService.BrowseGDrive": async (_scope: string, _parent: string, query: string, mimeFilter: string): Promise<GDriveBrowseItem[]> => {
+      await sleep(220);
+      const q = query.trim().toLowerCase();
+      return mockGDriveCatalog
+        .filter((it) => (!q || it.title.toLowerCase().includes(q)) && (!mimeFilter || it.kind === mimeFilter))
+        .map((it) => ({ id: it.id, kind: it.kind, mimeType: it.mimeType, title: it.title, url: it.url }));
+    },
+    "AppService.ReadGDriveFile": async (id: string, forceRefresh: boolean): Promise<GDriveFile> => {
+      await sleep(forceRefresh ? 350 : 120);
+      const it = mockGDriveCatalog.find((c) => c.id === id);
+      if (!it) throw new Error("Google Drive file not found");
+      return {
+        id: it.id,
+        title: it.title,
+        kind: it.kind,
+        mimeType: it.mimeType,
+        url: it.url,
+        renderMode: it.renderMode,
+        content: it.content,
+        extension: it.extension,
+        syncedAt: mockGDriveLastSynced,
+        fromCache: !forceRefresh,
+        note: it.note,
+      };
+    },
+    "AppService.SyncGDriveNow": async (): Promise<GDriveSidebarState> => {
+      mockGDriveSyncing = true;
+      emitGDrive("started");
+      await sleep(500);
+      mockGDriveSyncing = false;
+      mockGDriveLastSynced = new Date().toISOString();
+      emitGDrive("finished");
+      return mockGDriveSidebar();
+    },
+    "AppService.ImportGDriveToRepo": async (rootDir: string, req: GDriveImportRequest): Promise<GDriveImportResult> => {
+      await sleep(300);
+      const it = mockGDriveCatalog.find((c) => c.id === req.id);
+      const title = it?.title ?? "Untitled";
+      const ext = it?.extension ?? ".md";
+      const rel = req.targetDir ? `${req.targetDir}/${title}${ext}` : `${title}${ext}`;
+      const map = filesByRoot[rootDir] ?? baseFiles;
+      map[rel] = it?.content ?? `# ${title}\n`;
+      return {
+        title,
+        kind: it?.kind ?? "doc",
+        mainPath: rel,
+        files: [rel],
+        assets: [],
+        items: 1,
+        imagesLocalized: 0,
+        imagesFailed: 0,
+        renamed: 0,
+        overwritten: 0,
+        skipped: [],
+        warnings: [],
+        truncated: false,
+      };
     },
     "AppService.SearchRemoteSource": async (_provider: string, query: string): Promise<RemoteItem[]> => {
       await sleep(260 + Math.random() * 240);
@@ -1429,7 +1660,10 @@ func (s *Server) Search(query string) ([]string, error) {
       previewLanguage = language;
       updateLocale();
     },
-    "AppService.ConfigurePlugins": (enabled: boolean) => { notionEnabled = enabled; },
+    "AppService.ConfigurePlugins": (notionOn: boolean, gdriveOn: boolean) => {
+      notionEnabled = notionOn;
+      gdriveEnabled = gdriveOn;
+    },
     "AppService.CheckProviders": () => providerStatus,
     "AppService.CheckEnv": () => envStatus,
     "AppService.GetRecentRepos": (): RecentRepo[] => [...previewRecentRepos],
@@ -1873,27 +2107,38 @@ func (s *Server) Search(query string) ([]string, error) {
     },
     "AppService.SearchAll": (rootDir: string, query: string): SearchHit[] => {
       const local = rootDir ? (handlers["AppService.SearchFiles"]!(rootDir, query) as SearchHit[]) : [];
-      // Mounted Notion pages: title (file tier) and cached body (content tier) substring matches.
+      // Mounted Notion & Google Drive items: title (file tier) and cached body (content tier) substring matches.
+      const docs: { source: string; id: string; title: string; dir: string; body: string | null }[] = [];
       const st = mockSidebar();
-      if (!notionEnabled || !st.connected) return local;
-      const docs: { id: string; title: string; dir: string; body: string | null }[] = [];
-      const seen = new Set<string>();
-      const walk = (id: string, path: string[]) => {
-        const node = st.nodes[id];
-        if (!node || seen.has(id) || node.inaccessible) return;
-        seen.add(id);
-        const title = node.title.trim() || tr("无标题");
-        if (node.kind !== "database") docs.push({ id, title, dir: path.join("/"), body: node.cached ? mockPageBody(numOf(id)) : null });
-        if (node.childrenLoaded) for (const c of node.childIds ?? []) walk(c, [...path, title]);
-      };
-      for (const id of st.rootIds) walk(id, []);
+      if (notionEnabled && st.connected) {
+        const seen = new Set<string>();
+        const walk = (id: string, path: string[]) => {
+          const node = st.nodes[id];
+          if (!node || seen.has(id) || node.inaccessible) return;
+          seen.add(id);
+          const title = node.title.trim() || tr("无标题");
+          if (node.kind !== "database") docs.push({ source: "notion", id, title, dir: path.join("/"), body: node.cached ? mockPageBody(numOf(id)) : null });
+          if (node.childrenLoaded) for (const c of node.childIds ?? []) walk(c, [...path, title]);
+        };
+        for (const id of st.rootIds) walk(id, []);
+      }
+      const gst = mockGDriveSidebar();
+      if (gdriveEnabled && gst.connected) {
+        for (const id of gst.rootIds) {
+          const node = gst.nodes[id];
+          if (!node || node.inaccessible || node.kind === "folder") continue;
+          const cat = mockGDriveCatalog.find((c) => c.id === id);
+          docs.push({ source: "gdrive", id, title: node.title.trim() || tr("无标题"), dir: "", body: cat?.content ?? null });
+        }
+      }
+      if (docs.length === 0) return local;
       const q = query.trim().toLowerCase();
       const hitOf = (d: (typeof docs)[number]): SearchHit => ({
         path: d.dir ? `${d.dir}/${d.title}` : d.title,
         name: d.title,
         line: 0,
         snippet: "",
-        source: "notion",
+        source: d.source,
         sourceId: d.id,
       });
       if (!q) return [...local, ...docs.slice(0, 15).map(hitOf)].slice(0, 50);

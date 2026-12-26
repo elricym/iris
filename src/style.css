@@ -6776,13 +6776,73 @@ dialog:has(> .preferences) {
 .preferences .settings-switch-text { flex: 1; gap: 5px; }
 .preferences .settings-hint { max-width: none; overflow-wrap: anywhere; font-size: 12px; }
 .preferences .src-dialog-body { gap: 0; }
-.preferences .src-status-card,
-.preferences .src-sync-card {
-  padding: 13px 0;
+.settings-sources-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.settings-source-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+.settings-source-head {
+  padding: 14px 16px;
+}
+.settings-source-head .settings-switch-row {
+  padding: 0;
+}
+.settings-source-body {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+}
+.settings-source-body .src-connect {
+  max-width: none;
+  margin: 0;
+  gap: 0;
+}
+.settings-source-body .src-connect-card {
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.settings-source-body .src-connect-head .src-provider-mark,
+.settings-source-body .src-status-card .src-provider-mark {
+  display: none;
+}
+.settings-source-body .src-token {
   border: 0;
   border-top: 1px solid var(--border-subtle);
   border-radius: 0;
   background: transparent;
+}
+.settings-source-body .src-token > summary {
+  padding: 10px 16px;
+  border-radius: 0;
+}
+.settings-source-body .src-token-form {
+  padding: 4px 16px 14px;
+}
+.settings-source-body .src-status-card,
+.settings-source-body .src-sync-card {
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.settings-source-body .src-status-card + .src-sync-card,
+.settings-source-body .notice-banner + .src-sync-card {
+  border-top: 1px solid var(--border-subtle);
+}
+.settings-source-body .src-connected > .notice-banner {
+  margin: 0 16px 12px;
+}
+.src-provider-mark.is-sm {
+  width: 28px;
+  height: 28px;
+  font-size: 15px;
 }
 .preferences .src-connected { gap: 0; }
 .preferences .settings-switch:not(.is-on) .settings-switch-thumb { background: var(--text-muted); border-color: transparent; }
@@ -7466,9 +7526,10 @@ html.is-file-dragging * {
 .src-sync-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .src-sync-time { color: var(--text-secondary); font-size: 12.5px; }
 .src-sync-actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; flex-shrink: 0; }
+.src-sync-actions .btn-sm { padding-inline: 12px; }
 
 /* Sidebar section */
-.notion-section { gap: 2px; }
+.notion-section { gap: 2px; container-type: inline-size; }
 .notion-header { gap: 4px; }
 .notion-header-toggle {
   display: flex;
@@ -7490,12 +7551,20 @@ html.is-file-dragging * {
 .notion-header-toggle:hover { color: var(--text-primary); background: var(--bg-hover); }
 .notion-workspace { font-weight: 500; color: var(--text-muted); }
 .notion-sync-time {
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--text-muted);
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0;
   white-space: nowrap;
+}
+@container (max-width: 290px) {
+  .notion-sync-time:not(.is-error) {
+    display: none;
+  }
 }
 .notion-sync-time.is-error { color: var(--warning-text); }
 .notion-section-body { display: flex; flex-direction: column; gap: 4px; }
@@ -8162,6 +8231,82 @@ html.is-file-dragging * {
   opacity: 1;
 }
 
+/* Google Drive external source helpers (reuses .notion-*, .src-*, and .mp-*) */
+.mode-badge.gdrive {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.gdrive-connect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.gdrive-readonly-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.gdrive-client-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gdrive-json-input {
+  width: 100%;
+  min-height: 68px;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.gdrive-client-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gdrive-picker-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0;
+}
+.gdrive-scope-bar {
+  align-self: flex-start;
+}
+.gdrive-mp-crumb {
+  margin-bottom: 4px;
+}
+.gdrive-unsupported-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  max-width: 420px;
+  margin: 48px auto;
+  padding: 28px 24px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+.gdrive-unsupported-card h3 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--text-primary);
+}
+.gdrive-unsupported-card p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
 /* ==========================================================================
    In-file find bar (Cmd+F) and match highlights
    ========================================================================== */
@@ -8418,4 +8563,3 @@ html.is-file-dragging * {
   background-color: var(--find-current-bg);
   color: var(--find-current-text);
 }
-

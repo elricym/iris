@@ -14,8 +14,10 @@ import (
 
 // Connection methods accepted by Manager.Connect.
 const (
-	MethodMCPOAuth  = "mcp-oauth"
-	MethodRESTToken = "rest-token"
+	MethodMCPOAuth     = "mcp-oauth"
+	MethodRESTToken    = "rest-token"
+	MethodGooglePicker = "google-picker"
+	MethodGoogleOAuth  = "google-oauth"
 )
 
 // Time budgets for the operations the UI waits on.
@@ -110,11 +112,12 @@ func (m *Manager) Connect(ctx context.Context, providerID, method, token string)
 	switch method {
 	case "":
 		method = MethodMCPOAuth
-	case MethodMCPOAuth, MethodRESTToken:
+	case MethodMCPOAuth, MethodRESTToken, MethodGooglePicker, MethodGoogleOAuth:
 	default:
 		return AuthInfo{}, fmt.Errorf(i18n.T("不支持的连接方式：%s"), method)
 	}
-	if method == MethodMCPOAuth && m.openBrowser == nil {
+	needsBrowser := method == MethodMCPOAuth || method == MethodGooglePicker || method == MethodGoogleOAuth
+	if needsBrowser && m.openBrowser == nil {
 		return AuthInfo{}, errors.New(i18n.T("无法打开浏览器完成授权"))
 	}
 	ctx, cancel, done := m.scoped(ctx, connectTimeout)

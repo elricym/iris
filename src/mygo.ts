@@ -142,6 +142,121 @@ export interface FileStat {
   isDir: boolean;
 }
 
+export interface GDriveBrowseItem {
+  id: string;
+  kind: string;
+  mimeType?: string;
+  title: string;
+  url?: string;
+  parentId?: string;
+  size?: number;
+  editedAt?: string;
+  isSharedDrive?: boolean;
+}
+
+export interface GDriveFile {
+  id: string;
+  title: string;
+  kind: string;
+  mimeType?: string;
+  url?: string;
+  renderMode: string;
+  content?: string;
+  assetUrl?: string;
+  extension?: string;
+  size?: number;
+  lastEditedAt?: string;
+  syncedAt?: string;
+  cachePath?: string;
+  fromCache: boolean;
+  truncated?: boolean;
+  note?: string;
+}
+
+export interface GDriveImportRequest {
+  id: string;
+  targetDir: string;
+  includeChildren: boolean;
+  frontmatter: boolean;
+  downloadImages: boolean;
+  conflict: string;
+}
+
+export interface GDriveImportResult {
+  title: string;
+  kind: string;
+  mainPath: string;
+  files: string[];
+  assets: string[];
+  items: number;
+  imagesLocalized: number;
+  imagesFailed: number;
+  renamed: number;
+  overwritten: number;
+  skipped: string[];
+  warnings: string[];
+  truncated: boolean;
+}
+
+export interface GDriveMount {
+  id: string;
+  kind: string;
+  mimeType?: string;
+  title?: string;
+  url?: string;
+  parentTitle?: string;
+}
+
+export interface GDriveNode {
+  id: string;
+  title: string;
+  kind: string;
+  mimeType?: string;
+  parentId?: string;
+  url?: string;
+  size?: number;
+  lastEditedAt?: string;
+  md5Checksum?: string;
+  hasChildren: boolean;
+  childrenLoaded: boolean;
+  childIds?: string[];
+  cached: boolean;
+  syncedAt?: string;
+  inaccessible?: boolean;
+  isShortcut?: boolean;
+  targetId?: string;
+}
+
+export interface GDriveOAuthClientStatus {
+  configured: boolean;
+  source?: string;
+  clientIdHint?: string;
+}
+
+export interface GDriveSidebarState {
+  connected: boolean;
+  scopeKey?: string;
+  needsReauth?: boolean;
+  method?: string;
+  pickerOnly?: boolean;
+  workspaceName?: string;
+  accountLabel?: string;
+  syncing: boolean;
+  lastSyncedAt?: string;
+  lastError?: string;
+  mounts: GDriveMount[];
+  rootsLoaded: boolean;
+  rootIds: string[];
+  nodes: Record<string, GDriveNode>;
+  intervalMinutes: number;
+}
+
+export interface GDriveSyncEvent {
+  kind: string;
+  scopeKey?: string;
+  state: GDriveSidebarState;
+}
+
 export interface ImportRequest {
   id: string;
   targetDir: string;
@@ -486,6 +601,8 @@ export interface WorktreeStatusReport {
 
 /** AppService exposes repository, worktree task, file, and Agent merge operations to the frontend. */
 export const AppService = {
+  /** BrowseGDrive lists Google Drive files, folders, or shared drives for the mount picker. */
+  browseGDrive: bind<[string, string, string, string], GDriveBrowseItem[]>("AppService.BrowseGDrive", (browseScope: string, parentID: string, query: string, mimeFilter: string) => [browseScope, parentID, query, mimeFilter]),
   /**
    * BrowseNotion lists pages and databases to mount: matches for query, or (empty query) the
    * user's favorite, private and recent pages plus databases. Entries of a database carry parentId.
@@ -503,17 +620,24 @@ export const AppService = {
   cleanupWorktree: bind<[string, string, string, boolean, boolean, boolean], void>("AppService.CleanupWorktree", (repoPath: string, worktreePath: string, branchName: string, allowExternal: boolean, deleteBranch: boolean, force: boolean) => [repoPath, worktreePath, branchName, allowExternal, deleteBranch, force]),
   /** CleanupWorktreesBatch cleans multiple worktrees and reports per-item outcomes. */
   cleanupWorktreesBatch: bind<[string, CleanupItem[]], BatchCleanupResult>("AppService.CleanupWorktreesBatch", (repoPath: string, items: CleanupItem[]) => [repoPath, items]),
+  /** ClearGDriveOAuthClient deletes any user-configured custom Google OAuth client. */
+  clearGDriveOAuthClient: bind<[], GDriveOAuthClientStatus>("AppService.ClearGDriveOAuthClient", () => []),
   /** CommitMain commits uncommitted changes directly on the main branch and optionally pushes to origin. */
   commitMain: bind<[string, string, boolean], CommitMainResult>("AppService.CommitMain", (repoPath: string, message: string, push: boolean) => [repoPath, message, push]),
+  /**
+   * ConfigureGDriveOAuthClient saves a custom Google Desktop OAuth client from credentials.json
+   * or explicit Client ID + Client Secret into the private credential store.
+   */
+  configureGDriveOAuthClient: bind<[string, string, string], GDriveOAuthClientStatus>("AppService.ConfigureGDriveOAuthClient", (rawJSON: string, clientID: string, clientSecret: string) => [rawJSON, clientID, clientSecret]),
   /**
    * ConfigurePlugins applies a complete snapshot. Until preferences arrive, no
    * provider can be invoked and no background source sync starts.
    */
-  configurePlugins: bind<[boolean, string[]], void>("AppService.ConfigurePlugins", (notionEnabled: boolean, providers: string[]) => [notionEnabled, providers]),
+  configurePlugins: bind<[boolean, boolean, string[]], void>("AppService.ConfigurePlugins", (notionEnabled: boolean, gdriveEnabled: boolean, providers: string[]) => [notionEnabled, gdriveEnabled, providers]),
   /**
-   * ConnectSource connects an external data source. mode "mcp-oauth" opens the browser sign-in
-   * and waits for it (CancelSourceAuth stops it); mode "rest-token" validates and stores token
-   * in the Keychain. The token is never logged or returned.
+   * ConnectSource connects an external data source. mode "mcp-oauth" / "google-picker" / "google-oauth"
+   * opens the browser sign-in and waits for it (CancelSourceAuth stops it); mode "rest-token"
+   * validates and stores token securely. Tokens are never logged or returned.
    */
   connectSource: bind<[string, string, string], AuthInfo>("AppService.ConnectSource", (provider: string, mode: string, token: string) => [provider, mode, token]),
   /** CopyText copies text to the native system clipboard. */
@@ -532,9 +656,11 @@ export const AppService = {
   discardTask: bind<[string, string], void>("AppService.DiscardTask", (repoPath: string, taskID: string) => [repoPath, taskID]),
   /**
    * DisconnectSource revokes (where supported) and deletes the source's stored credentials.
-   * For Notion it also stops the background sync and deletes the local page cache.
+   * It also stops the background sync and deletes the local page/blob cache.
    */
   disconnectSource: bind<[string], DisconnectResult>("AppService.DisconnectSource", (provider: string) => [provider]),
+  /** ExpandGDriveFolder loads a folder's immediate children once and caches them locally. */
+  expandGDriveFolder: bind<[string], GDriveSidebarState>("AppService.ExpandGDriveFolder", (folderID: string) => [folderID]),
   /**
    * ExpandNotionNode loads a page's immediate children once (later expansions come from the
    * cache, which the background sync keeps fresh) and returns the updated sidebar state.
@@ -548,6 +674,13 @@ export const AppService = {
   getDefaultMarkdownAppStatus: bind<[], DefaultAppStatus>("AppService.GetDefaultMarkdownAppStatus", () => []),
   /** GetFileURL returns a local loopback URL for natively rendering PDF, HTML (with relative assets), images, and media. */
   getFileURL: bind<[string, string], string>("AppService.GetFileURL", (rootDir: string, relPath: string) => [rootDir, relPath]),
+  /**
+   * GetGDriveOAuthClientStatus reports whether a Google Desktop OAuth client is configured
+   * (built-in, env, or custom) without ever returning secrets.
+   */
+  getGDriveOAuthClientStatus: bind<[], GDriveOAuthClientStatus>("AppService.GetGDriveOAuthClientStatus", () => []),
+  /** GetGDriveSidebarState returns the Google Drive sidebar tree from local cache (no network). */
+  getGDriveSidebarState: bind<[], GDriveSidebarState>("AppService.GetGDriveSidebarState", () => []),
   /** GetMainBranchStatus inspects uncommitted changes and unpushed commits on the main branch. */
   getMainBranchStatus: bind<[string], MainBranchStatus>("AppService.GetMainBranchStatus", (repoPath: string) => [repoPath]),
   /**
@@ -560,7 +693,7 @@ export const AppService = {
   /** GetSessionMessages loads the most recent cleaned user/assistant messages for a discovered Agent session. */
   getSessionMessages: bind<[string, string, string, number], SessionMessage[]>("AppService.GetSessionMessages", (agentName: string, sessionID: string, workDir: string, limit: number) => [agentName, sessionID, workDir, limit]),
   /**
-   * GetSourceAuthStatus reports whether an external data source (e.g. "notion") is connected,
+   * GetSourceAuthStatus reports whether an external data source (e.g. "notion", "gdrive") is connected,
    * through which driver, and what that driver can and cannot do. Credentials are never returned.
    */
   getSourceAuthStatus: bind<[string], AuthInfo>("AppService.GetSourceAuthStatus", (provider: string) => [provider]),
@@ -573,6 +706,8 @@ export const AppService = {
    * and computes their lifecycle progress bar states, optionally batch-refreshing GitHub PR statuses.
    */
   getWorktreeStatuses: bind<[string, boolean], WorktreeStatusReport>("AppService.GetWorktreeStatuses", (repoPath: string, refreshRemote: boolean) => [repoPath, refreshRemote]),
+  /** ImportGDriveToRepo imports a Google Drive file or folder into rootDir atomically. */
+  importGDriveToRepo: bind<[string, GDriveImportRequest], GDriveImportResult>("AppService.ImportGDriveToRepo", (rootDir: string, req: GDriveImportRequest) => [rootDir, req]),
   /**
    * ImportNotionToRepo imports a Notion page (optionally with its subpages, at most 5 levels and 50
    * pages) or the entries of a database as Markdown files into rootDir, the draft worktree or
@@ -616,11 +751,21 @@ export const AppService = {
   openFileExternal: bind<[string, string], void>("AppService.OpenFileExternal", (rootDir: string, relPath: string) => [rootDir, relPath]),
   /** OpenRepo opens any local folder (Git repository or plain directory). */
   openRepo: bind<[string], RepoInfo>("AppService.OpenRepo", (dir: string) => [dir]),
+  /**
+   * PickGDriveFiles opens Google's Desktop OnePick OAuth flow in the browser to authorize and
+   * mount additional files additively into the Google Drive sidebar.
+   */
+  pickGDriveFiles: bind<[], GDriveSidebarState>("AppService.PickGDriveFiles", () => []),
   /** PickRepoFolder opens a native directory picker dialog and returns the selected path (or empty string if cancelled). */
   pickRepoFolder: bind<[], string>("AppService.PickRepoFolder", () => []),
   readAnnotations: bind<[string, string], Annotation[]>("AppService.ReadAnnotations", (root: string, path: string) => [root, path]),
   /** ReadFile reads a text/markdown file inside rootDir. */
   readFile: bind<[string, string], string>("AppService.ReadFile", (rootDir: string, relPath: string) => [rootDir, relPath]),
+  /**
+   * ReadGDriveFile returns a Google Drive file for the read-only viewer (Markdown, CSV, code,
+   * or a loopback assetserver URL for PDF/Slides/images/media/HTML).
+   */
+  readGDriveFile: bind<[string, boolean], GDriveFile>("AppService.ReadGDriveFile", (fileID: string, forceRefresh: boolean) => [fileID, forceRefresh]),
   /**
    * ReadNotionPage returns a Notion page as Markdown for the read-only reader: the cached copy
    * unless forceRefresh is set (or nothing is cached yet), otherwise a fresh fetch that is cached.
@@ -659,16 +804,17 @@ export const AppService = {
   runMergeAgent: bind<[string, string, string, string], void>("AppService.RunMergeAgent", (taskID: string, runnerName: string, workDir: string, prompt: string) => [taskID, runnerName, workDir, prompt]),
   saveAnnotations: bind<[string, string, Annotation[]], void>("AppService.SaveAnnotations", (root: string, path: string, notes: Annotation[]) => [root, path, notes]),
   /**
-   * SearchAll is the global search: files inside rootDir ("" for none) together with the
-   * mounted Notion pages from the local cache (titles, breadcrumbs and cached page text), ranked
-   * as one list. Notion hits carry source "notion", the page id in sourceId and the breadcrumb
+   * SearchAll is the global search: files inside rootDir ("" for none) together with
+   * mounted external documents (Notion pages and Google Drive files) from their local
+   * caches (titles, breadcrumbs and cached text), ranked as one list. External hits
+   * carry source ("notion" | "gdrive"), the remote id in sourceId and the breadcrumb
    * as path. Not connected or nothing mounted leaves the local results unchanged.
    */
   searchAll: bind<[string, string], SearchHit[]>("AppService.SearchAll", (rootDir: string, query: string) => [rootDir, query]),
   /** SearchFiles searches filenames and Markdown contents inside rootDir. */
   searchFiles: bind<[string, string], SearchHit[]>("AppService.SearchFiles", (rootDir: string, query: string) => [rootDir, query]),
   /**
-   * SearchRemoteSource searches pages and databases of a connected source. A newer search
+   * SearchRemoteSource searches items of a connected source. A newer search
    * for the same source cancels this one.
    */
   searchRemoteSource: bind<[string, string], RemoteItem[]>("AppService.SearchRemoteSource", (provider: string, query: string) => [provider, query]),
@@ -677,6 +823,8 @@ export const AppService = {
    * (at most one confirmation dialog; other declared types rely on Info.plist Owner rank).
    */
   setDefaultMarkdownApp: bind<[], DefaultAppStatus>("AppService.SetDefaultMarkdownApp", () => []),
+  /** SetGDriveMounts replaces the mounted Google Drive files/folders in the sidebar. */
+  setGDriveMounts: bind<[GDriveMount[]], GDriveSidebarState>("AppService.SetGDriveMounts", (mounts: GDriveMount[]) => [mounts]),
   /** SetLocale keeps MyGo's menus and the WebView on the same language. */
   setLocale: bind<[string], void>("AppService.SetLocale", (language: string) => [language]),
   /**
@@ -695,6 +843,8 @@ export const AppService = {
   stopMergeAgent: bind<[string, string], boolean>("AppService.StopMergeAgent", (taskID: string, mode: string) => [taskID, mode]),
   /** SubmitTask commits worktree changes, pushes & creates a GitHub PR (if remote exists), and builds the Agent Merge Prompt. */
   submitTask: bind<[string, string, string, string], SubmitResult>("AppService.SubmitTask", (repoPath: string, taskID: string, title: string, note: string) => [repoPath, taskID, title, note]),
+  /** SyncGDriveNow runs an incremental Google Drive sync now via Changes API and returns the state. */
+  syncGDriveNow: bind<[], GDriveSidebarState>("AppService.SyncGDriveNow", () => []),
   /**
    * SyncNotionNow runs an incremental Notion sync now (joining one already running) and returns
    * the resulting sidebar state; sync failures are reported in its lastError.
@@ -720,6 +870,8 @@ export const events = {
   fileOpened: event<string>("file:opened"),
   /** NotionSync streams Notion sidebar sync transitions and cache updates (with the resulting state). */
   notionSync: event<NotionSyncEvent>("notion:sync"),
+  /** GDriveSync streams Google Drive sidebar sync transitions and cache updates (with the resulting state). */
+  gdriveSync: event<GDriveSyncEvent>("gdrive:sync"),
   /** DefaultAppChanged notifies the frontend when macOS default Markdown app status changes from the native menu. */
   defaultAppChanged: event<DefaultAppChangeEvent>("default-app:changed"),
 } as const;

@@ -6,33 +6,43 @@ import { NativeDialog } from "./NativeDialog";
 import { getCodeLanguageIcon } from "../lib/codeIcons";
 import { cleanSearchSnippet, isMarkdownPath } from "../lib/searchSnippet";
 
-/** Source tag of Notion hits (`SearchHit.source`, see AppService.SearchAll). */
+/** Source tags of external search hits (`SearchHit.source`, see AppService.SearchAll). */
 export const NOTION_SEARCH_SOURCE = "notion";
+export const GDRIVE_SEARCH_SOURCE = "gdrive";
 
 interface SearchModalProps {
   open: boolean;
   onClose: () => void;
-  /** The local folder searched; "" searches only the mounted Notion pages. */
+  /** The local folder searched; "" searches only mounted external sources. */
   rootDir: string;
   scopeLabel: string;
   /** Mounted Notion pages are searched too (adjusts the hint text). */
   includesNotion?: boolean;
+  /** Mounted Google Drive files are searched too (adjusts the hint text). */
+  includesGDrive?: boolean;
   onSelectFile: (relPath: string, line?: number) => void;
   /** Opens a mounted Notion page in the main pane, optionally at a line of its cached Markdown. */
   onSelectNotionPage: (pageId: string, line?: number) => void;
+  /** Opens a mounted Google Drive file in the main pane, optionally at a line of its cached text. */
+  onSelectGDriveFile?: (fileId: string, line?: number) => void;
 }
 
 export function isNotionHit(hit: Pick<SearchHit, "source" | "sourceId">): boolean {
   return hit.source === NOTION_SEARCH_SOURCE && Boolean(hit.sourceId);
 }
 
-/** Routes a chosen hit: a Notion page opens in the reader, anything else as a local file. */
+export function isGDriveHit(hit: Pick<SearchHit, "source" | "sourceId">): boolean {
+  return hit.source === GDRIVE_SEARCH_SOURCE && Boolean(hit.sourceId);
+}
+
+/** Routes a chosen hit: Notion page, Google Drive file, or local file. */
 export function selectSearchHit(
   hit: SearchHit,
-  handlers: Pick<SearchModalProps, "onSelectFile" | "onSelectNotionPage">
+  handlers: Pick<SearchModalProps, "onSelectFile" | "onSelectNotionPage" | "onSelectGDriveFile">
 ): void {
   const line = hit.line > 0 ? hit.line : undefined;
   if (isNotionHit(hit)) handlers.onSelectNotionPage(hit.sourceId!, line);
+  else if (isGDriveHit(hit)) handlers.onSelectGDriveFile?.(hit.sourceId!, line);
   else handlers.onSelectFile(hit.path, line);
 }
 
@@ -117,11 +127,11 @@ interface SearchResultsListProps {
   optionRef?: (idx: number, el: HTMLButtonElement | null) => void;
 }
 
-/** The result rows: local files and Notion pages in one ranked list. */
+/** The result rows: local files, Notion pages, and Google Drive files in one ranked list. */
 export function SearchResultsList({ id, hits, activeIndex, onHover, onSelect, optionRef }: SearchResultsListProps) {
   const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
   const hasFileHits = hits.some((h) => h.matchKind === "file");
-  const hasNotionHits = hits.some(isNotionHit);
+  const hasExternalHits = hits.some((h) => isNotionHit(h) || isGDriveHit(h));
   const firstContentIdx = hits.findIndex((h) => h.matchKind === "content");
 
   return (
@@ -133,14 +143,16 @@ export function SearchResultsList({ id, hits, activeIndex, onHover, onSelect, op
       ) : (
         hits.map((h, idx) => {
           const notion = isNotionHit(h);
-          const HitIcon = notion ? null : getCodeLanguageIcon(h.path);
+          const gdrive = isGDriveHit(h);
+          const external = notion || gdrive;
+          const HitIcon = external ? null : getCodeLanguageIcon(h.path);
           const { dir, dirRuneLen } = splitDirFromPath(h.path, h.name);
           const dirRanges = clipRanges(h.pathMatches, dirRuneLen);
           const showFileHeader = hasFileHits && idx === 0 && h.matchKind === "file";
           const showContentDivider = idx === firstContentIdx;
           const cleaned = !h.snippet
             ? null
-            : notion || isMarkdownPath(h.path)
+            : external || isMarkdownPath(h.path)
             ? cleanSearchSnippet(h.snippet, h.snippetMatches)
             : { text: h.snippet, ranges: h.snippetMatches ?? [] };
           const isContentHit = h.matchKind === "content" || (h.line > 0 && Boolean(h.snippet));
@@ -149,7 +161,7 @@ export function SearchResultsList({ id, hits, activeIndex, onHover, onSelect, op
             <React.Fragment key={searchHitKey(h)}>
               {showFileHeader ? (
                 <div className="search-section-label" role="presentation">
-                  {hasNotionHits ? tr("文件与页面标题") : tr("文件名称")}
+                  {hasExternalHits ? tr("文件与页面标题") : tr("文件名称")}
                 </div>
               ) : null}
               {showContentDivider ? (
@@ -163,7 +175,7 @@ export function SearchResultsList({ id, hits, activeIndex, onHover, onSelect, op
                 type="button"
                 role="option"
                 aria-selected={idx === activeIndex}
-                className={`search-hit-row ${idx === activeIndex ? "selected" : ""}${notion ? " is-notion" : ""}`}
+                className={`search-hit-row ${idx === activeIndex ? "selected" : ""}${external ? " is-notion" : ""}`}
                 onMouseMove={(e) => {
                   const last = lastPointerPosRef.current;
                   if (last && last.x === e.clientX && last.y === e.clientY) return;
@@ -174,6 +186,10 @@ export function SearchResultsList({ id, hits, activeIndex, onHover, onSelect, op
               >
                 {HitIcon ? (
                   <HitIcon size={15} aria-hidden="true" className="search-hit-icon" />
+                ) : gdrive ? (
+                  <span className="notion-mark gdrive-mark search-hit-notion-mark" aria-hidden="true">
+                    G
+                  </span>
                 ) : (
                   <span className="notion-mark search-hit-notion-mark" aria-hidden="true">
                     N
@@ -185,6 +201,7 @@ export function SearchResultsList({ id, hits, activeIndex, onHover, onSelect, op
                       <HighlightedText text={h.name} ranges={h.nameMatches} />
                     </span>
                     {notion ? <span className="search-hit-source">Notion</span> : null}
+                    {gdrive ? <span className="search-hit-source">Google Drive</span> : null}
                     {h.matchKind === "file" && h.line > 0 ? (
                       <span className="search-hit-line-badge">:{h.line}</span>
                     ) : null}
@@ -218,8 +235,10 @@ export function SearchModal({
   rootDir,
   scopeLabel,
   includesNotion = false,
+  includesGDrive = false,
   onSelectFile,
   onSelectNotionPage,
+  onSelectGDriveFile,
 }: SearchModalProps) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<SearchHit[]>([]);
@@ -266,7 +285,7 @@ export function SearchModal({
   }, [activeIndex, hits]);
 
   const selectHit = (hit: SearchHit) => {
-    selectSearchHit(hit, { onSelectFile, onSelectNotionPage });
+    selectSearchHit(hit, { onSelectFile, onSelectNotionPage, onSelectGDriveFile });
     onClose();
   };
 
@@ -293,6 +312,7 @@ export function SearchModal({
   };
 
   const activeOptionId = hits[activeIndex] ? `${listboxId}-opt-${activeIndex}` : undefined;
+  const includesExternal = includesNotion || includesGDrive;
 
   return (
     <NativeDialog
@@ -317,10 +337,14 @@ export function SearchModal({
           onKeyDown={handleKeyDown}
           placeholder={
             !rootDir
-              ? tr("搜索已挂载的 Notion 页面标题或正文")
-              : includesNotion
-              ? tr("搜索文件、Notion 页面或正文，支持空格分词和「文件:行号」定位")
-              : tr("搜索文件名、路径或正文，支持空格分词和「文件:行号」定位")
+              ? includesNotion && includesGDrive
+                ? tr("搜索已挂载的 Notion 与 Google Drive 标题或正文")
+                : includesGDrive
+                  ? tr("搜索已挂载的 Google Drive 文件标题或正文")
+                  : tr("搜索已挂载的 Notion 页面标题或正文")
+              : includesExternal
+                ? tr("搜索本地文件、外部数据源或正文，支持空格分词和「文件:行号」定位")
+                : tr("搜索文件名、路径或正文，支持空格分词和「文件:行号」定位")
           }
           role="combobox"
           aria-expanded={open}

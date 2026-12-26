@@ -1,7 +1,10 @@
 import type { CachedNotionTitle } from "./notionBookmarks";
+import type { CachedGDriveTitle } from "./gdriveBookmarks";
 
 const NOTION_TITLES_KEY = "iris.notionTitles.v1";
+const GDRIVE_TITLES_KEY = "iris.gdriveTitles.v1";
 const MAX_NOTION_TITLES = 300;
+const GDRIVE_ID_RE = /^[A-Za-z0-9_-]{10,128}$/;
 
 export interface BookmarkFolder {
   name: string; // Unique within a worktree, so it doubles as the ID.
@@ -62,6 +65,19 @@ export function readingStore(storage: () => Pick<Storage, "getItem" | "setItem" 
       for (const [id, v] of Object.entries(saved as Record<string, unknown>)) {
         const entry = v as { title?: unknown; scope?: unknown };
         if (!/^[0-9a-f]{32}$/.test(id) || typeof entry?.title !== "string" || !entry.title.trim()) continue;
+        out[id] = { title: entry.title, ...(typeof entry.scope === "string" && entry.scope && { scope: entry.scope }) };
+      }
+      return out;
+    } catch { return {}; }
+  }
+  function gdriveTitles(): Record<string, CachedGDriveTitle> {
+    try {
+      const saved: unknown = JSON.parse(read(GDRIVE_TITLES_KEY) ?? "{}");
+      if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+      const out: Record<string, CachedGDriveTitle> = {};
+      for (const [id, v] of Object.entries(saved as Record<string, unknown>)) {
+        const entry = v as { title?: unknown; scope?: unknown };
+        if (!GDRIVE_ID_RE.test(id) || typeof entry?.title !== "string" || !entry.title.trim()) continue;
         out[id] = { title: entry.title, ...(typeof entry.scope === "string" && entry.scope && { scope: entry.scope }) };
       }
       return out;
@@ -129,6 +145,24 @@ export function readingStore(storage: () => Pick<Storage, "getItem" | "setItem" 
       const ids = Object.keys(all);
       for (const old of ids.slice(0, Math.max(0, ids.length - MAX_NOTION_TITLES))) delete all[old];
       write(NOTION_TITLES_KEY, JSON.stringify(all));
+      return true;
+    },
+    /** The last title seen for a Google Drive file, with the connection it was seen under. */
+    gdriveTitle(id: string): CachedGDriveTitle | null {
+      return gdriveTitles()[id] ?? null;
+    },
+    /** Remembers a Google Drive file title (case-sensitive id, bounded). */
+    rememberGDriveTitle(id: string, title: string, scope?: string) {
+      const trimmed = title.trim();
+      if (!GDRIVE_ID_RE.test(id) || !trimmed) return false;
+      const all = gdriveTitles();
+      const prev = all[id];
+      if (prev && prev.title === trimmed && (prev.scope ?? "") === (scope ?? "")) return false;
+      delete all[id];
+      all[id] = { title: trimmed, ...(scope && { scope }) };
+      const ids = Object.keys(all);
+      for (const old of ids.slice(0, Math.max(0, ids.length - MAX_NOTION_TITLES))) delete all[old];
+      write(GDRIVE_TITLES_KEY, JSON.stringify(all));
       return true;
     },
     position(key: string) {

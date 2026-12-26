@@ -156,7 +156,7 @@ echo organized
 		t.Fatal(err)
 	}
 	svc := &AppService{wm: wm, runner: agent.NewRunner()}
-	svc.ConfigurePlugins(false, []string{"claude"})
+	svc.ConfigurePlugins(false, false, []string{"claude"})
 	res, err := svc.IngestToProject(repo, "claude", workspace.IngestInput{
 		Paths: []string{filepath.Join(src, "report.pdf")},
 		URLs:  []string{"https://example.com/post"},
@@ -271,6 +271,17 @@ func TestSearchAllNotionHelpers(t *testing.T) {
 	if len(got) != 2 || got[0].Path != "a.md" || got[1].Path != "b.md" {
 		t.Errorf("stale connection kept Notion hits: %+v", got)
 	}
+	gdocs, gcur := gdriveSearchDocs(context.Background(), nil)
+	if len(gdocs) != 0 || !gcur() {
+		t.Fatalf("no gdrive library: %+v", gdocs)
+	}
+	ghits := []workspace.SearchHit{
+		{Path: "a.md", Name: "a.md"},
+		{Path: "Product/Spec", Name: "Spec", Source: gdriveSearchSource, SourceID: "1DocID_AAAA"},
+	}
+	if filtered := dropStaleSourceHits(ghits, gdriveSearchSource, true); len(filtered) != 1 || filtered[0].Path != "a.md" {
+		t.Errorf("stale gdrive hits not dropped: %+v", filtered)
+	}
 }
 
 func TestPluginGates(t *testing.T) {
@@ -284,8 +295,11 @@ func TestPluginGates(t *testing.T) {
 	if _, err := s.SyncNotionNow(context.Background()); err != errPluginDisabled {
 		t.Fatalf("disabled sync: %v", err)
 	}
-	s.ConfigurePlugins(true, []string{"codex", "bash"})
-	if p := s.enabledPlugins(); !p.notion || !p.providers["codex"] || len(p.providers) != 1 {
+	if _, err := s.SyncGDriveNow(context.Background()); err != errPluginDisabled {
+		t.Fatalf("disabled gdrive sync: %v", err)
+	}
+	s.ConfigurePlugins(true, true, []string{"codex", "bash"})
+	if p := s.enabledPlugins(); !p.notion || !p.gdrive || !p.providers["codex"] || len(p.providers) != 1 {
 		t.Fatalf("unexpected allowed plugins: %+v", p)
 	}
 	if err := s.RunEditAgent("", "claude", "", "", "", ""); err != errPluginDisabled {
@@ -300,7 +314,7 @@ func TestPluginGates(t *testing.T) {
 	if _, err := s.GetSessionMessages("claude", "", "", 1); err != errPluginDisabled {
 		t.Fatalf("disabled session read: %v", err)
 	}
-	s.ConfigurePlugins(false, nil)
+	s.ConfigurePlugins(false, false, nil)
 	if err := s.RunMergeAgent("", "codex", "", ""); err != errPluginDisabled {
 		t.Fatalf("disabled merge: %v", err)
 	}

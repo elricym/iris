@@ -19,7 +19,7 @@ async function bootstrap() {
   onLocaleChange((tag) => setLocale(resolveLocale("auto", tag)));
   let plugins = loadPlugins();
   try {
-    await AppService.configurePlugins(plugins.notion, activeProviders(plugins));
+    await AppService.configurePlugins(plugins.notion, plugins.gdrive, activeProviders(plugins));
   } catch (error) {
     console.error(error);
     plugins = parsePlugins(null);

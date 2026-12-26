@@ -156,6 +156,10 @@ const (
 	FeatureRemoteRevocation = "remoteRevocation"
 	// FeatureWorkspaceIdentity: the workspace / account name is known.
 	FeatureWorkspaceIdentity = "workspaceIdentity"
+	// FeatureIncrementalSync: the provider supports delta/changes-based sync.
+	FeatureIncrementalSync = "incrementalSync"
+	// FeaturePickerAuth: files are authorized per-selection via the provider's native picker.
+	FeaturePickerAuth = "pickerAuth"
 )
 
 // ConnectOptions configures Connect.
