@@ -21,7 +21,7 @@ import (
 
 func openTestStore(t *testing.T) datasource.CredentialStore {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "creds")
+	dir := filepath.Join(realTempDir(t), "creds")
 	s, err := datasource.OpenCredentialStore(datasource.StoreOptions{
 		Backend:            datasource.BackendFile,
 		AllowPlaintextFile: true,
@@ -31,6 +31,17 @@ func openTestStore(t *testing.T) datasource.CredentialStore {
 		t.Fatal(err)
 	}
 	return s
+}
+
+// realTempDir resolves macOS's /var -> /private/var link before passing a
+// temporary path to securefs, which intentionally rejects symlink components.
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
 }
 
 func TestNormalizeIDPreservesCaseAndParsesURLs(t *testing.T) {
@@ -295,7 +306,7 @@ func TestLibraryLifecycleReadSyncSearchAndBlobLRU(t *testing.T) {
 	p := New(Options{
 		APIBaseURL:        api.URL,
 		OpenStore:         func() (datasource.CredentialStore, error) { return store, nil },
-		LockDir:           filepath.Join(t.TempDir(), "locks"),
+		LockDir:           filepath.Join(realTempDir(t), "locks"),
 		AllowHTTPLoopback: true,
 		DefaultClient:     OAuthClientConfig{ClientID: "cid", ClientSecret: "sec", AuthURI: api.URL, TokenURI: api.URL, RevokeURI: api.URL + "/revoke"},
 		Login: func(ctx context.Context, cfg LoginConfig) (*Grant, error) {
@@ -325,7 +336,7 @@ func TestLibraryLifecycleReadSyncSearchAndBlobLRU(t *testing.T) {
 	}
 
 	var droppedScopes []string
-	cacheDir := filepath.Join(t.TempDir(), "cache")
+	cacheDir := filepath.Join(realTempDir(t), "cache")
 	lib, err := NewLibrary(context.Background(), p, LibraryOptions{
 		Dir: cacheDir,
 		AssetURL: func(rootDir, relPath string) (string, error) {
@@ -427,7 +438,7 @@ func TestLibraryLifecycleReadSyncSearchAndBlobLRU(t *testing.T) {
 }
 
 func TestBlobLRUEviction(t *testing.T) {
-	dc := &diskCache{root: t.TempDir(), maxBlobBytes: 20}
+	dc := &diskCache{root: realTempDir(t), maxBlobBytes: 20}
 	scope := "0123456789abcdef0123456789abcdef"
 	if _, err := dc.writeBlob(scope, "1FileOne_AAAA.pdf", make([]byte, 12)); err != nil {
 		t.Fatal(err)

@@ -111,6 +111,7 @@ type fakeNotion struct {
 	mux *http.ServeMux
 
 	mu       sync.Mutex
+	requests sync.WaitGroup
 	tools    map[string]toolHandler
 	schemas  map[string][]string // tool → input property names (default query, query_type)
 	calls    map[string]int
@@ -142,6 +143,11 @@ func (f *fakeNotion) bearerLog() []string {
 	defer f.mu.Unlock()
 	return append([]string(nil), f.bearers...)
 }
+
+// waitIdle closes the gap between an HTTP client returning on cancellation and
+// the fake server finishing its handler. Without this, a late request from an
+// aborted session can be mistaken for a request from the replacement session.
+func (f *fakeNotion) waitIdle() { f.requests.Wait() }
 
 // replace routes every later request to h (atomically, so -race stays quiet).
 func (f *fakeNotion) replace(h http.HandlerFunc) { f.override.Store(&h) }
@@ -198,6 +204,8 @@ func (f *fakeNotion) count(name string) int {
 }
 
 func (f *fakeNotion) serveMCP(w http.ResponseWriter, r *http.Request) {
+	f.requests.Add(1)
+	defer f.requests.Done()
 	if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
