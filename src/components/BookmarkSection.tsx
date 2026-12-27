@@ -1,6 +1,7 @@
 import { tr } from "../i18n";
 import React, { useState } from "react";
 import {
+  ChevronRight,
   Ellipsis,
   Folder,
   FolderOpen,
@@ -12,7 +13,7 @@ import { reading, type BookmarkFolder } from "../lib/reading";
 import { parseNotionBookmark, type NotionBookmarkInfo } from "../lib/notionBookmarks";
 import { parseGDriveBookmark, type GDriveBookmarkInfo } from "../lib/gdriveBookmarks";
 import { FileIcon, inferFileKind } from "./FileIcon";
-import { SidebarSection } from "./SidebarSection";
+import { rowDepth, SidebarSection } from "./SidebarSection";
 import { anchorBelow, BookmarkFolderPicker, BookmarkMenu, FolderNameInput, type MenuAnchor } from "./BookmarkFolderPicker";
 
 /** Marks a drop area. The value is the folder name, or "" for unfiled. */
@@ -168,7 +169,7 @@ export function BookmarkSection({
     const item = items.get(path) ?? describe(path);
     const isMenuTarget = menu?.kind === "bookmark" && menu.path === path;
     return (
-      <div className={`nav-action-row bookmark-row ${isMenuTarget ? "context-target" : ""} ${item.unavailable ? "is-unavailable" : ""}`} key={path}>
+      <div className={`bookmark-row ${isMenuTarget ? "context-target" : ""} ${item.unavailable ? "is-unavailable" : ""}`} key={path}>
         <button
           type="button"
           className={`nav-item ${item.active ? "active" : ""}`}
@@ -207,10 +208,10 @@ export function BookmarkSection({
         {edit?.kind === "rename" && edit.name === name ? (
           <FolderNameInput initial={name} commitOnBlur onSubmit={submitEdit} onCancel={() => setEdit(null)} />
         ) : (
-          <div className={`nav-action-row bookmark-row ${isMenuTarget ? "context-target" : ""}`}>
+          <div className={`bookmark-row ${isMenuTarget ? "context-target" : ""}`}>
             <button
               type="button"
-              className="nav-item"
+              className="nav-item is-folder"
               aria-expanded={!collapsed}
               title={name}
               onClick={() => {
@@ -219,9 +220,10 @@ export function BookmarkSection({
               }}
               onContextMenu={(e) => openMenu(e, { kind: "folder", name })}
             >
+              <ChevronRight size={12} className={`tree-chevron ${collapsed ? "" : "open"}`} aria-hidden="true" />
               {collapsed ? <Folder size={14} aria-hidden="true" /> : <FolderOpen size={14} aria-hidden="true" />}
               <span className="nav-item-label">{name}</span>
-              <span className="count-pill">{paths.length}</span>
+              <span className="side-section-count">{paths.length}</span>
             </button>
             <button
               type="button"
@@ -237,10 +239,10 @@ export function BookmarkSection({
           </div>
         )}
         {!collapsed && (
-          <div className="bookmark-folder-items" role="group" aria-label={name}>
+          <div role="group" style={rowDepth(1)} aria-label={name}>
             {paths.length > 0
               ? paths.map(renderBookmark)
-              : <div className="bookmark-folder-empty">{tr("暂无书签")}</div>}
+              : <div className="side-section-empty">{tr("暂无书签")}</div>}
           </div>
         )}
       </div>

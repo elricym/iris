@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { FileNode } from "../mygo";
 import { FileIcon, inferFileKind } from "./FileIcon";
+import { rowDepth } from "./SidebarSection";
 import { dirSubtree, hidingDir, isDirExpanded, parentDirsOf, setDirsExpanded, type TreeExpansion } from "../lib/treeExpansion";
 import type { PaneSide } from "../lib/splitView";
 import { clickModifiers, selectionJoins, visibleTreeFiles, type TreeClickModifiers } from "../lib/fileSelection";
@@ -146,18 +147,16 @@ function InlineCreateRow({ kind, parentDir, depth, onSubmit, onCancel }: InlineC
     void commit();
   };
 
-  const indentPx = kind === "folder" ? 8 + depth * 14 : 24 + depth * 14;
   const previewPath = value.trim() || "untitled.md";
   const inferredKind = inferFileKind(previewPath);
 
   return (
-    <div ref={rowRef} className="tree-inline-wrap">
+    <div ref={rowRef} className="tree-inline-wrap" style={rowDepth(depth)}>
       <div
         className={`tree-inline-row ${error ? "has-error" : ""}`}
-        style={{ paddingLeft: `${indentPx}px` }}
       >
         {kind === "folder" ? (
-          <ChevronRight size={13} className="tree-chevron" style={{ opacity: 0.45 }} aria-hidden="true" />
+          <ChevronRight size={12} className="tree-chevron" style={{ opacity: 0.45 }} aria-hidden="true" />
         ) : null}
         {submitting ? (
           <RefreshCw size={13.5} className="icon-spin" style={{ color: "var(--accent)", flexShrink: 0 }} aria-hidden="true" />
@@ -184,11 +183,7 @@ function InlineCreateRow({ kind, parentDir, depth, onSubmit, onCancel }: InlineC
         />
       </div>
       {error ? (
-        <div
-          className="tree-inline-error"
-          role="alert"
-          style={{ marginLeft: `${indentPx}px` }}
-        >
+        <div className="tree-inline-error" role="alert">
           {error}
         </div>
       ) : null}
@@ -373,11 +368,11 @@ export const FileTree = React.memo(function FileTree({
                   ? tr("包含当前文件（⌥ 单击可展开或折叠全部子目录）")
                   : tr("⌥ 单击可展开或折叠全部子目录")
               }
-              style={{ paddingLeft: `${8 + depth * 14}px` }}
+              style={rowDepth(depth)}
               onClick={(e) => toggle(node, isOpen, e.altKey)}
               onContextMenu={(e) => openMenuAt(e, node.path, node.path, false)}
             >
-              <ChevronRight size={13} className={`tree-chevron ${isOpen ? "open" : ""}`} />
+              <ChevronRight size={12} className={`tree-chevron ${isOpen ? "open" : ""}`} />
               {isOpen ? (
                 <FolderOpen size={14} style={{ flexShrink: 0 }} />
               ) : (
@@ -420,7 +415,7 @@ export const FileTree = React.memo(function FileTree({
           type="button"
           aria-current={isActive && !multiCount ? "page" : undefined}
           className={`tree-row tree-file-row ${isActive && !multiCount ? "active" : ""} ${isMultiSelected ? "is-multi-selected" : ""} ${join?.above ? "joins-above" : ""} ${join?.below ? "joins-below" : ""} ${isSecondarySplit && !multiCount ? "is-split-secondary" : ""} ${isMenuTarget ? "context-target" : ""}`}
-          style={{ paddingLeft: `${24 + depth * 14}px` }}
+          style={rowDepth(depth)}
           data-multi-selected={isMultiSelected || undefined}
           onMouseDown={(e) => {
             // Shift-click selects files, not the row text.
@@ -459,7 +454,7 @@ export const FileTree = React.memo(function FileTree({
       ) : null}
 
       {nodes.length === 0 && !hasRootInline ? (
-        <div style={{ padding: "8px 10px", fontSize: "12px", color: "var(--text-muted)" }}>
+        <div className="side-section-empty">
           {tr("此文件夹为空。右键单击可新建文件。")}
         </div>
       ) : (

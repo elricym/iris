@@ -252,7 +252,7 @@ describe("rendering", () => {
     expect(html).not.toContain("notion-more");
   });
 
-  test("disconnected: nothing, the dock offers to connect", () => {
+  test("disconnected: nothing, the sidebar offers to connect", () => {
     const html = tree({ connected: false, syncing: false, rootsLoaded: false, rootIds: [], mounts: [], nodes: {}, intervalMinutes: 15 });
     expect(html).toBe("");
   });

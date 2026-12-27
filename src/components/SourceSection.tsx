@@ -4,56 +4,21 @@ import { ChevronsDownUp, Ellipsis, Plug, Plus, RefreshCw, Settings2, TriangleAle
 import { anchorBelow, BookmarkMenu, type MenuAnchor } from "./BookmarkFolderPicker";
 import { syncStatusText } from "../lib/notionTree";
 
-export interface DockSource {
+export interface ExternalSource {
   name: string;
   /** null while its state is still being read. */
   connected: boolean | null;
 }
 
-/**
- * External sources, docked above the sidebar footer so they stay in reach
- * however long the file tree is. `sources` are the enabled ones; `children` are
- * the trees of those that are connected.
- */
-export function ExternalSourcesDock({ sources, fill, onManage, children }: {
-  sources: DockSource[];
-  /** The file tree is collapsed: use the space it leaves. */
-  fill: boolean;
-  onManage: () => void;
-  children?: React.ReactNode;
-}) {
+/** One quiet row after the file tree, only while every enabled source is known to be disconnected. */
+export function ConnectSourcesRow({ sources, onConnect }: { sources: ExternalSource[]; onConnect: () => void }) {
   useLocale();
-  const anyConnected = sources.some((s) => s.connected);
-  // Nothing enabled, or not known yet: no entry that would vanish a moment later.
-  if (!anyConnected && (sources.length === 0 || sources.some((s) => s.connected === null))) return null;
+  if (sources.length === 0 || sources.some((s) => s.connected !== false)) return null;
   return (
-    <div className={`sidebar-dock ${fill && anyConnected ? "is-filling" : ""}`} role="region" aria-label={tr("外部数据源")}>
-      <div className="sidebar-dock-inner">
-        {anyConnected ? (
-          <>
-            <div className="sidebar-dock-header">
-              <span className="nav-item-label">{tr("外部数据源")}</span>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-haspopup="dialog"
-                aria-label={tr("管理外部数据源")}
-                title={tr("管理外部数据源")}
-                onClick={onManage}
-              >
-                <Plug size={13} aria-hidden="true" />
-              </button>
-            </div>
-            {children}
-          </>
-        ) : (
-          <button type="button" className="sidebar-dock-connect" aria-haspopup="dialog" onClick={onManage}>
-            <Plug size={13} aria-hidden="true" />
-            <span className="nav-item-label">{tr("连接 {0}…", sources.map((s) => s.name).join(" / "))}</span>
-          </button>
-        )}
-      </div>
-    </div>
+    <button type="button" className="side-connect-row" aria-haspopup="dialog" onClick={onConnect}>
+      <Plug size={12} aria-hidden="true" />
+      <span className="nav-item-label">{tr("连接 {0}…", sources.map((s) => s.name).join(" / "))}</span>
+    </button>
   );
 }
 

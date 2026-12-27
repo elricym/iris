@@ -19,8 +19,8 @@ import {
   X,
 } from "lucide-react";
 import { anchorBelow, BookmarkMenu, type MenuAnchor } from "./BookmarkFolderPicker";
-import { SourceActions, SourceStatus } from "./ExternalSourcesDock";
-import { SidebarSection } from "./SidebarSection";
+import { SourceActions, SourceStatus } from "./SourceSection";
+import { rowDepth, SidebarSection } from "./SidebarSection";
 import { useRevealAncestors } from "../hooks/useRevealAncestors";
 import type { GDriveNode, GDriveSidebarState } from "../mygo";
 import { connectionChanged, SOURCE_FILTER_MIN_NODES } from "../lib/notionTree";
@@ -58,18 +58,18 @@ export interface GDriveSidebarTreeProps {
 type RowMenu = { node: GDriveNode; anchor: MenuAnchor };
 
 function GDriveNodeIcon({ node }: { node: Pick<GDriveNode, "kind" | "inaccessible"> }) {
-  if (node.inaccessible) return <Lock size={13} className="notion-row-icon" aria-hidden="true" />;
+  if (node.inaccessible) return <Lock size={14} className="notion-row-icon" aria-hidden="true" />;
   switch (node.kind) {
     case "folder":
-      return <Folder size={13} className="notion-row-icon" aria-hidden="true" />;
+      return <Folder size={14} className="notion-row-icon" aria-hidden="true" />;
     case "doc":
-      return <FileText size={13} className="notion-row-icon" aria-hidden="true" />;
+      return <FileText size={14} className="notion-row-icon" aria-hidden="true" />;
     case "sheet":
-      return <Table size={13} className="notion-row-icon" aria-hidden="true" />;
+      return <Table size={14} className="notion-row-icon" aria-hidden="true" />;
     case "slide":
-      return <Presentation size={13} className="notion-row-icon" aria-hidden="true" />;
+      return <Presentation size={14} className="notion-row-icon" aria-hidden="true" />;
     default:
-      return <File size={13} className="notion-row-icon" aria-hidden="true" />;
+      return <File size={14} className="notion-row-icon" aria-hidden="true" />;
   }
 }
 
@@ -219,14 +219,9 @@ export function GDriveSidebarTree({
   return (
     <SidebarSection
       bodyId="gdrive-section-body"
-      className="dock-section"
       label="Google Drive"
-      title={
-        <>
-          Google Drive
-          {workspace ? <span className="notion-workspace"> · {workspace}</span> : null}
-        </>
-      }
+      title="Google Drive"
+      detail={workspace}
       hint={workspace ? `Google Drive · ${workspace}` : "Google Drive"}
       open={open}
       onOpenChange={onOpenChange}
@@ -425,7 +420,7 @@ function GDriveTreeRow({
       aria-selected={active}
       aria-expanded={expandable ? expanded : undefined}
       aria-busy={loading || undefined}
-      style={{ paddingLeft: `${4 + depth * 14}px` }}
+      style={rowDepth(depth)}
     >
       {expandable ? (
         <button
@@ -438,7 +433,7 @@ function GDriveTreeRow({
           {loading ? (
             <RefreshCw size={11} className="icon-spin" aria-hidden="true" />
           ) : (
-            <ChevronRight size={13} className={`tree-chevron ${expanded ? "open" : ""}`} aria-hidden="true" />
+            <ChevronRight size={12} className={`tree-chevron ${expanded ? "open" : ""}`} aria-hidden="true" />
           )}
         </button>
       ) : (
@@ -466,29 +461,33 @@ function GDriveTreeRow({
         <span className="nav-item-label">{title}</span>
         {bookmarked ? <Bookmark size={11} fill="currentColor" className="notion-row-bookmark" aria-label={tr("已加书签")} /> : null}
       </button>
-      {onMenu ? (
-        <button
-          type="button"
-          className="notion-row-action"
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          aria-label={tr("{0} 的操作", title)}
-          title={tr("书签与导入")}
-          onClick={(e) => onMenu(node, e)}
-        >
-          <Ellipsis size={13} aria-hidden="true" />
-        </button>
-      ) : null}
-      {mounted ? (
-        <button
-          type="button"
-          className="notion-unmount"
-          onClick={() => onUnmount(node.id)}
-          title={tr("从侧栏移除（取消挂载）")}
-          aria-label={tr("取消挂载 {0}", title)}
-        >
-          <X size={11} />
-        </button>
+      {onMenu || mounted ? (
+        <div className="notion-row-tools">
+          {onMenu ? (
+            <button
+              type="button"
+              className="notion-row-action"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              aria-label={tr("{0} 的操作", title)}
+              title={tr("书签与导入")}
+              onClick={(e) => onMenu(node, e)}
+            >
+              <Ellipsis size={13} aria-hidden="true" />
+            </button>
+          ) : null}
+          {mounted ? (
+            <button
+              type="button"
+              className="notion-unmount"
+              onClick={() => onUnmount(node.id)}
+              title={tr("从侧栏移除（取消挂载）")}
+              aria-label={tr("取消挂载 {0}", title)}
+            >
+              <X size={11} />
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

@@ -7,7 +7,8 @@ import { SidebarSection } from "./SidebarSection";
 import { initialTreeExpansion, toggleAllAction, toggleAllDirs, type TreeExpansion } from "../lib/treeExpansion";
 
 interface FileTreeSectionProps extends Omit<FileTreeProps, "expansion" | "onExpansionChange"> {
-  title: string;
+  /** The version the files belong to: a draft's title or the main branch. */
+  detail?: string;
   hint?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -20,7 +21,7 @@ interface FileTreeSectionProps extends Omit<FileTreeProps, "expansion" | "onExpa
  * are kept per root, so knowledge bases and drafts with folders of the same
  * name do not affect each other.
  */
-export function FileTreeSection({ title, hint, open, onOpenChange, createNote, ...tree }: FileTreeSectionProps) {
+export function FileTreeSection({ detail, hint, open, onOpenChange, createNote, ...tree }: FileTreeSectionProps) {
   useLocale();
   const { rootDir, nodes, stale = false, inlineCreate, selectedPaths, onRequestCreate } = tree;
   const [menu, setMenu] = useState<MenuAnchor | null>(null);
@@ -57,13 +58,14 @@ export function FileTreeSection({ title, hint, open, onOpenChange, createNote, .
     <SidebarSection
       bodyId="sidebar-files"
       label={tr("文件")}
-      title={title}
+      title={tr("文件")}
+      detail={detail}
       hint={hint}
       open={open}
       onOpenChange={onOpenChange}
       meta={
         !open && selectedCount >= 2 ? (
-          <span className="count-pill accent" title={tr("连贯阅读中，共选中 {0} 个文件", selectedCount)}>
+          <span className="side-section-count" title={tr("连贯阅读中，共选中 {0} 个文件", selectedCount)}>
             {tr("已选 {0}", selectedCount)}
           </span>
         ) : null

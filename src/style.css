@@ -986,7 +986,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   padding: 10px 8px 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
 
 .nav-section {
@@ -1006,8 +1006,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   letter-spacing: 0.02em;
 }
 
-/* Every collapsible section has the same header; its actions stay quiet until needed. */
-.side-section { gap: 1px; }
+/*
+ * One grid for everything that scrolls in the sidebar: 28px rows, chevrons at
+ * 8px, icons and section titles at 26px, and 14px more per level (--depth, see
+ * rowDepth). Paddings are 1px short of it for the transparent focus border.
+ */
+.side-section { --depth: 0; gap: 0; }
 .side-section-header {
   display: flex;
   align-items: center;
@@ -1016,18 +1020,18 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   height: 28px;
   padding-right: 4px;
   border-radius: var(--radius-sm);
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: 12px;
-  transition: background-color 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
-.side-section-toggle {
+.side-section-header.is-active { background: var(--bg-active); color: var(--text-primary); }
+.side-section-header.is-drop-target { background: var(--accent-soft); }
+.side-section-toggle,
+.side-section-title,
+.side-section-twisty {
   display: flex;
   align-items: center;
-  gap: 5px;
-  flex: 1;
-  min-width: 0;
   height: 100%;
-  padding: 0 4px 0 7px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1036,56 +1040,88 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-weight: 600;
   letter-spacing: 0.02em;
   text-align: left;
+  transition: color 120ms ease;
+}
+.side-section-toggle,
+.side-section-title { flex: 1; min-width: 0; }
+.side-section-toggle { gap: 6px; padding: 0 4px 0 7px; }
+.side-section-twisty { flex-shrink: 0; padding: 0 3px 0 7px; }
+.side-section-title { margin-left: -4px; padding: 0 4px 0 1px; }
+.side-section-header button { cursor: pointer; }
+.side-section-header > button:hover { color: var(--text-primary); }
+.side-section-detail { font-weight: 400; color: var(--text-muted); }
+.side-section-count { flex-shrink: 0; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.side-section-header > :is(.side-section-count, .source-status) { margin-right: 4px; }
+.side-section-actions { display: flex; flex-shrink: 0; gap: 2px; }
+.side-section-actions .icon-btn,
+.bookmark-row .icon-btn { flex-shrink: 0; width: 22px; height: 22px; border-radius: var(--radius-sm); }
+.side-section-actions .icon-btn:disabled { opacity: 0.4; pointer-events: none; }
+/* Actions take no room until they show, so counts and marks line up at the right edge. */
+.side-section-header,
+.bookmark-row,
+.notion-row { position: relative; }
+:is(.side-section-actions, .bookmark-row > .icon-btn, .notion-row-tools) { transition: opacity 120ms ease; }
+.side-section-header:not(:hover, :focus-within, :has([aria-expanded="true"][aria-haspopup])) .side-section-actions,
+.bookmark-row:not(:hover, :focus-within, .context-target) > .icon-btn,
+.notion-row:not(:hover, :focus-within, .context-target, .is-inaccessible) .notion-row-tools { position: absolute; right: 4px; opacity: 0; }
+.side-section-body { display: flex; flex-direction: column; min-width: 0; }
+.side-section-empty {
+  padding: 5px 8px 5px calc(26px + var(--depth) * 14px);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.sidebar-scroll :is(.nav-item, .tree-row, .tree-inline-row, .notion-row) { gap: 6px; height: 28px; padding-block: 0; }
+.sidebar-scroll :is(.nav-item, .tree-row, .notion-row-main) > svg:not(.tree-chevron, .notion-row-bookmark) { flex-shrink: 0; width: 14px; height: 14px; }
+.side-section .nav-item,
+.sidebar-scroll .tree-file-row { padding-left: calc(25px + var(--depth) * 14px); }
+.side-section .nav-item.is-folder,
+.sidebar-scroll .tree-row:not(.tree-file-row) { padding-left: calc(7px + var(--depth) * 14px); }
+/* A 7px dot in the middle of the 14px icon column. */
+.side-section .nav-item > .status-dot { margin-inline: 3.5px; }
+/* Not a section: its icon sits over the chevrons, its name over the titles. */
+.nav-section:not(.side-section) > .nav-item { gap: 5px; padding-left: 6px; }
+
+.side-connect-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
   cursor: pointer;
   transition: color 120ms ease;
 }
-.side-section-toggle:hover { color: var(--text-primary); }
-.side-section-count { flex-shrink: 0; font-variant-numeric: tabular-nums; }
-.side-section-actions { display: flex; flex-shrink: 0; gap: 2px; opacity: 0; transition: opacity 120ms ease; }
-.side-section-header:is(:hover, :focus-within, :has([aria-expanded="true"][aria-haspopup])) .side-section-actions { opacity: 1; }
-.side-section-actions .icon-btn,
-.sidebar-dock-header .icon-btn { width: 22px; height: 22px; border-radius: var(--radius-sm); }
-.side-section-actions .icon-btn:disabled { opacity: 0.4; pointer-events: none; }
-.side-section-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.side-section-header.is-drop-target { background: var(--accent-soft); }
+.side-connect-row > svg { flex-shrink: 0; }
+.side-connect-row:hover { color: var(--text-primary); }
+.source-status { display: inline-flex; flex-shrink: 0; color: var(--text-muted); }
+.source-status.is-error { color: var(--warning-text); }
 
-/* Keep the button and row corner arcs concentric. */
-.sidebar-scroll { --action-inset: calc(var(--radius-md) - var(--radius-sm)); }
-.nav-action-row .icon-btn { width: 24px; height: 24px; border-radius: var(--radius-sm); }
-.nav-action-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 24px; height: 24px; color: var(--text-secondary); }
-
-/* Keep the label and its separate actions inside one rounded highlight. */
-.nav-action-row {
-  display: flex;
-  align-items: center;
-  padding-inline: var(--action-inset);
-  min-height: calc(24px + 2 * var(--action-inset));
-  border-radius: var(--radius-md);
-  transition: background-color 120ms ease;
-}
-
-.nav-action-row:hover {
-  background: var(--bg-hover);
-}
-
-.nav-action-row .nav-item {
-  flex: 1;
-  padding-inline: 3px;
-  background: transparent;
-}
 .sidebar .icon-btn:hover { color: var(--accent); background: var(--accent-soft); }
 .sidebar button:focus-visible { background-color: var(--accent-soft); border-color: var(--accent); }
-#recent-drafts { margin-left: 23px; }
-.bookmark-row { min-height: 28px; }
-.bookmark-row .nav-item { gap: 6px; padding-block: 3px; }
-.bookmark-row .nav-item > svg { flex-shrink: 0; }
-.bookmark-row .icon-btn { width: 22px; height: 22px; opacity: 0; transition: opacity 120ms ease; }
-.bookmark-row:is(:hover, :focus-within, .context-target) .icon-btn { opacity: 1; }
-.bookmark-row.context-target { background: var(--bg-hover); }
-.bookmark-folder { border-radius: var(--radius-md); transition: background-color 120ms ease; }
+
+/* A bookmark and its menu button share one rounded highlight. */
+.bookmark-row {
+  display: flex;
+  align-items: center;
+  padding-right: 4px;
+  border-radius: var(--radius-sm);
+  transition: background-color 120ms ease;
+}
+.bookmark-row:is(:hover, .context-target) { background: var(--bg-hover); }
+.bookmark-row:has(.nav-item.active) { background: var(--bg-active); }
+.bookmark-row .nav-item { flex: 1; padding-right: 3px; }
+.bookmark-row .nav-item:is(:hover, .active) { background: transparent; }
+.bookmark-folder { border-radius: var(--radius-sm); transition: background-color 120ms ease; }
 .bookmark-folder.is-drop-target { background: var(--accent-soft); }
-.bookmark-folder-items { margin-left: 18px; }
-.bookmark-folder-empty { padding: 4px 8px; font-size: 12px; color: var(--text-muted); }
 .bookmark-menu { max-width: 280px; max-height: min(360px, calc(100vh - 16px)); overflow-y: auto; }
 .bookmark-menu .tree-context-item { flex-shrink: 0; }
 .bookmark-menu svg { flex-shrink: 0; }
@@ -1121,9 +1157,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--text-primary);
   font-weight: 500;
 }
-
-.nav-action-row:has(.nav-item.active) { background: var(--bg-active); }
-.nav-action-row .nav-item:is(:hover, .active) { background: transparent; }
 
 .nav-item-label {
   flex: 1;
@@ -1244,11 +1277,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-top: 2px;
-  padding-bottom: 2px;
-  padding-right: 6px;
+  padding: 2px 6px 2px calc(8px + var(--depth, 0) * 14px);
   min-width: 0;
 }
+.side-section .tree-inline-row:not(:has(> .tree-chevron)) { padding-left: calc(26px + var(--depth) * 14px); }
 
 .tree-inline-input {
   flex: 1;
@@ -1270,7 +1302,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .tree-inline-error {
-  margin: 2px 6px 4px 0;
+  margin: 2px 6px 4px calc(26px + var(--depth) * 14px);
   padding: 4px 7px;
   border-radius: 4px;
   border: 1px solid var(--danger);
@@ -1363,62 +1395,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--accent);
   flex-shrink: 0;
 }
-
-/* External sources: docked under the scrolling part, so their headers are always in reach. */
-.sidebar-dock {
-  display: flex;
-  flex-direction: column;
-  flex: 0 0 auto;
-  max-height: 40%;
-  min-height: 0;
-}
-.sidebar-dock-inner {
-  display: flex;
-  flex-direction: column;
-  flex: 0 1 auto;
-  min-height: 0;
-  padding: 4px 8px 6px;
-  border-top: 1px solid var(--border-subtle);
-}
-.sidebar-dock-header {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  height: 28px;
-  padding: 0 4px 0 8px;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-}
-/* Each source scrolls inside itself; a closed one keeps just its header. */
-.dock-section { flex: 0 1 auto; min-height: 28px; }
-.dock-section.is-open { min-height: 58px; }
-.dock-section .side-section-toggle { color: var(--text-secondary); }
-.dock-section .side-section-toggle:hover { color: var(--text-primary); }
-.dock-section .side-section-body { min-height: 0; overflow-y: auto; gap: 3px; }
-.sidebar-dock-connect {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-}
-.sidebar-dock-connect:hover { background: var(--bg-hover); color: var(--text-primary); }
-/* With the file tree closed, the sources grow into the space it leaves. */
-.sidebar-scroll:has(+ .sidebar-dock.is-filling) { flex: 1 0 25%; }
-.sidebar-dock.is-filling { flex: 0 1 auto; max-height: none; }
-.source-status { display: inline-flex; flex-shrink: 0; color: var(--text-muted); }
-.source-status.is-error { color: var(--warning-text); }
 
 .sidebar-footer {
   min-height: 36px;
@@ -7919,13 +7895,12 @@ html.is-file-dragging * {
 .src-sync-actions .btn-sm { padding-inline: 12px; }
 
 /* Sidebar trees */
-.notion-workspace { font-weight: 500; color: var(--text-muted); }
-.notion-connect-card { margin: 2px 0; }
+.notion-connect-card { margin: 2px 4px 2px 8px; }
 .notion-alert {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 0 2px;
+  margin: 2px 4px 4px 8px;
   padding: 6px 8px;
   border-radius: var(--radius-sm);
   background: var(--warning-soft);
@@ -7935,7 +7910,7 @@ html.is-file-dragging * {
 }
 .notion-alert > span { flex: 1; min-width: 0; }
 
-.notion-filter { position: relative; display: flex; align-items: center; margin: 0 2px 2px; }
+.notion-filter { position: relative; display: flex; align-items: center; margin: 2px 4px 4px 8px; }
 .notion-filter-icon { position: absolute; left: 8px; color: var(--text-muted); pointer-events: none; }
 .notion-filter-input {
   width: 100%;
@@ -7971,11 +7946,14 @@ html.is-file-dragging * {
 }
 .notion-filter-clear:hover { color: var(--text-primary); background: var(--bg-hover); }
 
-.notion-tree { display: flex; flex-direction: column; gap: 1px; flex-shrink: 0; }
+.notion-tree { display: flex; flex-direction: column; }
+.sidebar-scroll .notion-row {
+  gap: 0;
+  padding: 0 4px 0 calc(5px + var(--depth) * 14px);
+}
 .notion-row {
   display: flex;
   align-items: center;
-  gap: 2px;
   min-width: 0;
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
@@ -7999,7 +7977,7 @@ html.is-file-dragging * {
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
-  color: var(--text-muted);
+  color: inherit;
   cursor: pointer;
 }
 .notion-twisty:hover { color: var(--text-primary); background: var(--bg-active); }
@@ -8009,7 +7987,8 @@ html.is-file-dragging * {
   gap: 6px;
   flex: 1;
   min-width: 0;
-  padding: 3px 7px 3px 2px;
+  height: 100%;
+  padding: 0 3px 0 2px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -8018,35 +7997,30 @@ html.is-file-dragging * {
   text-align: left;
   cursor: pointer;
 }
-.notion-row-icon { flex-shrink: 0; color: var(--text-muted); }
+.notion-row-tools { display: flex; flex-shrink: 0; }
+.notion-row-icon { flex-shrink: 0; }
 .notion-unmount {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 20px;
-  height: 20px;
-  margin-right: 3px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 120ms ease;
 }
-.notion-row:hover .notion-unmount,
-.notion-row:focus-within .notion-unmount,
-.notion-row.is-inaccessible .notion-unmount { opacity: 1; }
 .notion-unmount:hover { color: var(--text-primary); background: var(--bg-active); }
 .notion-more {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-  margin-top: 2px;
-  padding: 3px 7px 3px 8px;
+  height: 28px;
+  padding: 0 7px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -8062,7 +8036,7 @@ html.is-file-dragging * {
   align-items: center;
   gap: 6px;
   margin: 0;
-  padding: 4px 8px;
+  padding: 4px 8px 4px 26px;
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.5;
@@ -8233,15 +8207,15 @@ html.is-file-dragging * {
 
 /* Notion bookmarks: the "N" mark stands in for the bookmark icon. */
 .notion-mark.is-small {
-  width: 15px;
-  height: 15px;
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
   border-radius: 4px;
   font-size: 9.5px;
 }
 .bookmark-row .nav-item .notion-mark { color: var(--text-primary); }
 .bookmark-row.is-unavailable .nav-item { color: var(--text-muted); }
 .bookmark-row.is-unavailable .notion-mark { opacity: 0.55; }
-.drag-file-ghost .notion-mark.is-small { width: 14px; height: 14px; }
 
 /* Notion tree row actions (bookmark, import) */
 .notion-row.context-target { background: var(--bg-hover); color: var(--text-primary); }
@@ -8251,21 +8225,15 @@ html.is-file-dragging * {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 120ms ease;
 }
-.notion-row:not(:has(.notion-unmount)) .notion-row-action { margin-right: 3px; }
-.notion-row:hover .notion-row-action,
-.notion-row:focus-within .notion-row-action,
-.notion-row.context-target .notion-row-action { opacity: 1; }
 .notion-row-action:hover,
 .notion-row-action[aria-expanded="true"] { color: var(--text-primary); background: var(--bg-active); }
 .tree-context-item[aria-disabled="true"] { color: var(--text-muted); }

@@ -198,7 +198,7 @@ test("restoring a split session makes the same room as starting one", async () =
 test("⌘N from the draft overview keeps the sidebar until the new file is named, then lays out again", async () => {
   await start(1280);
   await list("/a", [file("a.md")]);
-  await click(named(".nav-item", "草稿总览"));
+  await click(named(".side-section-title", "草稿总览"));
   await settle();
   await resize(900);
   expect($(".sidebar")!.inert).toBe(false);
@@ -271,4 +271,23 @@ test("in a narrow window the history tab makes room like any other tab", async (
   expect($(".sidebar")!.inert).toBe(true);
   await click($('.topbar [data-right-tab-trigger="outline"]'));
   expect($(".sidebar")!.inert).toBe(false);
+});
+
+test("drafts share the section header: the chevron folds them, the title opens the overview", async () => {
+  handlers.ListTasks = () => [{ id: "t1", title: "改路线图", owner: "iris", status: "draft", branch: "task/1", baseBranch: "main", worktreePath: "/w/1", changedFiles: [], createdAt: new Date().toISOString() }];
+  await start();
+  await list("/a", [file("a.md")]);
+  const drafts = $("#recent-drafts")!;
+  const header = drafts.previousElementSibling as HTMLElement;
+  expect(header.className).toContain("side-section-header");
+  expect(drafts.textContent).toContain("改路线图");
+  expect(drafts.closest(".sidebar-scroll") === null).toBe(false);
+
+  await click(header.querySelector('[aria-label="收起最近草稿"]'));
+  expect(drafts.hidden).toBe(true);
+  expect(header.className).not.toContain("is-active");
+  await click(header.querySelector(".side-section-title"));
+  await settle();
+  expect(header.className).toContain("is-active");
+  expect(drafts.hidden).toBe(true);
 });
