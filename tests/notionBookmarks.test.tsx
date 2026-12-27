@@ -179,19 +179,20 @@ test("the bookmark section shows Notion pages with the N mark, title and source,
   const describe = (pageId: string) => describeNotionBookmark(pageId, st, null);
   const html = renderSection([key, "docs/a.md"], [{ name: "Research", paths: [key] }], { describeNotion: describe, activeNotionId: id(1) });
   expect(html).toContain('class="notion-mark is-small"');
-  expect(html).toContain("Roadmap<small>Notion · Acme</small>");
+  // One line per bookmark: where it comes from is in the tooltip.
+  expect(html).not.toContain("<small>");
   expect(html).toContain('title="Notion 页面：Roadmap（Notion · Acme）"');
-  expect(html).toContain('aria-label="移除书签 Roadmap"');
+  expect(html).toContain('aria-label="书签 Roadmap 的操作"');
   expect(html).not.toContain(`>${key}<`);
   expect(html).not.toContain(`title="${key}"`);
   // Only the Notion bookmark is active, and it is filed under its folder.
   expect(html.match(/nav-item active/g)).toHaveLength(1);
-  expect(html.indexOf('title="Research"')).toBeLessThan(html.indexOf("Roadmap<small>"));
-  expect(html.indexOf("Roadmap<small>")).toBeLessThan(html.indexOf('title="docs/a.md"'));
+  expect(html.indexOf('title="Research"')).toBeLessThan(html.indexOf(">Roadmap<"));
+  expect(html.indexOf(">Roadmap<")).toBeLessThan(html.indexOf('title="docs/a.md"'));
 
   // Before the sidebar is loaded: a placeholder, never the id; unavailable rows are dimmed.
   const offline = renderSection([key], [], { describeNotion: (pageId) => describeNotionBookmark(pageId, null, null) });
-  expect(offline).toContain("Notion 页面<small>Notion · 未连接</small>");
+  expect(offline).toContain('title="Notion 页面：Notion 页面（Notion · 未连接）"');
   expect(offline).toContain("is-unavailable");
   expect(offline).not.toContain(id(1));
 });

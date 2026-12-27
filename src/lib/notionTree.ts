@@ -13,6 +13,9 @@ export interface NotionRow {
 
 const MAX_ROWS = 2000;
 
+/** An external tree offers its quick filter from this many loaded nodes on. */
+export const SOURCE_FILTER_MIN_NODES = 12;
+
 /**
  * Pages and databases can be expanded until their children are known to be
  * none (a database's children are its entries).

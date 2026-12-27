@@ -341,6 +341,9 @@
   box-sizing: border-box;
 }
 
+/* Layout classes set display, which would otherwise win over the attribute. */
+[hidden] { display: none !important; }
+
 html, body, #root {
   margin: 0;
   padding: 0;
@@ -750,7 +753,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border-subtle);
   min-width: 0;
+  min-height: 0;
   overflow: hidden;
+  /* clip cannot be scrolled: revealing a tree row while the sidebar is closed must not shift it. */
+  overflow: clip;
   transition: border-color 180ms ease;
 }
 
@@ -931,6 +937,17 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 2px;
 }
 
+.sidebar-search-row { display: flex; align-items: stretch; gap: 6px; }
+.sidebar-search-row .search-trigger { flex: 1; min-width: 0; }
+.search-trigger-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.sidebar-search-row .sidebar-inbox-btn {
+  flex-shrink: 0;
+  width: 32px;
+  height: auto;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+}
+
 .search-trigger {
   display: flex;
   align-items: center;
@@ -964,6 +981,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .sidebar-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: 10px 8px 16px;
   display: flex;
@@ -988,12 +1006,53 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   letter-spacing: 0.02em;
 }
 
+/* Every collapsible section has the same header; its actions stay quiet until needed. */
+.side-section { gap: 1px; }
+.side-section-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  height: 28px;
+  padding-right: 4px;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: 12px;
+  transition: background-color 120ms ease;
+}
+.side-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-align: left;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+.side-section-toggle:hover { color: var(--text-primary); }
+.side-section-count { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.side-section-actions { display: flex; flex-shrink: 0; gap: 2px; opacity: 0; transition: opacity 120ms ease; }
+.side-section-header:is(:hover, :focus-within, :has([aria-expanded="true"][aria-haspopup])) .side-section-actions { opacity: 1; }
+.side-section-actions .icon-btn,
+.sidebar-dock-header .icon-btn { width: 22px; height: 22px; border-radius: var(--radius-sm); }
+.side-section-actions .icon-btn:disabled { opacity: 0.4; pointer-events: none; }
+.side-section-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.side-section-header.is-drop-target { background: var(--accent-soft); }
+
 /* Keep the button and row corner arcs concentric. */
 .sidebar-scroll { --action-inset: calc(var(--radius-md) - var(--radius-sm)); }
-.file-tree-header { padding: var(--action-inset) var(--action-inset) var(--action-inset) 8px; }
-.file-tree-actions { display: flex; gap: var(--action-inset); }
-.file-tree-actions .icon-btn,
 .nav-action-row .icon-btn { width: 24px; height: 24px; border-radius: var(--radius-sm); }
+.nav-action-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 24px; height: 24px; color: var(--text-secondary); }
 
 /* Keep the label and its separate actions inside one rounded highlight. */
 .nav-action-row {
@@ -1017,17 +1076,20 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .sidebar .icon-btn:hover { color: var(--accent); background: var(--accent-soft); }
 .sidebar button:focus-visible { background-color: var(--accent-soft); border-color: var(--accent); }
 #recent-drafts { margin-left: 23px; }
-.bookmark-row .nav-item svg { color: var(--accent); }
+.bookmark-row { min-height: 28px; }
+.bookmark-row .nav-item { gap: 6px; padding-block: 3px; }
+.bookmark-row .nav-item > svg { flex-shrink: 0; }
+.bookmark-row .icon-btn { width: 22px; height: 22px; opacity: 0; transition: opacity 120ms ease; }
+.bookmark-row:is(:hover, :focus-within, .context-target) .icon-btn { opacity: 1; }
 .bookmark-row.context-target { background: var(--bg-hover); }
 .bookmark-folder { border-radius: var(--radius-md); transition: background-color 120ms ease; }
-.bookmark-folder.is-drop-target,
-.nav-action-row.is-drop-target { background: var(--accent-soft); }
+.bookmark-folder.is-drop-target { background: var(--accent-soft); }
 .bookmark-folder-items { margin-left: 18px; }
 .bookmark-folder-empty { padding: 4px 8px; font-size: 12px; color: var(--text-muted); }
 .bookmark-menu { max-width: 280px; max-height: min(360px, calc(100vh - 16px)); overflow-y: auto; }
 .bookmark-menu .tree-context-item { flex-shrink: 0; }
 .bookmark-menu svg { flex-shrink: 0; }
-.bookmark-row small { display: block; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; }
+.bookmark-row small { margin-left: 6px; font-size: 11.5px; color: var(--text-muted); }
 
 .bookmark-toggle.is-active:is(:hover, :focus-visible) > svg:first-child,
 .bookmark-toggle.is-active:not(:hover, :focus-visible) > svg:last-child { display: none; }
@@ -1149,14 +1211,18 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .file-tree-root {
-  flex: 1;
-  min-height: 72px;
   display: flex;
   flex-direction: column;
 }
 
+/* The open file is inside this closed folder. */
+.tree-row.contains-active {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
 .tree-row.active {
-  background: var(--bg-hover);
+  background: var(--bg-active);
   color: var(--text-primary);
   font-weight: 500;
 }
@@ -1255,6 +1321,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   outline: none;
 }
 
+.tree-context-item:disabled {
+  color: var(--text-muted);
+  background: transparent;
+  cursor: default;
+}
+
 .tree-context-sep {
   height: 1px;
   margin: 3px 6px;
@@ -1291,6 +1363,62 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--accent);
   flex-shrink: 0;
 }
+
+/* External sources: docked under the scrolling part, so their headers are always in reach. */
+.sidebar-dock {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  max-height: 40%;
+  min-height: 0;
+}
+.sidebar-dock-inner {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: 4px 8px 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+.sidebar-dock-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 4px 0 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+/* Each source scrolls inside itself; a closed one keeps just its header. */
+.dock-section { flex: 0 1 auto; min-height: 28px; }
+.dock-section.is-open { min-height: 58px; }
+.dock-section .side-section-toggle { color: var(--text-secondary); }
+.dock-section .side-section-toggle:hover { color: var(--text-primary); }
+.dock-section .side-section-body { min-height: 0; overflow-y: auto; gap: 3px; }
+.sidebar-dock-connect {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.sidebar-dock-connect:hover { background: var(--bg-hover); color: var(--text-primary); }
+/* With the file tree closed, the sources grow into the space it leaves. */
+.sidebar-scroll:has(+ .sidebar-dock.is-filling) { flex: 1 0 25%; }
+.sidebar-dock.is-filling { flex: 0 1 auto; max-height: none; }
+.source-status { display: inline-flex; flex-shrink: 0; color: var(--text-muted); }
+.source-status.is-error { color: var(--warning-text); }
 
 .sidebar-footer {
   min-height: 36px;
@@ -6579,7 +6707,7 @@ dialog.image-lightbox {
 }
 
 /* The 导入资料 button accepts links and text dragged onto it. */
-.nav-section-btn.is-drop-hover {
+.sidebar-search-row .sidebar-inbox-btn.is-drop-hover {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-text);
@@ -7221,6 +7349,9 @@ html.is-file-dragging * {
   color: var(--text-primary);
 }
 
+/* A view above the documents keeps showing while a file is dragged over it. */
+.covered-drop-stage { position: absolute; inset: 44px 0 0; z-index: 35; pointer-events: none; }
+
 /* Split Drop Overlay (shown inside document stage while dragging a file or pane header) */
 .split-drop-overlay {
   position: absolute;
@@ -7351,18 +7482,6 @@ html.is-file-dragging * {
 
 /* ---------- Notion: connection & sync settings, sidebar tree, read-only reader ---------- */
 /* Focus follows AGENTS.md: border-color / background only, never outlines or halos. */
-.src-entry { position: relative; }
-.src-entry-dot {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--success);
-  pointer-events: none;
-}
-
 .src-dialog-body {
   display: flex;
   flex-direction: column;
@@ -7532,47 +7651,8 @@ html.is-file-dragging * {
 .src-sync-actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; flex-shrink: 0; }
 .src-sync-actions .btn-sm { padding-inline: 12px; }
 
-/* Sidebar section */
-.notion-section { gap: 2px; container-type: inline-size; }
-.notion-header { gap: 4px; }
-.notion-header-toggle {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  flex: 1;
-  min-width: 0;
-  padding: 2px 4px;
-  margin-left: -4px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  letter-spacing: inherit;
-  cursor: pointer;
-  text-align: left;
-}
-.notion-header-toggle:hover { color: var(--text-primary); background: var(--bg-hover); }
+/* Sidebar trees */
 .notion-workspace { font-weight: 500; color: var(--text-muted); }
-.notion-sync-time {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0;
-  white-space: nowrap;
-}
-@container (max-width: 290px) {
-  .notion-sync-time:not(.is-error) {
-    display: none;
-  }
-}
-.notion-sync-time.is-error { color: var(--warning-text); }
-.notion-section-body { display: flex; flex-direction: column; gap: 4px; }
-.notion-section-body[hidden] { display: none; }
 .notion-connect-card { margin: 2px 0; }
 .notion-alert {
   display: flex;
@@ -7624,7 +7704,7 @@ html.is-file-dragging * {
 }
 .notion-filter-clear:hover { color: var(--text-primary); background: var(--bg-hover); }
 
-.notion-tree { display: flex; flex-direction: column; gap: 1px; }
+.notion-tree { display: flex; flex-direction: column; gap: 1px; flex-shrink: 0; }
 .notion-row {
   display: flex;
   align-items: center;
@@ -7635,7 +7715,7 @@ html.is-file-dragging * {
   transition: background-color 120ms ease, color 120ms ease;
 }
 .notion-row:hover { background: var(--bg-hover); color: var(--text-primary); }
-.notion-row.active { background: var(--bg-hover); color: var(--text-primary); }
+.notion-row.active { background: var(--bg-active); color: var(--text-primary); }
 .notion-row.active .notion-row-main { font-weight: 500; }
 .notion-row.is-inaccessible { color: var(--text-muted); }
 .notion-twisty,
