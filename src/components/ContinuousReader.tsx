@@ -26,6 +26,7 @@ import {
   scrollToReaderElement,
   type OutlineHeading,
 } from "./MarkdownReader";
+import type { LineRange } from "../lib/history";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { MediaPlayer, ScrollTrapFrame } from "./Embeds";
 import { DocumentFindBar, useDocumentFind, type DocumentFindHandle } from "./DocumentFindBar";
@@ -67,6 +68,7 @@ export interface ContinuousReaderProps {
   onOpenExternalURL: (url: string) => void;
   /** Sends selected text to the AI panel; undefined without the AI plugin. */
   onAISelection?: (path: string, text: string) => void;
+  onLineHistory?: (path: string, range: LineRange) => void;
   onNotify: Notify;
   /** The two-level outline, whenever a document finishes loading. */
   onOutlineChange?: (docs: ContinuousOutlineDoc[]) => void;
@@ -220,6 +222,7 @@ interface SectionProps {
   onRelativeLink: (fromPath: string, href: string) => void;
   onOpenExternalURL: (url: string) => void;
   onAISelection?: (path: string, text: string) => void;
+  onLineHistory?: (path: string, range: LineRange) => void;
   onNotify: Notify;
   onImage: (image: ReaderImage) => void;
 }
@@ -260,7 +263,7 @@ function SectionHead({ index, path, onOpenFile, onRemove }: Pick<SectionProps, "
  * One Markdown document in the stream. It owns its annotations, so a highlight
  * or comment made here is written to this file's notes and to no other.
  */
-function MarkdownSection({ index, path, content, rootDir, scrollRoot, onWikiLink, onRelativeLink, onOpenExternalURL, onAISelection, onNotify, onImage }: Omit<SectionProps, "doc" | "onOpenFile" | "onRemove"> & { content: string }) {
+function MarkdownSection({ index, path, content, rootDir, scrollRoot, onWikiLink, onRelativeLink, onOpenExternalURL, onAISelection, onLineHistory, onNotify, onImage }: Omit<SectionProps, "doc" | "onOpenFile" | "onRemove"> & { content: string }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const handleError = useCallback((msg: string) => onNotify(msg, "error"), [onNotify]);
   const notes = useAnnotations(rootDir, path, content, handleError);
@@ -269,6 +272,10 @@ function MarkdownSection({ index, path, content, rootDir, scrollRoot, onWikiLink
   const handleAI = useMemo(
     () => (onAISelection ? (text: string) => onAISelection(path, text) : undefined),
     [onAISelection, path]
+  );
+  const handleHistory = useMemo(
+    () => (onLineHistory ? (range: LineRange) => onLineHistory(path, range) : undefined),
+    [onLineHistory, path]
   );
   const handleAnchor = useCallback(
     (fragment: string) => {
@@ -292,8 +299,8 @@ function MarkdownSection({ index, path, content, rootDir, scrollRoot, onWikiLink
           onImage={onImage}
         />
       </div>
-      {/* Read-only: no onEdit, so the toolbar offers highlight / comment / copy / AI only. */}
-      <SelectionToolbar host={hostRef} scrollRoot={scrollRoot} notes={notes} onAI={handleAI} />
+      {/* Read-only: no onEdit, so the toolbar offers highlight / comment / copy / history / AI only. */}
+      <SelectionToolbar host={hostRef} scrollRoot={scrollRoot} notes={notes} onAI={handleAI} onHistory={handleHistory} />
     </>
   );
 }
@@ -401,7 +408,7 @@ export function ContinuousSection(props: SectionProps) {
  * request, and one file that fails to load only marks its own section.
  */
 export const ContinuousReader = React.forwardRef<ContinuousReaderHandle, ContinuousReaderProps>(function ContinuousReader(
-  { rootDir, files, reloadToken = 0, onOpenFile, onRemove, onWikiLink, onRelativeLink, onOpenExternalURL, onAISelection, onNotify, onOutlineChange, onPositionChange },
+  { rootDir, files, reloadToken = 0, onOpenFile, onRemove, onWikiLink, onRelativeLink, onOpenExternalURL, onAISelection, onLineHistory, onNotify, onOutlineChange, onPositionChange },
   ref
 ) {
   useLocale();
@@ -619,6 +626,7 @@ export const ContinuousReader = React.forwardRef<ContinuousReaderHandle, Continu
               onRelativeLink={onRelativeLink}
               onOpenExternalURL={onOpenExternalURL}
               onAISelection={onAISelection}
+              onLineHistory={onLineHistory}
               onNotify={onNotify}
               onImage={setLightbox}
             />

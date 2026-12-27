@@ -31,7 +31,7 @@ type DiffViewMode = "split" | "unified";
 
 const SPLIT_MIN_WIDTH = 680;
 
-const STATUS_META: Record<string, { label: string; short: string; tone: string }> = {
+export const STATUS_META: Record<string, { label: string; short: string; tone: string }> = {
   added: { get label() { return tr("新增"); }, short: "A", tone: "added" },
   deleted: { get label() { return tr("已删除"); }, short: "D", tone: "deleted" },
   renamed: { get label() { return tr("已重命名"); }, short: "R", tone: "renamed" },
@@ -186,7 +186,7 @@ function HunkSection({
   );
 }
 
-function FileDiffSection({
+export function FileDiffSection({
   file,
   showHeader,
   mode,

@@ -2007,6 +2007,20 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   .rp-tab svg { display: none; }
   .right-panel-tabs { overflow-x: auto; scrollbar-width: none; }
 }
+/* English labels are longer: five tabs need the icons' room earlier, and then the labels' too. */
+@container (max-width: 410px) {
+  :lang(en) .rp-tab svg { display: none; }
+}
+@container (max-width: 310px) {
+  :lang(en) .rp-tab:not(.active) svg { display: inline; }
+  :lang(en) .rp-tab:not(.active) svg + span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
 
 .rp-tab:hover {
   background: var(--bg-hover);
@@ -2167,6 +2181,263 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .rp-empty {
   padding: 6px 2px;
   font-size: 13px;
+}
+
+/* History tab: a commit list, with the opened commit over it */
+.hist-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.hist-scopes {
+  padding: 10px 12px 8px;
+  flex-shrink: 0;
+}
+
+.hist-scopes .segmented-control {
+  display: flex;
+}
+
+.hist-scopes .seg-btn {
+  flex: 1;
+  justify-content: center;
+}
+
+.hist-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 12px 24px;
+}
+
+.hist-target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.hist-target span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hist-target strong {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.hist-target svg {
+  flex-shrink: 0;
+}
+
+.hist-target .icon-btn {
+  margin-left: auto;
+}
+
+.hist-quote {
+  margin: 2px 0 8px;
+  padding: 2px 0 2px 9px;
+  border-left: 2px solid var(--border-strong);
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hist-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.hist-row:hover {
+  background: var(--bg-hover);
+}
+
+.hist-subject {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.hist-subject svg {
+  margin-right: 4px;
+  vertical-align: -1px;
+  color: var(--text-muted);
+}
+
+.hist-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.hist-meta code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.hist-author {
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hist-row-note {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.hist-badge {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bg-active);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.hist-badge.is-unshared {
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+
+.hist-note {
+  padding: 8px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.hist-pane > .hist-note {
+  padding: 8px 20px;
+}
+
+.hist-note.is-error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.hist-more {
+  display: flex;
+  margin: 10px auto 0;
+}
+
+.hist-stale {
+  opacity: 0.55;
+}
+
+.hist-back {
+  margin: 0 0 8px -6px;
+}
+
+.hist-title {
+  margin: 0 0 6px;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.hist-body {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.hist-copy {
+  width: 20px;
+  height: 20px;
+}
+
+.hist-files-head {
+  margin: 14px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.hist-file-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-size: 12px;
+  color: var(--text-secondary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.hist-file-toggle:hover {
+  background: var(--bg-hover);
+}
+
+.hist-file-toggle > svg {
+  flex-shrink: 0;
+}
+
+.hist-file-name {
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hist-file-dir {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hist-diff {
+  container: diff-viewer / inline-size;
+  margin: 2px 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--console-bg);
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.hist-diff .diff-empty-note {
+  padding: 12px;
 }
 
 .outline-filter-bar {

@@ -13,6 +13,7 @@ import {
   GitBranch,
   GitCommitHorizontal,
   GitMerge,
+  History,
   ListTree,
   MessageSquare,
   MessageSquareCode,
@@ -54,6 +55,8 @@ import { prStateLabel } from "../lib/labels";
 import { agentLabel, MAIN_EDIT_TASK_ID } from "../lib/drafts";
 import type { Notify } from "../lib/notify";
 import { ConversationSwitcher } from "./ConversationSwitcher";
+import { HistoryPanel } from "./HistoryPanel";
+import type { HistoryScope, LineTarget } from "../lib/history";
 import {
   docOrdinal,
   filterContinuousOutline,
@@ -113,7 +116,7 @@ function AgentLogCodeBlock({
   );
 }
 
-export type RightPanelTab = "ai" | "submit" | "outline" | "notes";
+export type RightPanelTab = "ai" | "submit" | "history" | "outline" | "notes";
 
 interface TaskRunState {
   runner: string | null;
@@ -182,6 +185,11 @@ interface RightPanelProps {
    * requests name them as the files to work around instead of `activeFile`.
    */
   focusFiles?: string[];
+  historyScope: HistoryScope;
+  onHistoryScopeChange: (scope: HistoryScope) => void;
+  /** The document whose history the panel shows: `activeFile`, or the one being read in the stream. */
+  historyFile: string;
+  historyLines: LineTarget | null;
 }
 
 /**
@@ -307,6 +315,10 @@ export const RightPanel = React.memo(function RightPanel({
   continuousPosition = null,
   onJumpContinuous,
   focusFiles,
+  historyScope,
+  onHistoryScopeChange,
+  historyFile,
+  historyLines,
 }: RightPanelProps) {
   const focus = focusFiles && focusFiles.length >= 2 ? focusFiles : null;
   useLocale();
@@ -1009,7 +1021,7 @@ export const RightPanel = React.memo(function RightPanel({
             aria-label={tr("右侧栏")}
             onKeyDown={(e) => {
               // Arrow keys move between tabs and activate them.
-              const order: RightPanelTab[] = providers.length ? ["ai", "submit"] : ["submit"];
+              const order: RightPanelTab[] = providers.length ? ["ai", "submit", "history"] : ["submit", "history"];
               if (outlineAvailable) order.push("outline");
               if (annotationProps) order.push("notes");
               const idx = Math.max(0, order.indexOf(tab));
@@ -1033,6 +1045,7 @@ export const RightPanel = React.memo(function RightPanel({
               data-tab="ai"
               tabIndex={tab === "ai" ? 0 : -1}
               aria-selected={tab === "ai"}
+              title={activeSession ? tr("AI 对话") : tr("AI 编辑")}
               className={`rp-tab ${tab === "ai" ? "active" : ""}`}
               onClick={() => onTabChange("ai")}
             >
@@ -1050,6 +1063,7 @@ export const RightPanel = React.memo(function RightPanel({
               data-tab="submit"
               tabIndex={tab === "submit" ? 0 : -1}
               aria-selected={tab === "submit"}
+              title={isMainContext || !providers.length ? tr("提交") : tr("合并")}
               className={`rp-tab ${tab === "submit" ? "active" : ""}`}
               onClick={() => onTabChange("submit")}
             >
@@ -1064,11 +1078,24 @@ export const RightPanel = React.memo(function RightPanel({
             <button
               type="button"
               role="tab"
+              data-tab="history"
+              tabIndex={tab === "history" ? 0 : -1}
+              aria-selected={tab === "history"}
+              title={tr("历史")}
+              className={`rp-tab ${tab === "history" ? "active" : ""}`}
+              onClick={() => onTabChange("history")}
+            >
+              <History size={13} aria-hidden="true" />
+              <span>{tr("历史")}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
               data-tab="outline"
               tabIndex={tab === "outline" ? 0 : -1}
               aria-selected={tab === "outline"}
               disabled={!outlineAvailable}
-              title={outlineAvailable ? undefined : tr("当前文件无可用大纲")}
+              title={outlineAvailable ? tr("大纲") : tr("当前文件无可用大纲")}
               className={`rp-tab ${tab === "outline" ? "active" : ""}`}
               onClick={() => onTabChange("outline")}
             >
@@ -1429,6 +1456,22 @@ export const RightPanel = React.memo(function RightPanel({
             )}
           </div>
           </>
+        ) : null}
+
+        {open && tab === "history" ? (
+          <HistoryPanel
+            rootDir={activeTask?.worktreePath ?? repoPath}
+            baseBranch={activeTask?.baseBranch ?? ""}
+            versionLabel={activeTask?.title ?? mainBranchName}
+            isGitRepo={isGitRepo}
+            onRequestInitGit={onRequestInitGit}
+            scope={historyScope}
+            onScopeChange={onHistoryScopeChange}
+            filePath={historyFile}
+            lines={historyLines}
+            refreshToken={activeTask ?? mainBranchStatus}
+            onFlushSave={onFlushSave}
+          />
         ) : null}
 
         {/* TAB 2: Non-Blocking Submit Review & AI Merge Console */}

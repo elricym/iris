@@ -6,10 +6,15 @@ import type {
   BatchCleanupResult,
   ChangedFile,
   CleanupItem,
+  Commit,
+  CommitDetail,
+  CommitDiff,
+  CommitPage,
   CommitMainResult,
   EnvStatus,
   FileNode,
   FileStat,
+  LineHistory,
   LogEvent,
   MainBranchStatus,
   MatchRange,
@@ -1417,7 +1422,51 @@ func (s *Server) Search(query string) ([]string, error) {
     emit("gdrive:sync", { kind, scopeKey: state.scopeKey, state });
   };
 
+  // A short made-up history: the same commits for every file, newest first.
+  const historyFile = "项目规划/产品路线图.md";
+  const mockCommits: Commit[] = [
+    { subject: "整理 Q4 目标与里程碑", body: "合并评审意见：\n- 明确离线索引的范围\n- 补充多格式渲染验收项", author: "林夏", hours: 3, unshared: true },
+    { subject: "Merge pull request #41 from team/roadmap-review", author: "Chen Wei", hours: 28, isMerge: true },
+    { subject: "补充里程碑检查清单", author: "Chen Wei", hours: 30, tags: ["v1.2"] },
+    { subject: "重命名路线图并归入项目规划", author: "林夏", hours: 24 * 40, status: "renamed", oldPath: "路线图.md" },
+    { subject: "初始化 Iris 知识库", author: "林夏", hours: 24 * 420, status: "added", path: "路线图.md" },
+  ].map(({ hours, ...c }, i) => {
+    const sha = (i + 1).toString(16).repeat(40);
+    const date = new Date(Date.now() - hours * 3_600_000).toISOString();
+    return { sha, shortSha: sha.slice(0, 7), date, body: "", isMerge: false, tags: [], unshared: false, ...c };
+  });
+
   const handlers: Record<string, (...args: any[]) => any> = {
+    "AppService.GetRepoHistory": (_root: string, _base: string, limit: number): CommitPage => ({
+      commits: mockCommits.slice(0, limit).map(({ path: _path, oldPath: _old, status: _status, ...c }) => c),
+      hasMore: mockCommits.length > limit,
+      uncommitted: false,
+    }),
+    "AppService.GetFileHistory": (rootDir: string, relPath: string, _base: string, limit: number): CommitPage => ({
+      commits: mockCommits.filter((c) => !c.isMerge).slice(0, limit).map((c) => ({ path: relPath, status: "modified", ...c })),
+      hasMore: false,
+      uncommitted: filesByRoot[rootDir]?.[relPath] !== baseFiles[relPath],
+    }),
+    "AppService.GetLineHistory": (_root: string, _path: string, startLine: number, _end: number, _limit: number): LineHistory => ({
+      commits: [mockCommits[0]!, mockCommits[2]!].map((commit, i) => ({
+        commit,
+        diff: `diff --git a/${historyFile} b/${historyFile}\n--- a/${historyFile}\n+++ b/${historyFile}\n@@ -${startLine},1 +${startLine},1 @@\n-第 ${2 - i} 版的内容\n+第 ${3 - i} 版的内容，补充说明`,
+      })),
+      hasMore: false,
+      uncommitted: false,
+      tracked: true,
+    }),
+    "AppService.GetCommitDetail": (_root: string, sha: string): CommitDetail => ({
+      commit: mockCommits.find((c) => c.sha === sha) ?? mockCommits[0]!,
+      files: [
+        { path: historyFile, status: "modified", additions: 9, deletions: 3, binary: false },
+        { path: "团队笔记/发布检查清单.md", status: "added", additions: 6, deletions: 0, binary: false },
+      ],
+    }),
+    "AppService.GetCommitDiff": (_root: string, _sha: string, relPath: string): CommitDiff => ({
+      diff: handlers["AppService.GetTaskDiff"]!("", "", relPath === "团队笔记/发布检查清单.md" ? relPath : historyFile),
+      truncated: false,
+    }),
     "AppService.GetSourceAuthStatus": async (provider: string) => {
       await sleep(180);
       if (provider === "gdrive") return { ...mockGDrive };
