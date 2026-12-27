@@ -1865,8 +1865,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 /* Editor / Reader Body + Smooth Non-Blocking Right Side Panel */
 .document-body {
-  --right-panel-width: 276px;
-  --right-panel-effective-width: clamp(252px, var(--right-panel-width), min(720px, calc(100% - 260px)));
+  --right-panel-width: 336px;
+  --right-panel-effective-width: clamp(280px, var(--right-panel-width), min(600px, calc(100% - 260px)));
   position: relative;
   flex: 1;
   min-height: 0;
@@ -1877,19 +1877,14 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .document-body.is-split-mode {
-  --right-panel-effective-width: clamp(252px, var(--right-panel-width), min(720px, calc(100% - 460px)));
+  --right-panel-effective-width: clamp(280px, var(--right-panel-width), min(600px, calc(100% - 460px)));
 }
 
 .document-body.is-resizing-right-panel {
   transition: none;
 }
 
-.document-body.with-right-compact {
-  grid-template-columns: 1fr var(--right-panel-effective-width);
-}
-
-.document-body.with-right-wide {
-  --right-panel-width: 390px;
+.document-body.with-right {
   grid-template-columns: 1fr var(--right-panel-effective-width);
 }
 
@@ -1947,13 +1942,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border-left-color: transparent;
 }
 
-.right-panel.compact {
-  background: var(--bg-canvas);
-}
-
 .right-panel-inner {
   height: 100%;
-  min-width: 252px;
+  min-width: 280px;
   display: flex;
   flex-direction: column;
   opacity: 1;
@@ -1966,7 +1957,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .right-panel-header {
-  container-type: inline-size;
   height: 44px;
   display: flex;
   align-items: center;
@@ -1982,9 +1972,13 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 2px;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
+/* Text only, at every width: a tab never moves when another file, tab or width is chosen. */
 .rp-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1998,14 +1992,21 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+  transition: background-color 130ms ease, color 130ms ease;
 }
 
-/* Keep translated tab labels and the close button accessible in narrow panes. */
-@container (max-width: 355px) {
-  .rp-tab { padding-inline: 4px; }
-  .rp-tab svg { display: none; }
-  .right-panel-tabs { overflow-x: auto; scrollbar-width: none; }
+.rp-tab-count {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The running mark sits in the corner, so it does not push the next tabs. */
+.rp-tab .pulse-dot {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  width: 5px;
+  height: 5px;
 }
 
 .rp-tab:hover {
@@ -2014,9 +2015,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .rp-tab.active {
-  background: var(--bg-elevated);
+  background: var(--bg-active);
   color: var(--text-primary);
-  box-shadow: 0 1px 2px rgba(24, 16, 46, 0.08);
 }
 
 .right-panel-body {
@@ -2169,13 +2169,21 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-size: 13px;
 }
 
+.rp-empty-hint {
+  margin: 0;
+  padding: 2px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
 .outline-filter-bar {
   position: sticky;
   top: -14px;
   z-index: 2;
   margin: -6px 0 8px;
   padding: 6px 0;
-  background: var(--bg-canvas);
+  background: var(--bg-sidebar);
 }
 
 .outline-filter-input-wrap {
@@ -4626,7 +4634,7 @@ dialog.image-lightbox {
 
 /* Keep notices clear of the commit and AI controls in narrow windows. */
 @media (max-width: 1080px) {
-  .app-shell:has(.with-right-wide) .toast-stack {
+  .app-shell:has(.with-right) .toast-stack {
     left: 16px;
     translate: none;
     max-width: 46vw;
@@ -6327,12 +6335,8 @@ dialog.image-lightbox {
     --sidebar-width: 232px;
   }
 
-  .document-body.with-right-compact {
-    --right-panel-width: 252px;
-  }
-
-  .document-body.with-right-wide {
-    --right-panel-width: 330px;
+  .document-body {
+    --right-panel-width: 300px;
   }
 
   .document-scroll,

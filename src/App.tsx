@@ -1,5 +1,5 @@
 import { tr, useLocale } from "./i18n";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { currentWindow, isMyGo, onFileDrop } from "mygo-runtime";
 import {
   ArrowLeft,
@@ -115,6 +115,15 @@ import {
   type PaneSide,
   type SplitState,
 } from "./lib/splitView";
+import {
+  RIGHT_PANEL_MIN_WIDTH,
+  clampRightPanelWidth,
+  getDefaultRightPanelWidth,
+  getRightPanelMaxWidth,
+  loadRightPanelWidth,
+  saveRightPanelWidth,
+} from "./lib/rightPanel";
+import { NARROW_SHELL_WIDTH, SPLIT_SHELL_WIDTH, initialSidebarShell, sidebarShellReducer } from "./lib/shellLayout";
 import { RightPanel, type RightPanelTab } from "./components/RightPanel";
 import { InboxCapture, type InboxCaptureHandle, type InboxJob } from "./components/InboxCapture";
 import { NotionSettings, NOTION, isSourceConnected } from "./components/NotionSettings";
@@ -191,27 +200,6 @@ const SIDEBAR_DEFAULT_WIDTH = 276;
 const SIDEBAR_NARROW_DEFAULT_WIDTH = 232;
 // Keep room for files. The overview lists all drafts.
 const SIDEBAR_DRAFT_LIMIT = 4;
-/** Below this width a wide right panel (AI / merge) collapses the left sidebar. */
-const NARROW_SHELL_WIDTH = 1080;
-/** The outline panel only opens on its own when the window is at least this wide. */
-const OUTLINE_AUTO_OPEN_WIDTH = 1000;
-
-type RightPanelSizeMode = "compact" | "wide";
-
-interface SavedRightPanelWidths {
-  compact?: number;
-  wide?: number;
-}
-
-const RIGHT_PANEL_WIDTH_STORAGE_KEY = "iris:right-panel-width:v1";
-const RIGHT_PANEL_MIN_WIDTH = 252;
-const RIGHT_PANEL_MAX_WIDTH = 720;
-const RIGHT_PANEL_COMPACT_DEFAULT_WIDTH = 276;
-const RIGHT_PANEL_COMPACT_NARROW_DEFAULT_WIDTH = 252;
-const RIGHT_PANEL_WIDE_DEFAULT_WIDTH = 390;
-const RIGHT_PANEL_WIDE_NARROW_DEFAULT_WIDTH = 330;
-const DOCUMENT_MIN_MAIN_WIDTH = 260;
-const DOCUMENT_SPLIT_MIN_MAIN_WIDTH = 460;
 
 function getSidebarMaxWidth(viewportWidth = window.innerWidth): number {
   return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.floor(viewportWidth * 0.45)));
@@ -244,58 +232,6 @@ function saveSidebarWidth(width: number | null): void {
       window.localStorage.removeItem(SIDEBAR_WIDTH_STORAGE_KEY);
     } else {
       window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(Math.round(width)));
-    }
-  } catch {
-    // Ignore storage quota / privacy mode errors
-  }
-}
-
-function getRightPanelMaxWidth(bodyWidth?: number, split = false): number {
-  const containerWidth = bodyWidth && bodyWidth > 0 ? bodyWidth : window.innerWidth;
-  const minMain = split ? DOCUMENT_SPLIT_MIN_MAIN_WIDTH : DOCUMENT_MIN_MAIN_WIDTH;
-  return Math.max(
-    RIGHT_PANEL_MIN_WIDTH,
-    Math.min(RIGHT_PANEL_MAX_WIDTH, Math.floor(containerWidth - minMain))
-  );
-}
-
-function getDefaultRightPanelWidth(mode: RightPanelSizeMode, viewportWidth = window.innerWidth): number {
-  if (mode === "compact") {
-    return viewportWidth <= 1080 ? RIGHT_PANEL_COMPACT_NARROW_DEFAULT_WIDTH : RIGHT_PANEL_COMPACT_DEFAULT_WIDTH;
-  }
-  return viewportWidth <= 1080 ? RIGHT_PANEL_WIDE_NARROW_DEFAULT_WIDTH : RIGHT_PANEL_WIDE_DEFAULT_WIDTH;
-}
-
-function clampRightPanelWidth(width: number, bodyWidth?: number, split = false): number {
-  const max = getRightPanelMaxWidth(bodyWidth, split);
-  return Math.round(Math.min(max, Math.max(RIGHT_PANEL_MIN_WIDTH, width)));
-}
-
-function loadSavedRightPanelWidths(): SavedRightPanelWidths {
-  try {
-    const raw = window.localStorage.getItem(RIGHT_PANEL_WIDTH_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return {};
-    const result: SavedRightPanelWidths = {};
-    for (const key of ["compact", "wide"] as const) {
-      const val = Number((parsed as Record<string, unknown>)[key]);
-      if (Number.isFinite(val)) {
-        result[key] = Math.round(Math.min(RIGHT_PANEL_MAX_WIDTH, Math.max(RIGHT_PANEL_MIN_WIDTH, val)));
-      }
-    }
-    return result;
-  } catch {
-    return {};
-  }
-}
-
-function saveRightPanelWidths(widths: SavedRightPanelWidths): void {
-  try {
-    if (widths.compact === undefined && widths.wide === undefined) {
-      window.localStorage.removeItem(RIGHT_PANEL_WIDTH_STORAGE_KEY);
-    } else {
-      window.localStorage.setItem(RIGHT_PANEL_WIDTH_STORAGE_KEY, JSON.stringify(widths));
     }
   } catch {
     // Ignore storage quota / privacy mode errors
@@ -491,15 +427,17 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     bookmarkFolder: string | null;
   } | null>(null);
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarShell, dispatchSidebar] = useReducer(sidebarShellReducer, initialSidebarShell);
+  const sidebarOpen = sidebarShell.open;
   const [sidebarWidth, setSidebarWidth] = useState<number | null>(() => loadSavedSidebarWidth());
   const [resizingSidebar, setResizingSidebar] = useState(false);
   // The outline starts closed on narrow windows instead of squeezing the text.
-  const [rightPanelWanted, setRightPanelOpen] = useState(() => window.innerWidth >= OUTLINE_AUTO_OPEN_WIDTH);
+  const [rightPanelOpen, setRightPanelOpen] = useState(() => window.innerWidth >= NARROW_SHELL_WIDTH);
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>("outline");
-  const [rightPanelWidths, setRightPanelWidths] = useState<SavedRightPanelWidths>(() =>
-    loadSavedRightPanelWidths()
-  );
+  const rightPanelTabRef = useRef(rightPanelTab);
+  rightPanelTabRef.current = rightPanelTab;
+  // One width for every tab; null follows the default.
+  const [rightPanelWidth, setRightPanelWidth] = useState<number | null>(() => loadRightPanelWidth());
   const [resizingRightPanel, setResizingRightPanel] = useState(false);
   const [runningTaskIds, setRunningTaskIds] = useState<string[]>([]);
   const [agentSessions, setAgentSessions] = useState<AgentSession[]>([]);
@@ -624,10 +562,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   } | null>(null);
   const documentBodyRef = useRef<HTMLDivElement | null>(null);
   const rightPanelRef = useRef<HTMLElement | null>(null);
+  const sidebarExpandRef = useRef<HTMLButtonElement | null>(null);
   const rightPanelResizerRef = useRef<HTMLDivElement | null>(null);
   const rightPanelDragRef = useRef<{
     pointerId: number;
-    mode: RightPanelSizeMode;
     startX: number;
     startWidth: number;
     latestWidth: number;
@@ -812,7 +750,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const outlineMode = activeSnapshot.outlineMode;
   const outlineEmptyHint = activeSnapshot.outlineEmptyHint;
   const outlineAvailable = activeSnapshot.outlineAvailable;
-  const markdownPath = activeSnapshot.markdownPath;
   const activeOutlineId = activeSnapshot.activeOutlineId;
   const saveState = activeSnapshot.saveState;
   const annotationProps = activeSnapshot.annotationProps;
@@ -821,10 +758,14 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   useEffect(() => { setAISelection(undefined); }, [activeRootDir, activeFile, activePaneSide]);
   // Continuous reading always has its two-level outline; its notes stay with each file.
   const panelOutlineAvailable = continuousActive || outlineAvailable;
-  const rightPanelOpen =
-    (rightPanelTab !== "notes" || (!!markdownPath && !continuousActive)) &&
-    rightPanelWanted &&
-    (rightPanelTab !== "outline" || panelOutlineAvailable);
+  // Why the notes tab is empty; nothing while the file is still loading.
+  const notesEmptyHint = !activeFile
+    ? tr("打开 Markdown 文档后，可在此查看批注")
+    : activeSnapshot.loadedKey !== `${activeRootDir}::${activeFile}`
+    ? ""
+    : activeSnapshot.fileStat?.kind === "markdown"
+    ? tr("文件过大，暂不支持批注")
+    : tr("当前文件不支持批注。可为 Markdown 文档添加高亮和批注。");
 
   const getPaneRef = useCallback(
     (side: PaneSide): DocumentPaneHandle | null => (side === "right" ? rightPaneRef.current : leftPaneRef.current),
@@ -1068,6 +1009,11 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     [getPaneRef, schedulePaneLink]
   );
 
+  // Two documents need the space: whatever tab is open, the right panel closes in smaller windows.
+  const makeRoomForSplit = useCallback(() => {
+    if (window.innerWidth < SPLIT_SHELL_WIDTH) setRightPanelOpen(false);
+  }, []);
+
   const handleOpenInSide = useCallback(
     async (relPath: string, side: PaneSide) => {
       if (!relPath) return;
@@ -1075,12 +1021,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       setTreeSelection({ selected: [], anchor: relPath });
       const wasSplit = splitStateRef.current.split;
       if (!(await flushSave())) return;
-      if (!wasSplit && window.innerWidth < 1200 && rightPanelOpen && rightPanelTab === "outline") {
-        setRightPanelOpen(false);
-      }
+      if (!wasSplit) makeRoomForSplit();
       setSplitState((prev) => dropFileOnSide(prev, relPath, side));
     },
-    [flushSave, rightPanelOpen, rightPanelTab]
+    [flushSave, makeRoomForSplit]
   );
 
   const handleToggleSplit = useCallback(async () => {
@@ -1089,11 +1033,11 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     const wasSplit = splitStateRef.current.split;
     if (wasSplit) {
       if (!(await flushSave())) return;
-    } else if (window.innerWidth < 1200 && rightPanelOpen && rightPanelTab === "outline") {
-      setRightPanelOpen(false);
+    } else {
+      makeRoomForSplit();
     }
     setSplitState((prev) => toggleSplitMode(prev));
-  }, [flushSave, rightPanelOpen, rightPanelTab]);
+  }, [flushSave, makeRoomForSplit]);
 
   const handleClosePane = useCallback(
     async (side: PaneSide) => {
@@ -1130,7 +1074,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         setInitGitOpen(true);
         return;
       }
-      setSidebarOpen(true);
+      dispatchSidebar({ type: "reveal" });
       setInlineCreate({ kind, parentDir: cleanDir });
     },
     [repo]
@@ -1141,12 +1085,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     setInlineCreate(null);
   }, [activeRootDir]);
 
-  // Show a right-panel tab (never toggles). AI / merge are wide, so on narrow windows the
-  // sidebar collapses to keep the document readable; ⌘I and the topbar share this rule.
+  // Show a right-panel tab (never toggles); ⌘I and the topbar share this.
   const revealRightTab = useCallback((tab: RightPanelTab) => {
     setRightPanelTab(tab);
     setRightPanelOpen(true);
-    if (window.innerWidth < ((tab === "outline" || tab === "notes") ? 940 : NARROW_SHELL_WIDTH)) setSidebarOpen(false);
   }, []);
 
   const handleContinuousAISelection = useCallback(
@@ -1229,7 +1171,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         if (repo) void handleToggleSplit();
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "\\") {
         e.preventDefault();
-        setSidebarOpen((v) => !v);
+        dispatchSidebar({ type: "user", open: "toggle" });
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "i") {
         e.preventDefault();
         if (repo && plugins.ai) {
@@ -1256,17 +1198,29 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     }
   };
 
-  useEffect(() => {
-    if (overviewOpen) return;
-    const onResize = () => {
-      if (rightPanelOpen && window.innerWidth < ((rightPanelTab === "outline" || rightPanelTab === "notes") ? 940 : NARROW_SHELL_WIDTH)) {
-        setSidebarOpen(false);
-      }
-    };
-    onResize();
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [overviewOpen, rightPanelOpen, rightPanelTab]);
+  // In a narrow window the sidebar makes room for the right panel and comes back
+  // with the space. Views that cover the documents hide the panel, so they change nothing.
+  const documentsCovered = overviewOpen || Boolean(notionView) || Boolean(gdriveView);
+  useLayoutEffect(() => {
+    if (documentsCovered) return;
+    const syncLayout = () => dispatchSidebar({ type: "layout", viewportWidth: window.innerWidth, rightPanelOpen });
+    syncLayout();
+    window.addEventListener("resize", syncLayout);
+    return () => window.removeEventListener("resize", syncLayout);
+  }, [documentsCovered, rightPanelOpen]);
+
+  // A closing side panel becomes inert, so focus inside it moves to the button that reopens it.
+  useLayoutEffect(() => {
+    if (sidebarOpen || !sidebarRef.current?.contains(document.activeElement)) return;
+    sidebarExpandRef.current?.focus({ preventScroll: true });
+  }, [sidebarOpen]);
+  useLayoutEffect(() => {
+    if (rightPanelOpen || !rightPanelRef.current?.contains(document.activeElement)) return;
+    // Not every tab has its own button in the top bar; the outline button is always there.
+    const trigger = (tab: RightPanelTab) =>
+      document.querySelector<HTMLButtonElement>(`.topbar [data-right-tab-trigger="${tab}"]`);
+    (trigger(rightPanelTabRef.current) ?? trigger("outline"))?.focus({ preventScroll: true });
+  }, [rightPanelOpen]);
 
   const handleJumpHeading = useCallback(
     (heading: OutlineHeading) => {
@@ -1504,7 +1458,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       const pendingCreate = pendingInlineCreateRef.current;
       pendingInlineCreateRef.current = null;
       if (pendingCreate) {
-        setSidebarOpen(true);
+        dispatchSidebar({ type: "reveal" });
         setInlineCreate(pendingCreate);
         notify(
           tr("已在「{0}」初始化 Git。请在侧边栏输入{1}。", initialized.name, pendingCreate.kind === "folder" ? tr("文件夹名称") : tr("文件名"))
@@ -3372,29 +3326,18 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     [sidebarWidth]
   );
 
-  const rightPanelSizeMode: RightPanelSizeMode = (rightPanelTab === "outline" || rightPanelTab === "notes") ? "compact" : "wide";
-  const activeRightPanelWidth = rightPanelWidths[rightPanelSizeMode] ?? null;
-
-  const commitRightPanelWidth = useCallback((mode: RightPanelSizeMode, next: number | null) => {
+  const commitRightPanelWidth = useCallback((next: number | null) => {
     const bodyEl = documentBodyRef.current;
-    const bodyWidth = bodyEl?.getBoundingClientRect().width;
     if (next === null) {
       bodyEl?.style.removeProperty("--right-panel-width");
-      setRightPanelWidths((prev) => {
-        const updated: SavedRightPanelWidths = { ...prev };
-        delete updated[mode];
-        saveRightPanelWidths(updated);
-        return updated;
-      });
+      setRightPanelWidth(null);
+      saveRightPanelWidth(null);
       return;
     }
-    const clamped = clampRightPanelWidth(next, bodyWidth, splitStateRef.current.split);
+    const clamped = clampRightPanelWidth(next, bodyEl?.getBoundingClientRect().width, splitStateRef.current.split);
     bodyEl?.style.setProperty("--right-panel-width", `${clamped}px`);
-    setRightPanelWidths((prev) => {
-      const updated: SavedRightPanelWidths = { ...prev, [mode]: clamped };
-      saveRightPanelWidths(updated);
-      return updated;
-    });
+    setRightPanelWidth(clamped);
+    saveRightPanelWidth(clamped);
   }, []);
 
   const handleRightPanelResizeStart = useCallback(
@@ -3404,12 +3347,11 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       const bodyWidth = documentBodyRef.current?.getBoundingClientRect().width;
       const measured =
         rightPanelRef.current?.getBoundingClientRect().width ??
-        activeRightPanelWidth ??
-        getDefaultRightPanelWidth(rightPanelSizeMode);
+        rightPanelWidth ??
+        getDefaultRightPanelWidth();
       const startWidth = clampRightPanelWidth(measured, bodyWidth, splitStateRef.current.split);
       rightPanelDragRef.current = {
         pointerId: e.pointerId,
-        mode: rightPanelSizeMode,
         startX: e.clientX,
         startWidth,
         latestWidth: startWidth,
@@ -3422,7 +3364,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         // Ignore synthetic events without an active pointer ID
       }
     },
-    [activeRightPanelWidth, rightPanelOpen, rightPanelSizeMode]
+    [rightPanelOpen, rightPanelWidth]
   );
 
   const handleRightPanelResizeMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
@@ -3454,24 +3396,24 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         }
       }
       if (cancelled) {
-        const saved = rightPanelWidths[drag.mode] ?? null;
-        if (saved === null) {
+        if (rightPanelWidth === null) {
           documentBodyRef.current?.style.removeProperty("--right-panel-width");
         } else {
-          documentBodyRef.current?.style.setProperty("--right-panel-width", `${saved}px`);
+          documentBodyRef.current?.style.setProperty("--right-panel-width", `${rightPanelWidth}px`);
         }
         return;
       }
-      if (drag.moved) {
-        commitRightPanelWidth(drag.mode, drag.latestWidth);
+      // Pulling against a limit changes nothing, so it must not replace a wider preference.
+      if (drag.moved && drag.latestWidth !== drag.startWidth) {
+        commitRightPanelWidth(drag.latestWidth);
       }
     },
-    [commitRightPanelWidth, rightPanelWidths]
+    [commitRightPanelWidth, rightPanelWidth]
   );
 
   const handleRightPanelResizeDoubleClick = useCallback(() => {
-    commitRightPanelWidth(rightPanelSizeMode, null);
-  }, [commitRightPanelWidth, rightPanelSizeMode]);
+    commitRightPanelWidth(null);
+  }, [commitRightPanelWidth]);
 
   const handleRightPanelResizeKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -3479,28 +3421,29 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       const bodyWidth = documentBodyRef.current?.getBoundingClientRect().width;
       const measured =
         rightPanelRef.current?.getBoundingClientRect().width ??
-        activeRightPanelWidth ??
-        getDefaultRightPanelWidth(rightPanelSizeMode);
+        rightPanelWidth ??
+        getDefaultRightPanelWidth();
       const current = clampRightPanelWidth(measured, bodyWidth, splitStateRef.current.split);
 
       if (e.key === "ArrowLeft") {
         e.preventDefault();
-        commitRightPanelWidth(rightPanelSizeMode, current + step);
+        // Already as wide as this window allows: keep the saved preference.
+        if (current < getRightPanelMaxWidth(bodyWidth, splitStateRef.current.split)) commitRightPanelWidth(current + step);
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        commitRightPanelWidth(rightPanelSizeMode, current - step);
+        commitRightPanelWidth(current - step);
       } else if (e.key === "Home") {
         e.preventDefault();
-        commitRightPanelWidth(rightPanelSizeMode, RIGHT_PANEL_MIN_WIDTH);
+        commitRightPanelWidth(RIGHT_PANEL_MIN_WIDTH);
       } else if (e.key === "End") {
         e.preventDefault();
-        commitRightPanelWidth(rightPanelSizeMode, getRightPanelMaxWidth(bodyWidth, splitStateRef.current.split));
+        commitRightPanelWidth(getRightPanelMaxWidth(bodyWidth, splitStateRef.current.split));
       } else if (e.key === "Enter" || e.key === "0") {
         e.preventDefault();
-        commitRightPanelWidth(rightPanelSizeMode, null);
+        commitRightPanelWidth(null);
       }
     },
-    [activeRightPanelWidth, commitRightPanelWidth, rightPanelSizeMode]
+    [commitRightPanelWidth, rightPanelWidth]
   );
 
   // Keep right splitter ARIA bounds synced when the window is resized without re-rendering App
@@ -3511,7 +3454,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       const bodyWidth = documentBodyRef.current?.getBoundingClientRect().width;
       const max = getRightPanelMaxWidth(bodyWidth, splitState.split);
       const current = clampRightPanelWidth(
-        activeRightPanelWidth ?? getDefaultRightPanelWidth(rightPanelSizeMode, window.innerWidth),
+        rightPanelWidth ?? getDefaultRightPanelWidth(),
         bodyWidth,
         splitState.split
       );
@@ -3521,7 +3464,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     syncRightResizerAria();
     window.addEventListener("resize", syncRightResizerAria);
     return () => window.removeEventListener("resize", syncRightResizerAria);
-  }, [activeRightPanelWidth, rightPanelOpen, rightPanelSizeMode, splitState.split]);
+  }, [rightPanelOpen, rightPanelWidth, splitState.split]);
 
   // --- Split Pane Divider Resizer ---
   const commitSplitRatio = useCallback((next: number | null) => {
@@ -3808,10 +3751,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
 
   const documentBodyStyle = useMemo(
     () =>
-      activeRightPanelWidth !== null
-        ? ({ "--right-panel-width": `${activeRightPanelWidth}px` } as React.CSSProperties)
+      rightPanelWidth !== null
+        ? ({ "--right-panel-width": `${rightPanelWidth}px` } as React.CSSProperties)
         : undefined,
-    [activeRightPanelWidth]
+    [rightPanelWidth]
   );
 
   const previousLocale = useRef(locale);
@@ -4187,11 +4130,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     );
   }
 
-  const bodyGridClass = !rightPanelOpen
-    ? "document-body"
-    : rightPanelTab === "outline" || rightPanelTab === "notes"
-    ? "document-body with-right-compact"
-    : "document-body with-right-wide";
+  const bodyGridClass = rightPanelOpen ? "document-body with-right" : "document-body";
 
   const hasAnyRunningAgent = runningTaskIds.length > 0 || runningSessionKeys.length > 0;
   const runningIngestCount = ingestJobs.filter((j) => j.status === "running").length;
@@ -4219,6 +4158,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         className="sidebar"
         aria-label={tr("知识库导航")}
         aria-hidden={!sidebarOpen}
+        inert={!sidebarOpen}
       >
         <div className="sidebar-inner">
           {/* Integrated macOS traffic-light strip */}
@@ -4226,7 +4166,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
             <button
               type="button"
               className="icon-btn"
-              onClick={() => setSidebarOpen(false)}
+              onClick={() => dispatchSidebar({ type: "user", open: false })}
               aria-label={tr("收起侧边栏")}
               title={tr("收起侧边栏 (⌘\\)")}
             >
@@ -4584,9 +4524,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           <div className="topbar-left">
             {!sidebarOpen ? (
               <button
+                ref={sidebarExpandRef}
                 type="button"
                 className="icon-btn"
-                onClick={() => setSidebarOpen(true)}
+                onClick={() => dispatchSidebar({ type: "user", open: true })}
                 aria-label={tr("展开侧边栏")}
                 title={tr("展开侧边栏 (⌘\\)")}
               >
@@ -4791,6 +4732,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 {plugins.ai && (
                   <button
                     type="button"
+                    data-right-tab-trigger="ai"
                     className={`btn ${rightPanelOpen && rightPanelTab === "ai" ? "btn-soft-active" : ""}`}
                     onClick={() => revealRightTab("ai")}
                     title={tr("让 AI 围绕这 {0} 篇文档总结、对比或修改 (⌘I)", selectedFiles.length)}
@@ -4810,6 +4752,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 </button>
                 <button
                   type="button"
+                  data-right-tab-trigger="outline"
                   className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
                   onClick={() => openRightTab("outline")}
                   title={tr("大纲")}
@@ -4868,6 +4811,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 {/* Direct AI Edit Sidebar Launcher — uses soft active style so only 1 solid btn-primary exists */}
                 {plugins.ai && <button
                   type="button"
+                  data-right-tab-trigger="ai"
                   className={`btn ${rightPanelOpen && rightPanelTab === "ai" ? "btn-soft-active" : ""}`}
                   onClick={() => openRightTab("ai")}
                   title={hasAnyRunningAgent ? tr("查看 AI 编辑进度 (⌘I)") : tr("使用 AI 编辑当前文档 (⌘I)")}
@@ -4910,6 +4854,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                   // While the merge tab is open its own button is the primary action, so this one goes soft.
                   <button
                     type="button"
+                    data-right-tab-trigger="submit"
                     className={`btn ${rightPanelOpen && rightPanelTab === "submit" ? "btn-soft-active" : "btn-primary"}`}
                     onClick={async () => {
                       if (!(await flushSave())) return;
@@ -4938,9 +4883,9 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
 
                 <button
                   type="button"
+                  data-right-tab-trigger="outline"
                   className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
                   onClick={() => openRightTab("outline")}
-                  disabled={!outlineAvailable}
                   title={outlineAvailable ? tr("大纲") : tr("当前文件无可用大纲")}
                   aria-label={rightPanelOpen && rightPanelTab === "outline" ? tr("隐藏大纲") : tr("显示大纲")}
                   aria-pressed={rightPanelOpen && rightPanelTab === "outline"}
@@ -5260,7 +5205,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               aria-valuemin={RIGHT_PANEL_MIN_WIDTH}
               aria-valuemax={getRightPanelMaxWidth(undefined, splitState.split)}
               aria-valuenow={clampRightPanelWidth(
-                activeRightPanelWidth ?? getDefaultRightPanelWidth(rightPanelSizeMode),
+                rightPanelWidth ?? getDefaultRightPanelWidth(),
                 undefined,
                 splitState.split
               )}
@@ -5278,6 +5223,8 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
 
           <RightPanel
             annotationProps={continuousActive ? undefined : annotationProps}
+            notesAvailable={!continuousActive}
+            notesEmptyHint={notesEmptyHint}
             aiSelection={aiSelection}
             open={rightPanelOpen}
             tab={rightPanelTab}

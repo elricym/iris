@@ -195,12 +195,6 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.right-panel-header:has([data-tab="notes"]) .rp-tab {
-  padding-inline: 4px;
-}
-.right-panel-header:has([data-tab="notes"]) .rp-tab svg {
-  display: none;
-}
 /* Position the comment indicator in the existing document gutter without adding
    text nodes to the Markdown or changing the editor's line measurements. */
 .cm-editor-host .cm-line:has(.note-pin),

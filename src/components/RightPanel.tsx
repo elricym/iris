@@ -123,6 +123,10 @@ interface TaskRunState {
 
 interface RightPanelProps {
   annotationProps?: NoteProps;
+  /** Whether the notes tab is offered (continuous reading keeps notes in each file). */
+  notesAvailable?: boolean;
+  /** Shown in the notes tab when the file cannot have notes. */
+  notesEmptyHint?: string;
   aiSelection?: { text: string };
   open: boolean;
   tab: RightPanelTab;
@@ -258,6 +262,8 @@ function runnerMissingHint(id: RunnerName, label: string): string {
 
 export const RightPanel = React.memo(function RightPanel({
   annotationProps,
+  notesAvailable = true,
+  notesEmptyHint,
   aiSelection,
   open,
   tab,
@@ -997,9 +1003,10 @@ export const RightPanel = React.memo(function RightPanel({
   return (
     <aside
       ref={panelRef}
-      className={`right-panel ${open ? "is-open" : "is-closed"} ${tab === "outline" || tab === "notes" ? "compact" : ""}`}
+      className={`right-panel ${open ? "is-open" : "is-closed"}`}
       aria-label={tr("右侧协作栏")}
       aria-hidden={!open}
+      inert={!open}
     >
       <div className="right-panel-inner">
         <div className="right-panel-header">
@@ -1010,8 +1017,8 @@ export const RightPanel = React.memo(function RightPanel({
             onKeyDown={(e) => {
               // Arrow keys move between tabs and activate them.
               const order: RightPanelTab[] = providers.length ? ["ai", "submit"] : ["submit"];
-              if (outlineAvailable) order.push("outline");
-              if (annotationProps) order.push("notes");
+              order.push("outline");
+              if (notesAvailable) order.push("notes");
               const idx = Math.max(0, order.indexOf(tab));
               let next = -1;
               if (e.key === "ArrowRight") next = (idx + 1) % order.length;
@@ -1036,11 +1043,6 @@ export const RightPanel = React.memo(function RightPanel({
               className={`rp-tab ${tab === "ai" ? "active" : ""}`}
               onClick={() => onTabChange("ai")}
             >
-              {activeSession ? (
-                <MessageSquare size={13} aria-hidden="true" />
-              ) : (
-                <MessageSquareCode size={13.5} aria-hidden="true" />
-              )}
               <span>{activeSession ? tr("AI 对话") : tr("AI 编辑")}</span>
               {editRunning || sessionRunning ? <span className="pulse-dot" /> : null}
             </button>}
@@ -1053,11 +1055,6 @@ export const RightPanel = React.memo(function RightPanel({
               className={`rp-tab ${tab === "submit" ? "active" : ""}`}
               onClick={() => onTabChange("submit")}
             >
-              {isMainContext ? (
-                <GitCommitHorizontal size={13} aria-hidden="true" />
-              ) : (
-                <GitMerge size={13} aria-hidden="true" />
-              )}
               <span>{isMainContext || !providers.length ? tr("提交") : tr("合并")}</span>
               {mergeRunning ? <span className="pulse-dot" /> : null}
             </button>
@@ -1067,21 +1064,22 @@ export const RightPanel = React.memo(function RightPanel({
               data-tab="outline"
               tabIndex={tab === "outline" ? 0 : -1}
               aria-selected={tab === "outline"}
-              disabled={!outlineAvailable}
               title={outlineAvailable ? undefined : tr("当前文件无可用大纲")}
               className={`rp-tab ${tab === "outline" ? "active" : ""}`}
               onClick={() => onTabChange("outline")}
             >
-              <ListTree size={13} />
               <span>{tr("大纲")}</span>
             </button>
-            {annotationProps && (
+            {notesAvailable && (
               <button type="button" role="tab" data-tab="notes"
                 tabIndex={tab === "notes" ? 0 : -1}
                 aria-selected={tab === "notes"}
                 className={`rp-tab ${tab === "notes" ? "active" : ""}`}
                 onClick={() => onTabChange("notes")}>
-                {tr("批注")} {annotationProps.notes.notes.length || ""}
+                <span>{tr("批注")}</span>
+                {annotationProps?.notes.notes.length ? (
+                  <span className="rp-tab-count">{annotationProps.notes.notes.length}</span>
+                ) : null}
               </button>
             )}
           </div>
@@ -1824,7 +1822,13 @@ export const RightPanel = React.memo(function RightPanel({
           </div>
         ) : null}
 
-        {tab === "notes" && annotationProps && <AnnotationPanel key={activeFile} {...annotationProps} />}
+        {tab === "notes" && annotationProps ? (
+          <AnnotationPanel key={activeFile} {...annotationProps} />
+        ) : tab === "notes" ? (
+          <div className="right-panel-body scroller">
+            {notesEmptyHint ? <p className="rp-empty-hint">{notesEmptyHint}</p> : null}
+          </div>
+        ) : null}
         {/* TAB 3: Clickable Document / Code Symbol Outline */}
         {tab === "outline" && continuousOutline && filteredContinuous ? (
           <div ref={outlineBodyRef} className="right-panel-body scroller panel-fade">
@@ -1841,10 +1845,12 @@ export const RightPanel = React.memo(function RightPanel({
         ) : tab === "outline" ? (
           <div ref={outlineBodyRef} className="right-panel-body scroller panel-fade">
             {outline.length === 0 ? (
-              <div style={{ fontSize: "12.5px", color: "var(--text-muted)", lineHeight: 1.55 }}>
-                {outlineEmptyHint ||
-                  (outlineMode === "code" ? tr("当前文件无可显示的符号") : tr("文档中暂无标题"))}
-              </div>
+              <p className="rp-empty-hint">
+                {!activeFile
+                  ? tr("打开文档后，可在此查看大纲")
+                  : outlineEmptyHint ||
+                    (outlineMode === "code" ? tr("当前文件无可显示的符号") : tr("文档中暂无标题"))}
+              </p>
             ) : (
               <>
                 {outlineMode === "code" && outline.length >= 6 ? (
