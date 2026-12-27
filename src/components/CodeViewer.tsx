@@ -28,6 +28,7 @@ import { tags } from "@lezer/highlight";
 import { Check, Copy, WrapText } from "lucide-react";
 import { getCodeLanguageIcon } from "../lib/codeIcons";
 import { extractCodeOutline, type OutlineHeading } from "../lib/codeOutline";
+import { lineRangeOf, type LineRange } from "../lib/history";
 import type { DocumentScrollHandle } from "./MarkdownReader";
 
 interface CodeViewerProps {
@@ -40,6 +41,8 @@ interface CodeViewerProps {
   onCopy?: (text: string) => void;
   onOutlineChange?: (items: OutlineHeading[]) => void;
   onActiveLineChange?: (lineNumber: number) => void;
+  /** The cursor or selection moved (never on scrolling). */
+  onLinesChange?: (range: LineRange) => void;
   extraToolbar?: React.ReactNode;
 }
 
@@ -92,6 +95,7 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
     onCopy,
     onOutlineChange,
     onActiveLineChange,
+    onLinesChange,
     extraToolbar,
   },
   ref
@@ -110,11 +114,13 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
   const onSaveRef = useRef(onSaveNow);
   const onOutlineChangeRef = useRef(onOutlineChange);
   const onActiveLineChangeRef = useRef(onActiveLineChange);
+  const onLinesChangeRef = useRef(onLinesChange);
   filePathRef.current = filePath;
   onChangeRef.current = onChange;
   onSaveRef.current = onSaveNow;
   onOutlineChangeRef.current = onOutlineChange;
   onActiveLineChangeRef.current = onActiveLineChange;
+  onLinesChangeRef.current = onLinesChange;
 
   const jumpToLine = (lineNumber: number, flash: boolean) => {
     const view = viewRef.current;
@@ -231,6 +237,8 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
           const line = update.state.doc.lineAt(update.state.selection.main.head).number;
           suppressScrollSyncUntilRef.current = performance.now() + 200;
           onActiveLineChangeRef.current?.(line);
+          const { from, to } = update.state.selection.main;
+          onLinesChangeRef.current?.(lineRangeOf(update.state.doc, from, to));
         }
       }),
     ];

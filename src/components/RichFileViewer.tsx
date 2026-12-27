@@ -19,6 +19,7 @@ import {
 import type { FileStat } from "../mygo";
 import type { DocumentScrollHandle, OutlineHeading } from "./MarkdownReader";
 import { CodeViewer } from "./CodeViewer";
+import type { LineRange } from "../lib/history";
 
 interface RichFileViewerProps {
   stat: FileStat;
@@ -33,6 +34,7 @@ interface RichFileViewerProps {
   onRevealInFinder: () => void;
   onOutlineChange?: (items: OutlineHeading[]) => void;
   onActiveLineChange?: (lineNumber: number) => void;
+  onLinesChange?: (range: LineRange) => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -95,6 +97,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
     onRevealInFinder,
     onOutlineChange,
     onActiveLineChange,
+  onLinesChange,
   },
   ref
 ) {
@@ -161,6 +164,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
           onCopy={onCopy}
           onOutlineChange={onOutlineChange}
           onActiveLineChange={onActiveLineChange}
+          onLinesChange={onLinesChange}
           extraToolbar={modeSwitch}
         />
       );
@@ -293,6 +297,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
           onCopy={onCopy}
           onOutlineChange={onOutlineChange}
           onActiveLineChange={onActiveLineChange}
+          onLinesChange={onLinesChange}
           extraToolbar={svgSwitch}
         />
       );
@@ -446,6 +451,7 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
           onCopy={onCopy}
           onOutlineChange={onOutlineChange}
           onActiveLineChange={onActiveLineChange}
+          onLinesChange={onLinesChange}
           extraToolbar={modeSwitch}
         />
       );

@@ -466,6 +466,44 @@ func (s *AppService) GetTaskDiff(worktreePath, baseBranch, relPath string) (stri
 	return gitcli.WorktreeDiff(ctx, worktreePath, baseBranch, relPath)
 }
 
+// GetRepoHistory lists the newest commits of the checkout at rootDir. baseBranch is the branch a
+// draft started from ("" for the main version) and decides which commits are marked unshared.
+func (s *AppService) GetRepoHistory(ctx context.Context, rootDir, baseBranch string, limit int) (gitcli.CommitPage, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return gitcli.RepoHistory(ctx, rootDir, baseBranch, limit)
+}
+
+// GetFileHistory lists the newest commits that changed relPath, following renames.
+func (s *AppService) GetFileHistory(ctx context.Context, rootDir, relPath, baseBranch string, limit int) (gitcli.CommitPage, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	return gitcli.FileHistory(ctx, rootDir, relPath, baseBranch, limit)
+}
+
+// GetLineHistory lists the commits that changed lines startLine..endLine (1-based, inclusive) of
+// relPath as it is on disk, each with the diff of just those lines.
+func (s *AppService) GetLineHistory(ctx context.Context, rootDir, relPath string, startLine, endLine, limit int) (gitcli.LineHistory, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return gitcli.GetLineHistory(ctx, rootDir, relPath, startLine, endLine, limit)
+}
+
+// GetCommitDetail returns a commit's message and changed files (merges against their first parent).
+func (s *AppService) GetCommitDetail(ctx context.Context, rootDir, sha string) (gitcli.CommitDetail, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return gitcli.GetCommitDetail(ctx, rootDir, sha)
+}
+
+// GetCommitDiff returns the unified diff of one file in a commit; oldPath is its path before a rename.
+// An empty sha returns the file's uncommitted changes.
+func (s *AppService) GetCommitDiff(ctx context.Context, rootDir, sha, relPath, oldPath string) (gitcli.CommitDiff, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return gitcli.GetCommitDiff(ctx, rootDir, sha, relPath, oldPath)
+}
+
 // SubmitTask commits worktree changes, pushes & creates a GitHub PR (if remote exists), and builds the Agent Merge Prompt.
 func (s *AppService) SubmitTask(repoPath, taskID, title, note string) (workspace.SubmitResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)

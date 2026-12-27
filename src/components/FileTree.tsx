@@ -12,6 +12,7 @@ import {
   FolderOpen,
   FolderPlus,
   Globe,
+  History,
   Image as ImageIcon,
   PanelLeft,
   PanelRight,
@@ -50,6 +51,8 @@ interface FileTreeProps {
   onMultiSelect?: (path: string, mods: TreeClickModifiers, visible: string[]) => void;
   /** "连贯阅读此目录" in a folder's context menu. */
   onReadFolder?: (folderPath: string) => void;
+  /** "查看文件历史" in a file's context menu. */
+  onShowHistory?: (path: string) => void;
 }
 
 interface ContextMenuState {
@@ -266,6 +269,7 @@ export const FileTree = React.memo(function FileTree({
   selectedPaths,
   onMultiSelect,
   onReadFolder,
+  onShowHistory,
 }: FileTreeProps) {
   useLocale();
   const selectedSet = useMemo(() => new Set(selectedPaths ?? []), [selectedPaths]);
@@ -550,6 +554,24 @@ export const FileTree = React.memo(function FileTree({
                   >
                     <PanelRight size={13.5} aria-hidden="true" />
                     <span>{tr("在右栏打开")}</span>
+                  </button>
+                  <div className="tree-context-sep" role="separator" />
+                </>
+              ) : null}
+              {menu.isFile && onShowHistory ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tree-context-item"
+                    onClick={() => {
+                      const target = menu.targetPath;
+                      setMenu(null);
+                      onShowHistory(target);
+                    }}
+                  >
+                    <History size={13.5} aria-hidden="true" />
+                    <span>{tr("查看文件历史")}</span>
                   </button>
                   <div className="tree-context-sep" role="separator" />
                 </>

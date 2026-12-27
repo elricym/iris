@@ -25,6 +25,7 @@ import { findActiveOutlineId } from "../lib/codeOutline";
 import { getCodeLanguageIcon } from "../lib/codeIcons";
 import type { Notify } from "../lib/notify";
 import type { PaneSide } from "../lib/splitView";
+import type { LineRange } from "../lib/history";
 import { MarkdownEditor } from "./MarkdownEditor";
 import {
   MarkdownReader,
@@ -92,6 +93,10 @@ export interface DocumentPaneProps {
   onOpenExternalURL: (url: string) => void;
   onRelativeLink: (side: PaneSide, fromFile: string, href: string) => void;
   onAISelection?: (side: PaneSide, filePath: string, text: string) => void;
+  /** Show the Git history of lines selected in a Markdown document. */
+  onLineHistory?: (side: PaneSide, filePath: string, range: LineRange) => void;
+  /** The cursor moved in a code view. */
+  onCodeLinesChange?: (filePath: string, range: LineRange) => void;
   onNotify: Notify;
   onDismissSaveErrors: () => void;
   onRequestCreateFile: () => void;
@@ -152,6 +157,8 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     onOpenExternalURL,
     onRelativeLink,
     onAISelection,
+    onLineHistory,
+    onCodeLinesChange,
     onNotify,
     onDismissSaveErrors,
     onRequestCreateFile,
@@ -373,10 +380,20 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     [filePath, onAISelection, side]
   );
 
+  const handleSelectionHistory = useCallback(
+    (range: LineRange) => onLineHistory?.(side, filePath, range),
+    [filePath, onLineHistory, side]
+  );
+  const handleCodeLinesChange = useCallback(
+    (range: LineRange) => onCodeLinesChange?.(filePath, range),
+    [filePath, onCodeLinesChange]
+  );
+
   const annotationProps: NoteProps = useMemo(
     () => ({
       notes: annotations,
       onAI: onAISelection ? handleSelectionAI : undefined,
+      onHistory: onLineHistory ? handleSelectionHistory : undefined,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
@@ -386,6 +403,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
       annotations.pending,
       annotations.jump,
       handleSelectionAI,
+      handleSelectionHistory,
     ]
   );
 
@@ -675,6 +693,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
             }}
             onOutlineChange={setCodeOutline}
             onActiveLineChange={setActiveCodeLine}
+            onLinesChange={handleCodeLinesChange}
           />
         ) : (
           <RichFileViewer
@@ -692,6 +711,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
             }}
             onOutlineChange={setCodeOutline}
             onActiveLineChange={setActiveCodeLine}
+            onLinesChange={handleCodeLinesChange}
             onOpenExternal={() => {
               void AppService.openFileExternal(rootDir, filePath).catch((err) =>
                 onNotify(tr("打开失败：{0}", err instanceof Error ? err.message : String(err)), "error")

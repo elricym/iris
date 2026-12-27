@@ -18,6 +18,7 @@ import {
   GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
+  History,
   Inbox,
   Layers,
   Lock,
@@ -116,6 +117,7 @@ import {
   type SplitState,
 } from "./lib/splitView";
 import { RightPanel, type RightPanelTab } from "./components/RightPanel";
+import { followCursor, type HistoryScope, type LineRange, type LineTarget } from "./lib/history";
 import { InboxCapture, type InboxCaptureHandle, type InboxJob } from "./components/InboxCapture";
 import { NotionSettings, NOTION, isSourceConnected } from "./components/NotionSettings";
 import { NotionSidebarTree } from "./components/NotionSidebarTree";
@@ -501,6 +503,9 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     loadSavedRightPanelWidths()
   );
   const [resizingRightPanel, setResizingRightPanel] = useState(false);
+  const [historyScope, setHistoryScope] = useState<HistoryScope>("file");
+  // Line numbers of the open document. Anything that may shift them clears it.
+  const [historyLines, setHistoryLines] = useState<LineTarget | null>(null);
   const [runningTaskIds, setRunningTaskIds] = useState<string[]>([]);
   const [agentSessions, setAgentSessions] = useState<AgentSession[]>([]);
   // Selected conversation per draft (`task:<id>`) or main version (`main`), so each draft remembers its own
@@ -819,6 +824,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const continuousActive = selectedFiles.length >= 2 && !overviewOpen && !notionView && !gdriveView;
   const [aiSelection, setAISelection] = useState<{ text: string }>();
   useEffect(() => { setAISelection(undefined); }, [activeRootDir, activeFile, activePaneSide]);
+  useEffect(() => { setHistoryLines(null); }, [activeRootDir, activeFile, continuousActive]);
   // Continuous reading always has its two-level outline; its notes stay with each file.
   const panelOutlineAvailable = continuousActive || outlineAvailable;
   const rightPanelOpen =
@@ -944,6 +950,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   );
 
   const reloadOpenPanes = useCallback(async () => {
+    setHistoryLines(null);
     setContinuousReload((n) => n + 1);
     await Promise.all([
       leftPaneRef.current?.reload(),
@@ -972,6 +979,8 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
 
   const handlePaneContentEdited = useCallback(
     (side: PaneSide, targetRoot: string, targetPath: string, nextContent: string) => {
+      // The code cursor reports its own new position.
+      setHistoryLines((prev) => (prev && !prev.followsCursor && prev.path === targetPath ? null : prev));
       if (!splitStateRef.current.split) return;
       getPaneRef(otherSide(side))?.syncExternalContent(targetRoot, targetPath, nextContent);
     },
@@ -1165,6 +1174,25 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     },
     [revealRightTab]
   );
+
+  const handleLineHistory = useCallback(
+    (path: string, range: LineRange) => {
+      setHistoryLines({ ...range, path });
+      setHistoryScope("line");
+      revealRightTab("history");
+    },
+    [revealRightTab]
+  );
+  const handlePaneLineHistory = useCallback(
+    (side: PaneSide, path: string, range: LineRange) => {
+      handleActivatePane(side);
+      handleLineHistory(path, range);
+    },
+    [handleActivatePane, handleLineHistory]
+  );
+  const handleCodeLinesChange = useCallback((path: string, range: LineRange) => {
+    setHistoryLines((prev) => followCursor(prev, { ...range, path, followsCursor: true }));
+  }, []);
 
   const getActiveFindHandle = useCallback((): DocumentFindHandle | null => {
     if (notionView) return notionViewRef.current;
@@ -1962,6 +1990,15 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       void switchFile(relPath);
     },
     [switchFile]
+  );
+
+  const handleShowFileHistory = useCallback(
+    (relPath: string) => {
+      void switchFile(relPath);
+      setHistoryScope("file");
+      revealRightTab("history");
+    },
+    [revealRightTab, switchFile]
   );
 
   // --- Continuous reading ---
@@ -4494,6 +4531,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 selectedPaths={selectedFiles}
                 onMultiSelect={handleTreeMultiSelect}
                 onReadFolder={handleReadFolder}
+                onShowHistory={isGitRepo ? handleShowFileHistory : undefined}
               />
             </div>
 
@@ -4936,6 +4974,19 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                   <Columns2 size={16} />
                 </button>
 
+                {isGitRepo ? (
+                  <button
+                    type="button"
+                    className={`icon-btn ${rightPanelOpen && rightPanelTab === "history" ? "is-active" : ""}`}
+                    onClick={() => openRightTab("history")}
+                    title={tr("历史")}
+                    aria-label={rightPanelOpen && rightPanelTab === "history" ? tr("隐藏历史") : tr("显示历史")}
+                    aria-pressed={rightPanelOpen && rightPanelTab === "history"}
+                  >
+                    <History size={16} />
+                  </button>
+                ) : null}
+
                 <button
                   type="button"
                   className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
@@ -5118,6 +5169,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 onRelativeLink={handleContinuousRelativeLinkClick}
                 onOpenExternalURL={handleOpenExternalURL}
                 onAISelection={plugins.ai ? handleContinuousAISelection : undefined}
+                onLineHistory={isGitRepo ? handleLineHistory : undefined}
                 onNotify={notify}
                 onOutlineChange={setContinuousOutline}
                 onPositionChange={setContinuousPosition}
@@ -5160,6 +5212,8 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 onOpenExternalURL={handleOpenExternalURL}
                 onRelativeLink={handlePaneRelativeLink}
                 onAISelection={plugins.ai ? handlePaneAISelection : undefined}
+                onLineHistory={isGitRepo ? handlePaneLineHistory : undefined}
+                onCodeLinesChange={handleCodeLinesChange}
                 onNotify={notify}
                 onDismissSaveErrors={handleDismissSaveErrors}
                 onRequestCreateFile={() => startInlineCreate("file", "")}
@@ -5219,6 +5273,8 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                     onOpenExternalURL={handleOpenExternalURL}
                     onRelativeLink={handlePaneRelativeLink}
                     onAISelection={plugins.ai ? handlePaneAISelection : undefined}
+                    onLineHistory={isGitRepo ? handlePaneLineHistory : undefined}
+                    onCodeLinesChange={handleCodeLinesChange}
                     onNotify={notify}
                     onDismissSaveErrors={handleDismissSaveErrors}
                     onRequestCreateFile={() => startInlineCreate("file", "")}
@@ -5327,6 +5383,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
             continuousPosition={continuousActive ? continuousPosition : null}
             onJumpContinuous={handleJumpContinuous}
             focusFiles={continuousActive ? selectedFiles : undefined}
+            historyScope={historyScope}
+            onHistoryScopeChange={setHistoryScope}
+            historyFile={continuousActive ? continuousPosition?.path ?? selectedFiles[0]! : activeFile}
+            historyLines={historyLines}
           />
         </div>
       </main>
