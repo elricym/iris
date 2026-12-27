@@ -29,6 +29,8 @@ export interface FileTreeProps {
   /** The root `nodes` was listed from. */
   rootDir: string;
   nodes: FileNode[];
+  /** Another root is being listed: these nodes are only a placeholder and take no input. */
+  stale?: boolean;
   expansion: TreeExpansion;
   onExpansionChange: (fn: (cur: TreeExpansion) => TreeExpansion) => void;
   activePath: string;
@@ -194,6 +196,7 @@ function InlineCreateRow({ kind, parentDir, depth, onSubmit, onCancel }: InlineC
 export const FileTree = React.memo(function FileTree({
   rootDir,
   nodes,
+  stale = false,
   expansion,
   onExpansionChange,
   activePath,
@@ -229,6 +232,8 @@ export const FileTree = React.memo(function FileTree({
   const scrollToRef = useRef("");
   const activeRowRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
+    // The open files already belong to the next root.
+    if (stale) return;
     const seen = revealedRef.current[rootDir] ?? { active: "", open: [] };
     const open = [activePath, left, right].filter(Boolean);
     const fresh = open.filter((p) => !seen.open.includes(p));
@@ -239,20 +244,25 @@ export const FileTree = React.memo(function FileTree({
     // Another view on top clears activePath; coming back is not opening the file again.
     revealedRef.current[rootDir] = { active: activePath || seen.active, open: open.length ? open : seen.open };
     if (fresh.length) onExpansionChange((cur) => setDirsExpanded(cur, fresh.flatMap(parentDirsOf), true));
-  }, [activePath, left, onExpansionChange, right, rootDir]);
+  }, [activePath, left, onExpansionChange, right, rootDir, stale]);
 
   // Runs after the folders above have opened, or once a new file has been listed.
   useEffect(() => {
-    if (!activePath || scrollToRef.current !== activePath || !activeRowRef.current) return;
+    if (stale || !activePath || scrollToRef.current !== activePath || !activeRowRef.current) return;
     scrollToRef.current = "";
     activeRowRef.current.scrollIntoView({ block: "nearest" });
-  }, [activePath, expansion, nodes]);
+  }, [activePath, expansion, nodes, stale]);
 
   // Auto-expand target directory (and its ancestors) when inline creation starts
   useEffect(() => {
     const dir = inlineCreate?.parentDir;
     if (dir) onExpansionChange((cur) => setDirsExpanded(cur, [...parentDirsOf(dir), dir], true));
   }, [inlineCreate, onExpansionChange]);
+
+  // A menu opened on the previous root's file must not act on the next root.
+  useEffect(() => {
+    if (stale) setMenu(null);
+  }, [stale]);
 
   // Clamp context menu inside viewport bounds
   useLayoutEffect(() => {
@@ -429,6 +439,8 @@ export const FileTree = React.memo(function FileTree({
   return (
     <div
       className="file-tree-root"
+      inert={stale}
+      aria-busy={stale || undefined}
       onContextMenu={(e) => openMenuAt(e, "", "", false)}
     >
       {hasRootInline && inlineCreate ? (
@@ -450,7 +462,7 @@ export const FileTree = React.memo(function FileTree({
         renderNodes(nodes, 0)
       )}
 
-      {menu
+      {menu && !stale
         ? createPortal(
             <div
               ref={menuRef}

@@ -1,5 +1,5 @@
 import { tr, useLocale } from "../i18n";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { ChevronsDownUp, ChevronsUpDown, FilePlus2, FolderPlus, Plus } from "lucide-react";
 import { anchorBelow, BookmarkMenu, type MenuAnchor } from "./BookmarkFolderPicker";
 import { FileTree, type FileTreeProps } from "./FileTree";
@@ -22,7 +22,7 @@ interface FileTreeSectionProps extends Omit<FileTreeProps, "expansion" | "onExpa
  */
 export function FileTreeSection({ title, hint, open, onOpenChange, createNote, ...tree }: FileTreeSectionProps) {
   useLocale();
-  const { rootDir, nodes, selectedPaths, onRequestCreate } = tree;
+  const { rootDir, nodes, stale = false, inlineCreate, selectedPaths, onRequestCreate } = tree;
   const [menu, setMenu] = useState<MenuAnchor | null>(null);
   const [byRoot, setByRoot] = useState<Record<string, TreeExpansion>>({});
   let expansion = byRoot[rootDir];
@@ -40,6 +40,10 @@ export function FileTreeSection({ title, hint, open, onOpenChange, createNote, .
       }),
     [rootDir]
   );
+
+  useEffect(() => {
+    if (stale) setMenu(null);
+  }, [stale]);
 
   const allAction = toggleAllAction(expansion, nodes);
   const allLabel = allAction === "restore" ? tr("恢复展开") : tr("折叠全部子目录");
@@ -69,6 +73,7 @@ export function FileTreeSection({ title, hint, open, onOpenChange, createNote, .
           <button
             type="button"
             className="icon-btn"
+            disabled={stale}
             aria-haspopup="menu"
             aria-expanded={Boolean(menu)}
             aria-label={tr("新建文件或文件夹")}
@@ -83,7 +88,7 @@ export function FileTreeSection({ title, hint, open, onOpenChange, createNote, .
           <button
             type="button"
             className="icon-btn"
-            disabled={!open || !allAction}
+            disabled={stale || !open || !allAction}
             aria-label={allLabel}
             title={allLabel}
             onClick={() => updateExpansion((cur) => toggleAllDirs(cur, nodes))}
@@ -93,8 +98,9 @@ export function FileTreeSection({ title, hint, open, onOpenChange, createNote, .
         </>
       }
     >
-      <FileTree {...tree} expansion={expansion} onExpansionChange={updateExpansion} />
-      {menu ? (
+      {/* The name input waits for the tree it belongs to, so it can take focus. */}
+      <FileTree {...tree} inlineCreate={stale ? null : inlineCreate} expansion={expansion} onExpansionChange={updateExpansion} />
+      {menu && !stale ? (
         <BookmarkMenu anchor={menu} label={tr("新建文件或文件夹")} onClose={() => setMenu(null)}>
           <button type="button" role="menuitem" className="tree-context-item" title={createNote} onClick={() => create("file")}>
             <FilePlus2 size={13.5} aria-hidden="true" />

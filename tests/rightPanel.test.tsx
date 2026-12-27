@@ -113,10 +113,13 @@ describe("the sidebar makes room for the right panel", () => {
     expect(run([layout(900), layout(1300), layout(900)], reopened).open).toBe(true);
   });
 
-  test("revealing it for a new file is not a user choice", () => {
+  test("revealing it for a new file is not a user choice: the next layout decides afresh", () => {
     const shown = run([layout(960), { type: "reveal" }]);
     expect(shown).toMatchObject({ open: true, userSet: false });
-    expect(run([layout(950)], shown).open).toBe(true); // still crowded: not taken away again
-    expect(run([layout(1300), layout(950)], shown).open).toBe(false);
+    expect(run([layout(950)], shown)).toMatchObject({ open: false, yielded: true });
+    expect(run([layout(1300)], shown).open).toBe(true);
+    // Unless the user had decided about it before.
+    const chosen = run([layout(960), { type: "user", open: false }, { type: "reveal" }, layout(950)]);
+    expect(chosen.open).toBe(true);
   });
 });

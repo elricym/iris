@@ -28,7 +28,10 @@ export type SidebarShellAction =
   | { type: "layout"; viewportWidth: number; rightPanelOpen: boolean }
   /** The user opened or closed the sidebar. */
   | { type: "user"; open: boolean | "toggle" }
-  /** Something inside the sidebar needs to be seen (a new file's name input). */
+  /**
+   * Something inside the sidebar needs to be seen (a new file's name input).
+   * App sends no layout until that is done; the next one decides afresh.
+   */
   | { type: "reveal" };
 
 export const initialSidebarShell: SidebarShell = { open: true, yielded: false, userSet: false, crowded: false };
@@ -40,7 +43,7 @@ export function sidebarShellReducer(state: SidebarShell, action: SidebarShellAct
       return { ...state, open, yielded: false, userSet: true };
     }
     case "reveal":
-      return state.open ? state : { ...state, open: true, yielded: false };
+      return state.open ? state : { ...state, open: true, yielded: false, crowded: false };
     case "layout": {
       const limit = NARROW_SHELL_WIDTH + (state.crowded ? SHELL_WIDTH_HYSTERESIS : 0);
       const crowded = action.rightPanelOpen && action.viewportWidth < limit;

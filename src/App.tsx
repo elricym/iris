@@ -613,6 +613,15 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   repoPathRef.current = repo?.path ?? "";
   const activeRootDirRef = useRef(activeRootDir);
   activeRootDirRef.current = activeRootDir;
+  // The tree on screen still belongs to the previous root until the new one is listed.
+  const treeStale = tree.root !== activeRootDir;
+  const treeRef = useRef(tree);
+  treeRef.current = tree;
+  /** Whether a bookmarked file can be opened; unknown (so yes) while the tree is loading. */
+  const mayOpenFile = useCallback(
+    (path: string) => treeRef.current.root !== activeRootDirRef.current || treeContainsPath(treeRef.current.nodes, path),
+    []
+  );
   const activeCtxKindRef = useRef(activeCtx.kind);
   activeCtxKindRef.current = activeCtx.kind;
 
@@ -842,18 +851,27 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     }
   }, []);
 
-  // Load file tree when active root changes
+  // Load file tree when active root changes. Only the latest request for the
+  // open root counts: a slow answer for the previous one must not replace its
+  // tree or split panes.
+  const treeSeq = useRef(0);
   const refreshTree = useCallback(
     async (rootDir: string, preferredFile?: string) => {
-      if (!rootDir) return;
+      if (!rootDir || rootDir !== activeRootDirRef.current) return;
+      const seq = ++treeSeq.current;
+      const isCurrent = () => seq === treeSeq.current && rootDir === activeRootDirRef.current;
       try {
         const list = (await AppService.listFiles(rootDir)) ?? [];
+        if (!isCurrent()) return;
         setTree({ root: rootDir, nodes: list });
         const fallback = findFirstMarkdown(list);
         setSplitState((prev) =>
           reconcileSplitWithTree(prev, (p) => treeContainsPath(list, p), fallback, preferredFile)
         );
       } catch (err) {
+        if (!isCurrent()) return;
+        // Never leave another root's files under this one.
+        setTree((cur) => (cur.root === rootDir ? cur : { root: rootDir, nodes: [] }));
         notify(tr("无法读取文件夹：{0}", err instanceof Error ? err.message : String(err)), "error");
       }
     },
@@ -1182,14 +1200,16 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
 
   // In a narrow window the sidebar makes room for the right panel and comes back
   // with the space. Views that cover the documents hide the panel, so they change nothing.
+  // Neither does anything while a new file is being named: its input is in the sidebar.
+  const namingFile = inlineCreate !== null;
   const documentsCovered = overviewOpen || Boolean(notionView) || Boolean(gdriveView);
   useLayoutEffect(() => {
-    if (documentsCovered) return;
+    if (documentsCovered || namingFile) return;
     const syncLayout = () => dispatchSidebar({ type: "layout", viewportWidth: window.innerWidth, rightPanelOpen });
     syncLayout();
     window.addEventListener("resize", syncLayout);
     return () => window.removeEventListener("resize", syncLayout);
-  }, [documentsCovered, rightPanelOpen]);
+  }, [documentsCovered, namingFile, rightPanelOpen]);
 
   // A closing side panel becomes inert, so focus inside it moves to the button that reopens it.
   useLayoutEffect(() => {
@@ -1278,6 +1298,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           setSplitState(initialSplitState(initialFile));
         } else {
           setActiveCtx(restoredTaskId ? { kind: "task", taskId: restoredTaskId } : { kind: "main" }, true);
+          if (saved?.split) makeRoomForSplit();
           setSplitState(
             saved?.split
               ? {
@@ -1317,7 +1338,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         return false;
       }
     },
-    [notify, refreshSessions, refreshWorktreeStatuses, runBackgroundSync]
+    [makeRoomForSplit, notify, refreshSessions, refreshWorktreeStatuses, runBackgroundSync]
   );
 
   // When entering the Worktree Status Tracking page, load local Git state immediately then batch-sync remote PRs
@@ -3383,7 +3404,9 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           // Already released
         }
       }
-      if (cancelled) {
+      // Ending where the drag began (or pulling against a limit) changes nothing. The
+      // start may be clamped, so put back the preference instead of saving it.
+      if (cancelled || !drag.moved || drag.latestWidth === drag.startWidth) {
         if (rightPanelWidth === null) {
           documentBodyRef.current?.style.removeProperty("--right-panel-width");
         } else {
@@ -3391,10 +3414,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         }
         return;
       }
-      // Pulling against a limit changes nothing, so it must not replace a wider preference.
-      if (drag.moved && drag.latestWidth !== drag.startWidth) {
-        commitRightPanelWidth(drag.latestWidth);
-      }
+      commitRightPanelWidth(drag.latestWidth);
     },
     [commitRightPanelWidth, rightPanelWidth]
   );
@@ -3569,6 +3589,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       document.documentElement.classList.remove("is-file-dragging");
     };
   }, []);
+  // A drag that began in one root must not drop its path into another.
+  useEffect(() => {
+    internalDragCleanupRef.current?.();
+  }, [activeRootDir]);
 
   // Where a dragged file opens in a split. A Notion page, Drive file or the draft
   // overview may cover the documents; it stays until the file is really dropped.
@@ -3631,7 +3655,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
             }
             fileBookmark(payload.path, latestFolder || null);
           } else if (!cancelled && latestHover && !isExternalDrag) {
-            if (payload.kind === "tree-file" && !treeContainsPath(filesRef.current, payload.path)) {
+            if (payload.kind === "tree-file" && !mayOpenFile(payload.path)) {
               // Bookmarks can outlive their file.
               notify(tr("文件已移动或删除：{0}", payload.path), "error");
             } else if (payload.kind === "tree-file") {
@@ -4354,7 +4378,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               open={sections.bookmarks}
               onOpenChange={(open) => setSectionOpen("bookmarks", open)}
               onSelect={(path) => {
-                if (treeContainsPath(files, path)) handleSelectFileClick(path);
+                if (mayOpenFile(path)) handleSelectFileClick(path);
                 else notify(tr("文件已移动或删除：{0}", path), "error");
               }}
               onBookmarkPointerDown={(path, e) => {
@@ -4381,6 +4405,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               createNote={!isGitRepo ? tr("需先初始化 Git") : isEditableCurrent ? undefined : tr("将自动创建草稿")}
               rootDir={tree.root}
               nodes={files}
+              stale={treeStale}
               activePath={overviewOpen || notionView || gdriveView ? "" : activeFile}
               splitFiles={splitTreeFiles}
               changedPaths={changedFileSet}
