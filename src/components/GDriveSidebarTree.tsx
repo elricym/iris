@@ -11,18 +11,19 @@ import {
   FileText,
   Folder,
   Lock,
-  Plug,
   Plus,
   Presentation,
   RefreshCw,
   Search,
-  Settings2,
   Table,
   X,
 } from "lucide-react";
 import { anchorBelow, BookmarkMenu, type MenuAnchor } from "./BookmarkFolderPicker";
+import { SourceActions, SourceStatus } from "./ExternalSourcesDock";
+import { SidebarSection } from "./SidebarSection";
+import { useRevealAncestors } from "../hooks/useRevealAncestors";
 import type { GDriveNode, GDriveSidebarState } from "../mygo";
-import { connectionChanged, syncStatusText } from "../lib/notionTree";
+import { connectionChanged, SOURCE_FILTER_MIN_NODES } from "../lib/notionTree";
 import {
   gdriveAncestorsOf,
   gdriveFilterRows,
@@ -121,14 +122,7 @@ export function GDriveSidebarTree({
   const [expanded, setExpanded] = useState<Set<string>>(() => loadGDriveExpanded());
   const [loading, setLoading] = useState<Set<string>>(() => new Set());
   const [filter, setFilter] = useState("");
-  const [now, setNow] = useState(() => Date.now());
   const attempted = useRef(new Set<string>());
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  useEffect(() => setNow(Date.now()), [state?.lastSyncedAt, state?.syncing]);
 
   const scopeKey = connected ? state?.scopeKey ?? "" : "";
   const scopeRef = useRef<string | null>(null);
@@ -202,18 +196,11 @@ export function GDriveSidebarTree({
     [expanded, load, loading, updateExpanded]
   );
 
-  // Auto-expand ancestors of the active file.
-  useEffect(() => {
-    if (!activeId || !state) return;
-    const anc = gdriveAncestorsOf(state, activeId);
-    if (anc.length === 0) return;
-    updateExpanded((cur) => {
-      if (anc.every((id) => cur.has(id))) return cur;
-      const next = new Set(cur);
-      for (const id of anc) next.add(id);
-      return next;
-    });
-  }, [activeId, state, updateExpanded]);
+  // The open file's folders are expanded so it is visible in the tree.
+  useRevealAncestors(activeId, Boolean(activeId && state?.nodes[activeId]), (id) => {
+    const ancestors = gdriveAncestorsOf(state, id);
+    if (ancestors.length > 0) updateExpanded((cur) => new Set([...cur, ...ancestors]));
+  });
 
   const rows = useMemo(
     () => (filter.trim() ? gdriveFilterRows(state, filter) : gdriveVisibleRows(state, expanded)),
@@ -222,223 +209,180 @@ export function GDriveSidebarTree({
   const mountedIds = useMemo(() => new Set((state?.mounts ?? []).map((m) => m.id)), [state?.mounts]);
   const hasMounts = mountedIds.size > 0;
   const workspace = state?.workspaceName || state?.accountLabel || "";
-  const statusText = connected ? syncStatusText(state, now) : "";
+  // A short tree is scanned faster than filtered.
+  const nodeCount = useMemo(() => gdriveVisibleRows(state, new Set(Object.keys(state?.nodes ?? {}))).length, [state]);
+  const showFilter = nodeCount >= SOURCE_FILTER_MIN_NODES || filter !== "";
+  const query = filter.trim();
+
+  if (!connected) return null;
 
   return (
-    <section className="nav-section notion-section" aria-label="Google Drive">
-      <div className="nav-section-header file-tree-header notion-header">
-        <button
-          type="button"
-          className="notion-header-toggle"
-          aria-expanded={open}
-          aria-controls="gdrive-section-body"
-          onClick={() => onOpenChange(!open)}
-          title={workspace ? `Google Drive · ${workspace}` : "Google Drive"}
-        >
-          <ChevronRight size={12} className={`tree-chevron ${open ? "open" : ""}`} aria-hidden="true" />
-          <span className="nav-item-label">
-            Google Drive
-            {workspace ? <span className="notion-workspace"> · {workspace}</span> : null}
-          </span>
-        </button>
-        {connected ? (
-          <span className={`notion-sync-time${state?.lastError ? " is-error" : ""}`} role="status" title={state?.lastError || statusText}>
-            {statusText}
-          </span>
-        ) : null}
-        <div className="file-tree-actions">
-          {connected ? (
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={pickerOnly ? onPickFiles : () => onOpenPicker()}
-              title={pickerOnly ? tr("从 Google Drive 选择文件") : tr("管理挂载的 Google Drive 内容")}
-              aria-label={pickerOnly ? tr("从 Google Drive 选择文件") : tr("管理挂载的 Google Drive 内容")}
-              aria-haspopup="dialog"
-            >
-              <Plus size={13} />
-            </button>
-          ) : null}
-          {connected ? (
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={onSync}
-              disabled={syncing}
-              title={syncing ? tr("正在同步…") : tr("立即同步 Google Drive（每 {0} 分钟自动同步）", state?.intervalMinutes || 15)}
-              aria-label={tr("立即同步 Google Drive")}
-            >
-              <RefreshCw size={13} className={syncing ? "icon-spin" : ""} />
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={onOpenSettings}
-            title={tr("Google Drive 设置")}
-            aria-label={tr("Google Drive 设置")}
-            aria-haspopup="dialog"
-          >
-            <Settings2 size={13} />
+    <SidebarSection
+      bodyId="gdrive-section-body"
+      className="dock-section"
+      label="Google Drive"
+      title={
+        <>
+          Google Drive
+          {workspace ? <span className="notion-workspace"> · {workspace}</span> : null}
+        </>
+      }
+      hint={workspace ? `Google Drive · ${workspace}` : "Google Drive"}
+      open={open}
+      onOpenChange={onOpenChange}
+      meta={<SourceStatus state={state} />}
+      actions={
+        <SourceActions
+          name="Google Drive"
+          state={state}
+          addLabel={pickerOnly ? tr("从 Google Drive 选择文件") : tr("管理挂载的 Google Drive 内容")}
+          onAdd={pickerOnly ? onPickFiles : () => onOpenPicker()}
+          onSync={onSync}
+          syncHint={tr("立即同步 Google Drive（每 {0} 分钟自动同步）", state?.intervalMinutes || 15)}
+          settingsLabel={tr("Google Drive 设置")}
+          onOpenSettings={onOpenSettings}
+          canCollapse={!query && rows.some((row) => row.expanded)}
+          onCollapseAll={() => updateExpanded(() => new Set())}
+        />
+      }
+    >
+      {state?.needsReauth ? (
+        <div className="notion-alert" role="alert">
+          <span>{state.lastError || tr("Google Drive 授权已失效，请重新登录")}</span>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenSettings}>
+            {tr("重新连接")}
           </button>
         </div>
-      </div>
+      ) : null}
 
-      <div id="gdrive-section-body" hidden={!open} className="notion-section-body">
-        {!connected ? (
-          <div className="sidebar-init-card notion-connect-card">
-            <p>{tr("连接后，Google Drive 文档会出现在这里，并在本地缓存、定时同步。")}</p>
-            <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
-              <Plug size={12} aria-hidden="true" />
-              {tr("连接 Google Drive")}
-            </button>
-          </div>
-        ) : (
-          <>
-            {state?.needsReauth ? (
-              <div className="notion-alert" role="alert">
-                <span>{state.lastError || tr("Google Drive 授权已失效，请重新登录")}</span>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenSettings}>
-                  {tr("重新连接")}
+      {!hasMounts ? (
+        <div className="sidebar-init-card notion-connect-card">
+          <p>{tr("还没有挂载 Google Drive 内容。选择文档、表格、幻灯片或 PDF 后，它们会出现在这里并定时同步。")}</p>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            onClick={pickerOnly ? onPickFiles : () => onOpenPicker()}
+          >
+            <Plus size={12} aria-hidden="true" />
+            {pickerOnly ? tr("选择 Google Drive 文件…") : tr("选择要挂载的 Google Drive 内容…")}
+          </button>
+        </div>
+      ) : (
+        <>
+          {showFilter ? (
+            <div className="notion-filter">
+              <Search size={12} className="notion-filter-icon" aria-hidden="true" />
+              <input
+                className="notion-filter-input"
+                type="search"
+                value={filter}
+                placeholder={tr("筛选已挂载的文件")}
+                aria-label={tr("筛选 Google Drive 文件")}
+                spellCheck={false}
+                onChange={(e) => setFilter(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && filter) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setFilter("");
+                  }
+                }}
+              />
+              {filter ? (
+                <button
+                  type="button"
+                  className="notion-filter-clear"
+                  onClick={() => setFilter("")}
+                  aria-label={tr("清空筛选")}
+                >
+                  <X size={11} />
                 </button>
-              </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="notion-tree" role="tree" aria-label={tr("Google Drive 文件")} aria-busy={syncing}>
+            {rows.map((row) => (
+              <GDriveTreeRow
+                key={row.node.id}
+                row={row}
+                active={row.node.id === activeId}
+                loading={loading.has(row.node.id)}
+                mounted={row.depth === 0 && mountedIds.has(row.node.id)}
+                bookmarked={Boolean(isBookmarked?.(row.node.id))}
+                menuOpen={menu?.node.id === row.node.id}
+                onToggle={toggle}
+                onOpen={onOpenFile}
+                onUnmount={onUnmount}
+                onMenu={hasRowActions(row.node) ? openMenu : undefined}
+                onPointerDown={onRowPointerDown}
+              />
+            ))}
+            {rows.length === 0 ? (
+              <p className="notion-tree-hint">
+                {filter.trim() ? tr("没有匹配的文件") : tr("没有可访问的文件")}
+              </p>
             ) : null}
+          </div>
 
-            {!hasMounts ? (
-              <div className="sidebar-init-card notion-connect-card">
-                <p>{tr("还没有挂载 Google Drive 内容。选择文档、表格、幻灯片或 PDF 后，它们会出现在这里并定时同步。")}</p>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  onClick={pickerOnly ? onPickFiles : () => onOpenPicker()}
-                >
-                  <Plus size={12} aria-hidden="true" />
-                  {pickerOnly ? tr("选择 Google Drive 文件…") : tr("选择要挂载的 Google Drive 内容…")}
-                </button>
-              </div>
-            ) : (
-              <>
-                <div className="notion-filter">
-                  <Search size={12} className="notion-filter-icon" aria-hidden="true" />
-                  <input
-                    className="notion-filter-input"
-                    type="search"
-                    value={filter}
-                    placeholder={tr("筛选已挂载的文件")}
-                    aria-label={tr("筛选 Google Drive 文件")}
-                    spellCheck={false}
-                    onChange={(e) => setFilter(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape" && filter) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setFilter("");
-                      }
-                    }}
-                  />
-                  {filter ? (
+          {menu ? (
+            <BookmarkMenu anchor={menu.anchor} label={tr("{0} 的操作", gdriveNodeTitle(menu.node))} onClose={() => setMenu(null)}>
+              {gdriveRowActions(
+                menu.node,
+                Boolean(isBookmarked?.(menu.node.id)),
+                Boolean(onToggleBookmark),
+                Boolean(onImport)
+              ).map((action) => {
+                const target = menu.node;
+                if (action === "bookmark" || action === "unbookmark") {
+                  return (
                     <button
+                      key={action}
                       type="button"
-                      className="notion-filter-clear"
-                      onClick={() => setFilter("")}
-                      aria-label={tr("清空筛选")}
+                      role="menuitem"
+                      className="tree-context-item"
+                      onClick={() => {
+                        setMenu(null);
+                        onToggleBookmark?.(target);
+                      }}
                     >
-                      <X size={11} />
+                      {action === "bookmark" ? <BookmarkPlus size={13.5} aria-hidden="true" /> : <BookmarkMinus size={13.5} aria-hidden="true" />}
+                      <span>{action === "bookmark" ? tr("加入书签") : tr("移除书签")}</span>
                     </button>
-                  ) : null}
-                </div>
+                  );
+                }
+                return (
+                  <button
+                    key={action}
+                    type="button"
+                    role="menuitem"
+                    className="tree-context-item"
+                    aria-disabled={importBlockedReason ? true : undefined}
+                    title={importBlockedReason || undefined}
+                    onClick={() => {
+                      setMenu(null);
+                      onImport?.(target);
+                    }}
+                  >
+                    <Download size={13.5} aria-hidden="true" />
+                    <span>{action === "import-folder" ? tr("导入文件夹到仓库…") : tr("导入到仓库…")}</span>
+                  </button>
+                );
+              })}
+            </BookmarkMenu>
+          ) : null}
 
-                <div className="notion-tree" role="tree" aria-label={tr("Google Drive 文件")} aria-busy={syncing}>
-                  {rows.map((row) => (
-                    <GDriveTreeRow
-                      key={row.node.id}
-                      row={row}
-                      active={row.node.id === activeId}
-                      loading={loading.has(row.node.id)}
-                      mounted={row.depth === 0 && mountedIds.has(row.node.id)}
-                      bookmarked={Boolean(isBookmarked?.(row.node.id))}
-                      menuOpen={menu?.node.id === row.node.id}
-                      onToggle={toggle}
-                      onOpen={onOpenFile}
-                      onUnmount={onUnmount}
-                      onMenu={hasRowActions(row.node) ? openMenu : undefined}
-                      onPointerDown={onRowPointerDown}
-                    />
-                  ))}
-                  {rows.length === 0 ? (
-                    <p className="notion-tree-hint">
-                      {filter.trim() ? tr("没有匹配的文件") : tr("没有可访问的文件")}
-                    </p>
-                  ) : null}
-                </div>
-
-                {menu ? (
-                  <BookmarkMenu anchor={menu.anchor} label={tr("{0} 的操作", gdriveNodeTitle(menu.node))} onClose={() => setMenu(null)}>
-                    {gdriveRowActions(
-                      menu.node,
-                      Boolean(isBookmarked?.(menu.node.id)),
-                      Boolean(onToggleBookmark),
-                      Boolean(onImport)
-                    ).map((action) => {
-                      const target = menu.node;
-                      if (action === "bookmark" || action === "unbookmark") {
-                        return (
-                          <button
-                            key={action}
-                            type="button"
-                            role="menuitem"
-                            className="tree-context-item"
-                            onClick={() => {
-                              setMenu(null);
-                              onToggleBookmark?.(target);
-                            }}
-                          >
-                            {action === "bookmark" ? <BookmarkPlus size={13.5} aria-hidden="true" /> : <BookmarkMinus size={13.5} aria-hidden="true" />}
-                            <span>{action === "bookmark" ? tr("加入书签") : tr("移除书签")}</span>
-                          </button>
-                        );
-                      }
-                      return (
-                        <button
-                          key={action}
-                          type="button"
-                          role="menuitem"
-                          className="tree-context-item"
-                          aria-disabled={importBlockedReason ? true : undefined}
-                          title={importBlockedReason || undefined}
-                          onClick={() => {
-                            setMenu(null);
-                            onImport?.(target);
-                          }}
-                        >
-                          <Download size={13.5} aria-hidden="true" />
-                          <span>{action === "import-folder" ? tr("导入文件夹到仓库…") : tr("导入到仓库…")}</span>
-                        </button>
-                      );
-                    })}
-                  </BookmarkMenu>
-                ) : null}
-
-                <button
-                  type="button"
-                  className="notion-more"
-                  onClick={pickerOnly ? onPickFiles : () => onOpenPicker(filter.trim() || undefined)}
-                >
-                  <Plus size={12} aria-hidden="true" />
-                  <span className="nav-item-label">
-                    {pickerOnly
-                      ? tr("选择更多 Google Drive 文件…")
-                      : filter.trim()
-                        ? tr("在 Google Drive 中查找「{0}」并挂载…", filter.trim())
-                        : tr("挂载更多 Google Drive 内容…")}
-                  </span>
-                </button>
-              </>
-            )}
-          </>
-        )}
-      </div>
-    </section>
+          {query ? (
+            <button type="button" className="notion-more" onClick={pickerOnly ? onPickFiles : () => onOpenPicker(query)}>
+              <Search size={12} aria-hidden="true" />
+              <span className="nav-item-label">
+                {pickerOnly ? tr("选择更多 Google Drive 文件…") : tr("在 Google Drive 中查找「{0}」并挂载…", query)}
+              </span>
+            </button>
+          ) : null}
+        </>
+      )}
+    </SidebarSection>
   );
 }
 

@@ -1,13 +1,8 @@
 import { tr } from "../i18n";
 import React, { useState } from "react";
 import {
-  Bookmark,
-  BookmarkMinus,
-  ChevronDown,
-  ChevronRight,
   Ellipsis,
   Folder,
-  FolderInput,
   FolderOpen,
   FolderPlus,
   PencilLine,
@@ -16,6 +11,8 @@ import {
 import { reading, type BookmarkFolder } from "../lib/reading";
 import { parseNotionBookmark, type NotionBookmarkInfo } from "../lib/notionBookmarks";
 import { parseGDriveBookmark, type GDriveBookmarkInfo } from "../lib/gdriveBookmarks";
+import { FileIcon, inferFileKind } from "./FileIcon";
+import { SidebarSection } from "./SidebarSection";
 import { anchorBelow, BookmarkFolderPicker, BookmarkMenu, FolderNameInput, type MenuAnchor } from "./BookmarkFolderPicker";
 
 /** Marks a drop area. The value is the folder name, or "" for unfiled. */
@@ -123,58 +120,68 @@ export function BookmarkSection({
   const filed = new Set(folders.flatMap((f) => f.paths));
   const unfiled = bookmarks.filter((path) => !filed.has(path));
 
-  const renderBookmark = (path: string) => {
-    const isMenuTarget = menu?.kind === "bookmark" && menu.path === path;
+  const describe = (path: string) => {
     const notionId = parseNotionBookmark(path);
-    const gdriveId = notionId ? null : parseGDriveBookmark(path);
-    let label: string;
-    let detail: string;
-    let tooltip: string;
-    let active: boolean;
-    let unavailable = false;
     if (notionId) {
       const info = describeNotion?.(notionId) ?? { id: notionId, title: tr("Notion 页面"), status: "ok" as const, hint: "Notion" };
-      label = info.title;
-      detail = info.hint;
-      tooltip = tr("Notion 页面：{0}（{1}）", info.title, info.hint);
-      active = notionId === activeNotionId;
-      unavailable = info.status === "disconnected" || info.status === "inaccessible";
-    } else if (gdriveId) {
-      const info = describeGDrive?.(gdriveId) ?? { id: gdriveId, title: tr("Google Drive 文件"), status: "ok" as const, hint: "Google Drive" };
-      label = info.title;
-      detail = info.hint;
-      tooltip = tr("Google Drive 文件：{0}（{1}）", info.title, info.hint);
-      active = gdriveId === activeGDriveId;
-      unavailable = info.status === "disconnected" || info.status === "inaccessible";
-    } else {
-      const slash = path.lastIndexOf("/");
-      label = path.slice(slash + 1);
-      detail = slash >= 0 ? path.slice(0, slash) : "";
-      tooltip = path;
-      active = path === activePath;
+      return {
+        label: info.title,
+        detail: info.hint,
+        tooltip: tr("Notion 页面：{0}（{1}）", info.title, info.hint),
+        name: info.title,
+        icon: <span className="notion-mark is-small" aria-hidden="true">N</span>,
+        active: notionId === activeNotionId,
+        unavailable: info.status === "disconnected" || info.status === "inaccessible",
+      };
     }
-    const isExternal = Boolean(notionId || gdriveId);
+    const gdriveId = parseGDriveBookmark(path);
+    if (gdriveId) {
+      const info = describeGDrive?.(gdriveId) ?? { id: gdriveId, title: tr("Google Drive 文件"), status: "ok" as const, hint: "Google Drive" };
+      return {
+        label: info.title,
+        detail: info.hint,
+        tooltip: tr("Google Drive 文件：{0}（{1}）", info.title, info.hint),
+        name: info.title,
+        icon: <span className="notion-mark gdrive-mark is-small" aria-hidden="true">G</span>,
+        active: gdriveId === activeGDriveId,
+        unavailable: info.status === "disconnected" || info.status === "inaccessible",
+      };
+    }
+    const slash = path.lastIndexOf("/");
+    return {
+      label: path.slice(slash + 1),
+      detail: slash >= 0 ? path.slice(0, slash) : "",
+      tooltip: path,
+      name: path,
+      icon: <FileIcon kind={inferFileKind(path)} path={path} />,
+      active: path === activePath,
+      unavailable: false,
+    };
+  };
+  const items = new Map(bookmarks.map((path) => [path, describe(path)]));
+  // Where a bookmark comes from only matters when another one has the same name.
+  const seenLabels = new Set<string>();
+  const sharedLabels = new Set<string>();
+  for (const { label } of items.values()) (seenLabels.has(label) ? sharedLabels : seenLabels).add(label);
+
+  const renderBookmark = (path: string) => {
+    const item = items.get(path) ?? describe(path);
+    const isMenuTarget = menu?.kind === "bookmark" && menu.path === path;
     return (
-      <div className={`nav-action-row bookmark-row ${isMenuTarget ? "context-target" : ""} ${unavailable ? "is-unavailable" : ""}`} key={path}>
+      <div className={`nav-action-row bookmark-row ${isMenuTarget ? "context-target" : ""} ${item.unavailable ? "is-unavailable" : ""}`} key={path}>
         <button
           type="button"
-          className={`nav-item ${active ? "active" : ""}`}
-          title={tooltip}
-          aria-current={active ? "page" : undefined}
+          className={`nav-item ${item.active ? "active" : ""}`}
+          title={item.tooltip}
+          aria-current={item.active ? "page" : undefined}
           onClick={() => openBookmark(path, { onSelect, onSelectNotion, onSelectGDrive })}
           onPointerDown={(e) => onBookmarkPointerDown(path, e)}
           onContextMenu={(e) => openMenu(e, { kind: "bookmark", path })}
         >
-          {notionId ? (
-            <span className="notion-mark is-small" aria-hidden="true">N</span>
-          ) : gdriveId ? (
-            <span className="notion-mark gdrive-mark is-small" aria-hidden="true">G</span>
-          ) : (
-            <Bookmark size={13} fill="currentColor" aria-hidden="true" />
-          )}
+          {item.icon}
           <span className="nav-item-label">
-            {label}
-            {detail && <small>{detail}</small>}
+            {item.label}
+            {item.detail && sharedLabels.has(item.label) ? <small>{item.detail}</small> : null}
           </span>
         </button>
         <button
@@ -182,20 +189,11 @@ export function BookmarkSection({
           className="icon-btn"
           aria-haspopup="menu"
           aria-expanded={isMenuTarget}
-          aria-label={tr("移动书签 {0}", isExternal ? label : path)}
-          title={tr("移动到文件夹")}
+          aria-label={tr("书签 {0} 的操作", item.name)}
+          title={tr("移动或移除书签")}
           onClick={(e) => openMenu(e, { kind: "bookmark", path })}
         >
-          <FolderInput size={15} aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label={tr("移除书签 {0}", isExternal ? label : path)}
-          title={tr("移除书签")}
-          onClick={() => onRemove(path)}
-        >
-          <BookmarkMinus size={15} aria-hidden="true" />
+          <Ellipsis size={14} aria-hidden="true" />
         </button>
       </div>
     );
@@ -234,7 +232,7 @@ export function BookmarkSection({
               title={tr("书签文件夹操作")}
               onClick={(e) => openMenu(e, { kind: "folder", name })}
             >
-              <Ellipsis size={15} aria-hidden="true" />
+              <Ellipsis size={14} aria-hidden="true" />
             </button>
           </div>
         )}
@@ -250,13 +248,16 @@ export function BookmarkSection({
   };
 
   return (
-    <section className="nav-section" aria-label={tr("书签")} {...{ [BOOKMARK_DROP_ATTR]: "" }}>
-      <div className={`nav-action-row ${dropTarget === "" ? "is-drop-target" : ""}`}>
-        <button type="button" className="nav-item" aria-expanded={open} onClick={() => onOpenChange(!open)}>
-          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          <span className="nav-item-label">{tr("书签")}</span>
-          <span className="count-pill">{bookmarks.length}</span>
-        </button>
+    <SidebarSection
+      bodyId="sidebar-bookmarks"
+      label={tr("书签")}
+      title={tr("书签")}
+      open={open}
+      onOpenChange={onOpenChange}
+      headerClassName={dropTarget === "" ? "is-drop-target" : ""}
+      sectionProps={{ [BOOKMARK_DROP_ATTR]: "" }}
+      meta={<span className="side-section-count">{bookmarks.length}</span>}
+      actions={
         <button
           type="button"
           className="icon-btn"
@@ -264,9 +265,10 @@ export function BookmarkSection({
           title={tr("新建书签文件夹")}
           onClick={() => startEdit({ kind: "create" })}
         >
-          <FolderPlus size={14} aria-hidden="true" />
+          <FolderPlus size={13} aria-hidden="true" />
         </button>
-      </div>
+      }
+    >
       {open && (
         <>
           {folders.map(renderFolder)}
@@ -283,6 +285,8 @@ export function BookmarkSection({
           path={menu.path}
           folders={folders}
           anchor={menu.anchor}
+          heading={tr("移动到文件夹")}
+          onRemove={() => onRemove(menu.path)}
           onClose={() => setMenu(null)}
           onChanged={onChanged}
         />
@@ -305,6 +309,6 @@ export function BookmarkSection({
           </button>
         </BookmarkMenu>
       )}
-    </section>
+    </SidebarSection>
   );
 }

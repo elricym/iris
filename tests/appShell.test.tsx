@@ -1,0 +1,274 @@
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import React, { act } from "react";
+import { Window } from "happy-dom";
+import type { FileNode } from "../src/mygo";
+
+// The whole App over a small fake backend: these bugs live in how App wires
+// the tree, the split view and the side panels together.
+const saved = new Map<string, PropertyDescriptor | undefined>();
+const define = (key: string, value: unknown) => {
+  if (!saved.has(key)) saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+};
+const DOM_GLOBALS = [
+  "document", "navigator", "localStorage", "Node", "Text", "Element", "HTMLElement", "HTMLDialogElement", "HTMLButtonElement", "HTMLInputElement",
+  "HTMLIFrameElement", "HTMLTemplateElement", "SVGElement", "DOMParser", "NodeFilter", "DocumentFragment", "Range", "Selection", "Event", "CustomEvent",
+  "KeyboardEvent", "MouseEvent", "PointerEvent", "FocusEvent", "DragEvent", "MutationObserver", "ResizeObserver", "IntersectionObserver", "CSS",
+];
+
+type Win = Window & typeof globalThis;
+let win: Win;
+let bodyWidth = 1000;
+let App: typeof import("../src/App").App;
+let handlers: Record<string, (...args: any[]) => unknown> = {};
+let listings: { root: string; resolve: (nodes: FileNode[]) => void; reject: (err: Error) => void }[] = [];
+
+const file = (path: string) => ({ name: path.split("/").pop()!, path, isDir: false, isMd: true, kind: "markdown" }) as FileNode;
+const dir = (path: string, children: FileNode[]) => ({ name: path, path, isDir: true, isMd: false, children }) as FileNode;
+const repoInfo = (path: string) => ({
+  path, name: path.slice(1), isGitRepo: true, defaultBranch: "main", hasRemote: false, mainDirty: false, lastSync: {},
+});
+
+beforeAll(async () => {
+  win = new Window({ url: "http://localhost/", width: 1280, height: 820 }) as unknown as Win;
+  define("window", win);
+  for (const key of DOM_GLOBALS) define(key, (win as unknown as Record<string, unknown>)[key]);
+  for (const key of ["getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"] as const) define(key, (win[key] as Function).bind(win));
+  define("IS_REACT_ACT_ENVIRONMENT", true);
+  define("mygo", {
+    platform: "darwin", windowId: 1, version: "0", locale: "zh-CN", dir: "ltr", windowActive: true, preferences: {},
+    call: async (method: string, ...args: unknown[]) => handlers[method.split(".").pop()!]?.(...args) ?? null,
+    callWith: async (method: string, args: unknown[]) => handlers[method.split(".").pop()!]?.(...args) ?? null,
+    on: () => () => {},
+    once: () => () => {},
+  });
+  const proto = win.HTMLElement.prototype as unknown as Record<string, unknown>;
+  proto.scrollIntoView = () => {};
+  proto.setPointerCapture = () => {};
+  proto.hasPointerCapture = () => false;
+  // happy-dom has no layout: only the widths the right panel is measured by.
+  proto.getBoundingClientRect = function (this: HTMLElement) {
+    let width = 0;
+    if (this.classList.contains("document-body")) width = bodyWidth;
+    if (this.classList.contains("right-panel")) {
+      const wanted = parseFloat(document.querySelector<HTMLElement>(".document-body")!.style.getPropertyValue("--right-panel-width")) || 336;
+      width = Math.max(280, Math.min(wanted, 600, bodyWidth - 260));
+    }
+    return { x: 0, y: 0, left: 0, top: 0, right: width, bottom: 0, width, height: 0, toJSON() {} };
+  };
+  ({ App } = await import("../src/App"));
+});
+afterAll(async () => {
+  await win.happyDOM.close();
+  for (const [key, descriptor] of saved) {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+    else delete (globalThis as Record<string, unknown>)[key];
+  }
+});
+
+beforeEach(() => {
+  localStorage.clear();
+  bodyWidth = 1000;
+  listings = [];
+  handlers = {
+    CheckEnv: () => ({ git: { available: true, path: "git" }, ghAuth: false }),
+    GetRecentRepos: () => [{ path: "/a", name: "a" }, { path: "/b", name: "b" }],
+    TakePendingOpenFiles: () => [],
+    OpenRepo: (path: string) => repoInfo(path),
+    SyncRepo: (path: string) => repoInfo(path),
+    ListTasks: () => [],
+    ReconcileTasks: () => [],
+    GetMainBranchStatus: () => ({ branch: "main", dirty: false, unpushedCount: 0, changedFiles: [] }),
+    GetWorktreeStatuses: () => ({ items: [] }),
+    StatFile: (_root: string, path: string) => ({ path, name: path, kind: "markdown", ext: ".md", size: 10, isBinary: false }),
+    ReadFile: () => "# Title",
+    ReadAnnotations: () => [],
+    ListFiles: (root: string) => new Promise((resolve, reject) => listings.push({ root, resolve, reject })),
+  };
+});
+
+let unmount: (() => Promise<void>) | null = null;
+afterEach(async () => {
+  await unmount?.();
+  unmount = null;
+});
+
+const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 15))));
+async function list(root: string, nodes: FileNode[]) {
+  const found = listings.filter((l) => l.root === root);
+  listings = listings.filter((l) => l.root !== root);
+  expect(found.length).toBeGreaterThan(0);
+  await act(async () => found.forEach((l) => l.resolve(nodes)));
+  await settle();
+}
+async function resize(width: number) {
+  await act(async () => {
+    win.happyDOM.setInnerWidth(width);
+    win.dispatchEvent(new win.Event("resize"));
+  });
+}
+async function start(width = 1280) {
+  win.happyDOM.setInnerWidth(width);
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => root.render(<App initialPlugins={{ notion: false, gdrive: false, ai: false, providers: ["claude"] }} />));
+  unmount = async () => {
+    await act(async () => root.unmount());
+    host.remove();
+  };
+  await settle();
+}
+
+const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector);
+const named = (selector: string, text: string) =>
+  [...document.querySelectorAll<HTMLElement>(selector)].find((el) => el.textContent!.includes(text));
+const fire = (el: EventTarget | null | undefined, event: Event) => act(async () => void el!.dispatchEvent(event));
+const click = (el: EventTarget | null | undefined) => fire(el, new MouseEvent("click", { bubbles: true, cancelable: true }));
+const press = (key: string) => fire(window, new KeyboardEvent("keydown", { key, metaKey: true, bubbles: true, cancelable: true }));
+const tree = () => [...document.querySelectorAll(".tree-row")].map((el) => el.textContent);
+const contextMenu = (name: string) => fire(named(".tree-row", name), new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+
+async function switchToB() {
+  await click($(".repo-switcher"));
+  await click(named('.repo-menu [role="menuitem"]', "/b"));
+  await settle();
+}
+
+test("while another knowledge base loads, the old tree takes no input and its late answer is dropped", async () => {
+  await start();
+  await list("/a", [dir("docs", [file("docs/only-a.md")]), file("a.md")]);
+  expect(tree()).toEqual(["docs", "only-a.md", "a.md"]);
+
+  // A menu opened on A's file, and a refresh of A that answers after the switch.
+  await contextMenu("only-a.md");
+  expect(named('[role="menuitem"]', "加入书签")).toBeDefined();
+  await click($(".sync-status"));
+  await settle();
+  expect(listings.map((l) => l.root)).toContain("/a");
+  const lateA = listings;
+  listings = [];
+
+  await contextMenu("only-a.md");
+  await switchToB();
+  expect(tree()).toContain("only-a.md"); // still on screen…
+  expect($(".file-tree-root")!.inert).toBe(true); // …but only as a placeholder
+  expect(named('[role="menuitem"]', "加入书签")).toBeUndefined();
+  expect($<HTMLButtonElement>('button[aria-label="新建文件或文件夹"]')!.disabled).toBe(true);
+
+  await list("/b", [file("b.md")]);
+  expect(tree()).toEqual(["b.md"]);
+  expect($(".file-tree-root")!.inert).toBe(false);
+
+  await act(async () => lateA.forEach((l) => l.resolve([file("late-a.md")])));
+  await settle();
+  expect(tree()).toEqual(["b.md"]);
+  expect($(".breadcrumb strong")!.textContent).toBe("b");
+  expect(localStorage.getItem("iris.bookmarks.v1:/b")).toBeNull();
+});
+
+test("if the new listing fails, the old files do not stay behind", async () => {
+  await start();
+  await list("/a", [file("a.md")]);
+  await switchToB();
+  await act(async () => listings.forEach((l) => l.reject(new Error("denied"))));
+  await settle();
+  expect(tree()).toEqual([]);
+  expect($(".file-tree-root")!.inert).toBe(false);
+});
+
+const splitSession = JSON.stringify({ "/a": { activeFile: "a.md", split: true, rightFile: "b.md", activePane: "left" } });
+
+test("restoring a split session makes the same room as starting one", async () => {
+  localStorage.setItem("iris:repo-sessions:v1", splitSession);
+  await start(1024);
+  await list("/a", [file("a.md"), file("b.md")]);
+  expect(document.querySelectorAll(".document-pane")).toHaveLength(2);
+  expect($(".right-panel")!.className).toContain("is-closed");
+  await unmount!();
+
+  localStorage.setItem("iris:repo-sessions:v1", splitSession);
+  await start(1280);
+  await list("/a", [file("a.md"), file("b.md")]);
+  expect(document.querySelectorAll(".document-pane")).toHaveLength(2);
+  expect($(".right-panel")!.className).toContain("is-open");
+});
+
+test("⌘N from the draft overview keeps the sidebar until the new file is named, then lays out again", async () => {
+  await start(1280);
+  await list("/a", [file("a.md")]);
+  await click(named(".nav-item", "草稿总览"));
+  await settle();
+  await resize(900);
+  expect($(".sidebar")!.inert).toBe(false);
+
+  await press("n");
+  await settle();
+  const input = $<HTMLInputElement>(".tree-inline-input")!;
+  expect(input.closest("[inert]") === null).toBe(true);
+  expect(document.activeElement === input).toBe(true);
+  await resize(880);
+  expect($(".sidebar")!.inert).toBe(false);
+
+  await fire(input, new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect($(".tree-inline-input") === null).toBe(true);
+  expect($(".sidebar")!.inert).toBe(true);
+  await resize(1280);
+  expect($(".sidebar")!.inert).toBe(false);
+});
+
+test("dragging the right panel back to its clamped start restores the saved width", async () => {
+  localStorage.setItem("iris:right-panel-width:v2", "500");
+  bodyWidth = 700;
+  await start();
+  await list("/a", [file("a.md")]);
+  const width = () => $(".document-body")!.style.getPropertyValue("--right-panel-width");
+  const resizer = $(".right-panel-resizer")!;
+  const pointer = (type: string, clientX: number) => fire(resizer, new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, button: 0, clientX }));
+
+  await pointer("pointerdown", 260);
+  await pointer("pointermove", 320);
+  expect(width()).toBe("380px");
+  await pointer("pointermove", 260);
+  expect(width()).toBe("440px");
+  await pointer("pointerup", 260);
+  expect(width()).toBe("500px");
+  expect(localStorage.getItem("iris:right-panel-width:v2")).toBe("500");
+
+  // A real change is still saved.
+  await pointer("pointerdown", 260);
+  await pointer("pointermove", 320);
+  await pointer("pointerup", 320);
+  expect(width()).toBe("380px");
+  expect(localStorage.getItem("iris:right-panel-width:v2")).toBe("380");
+});
+
+test("the file menu offers bookmarks and history; closing the history tab returns the focus to its button", async () => {
+  handlers.GetFileHistory = () => ({ commits: [], hasMore: false, uncommitted: false });
+  await start(1280);
+  await list("/a", [file("a.md"), file("b.md")]);
+  await contextMenu("b.md");
+  expect(named('[role="menuitem"]', "加入书签")).toBeDefined();
+  await click(named('[role="menuitem"]', "查看文件历史"));
+  await settle();
+  expect($('[data-tab="history"]')!.getAttribute("aria-selected")).toBe("true");
+  expect($(".hist-target")!.textContent).toContain("b.md");
+
+  $('[data-tab="history"]')!.focus();
+  await click($('.right-panel-header button[aria-label="收起右侧栏"]'));
+  expect((document.activeElement as HTMLElement).dataset.rightTabTrigger).toBe("history");
+});
+
+test("in a narrow window the history tab makes room like any other tab", async () => {
+  handlers.GetFileHistory = () => ({ commits: [], hasMore: false, uncommitted: false });
+  await start(900);
+  await list("/a", [file("a.md")]);
+  expect($(".sidebar")!.inert).toBe(false);
+  await click($('.topbar [data-right-tab-trigger="history"]'));
+  expect($(".sidebar")!.inert).toBe(true);
+  await click($('[data-tab="outline"]'));
+  expect($(".sidebar")!.inert).toBe(true);
+  await click($('.topbar [data-right-tab-trigger="outline"]'));
+  expect($(".sidebar")!.inert).toBe(false);
+});

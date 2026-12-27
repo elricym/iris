@@ -2,25 +2,22 @@ import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  BookmarkMinus,
+  BookmarkPlus,
   BookOpenText,
   ChevronRight,
-  File,
   FilePlus2,
-  FileText,
-  Film,
   Folder,
   FolderOpen,
   FolderPlus,
-  Globe,
   History,
-  Image as ImageIcon,
   PanelLeft,
   PanelRight,
   RefreshCw,
-  Table as TableIcon,
 } from "lucide-react";
 import type { FileNode } from "../mygo";
-import { getCodeLanguageIcon } from "../lib/codeIcons";
+import { FileIcon, inferFileKind } from "./FileIcon";
+import { dirSubtree, hidingDir, isDirExpanded, parentDirsOf, setDirsExpanded, type TreeExpansion } from "../lib/treeExpansion";
 import type { PaneSide } from "../lib/splitView";
 import { clickModifiers, selectionJoins, visibleTreeFiles, type TreeClickModifiers } from "../lib/fileSelection";
 
@@ -29,8 +26,14 @@ export interface InlineCreateState {
   parentDir: string; // "" for repository root
 }
 
-interface FileTreeProps {
+export interface FileTreeProps {
+  /** The root `nodes` was listed from. */
+  rootDir: string;
   nodes: FileNode[];
+  /** Another root is being listed: these nodes are only a placeholder and take no input. */
+  stale?: boolean;
+  expansion: TreeExpansion;
+  onExpansionChange: (fn: (cur: TreeExpansion) => TreeExpansion) => void;
   activePath: string;
   splitFiles?: { left: string; right: string; active: PaneSide } | null;
   changedPaths: Set<string>;
@@ -51,6 +54,8 @@ interface FileTreeProps {
   onMultiSelect?: (path: string, mods: TreeClickModifiers, visible: string[]) => void;
   /** "连贯阅读此目录" in a folder's context menu. */
   onReadFolder?: (folderPath: string) => void;
+  bookmarkedPaths?: ReadonlySet<string>;
+  onToggleBookmark?: (path: string) => void;
   /** "查看文件历史" in a file's context menu. */
   onShowHistory?: (path: string) => void;
 }
@@ -63,71 +68,9 @@ interface ContextMenuState {
   isFile: boolean;
 }
 
-function countTreeNodes(items: FileNode[], cap = 100): number {
-  let total = 0;
-  for (const n of items) {
-    total++;
-    if (total >= cap) return total;
-    if (n.isDir && n.children) {
-      total += countTreeNodes(n.children, cap - total);
-      if (total >= cap) return cap;
-    }
-  }
-  return total;
-}
-
-function inferKindFromName(rawName: string): string {
-  const base = rawName.trim().split("/").pop() ?? "";
-  const lower = base.toLowerCase();
-  const dotIdx = lower.lastIndexOf(".");
-  if (dotIdx < 0) return "markdown";
-  const ext = lower.slice(dotIdx);
-  if ([".md", ".markdown", ".mdx"].includes(ext)) return "markdown";
-  if ([".html", ".htm"].includes(ext)) return "html";
-  if (ext === ".pdf") return "pdf";
-  if ([".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico", ".bmp"].includes(ext)) return "image";
-  if ([".mp4", ".mov", ".webm", ".m4v", ".mp3", ".wav", ".m4a", ".ogg", ".flac"].includes(ext)) return "media";
-  if ([".csv", ".tsv"].includes(ext)) return "table";
-  return "code";
-}
-
-function renderFileIconByKind(kind: string | undefined, path: string) {
-  const style: React.CSSProperties = { flexShrink: 0 };
-  switch (kind) {
-    case "markdown":
-      return <FileText size={13.5} style={{ ...style, opacity: 0.9 }} />;
-    case "code": {
-      const CodeIcon = getCodeLanguageIcon(path);
-      return <CodeIcon size={13.5} style={{ ...style, color: "var(--agent)", opacity: 0.9 }} />;
-    }
-    case "html":
-      return <Globe size={13.5} style={{ ...style, color: "var(--accent)", opacity: 0.9 }} />;
-    case "pdf":
-      return <FileText size={13.5} style={{ ...style, color: "var(--danger)", opacity: 0.9 }} />;
-    case "image":
-      return <ImageIcon size={13.5} style={{ ...style, color: "var(--success)", opacity: 0.9 }} />;
-    case "media":
-      return <Film size={13.5} style={{ ...style, color: "var(--warning)", opacity: 0.9 }} />;
-    case "table":
-      return <TableIcon size={13.5} style={{ ...style, color: "var(--success)", opacity: 0.9 }} />;
-    default:
-      return <File size={13.5} style={{ ...style, opacity: 0.55 }} />;
-  }
-}
-
 function parentDirOf(relPath: string): string {
   const idx = relPath.lastIndexOf("/");
   return idx >= 0 ? relPath.slice(0, idx) : "";
-}
-
-function ancestorDirsOf(dirPath: string): string[] {
-  if (!dirPath) return [];
-  const parts = dirPath.split("/").filter(Boolean);
-  const out: string[] = [];
-  for (let i = 0; i < parts.length; i++) {
-    out.push(parts.slice(0, i + 1).join("/"));
-  }
-  return out;
 }
 
 interface InlineCreateRowProps {
@@ -205,7 +148,7 @@ function InlineCreateRow({ kind, parentDir, depth, onSubmit, onCancel }: InlineC
 
   const indentPx = kind === "folder" ? 8 + depth * 14 : 24 + depth * 14;
   const previewPath = value.trim() || "untitled.md";
-  const inferredKind = inferKindFromName(previewPath);
+  const inferredKind = inferFileKind(previewPath);
 
   return (
     <div ref={rowRef} className="tree-inline-wrap">
@@ -221,7 +164,7 @@ function InlineCreateRow({ kind, parentDir, depth, onSubmit, onCancel }: InlineC
         ) : kind === "folder" ? (
           <Folder size={14} style={{ flexShrink: 0, color: "var(--accent)" }} aria-hidden="true" />
         ) : (
-          renderFileIconByKind(inferredKind, previewPath)
+          <FileIcon kind={inferredKind} path={previewPath} />
         )}
         <input
           ref={inputRef}
@@ -254,7 +197,11 @@ function InlineCreateRow({ kind, parentDir, depth, onSubmit, onCancel }: InlineC
 }
 
 export const FileTree = React.memo(function FileTree({
+  rootDir,
   nodes,
+  stale = false,
+  expansion,
+  onExpansionChange,
   activePath,
   splitFiles,
   changedPaths,
@@ -269,57 +216,57 @@ export const FileTree = React.memo(function FileTree({
   selectedPaths,
   onMultiSelect,
   onReadFolder,
+  bookmarkedPaths,
+  onToggleBookmark,
   onShowHistory,
 }: FileTreeProps) {
   useLocale();
   const selectedSet = useMemo(() => new Set(selectedPaths ?? []), [selectedPaths]);
   const multiCount = selectedSet.size >= 2 ? selectedSet.size : 0;
-  // Collapse directories by default on large repositories (>80 nodes) so DOM stays small and responsive.
-  const isLargeTree = useMemo(() => countTreeNodes(nodes, 81) > 80, [nodes]);
-  const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [menuPos, setMenuPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
   const menuRef = useRef<HTMLDivElement | null>(null);
 
-  // Auto-expand ancestor folders when activePath or split open files change
+  // A file that has just been opened (from search, a link, a bookmark…) shows up
+  // in the tree. This happens once per file: folders the user closes afterwards
+  // stay closed.
+  const left = splitFiles?.left ?? "";
+  const right = splitFiles?.right ?? "";
+  const revealedRef = useRef<Record<string, { active: string; open: string[] }>>({});
+  const scrollToRef = useRef("");
+  const activeRowRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
-    const openPaths = [activePath, splitFiles?.left ?? "", splitFiles?.right ?? ""].filter(Boolean);
-    if (openPaths.length === 0) return;
-    const allAncestors: string[] = [];
-    for (const p of openPaths) {
-      const dir = parentDirOf(p);
-      if (dir) allAncestors.push(...ancestorDirsOf(dir));
+    // The open files already belong to the next root.
+    if (stale) return;
+    const seen = revealedRef.current[rootDir] ?? { active: "", open: [] };
+    const open = [activePath, left, right].filter(Boolean);
+    const fresh = open.filter((p) => !seen.open.includes(p));
+    if (activePath && activePath !== seen.active) {
+      fresh.push(activePath);
+      scrollToRef.current = activePath;
     }
-    if (allAncestors.length === 0) return;
-    setToggled((prev) => {
-      let changed = false;
-      const next = { ...prev };
-      for (const a of allAncestors) {
-        if (next[a] !== true) {
-          next[a] = true;
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [activePath, splitFiles?.left, splitFiles?.right]);
+    // Another view on top clears activePath; coming back is not opening the file again.
+    revealedRef.current[rootDir] = { active: activePath || seen.active, open: open.length ? open : seen.open };
+    if (fresh.length) onExpansionChange((cur) => setDirsExpanded(cur, fresh.flatMap(parentDirsOf), true));
+  }, [activePath, left, onExpansionChange, right, rootDir, stale]);
+
+  // Runs after the folders above have opened, or once a new file has been listed.
+  useEffect(() => {
+    if (stale || !activePath || scrollToRef.current !== activePath || !activeRowRef.current) return;
+    scrollToRef.current = "";
+    activeRowRef.current.scrollIntoView({ block: "nearest" });
+  }, [activePath, expansion, nodes, stale]);
 
   // Auto-expand target directory (and its ancestors) when inline creation starts
   useEffect(() => {
-    if (!inlineCreate?.parentDir) return;
-    const ancestors = ancestorDirsOf(inlineCreate.parentDir);
-    setToggled((prev) => {
-      let changed = false;
-      const next = { ...prev };
-      for (const a of ancestors) {
-        if (next[a] !== true) {
-          next[a] = true;
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [inlineCreate]);
+    const dir = inlineCreate?.parentDir;
+    if (dir) onExpansionChange((cur) => setDirsExpanded(cur, [...parentDirsOf(dir), dir], true));
+  }, [inlineCreate, onExpansionChange]);
+
+  // A menu opened on the previous root's file must not act on the next root.
+  useEffect(() => {
+    if (stale) setMenu(null);
+  }, [stale]);
 
   // Clamp context menu inside viewport bounds
   useLayoutEffect(() => {
@@ -373,22 +320,13 @@ export const FileTree = React.memo(function FileTree({
   // Whether a folder row is expanded; renderNodes and Shift ranges share it.
   const isDirOpen = (dirPath: string): boolean => {
     if (inlineCreate && inlineCreate.parentDir === dirPath) return true;
-    if (dirPath in toggled) return Boolean(toggled[dirPath]);
-    return isLargeTree ? Boolean(activePath && activePath.startsWith(dirPath + "/")) : true;
+    return isDirExpanded(expansion, dirPath);
   };
 
   // Adjacent selected rows are drawn as one block.
   const joins = multiCount ? selectionJoins(nodes, isDirOpen, selectedSet) : null;
-
-  const expandDir = (dirPath: string) => {
-    const dirs = ancestorDirsOf(dirPath);
-    setToggled((prev) => {
-      if (dirs.every((d) => prev[d] === true)) return prev;
-      const next = { ...prev };
-      for (const d of dirs) next[d] = true;
-      return next;
-    });
-  };
+  // The open file is inside a closed folder: that folder's row stands in for it.
+  const activeHiddenIn = activePath && !multiCount ? hidingDir(isDirOpen, activePath) : null;
 
   const handleFileClick = (path: string, e: React.MouseEvent<HTMLButtonElement>) => {
     const mods = clickModifiers(e);
@@ -400,8 +338,9 @@ export const FileTree = React.memo(function FileTree({
     onSelect(path);
   };
 
-  const toggle = (path: string, currentlyOpen: boolean) => {
-    setToggled((prev) => ({ ...prev, [path]: !currentlyOpen }));
+  const toggle = (node: FileNode, currentlyOpen: boolean, recursive: boolean) => {
+    const dirs = recursive ? dirSubtree(node) : [node.path];
+    onExpansionChange((cur) => setDirsExpanded(cur, dirs, !currentlyOpen));
   };
 
   const openMenuAt = (e: React.MouseEvent, targetDir: string, targetPath: string, isFile: boolean) => {
@@ -427,10 +366,15 @@ export const FileTree = React.memo(function FileTree({
           <div key={node.path}>
             <button
               type="button"
-              className={`tree-row ${isMenuTarget ? "context-target" : ""}`}
+              className={`tree-row ${isMenuTarget ? "context-target" : ""} ${activeHiddenIn === node.path ? "contains-active" : ""}`}
               aria-expanded={isOpen}
+              title={
+                activeHiddenIn === node.path
+                  ? tr("包含当前文件（⌥ 单击可展开或折叠全部子目录）")
+                  : tr("⌥ 单击可展开或折叠全部子目录")
+              }
               style={{ paddingLeft: `${8 + depth * 14}px` }}
-              onClick={() => toggle(node.path, isOpen)}
+              onClick={(e) => toggle(node, isOpen, e.altKey)}
               onContextMenu={(e) => openMenuAt(e, node.path, node.path, false)}
             >
               <ChevronRight size={13} className={`tree-chevron ${isOpen ? "open" : ""}`} />
@@ -472,7 +416,9 @@ export const FileTree = React.memo(function FileTree({
       return (
         <button
           key={node.path}
+          ref={isActive ? activeRowRef : undefined}
           type="button"
+          aria-current={isActive && !multiCount ? "page" : undefined}
           className={`tree-row tree-file-row ${isActive && !multiCount ? "active" : ""} ${isMultiSelected ? "is-multi-selected" : ""} ${join?.above ? "joins-above" : ""} ${join?.below ? "joins-below" : ""} ${isSecondarySplit && !multiCount ? "is-split-secondary" : ""} ${isMenuTarget ? "context-target" : ""}`}
           style={{ paddingLeft: `${24 + depth * 14}px` }}
           data-multi-selected={isMultiSelected || undefined}
@@ -485,7 +431,7 @@ export const FileTree = React.memo(function FileTree({
           onContextMenu={(e) => openMenuAt(e, parentDirOf(node.path), node.path, true)}
           title={isMultiSelected ? tr("{0}（连贯阅读中，⌘ 单击取消选中）", node.path) : tr("{0}（拖至任一分栏可并排查看；⌘ / Shift 单击多选连贯阅读）", node.path)}
         >
-          {renderFileIconByKind(node.kind, node.path)}
+          <FileIcon kind={node.kind} path={node.path} />
           <span className="nav-item-label">{node.name}</span>
           {isModified ? <span className="modified-dot" title={tr("当前草稿中已修改")} /> : null}
         </button>
@@ -497,6 +443,8 @@ export const FileTree = React.memo(function FileTree({
   return (
     <div
       className="file-tree-root"
+      inert={stale}
+      aria-busy={stale || undefined}
       onContextMenu={(e) => openMenuAt(e, "", "", false)}
     >
       {hasRootInline && inlineCreate ? (
@@ -518,7 +466,7 @@ export const FileTree = React.memo(function FileTree({
         renderNodes(nodes, 0)
       )}
 
-      {menu
+      {menu && !stale
         ? createPortal(
             <div
               ref={menuRef}
@@ -558,6 +506,26 @@ export const FileTree = React.memo(function FileTree({
                   <div className="tree-context-sep" role="separator" />
                 </>
               ) : null}
+              {menu.isFile && onToggleBookmark ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tree-context-item"
+                    onClick={() => {
+                      const target = menu.targetPath;
+                      setMenu(null);
+                      onToggleBookmark(target);
+                    }}
+                  >
+                    {bookmarkedPaths?.has(menu.targetPath)
+                      ? <BookmarkMinus size={13.5} aria-hidden="true" />
+                      : <BookmarkPlus size={13.5} aria-hidden="true" />}
+                    <span>{bookmarkedPaths?.has(menu.targetPath) ? tr("移除书签") : tr("加入书签")}</span>
+                  </button>
+                  <div className="tree-context-sep" role="separator" />
+                </>
+              ) : null}
               {menu.isFile && onShowHistory ? (
                 <>
                   <button
@@ -585,7 +553,7 @@ export const FileTree = React.memo(function FileTree({
                     onClick={() => {
                       const dir = menu.targetPath;
                       setMenu(null);
-                      expandDir(dir);
+                      onExpansionChange((cur) => setDirsExpanded(cur, [...parentDirsOf(dir), dir], true));
                       onReadFolder(dir);
                     }}
                   >

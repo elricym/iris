@@ -247,38 +247,47 @@ describe("rendering", () => {
     expect(html).toContain('title="Tasks（数据库，展开查看条目）"');
     expect(html).toMatch(/class="notion-row-main"[^>]*aria-expanded="false"/);
     expect(html).toContain('aria-label="取消挂载 Tasks"');
-    expect(html).toContain("挂载更多 Notion 内容…");
+    // Mounting more is the header's + button, not a second row below the tree.
+    expect(html).toContain('aria-label="选择要挂载的页面或数据库"');
+    expect(html).not.toContain("notion-more");
   });
 
-  test("disconnected: a lightweight connect prompt and no tree", () => {
+  test("disconnected: nothing, the dock offers to connect", () => {
     const html = tree({ connected: false, syncing: false, rootsLoaded: false, rootIds: [], mounts: [], nodes: {}, intervalMinutes: 15 });
-    expect(html).toContain("连接 Notion");
-    expect(html).not.toContain('role="tree"');
-    expect(html).not.toContain("立即同步 Notion");
+    expect(html).toBe("");
   });
 
-  test("connected: tree rows, sync time, active page and accessible labels", () => {
+  test("connected: tree rows, a quiet header, active page and accessible labels", () => {
     const html = tree(sample(), id(1));
     expect(html).toContain("Notion");
     expect(html).toContain(" · Acme");
-    expect(html).toContain("5分钟前同步");
+    expect(html).not.toContain("5分钟前同步"); // in the header's menu
+    expect(html).not.toContain("source-status");
     expect(html).toContain('role="tree"');
     expect(html).toMatch(/role="treeitem" aria-level="1" aria-selected="true"/);
     expect(html).toContain('aria-label="展开 Handbook"');
     expect(html).toContain('aria-current="page"');
-    expect(html).toContain('aria-label="立即同步 Notion"');
+    expect(html).toContain('aria-label="Notion 的操作"');
     expect(html).not.toMatch(/outline/);
   });
 
-  test("syncing and unsynced states; English labels", () => {
-    expect(tree(sample({ syncing: true }))).toMatch(/aria-label="立即同步 Notion" disabled=""|disabled=""[^>]*aria-label="立即同步 Notion"/);
-    expect(tree(sample({ lastSyncedAt: undefined }))).toContain("尚未同步");
+  test("syncing and failing show in the header; English labels", () => {
+    expect(tree(sample({ syncing: true }))).toContain('role="status" aria-label="正在同步…"');
     setLocale("en");
     const html = tree(sample({ needsReauth: true, lastError: "Notion authorization expired or was revoked. Connect again." }));
-    expect(html).toContain("Filter mounted pages");
+    expect(html).toContain('class="source-status is-error"');
+    expect(html).not.toContain("Filter mounted pages"); // too few pages to filter
     expect(html).toContain("Reconnect");
     expect(html).toContain('aria-label="Expand Handbook"');
-    expect(html).toContain("Synced 5m ago");
+  });
+
+  test("the quick filter appears from twelve loaded pages on", () => {
+    const many = (count: number) => {
+      const nodes = Array.from({ length: count }, (_, i) => node(i + 1, `Page ${i + 1}`, { childrenLoaded: true, childIds: [] }));
+      return sample({ rootIds: nodes.map((n) => n.id), nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), mounts: nodes.map((n) => ({ id: n.id, kind: "page" })) });
+    };
+    expect(tree(many(11))).not.toContain("notion-filter-input");
+    expect(tree(many(12))).toContain("notion-filter-input");
   });
 
   test("the reader shows the read-only bar and only offers safe Notion links", () => {

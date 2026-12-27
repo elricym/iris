@@ -1,19 +1,16 @@
 import { tr, useLocale } from "./i18n";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { currentWindow, isMyGo, onFileDrop } from "mygo-runtime";
 import {
   ArrowLeft,
   BookOpen,
   BookOpenText,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   Columns2,
   Compass,
   FileDiff,
-  FilePlus2,
   FolderOpen,
-  FolderPlus,
   GitBranch,
   GitCommitHorizontal,
   GitMerge,
@@ -26,7 +23,6 @@ import {
   MessageSquareCode,
   PanelLeft,
   PencilLine,
-  Plug,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -74,7 +70,9 @@ import {
 import { WorktreeStatusPage } from "./components/WorktreeStatusPage";
 import { anchorBelow, BookmarkFolderPicker, type MenuAnchor } from "./components/BookmarkFolderPicker";
 import { BOOKMARK_DROP_ATTR, BookmarkSection } from "./components/BookmarkSection";
-import { FileTree, type InlineCreateState } from "./components/FileTree";
+import type { InlineCreateState } from "./components/FileTree";
+import { FileTreeSection } from "./components/FileTreeSection";
+import { ExternalSourcesDock } from "./components/ExternalSourcesDock";
 import { ContinuousReader, type ContinuousReaderHandle } from "./components/ContinuousReader";
 import {
   applyTreeClick,
@@ -116,6 +114,15 @@ import {
   type PaneSide,
   type SplitState,
 } from "./lib/splitView";
+import {
+  RIGHT_PANEL_MIN_WIDTH,
+  clampRightPanelWidth,
+  getDefaultRightPanelWidth,
+  getRightPanelMaxWidth,
+  loadRightPanelWidth,
+  saveRightPanelWidth,
+} from "./lib/rightPanel";
+import { NARROW_SHELL_WIDTH, SPLIT_SHELL_WIDTH, initialSidebarShell, sidebarShellReducer } from "./lib/shellLayout";
 import { RightPanel, type RightPanelTab } from "./components/RightPanel";
 import { followCursor, type HistoryScope, type LineRange, type LineTarget } from "./lib/history";
 import { InboxCapture, type InboxCaptureHandle, type InboxJob } from "./components/InboxCapture";
@@ -134,6 +141,7 @@ import { GDriveImportDialog } from "./components/GDriveImportDialog";
 import { describeGDriveBookmark, gdriveBookmarkKey, gdriveBookmarkProblem, gdriveTopbarBookmark, parseGDriveBookmark, type LoadedGDriveFile } from "./lib/gdriveBookmarks";
 import { gdriveImportRequest, gdriveImportSummary, type GDriveImportForm, type GDriveImportTarget } from "./lib/gdriveImport";
 import { removeGDriveMount } from "./lib/gdriveTree";
+import { loadSidebarSections, saveSidebarSections, type SidebarSectionName } from "./lib/sidebarSections";
 import { BookmarkToggle } from "./components/BookmarkToggle";
 import { importRequest, importSummary, repoFolders, type NotionImportForm, type NotionImportTarget } from "./lib/notionImport";
 import { removeMount } from "./lib/notionMounts";
@@ -185,35 +193,12 @@ const EMPTY_PANE_SNAPSHOT: PaneSnapshot = {
 
 const REPO_SESSIONS_STORAGE_KEY = "iris:repo-sessions:v1";
 const SIDEBAR_WIDTH_STORAGE_KEY = "iris:sidebar-width:v1";
-const NOTION_SECTION_OPEN_KEY = "iris:notion-section-open:v1";
-const GDRIVE_SECTION_OPEN_KEY = "iris:gdrive-section-open:v1";
 const SIDEBAR_MIN_WIDTH = 200;
 const SIDEBAR_MAX_WIDTH = 520;
 const SIDEBAR_DEFAULT_WIDTH = 276;
 const SIDEBAR_NARROW_DEFAULT_WIDTH = 232;
 // Keep room for files. The overview lists all drafts.
 const SIDEBAR_DRAFT_LIMIT = 4;
-/** Below this width a wide right panel (AI / merge) collapses the left sidebar. */
-const NARROW_SHELL_WIDTH = 1080;
-/** The outline panel only opens on its own when the window is at least this wide. */
-const OUTLINE_AUTO_OPEN_WIDTH = 1000;
-
-type RightPanelSizeMode = "compact" | "wide";
-
-interface SavedRightPanelWidths {
-  compact?: number;
-  wide?: number;
-}
-
-const RIGHT_PANEL_WIDTH_STORAGE_KEY = "iris:right-panel-width:v1";
-const RIGHT_PANEL_MIN_WIDTH = 252;
-const RIGHT_PANEL_MAX_WIDTH = 720;
-const RIGHT_PANEL_COMPACT_DEFAULT_WIDTH = 276;
-const RIGHT_PANEL_COMPACT_NARROW_DEFAULT_WIDTH = 252;
-const RIGHT_PANEL_WIDE_DEFAULT_WIDTH = 390;
-const RIGHT_PANEL_WIDE_NARROW_DEFAULT_WIDTH = 330;
-const DOCUMENT_MIN_MAIN_WIDTH = 260;
-const DOCUMENT_SPLIT_MIN_MAIN_WIDTH = 460;
 
 function getSidebarMaxWidth(viewportWidth = window.innerWidth): number {
   return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.floor(viewportWidth * 0.45)));
@@ -246,58 +231,6 @@ function saveSidebarWidth(width: number | null): void {
       window.localStorage.removeItem(SIDEBAR_WIDTH_STORAGE_KEY);
     } else {
       window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(Math.round(width)));
-    }
-  } catch {
-    // Ignore storage quota / privacy mode errors
-  }
-}
-
-function getRightPanelMaxWidth(bodyWidth?: number, split = false): number {
-  const containerWidth = bodyWidth && bodyWidth > 0 ? bodyWidth : window.innerWidth;
-  const minMain = split ? DOCUMENT_SPLIT_MIN_MAIN_WIDTH : DOCUMENT_MIN_MAIN_WIDTH;
-  return Math.max(
-    RIGHT_PANEL_MIN_WIDTH,
-    Math.min(RIGHT_PANEL_MAX_WIDTH, Math.floor(containerWidth - minMain))
-  );
-}
-
-function getDefaultRightPanelWidth(mode: RightPanelSizeMode, viewportWidth = window.innerWidth): number {
-  if (mode === "compact") {
-    return viewportWidth <= 1080 ? RIGHT_PANEL_COMPACT_NARROW_DEFAULT_WIDTH : RIGHT_PANEL_COMPACT_DEFAULT_WIDTH;
-  }
-  return viewportWidth <= 1080 ? RIGHT_PANEL_WIDE_NARROW_DEFAULT_WIDTH : RIGHT_PANEL_WIDE_DEFAULT_WIDTH;
-}
-
-function clampRightPanelWidth(width: number, bodyWidth?: number, split = false): number {
-  const max = getRightPanelMaxWidth(bodyWidth, split);
-  return Math.round(Math.min(max, Math.max(RIGHT_PANEL_MIN_WIDTH, width)));
-}
-
-function loadSavedRightPanelWidths(): SavedRightPanelWidths {
-  try {
-    const raw = window.localStorage.getItem(RIGHT_PANEL_WIDTH_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return {};
-    const result: SavedRightPanelWidths = {};
-    for (const key of ["compact", "wide"] as const) {
-      const val = Number((parsed as Record<string, unknown>)[key]);
-      if (Number.isFinite(val)) {
-        result[key] = Math.round(Math.min(RIGHT_PANEL_MAX_WIDTH, Math.max(RIGHT_PANEL_MIN_WIDTH, val)));
-      }
-    }
-    return result;
-  } catch {
-    return {};
-  }
-}
-
-function saveRightPanelWidths(widths: SavedRightPanelWidths): void {
-  try {
-    if (widths.compact === undefined && widths.wide === undefined) {
-      window.localStorage.removeItem(RIGHT_PANEL_WIDTH_STORAGE_KEY);
-    } else {
-      window.localStorage.setItem(RIGHT_PANEL_WIDTH_STORAGE_KEY, JSON.stringify(widths));
     }
   } catch {
     // Ignore storage quota / privacy mode errors
@@ -406,6 +339,12 @@ function normalizeNewDirPath(raw: string): { path: string; error: string | null 
 
 export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const [plugins, setPlugins] = useState(initialPlugins);
+  // Which sidebar sections are open, remembered across restarts.
+  const [sections, setSections] = useState(() => loadSidebarSections());
+  useEffect(() => saveSidebarSections(sections), [sections]);
+  const setSectionOpen = useCallback((name: SidebarSectionName, open: boolean) => {
+    setSections((cur) => (cur[name] === open ? cur : { ...cur, [name]: open }));
+  }, []);
   const [pluginBusy, setPluginBusy] = useState(false);
   // Keep the selected panel mounted while the native dialog animates out.
   const [section, setSection] = useState<Section>("appearance");
@@ -426,7 +365,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const [repo, setRepo] = useState<RepoInfo | null>(null);
   const [tasks, setTasks] = useState<TaskInfo[]>([]);
   // The overview sits above the current document, preserving its editor and AI sessions.
-  const [draftsExpanded, setDraftsExpanded] = useState(true);
   const [overviewOpen, setOverviewOpenState] = useState(false);
   // A Notion page or Google Drive file open in the main pane (read-only); like the overview
   // they sit above the documents, which stay mounted behind them.
@@ -445,13 +383,16 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     setOverviewOpenState(open);
   }, []);
   const [activeCtx, setDocumentContext] = useState<Exclude<ActiveContext, { kind: "worktrees" }>>({ kind: "main" });
-  const setActiveCtx = useCallback((next: Exclude<ActiveContext, { kind: "worktrees" }>) => {
+  const setActiveCtx = useCallback((next: Exclude<ActiveContext, { kind: "worktrees" }>, restoring = false) => {
     setOverviewOpen(false);
-    if (next.kind === "task") setDraftsExpanded(true);
+    // Opening a draft shows it in the list; reopening the last session keeps the list as it was left.
+    if (next.kind === "task" && !restoring) setSectionOpen("drafts", true);
     setDocumentContext(next);
   }, []);
 
-  const [files, setFiles] = useState<FileNode[]>([]);
+  // The listed tree together with its root: while another root loads, the old tree is still shown.
+  const [tree, setTree] = useState<{ root: string; nodes: FileNode[] }>({ root: "", nodes: [] });
+  const files = tree.nodes;
   const filesRef = useRef(files);
   filesRef.current = files;
   const [splitState, setSplitState] = useState<SplitState>(() => initialSplitState());
@@ -493,15 +434,17 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     bookmarkFolder: string | null;
   } | null>(null);
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarShell, dispatchSidebar] = useReducer(sidebarShellReducer, initialSidebarShell);
+  const sidebarOpen = sidebarShell.open;
   const [sidebarWidth, setSidebarWidth] = useState<number | null>(() => loadSavedSidebarWidth());
   const [resizingSidebar, setResizingSidebar] = useState(false);
   // The outline starts closed on narrow windows instead of squeezing the text.
-  const [rightPanelWanted, setRightPanelOpen] = useState(() => window.innerWidth >= OUTLINE_AUTO_OPEN_WIDTH);
+  const [rightPanelOpen, setRightPanelOpen] = useState(() => window.innerWidth >= NARROW_SHELL_WIDTH);
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>("outline");
-  const [rightPanelWidths, setRightPanelWidths] = useState<SavedRightPanelWidths>(() =>
-    loadSavedRightPanelWidths()
-  );
+  const rightPanelTabRef = useRef(rightPanelTab);
+  rightPanelTabRef.current = rightPanelTab;
+  // One width for every tab; null follows the default.
+  const [rightPanelWidth, setRightPanelWidth] = useState<number | null>(() => loadRightPanelWidth());
   const [resizingRightPanel, setResizingRightPanel] = useState(false);
   const [historyScope, setHistoryScope] = useState<HistoryScope>("file");
   // Line numbers of the open document. Anything that may shift them clears it.
@@ -555,42 +498,12 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const [notionJump, setNotionJump] = useState<{ line: number; seq: number } | null>(null);
   const notionJumpSeq = useRef(0);
   const [mountPicker, setMountPicker] = useState<{ open: boolean; query: string }>({ open: false, query: "" });
-  const [notionOpen, setNotionOpenState] = useState(() => {
-    try {
-      return window.localStorage.getItem(NOTION_SECTION_OPEN_KEY) !== "0";
-    } catch {
-      return true;
-    }
-  });
-  const setNotionOpen = useCallback((open: boolean) => {
-    setNotionOpenState(open);
-    try {
-      window.localStorage.setItem(NOTION_SECTION_OPEN_KEY, open ? "1" : "0");
-    } catch {
-      // Not remembered; the section still toggles.
-    }
-  }, []);
   const [gdriveStatus, setGDriveStatus] = useState<AuthInfo | null>(null);
   const [gdriveSidebar, setGDriveSidebar] = useState<GDriveSidebarState | null>(null);
   const gdriveSearchable = Boolean(plugins.gdrive && gdriveSidebar?.connected && (gdriveSidebar.rootIds?.length ?? 0) > 0);
   const [gdriveJump, setGDriveJump] = useState<{ line: number; seq: number } | null>(null);
   const gdriveJumpSeq = useRef(0);
   const [gdriveMountPicker, setGDriveMountPicker] = useState<{ open: boolean; query: string }>({ open: false, query: "" });
-  const [gdriveOpen, setGDriveOpenState] = useState(() => {
-    try {
-      return window.localStorage.getItem(GDRIVE_SECTION_OPEN_KEY) !== "0";
-    } catch {
-      return true;
-    }
-  });
-  const setGDriveOpen = useCallback((open: boolean) => {
-    setGDriveOpenState(open);
-    try {
-      window.localStorage.setItem(GDRIVE_SECTION_OPEN_KEY, open ? "1" : "0");
-    } catch {
-      // Not remembered; the section still toggles.
-    }
-  }, []);
   const inboxRef = useRef<InboxCaptureHandle>(null);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [previewPath, setPreviewPath] = useState<string | null>(null);
@@ -606,6 +519,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const noticeIdRef = useRef(0);
   const leftPaneRef = useRef<DocumentPaneHandle | null>(null);
   const rightPaneRef = useRef<DocumentPaneHandle | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
   const splitStageRef = useRef<HTMLDivElement | null>(null);
   const splitPanesRef = useRef<HTMLDivElement | null>(null);
   const splitResizerRef = useRef<HTMLDivElement | null>(null);
@@ -629,10 +543,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   } | null>(null);
   const documentBodyRef = useRef<HTMLDivElement | null>(null);
   const rightPanelRef = useRef<HTMLElement | null>(null);
+  const sidebarExpandRef = useRef<HTMLButtonElement | null>(null);
   const rightPanelResizerRef = useRef<HTMLDivElement | null>(null);
   const rightPanelDragRef = useRef<{
     pointerId: number;
-    mode: RightPanelSizeMode;
     startX: number;
     startWidth: number;
     latestWidth: number;
@@ -704,26 +618,36 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   repoPathRef.current = repo?.path ?? "";
   const activeRootDirRef = useRef(activeRootDir);
   activeRootDirRef.current = activeRootDir;
+  // The tree on screen still belongs to the previous root until the new one is listed.
+  const treeStale = tree.root !== activeRootDir;
+  const treeRef = useRef(tree);
+  treeRef.current = tree;
+  /** Whether a bookmarked file can be opened; unknown (so yes) while the tree is loading. */
+  const mayOpenFile = useCallback(
+    (path: string) => treeRef.current.root !== activeRootDirRef.current || treeContainsPath(treeRef.current.nodes, path),
+    []
+  );
   const activeCtxKindRef = useRef(activeCtx.kind);
   activeCtxKindRef.current = activeCtx.kind;
 
   const [bookmarkVersion, setBookmarkVersion] = useState(0);
-  const [bookmarksOpen, setBookmarksOpen] = useState(true);
   const bookmarks = useMemo(() => reading.bookmarks(activeRootDir), [activeRootDir, bookmarkVersion]);
   const bookmarkFolders = useMemo(() => reading.folders(activeRootDir), [activeRootDir, bookmarkVersion]);
   const bookmarked = bookmarks.includes(activeFile);
+  const bookmarkedPaths = useMemo(() => new Set(bookmarks), [bookmarks]);
   const [folderPicker, setFolderPicker] = useState<{ root: string; path: string; anchor: MenuAnchor } | null>(null);
-  function toggleBookmark(path: string) {
-    if (!bookmarks.includes(path)) setBookmarksOpen(true);
-    reading.toggle(activeRootDir, path);
+  const toggleBookmark = useCallback((path: string) => {
+    const root = activeRootDirRef.current;
+    if (!reading.bookmarks(root).includes(path)) setSectionOpen("bookmarks", true);
+    reading.toggle(root, path);
     setBookmarkVersion(v => v + 1);
-  }
+  }, []);
   const fileBookmark = useCallback((path: string, folder: string | null) => {
     const root = activeRootDirRef.current;
     if (!reading.canFile(root, path, folder)) return;
     if (!reading.bookmarks(root).includes(path)) reading.toggle(root, path);
     reading.moveToFolder(root, path, folder);
-    setBookmarksOpen(true);
+    setSectionOpen("bookmarks", true);
     setBookmarkVersion(v => v + 1);
   }, []);
 
@@ -817,7 +741,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const outlineMode = activeSnapshot.outlineMode;
   const outlineEmptyHint = activeSnapshot.outlineEmptyHint;
   const outlineAvailable = activeSnapshot.outlineAvailable;
-  const markdownPath = activeSnapshot.markdownPath;
   const activeOutlineId = activeSnapshot.activeOutlineId;
   const saveState = activeSnapshot.saveState;
   const annotationProps = activeSnapshot.annotationProps;
@@ -827,10 +750,14 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   useEffect(() => { setHistoryLines(null); }, [activeRootDir, activeFile, continuousActive]);
   // Continuous reading always has its two-level outline; its notes stay with each file.
   const panelOutlineAvailable = continuousActive || outlineAvailable;
-  const rightPanelOpen =
-    (rightPanelTab !== "notes" || (!!markdownPath && !continuousActive)) &&
-    rightPanelWanted &&
-    (rightPanelTab !== "outline" || panelOutlineAvailable);
+  // Why the notes tab is empty; nothing while the file is still loading.
+  const notesEmptyHint = !activeFile
+    ? tr("打开 Markdown 文档后，可在此查看批注")
+    : activeSnapshot.loadedKey !== `${activeRootDir}::${activeFile}`
+    ? ""
+    : activeSnapshot.fileStat?.kind === "markdown"
+    ? tr("文件过大，暂不支持批注")
+    : tr("当前文件不支持批注。可为 Markdown 文档添加高亮和批注。");
 
   const getPaneRef = useCallback(
     (side: PaneSide): DocumentPaneHandle | null => (side === "right" ? rightPaneRef.current : leftPaneRef.current),
@@ -930,19 +857,27 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     }
   }, []);
 
-  // Load file tree when active root changes
+  // Load file tree when active root changes. Only the latest request for the
+  // open root counts: a slow answer for the previous one must not replace its
+  // tree or split panes.
+  const treeSeq = useRef(0);
   const refreshTree = useCallback(
     async (rootDir: string, preferredFile?: string) => {
-      if (!rootDir) return;
+      if (!rootDir || rootDir !== activeRootDirRef.current) return;
+      const seq = ++treeSeq.current;
+      const isCurrent = () => seq === treeSeq.current && rootDir === activeRootDirRef.current;
       try {
-        const tree = await AppService.listFiles(rootDir);
-        const list = tree ?? [];
-        setFiles(list);
+        const list = (await AppService.listFiles(rootDir)) ?? [];
+        if (!isCurrent()) return;
+        setTree({ root: rootDir, nodes: list });
         const fallback = findFirstMarkdown(list);
         setSplitState((prev) =>
           reconcileSplitWithTree(prev, (p) => treeContainsPath(list, p), fallback, preferredFile)
         );
       } catch (err) {
+        if (!isCurrent()) return;
+        // Never leave another root's files under this one.
+        setTree((cur) => (cur.root === rootDir ? cur : { root: rootDir, nodes: [] }));
         notify(tr("无法读取文件夹：{0}", err instanceof Error ? err.message : String(err)), "error");
       }
     },
@@ -1077,6 +1012,11 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     [getPaneRef, schedulePaneLink]
   );
 
+  // Two documents need the space: whatever tab is open, the right panel closes in smaller windows.
+  const makeRoomForSplit = useCallback(() => {
+    if (window.innerWidth < SPLIT_SHELL_WIDTH) setRightPanelOpen(false);
+  }, []);
+
   const handleOpenInSide = useCallback(
     async (relPath: string, side: PaneSide) => {
       if (!relPath) return;
@@ -1084,12 +1024,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       setTreeSelection({ selected: [], anchor: relPath });
       const wasSplit = splitStateRef.current.split;
       if (!(await flushSave())) return;
-      if (!wasSplit && window.innerWidth < 1200 && rightPanelOpen && rightPanelTab === "outline") {
-        setRightPanelOpen(false);
-      }
+      if (!wasSplit) makeRoomForSplit();
       setSplitState((prev) => dropFileOnSide(prev, relPath, side));
     },
-    [flushSave, rightPanelOpen, rightPanelTab]
+    [flushSave, makeRoomForSplit]
   );
 
   const handleToggleSplit = useCallback(async () => {
@@ -1098,11 +1036,11 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     const wasSplit = splitStateRef.current.split;
     if (wasSplit) {
       if (!(await flushSave())) return;
-    } else if (window.innerWidth < 1200 && rightPanelOpen && rightPanelTab === "outline") {
-      setRightPanelOpen(false);
+    } else {
+      makeRoomForSplit();
     }
     setSplitState((prev) => toggleSplitMode(prev));
-  }, [flushSave, rightPanelOpen, rightPanelTab]);
+  }, [flushSave, makeRoomForSplit]);
 
   const handleClosePane = useCallback(
     async (side: PaneSide) => {
@@ -1129,6 +1067,12 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [flushSave]);
 
+  // The name input lives in the file tree, so both the sidebar and its files must be open.
+  const revealFiles = useCallback(() => {
+    dispatchSidebar({ type: "reveal" });
+    setSectionOpen("files", true);
+  }, []);
+
   const startInlineCreate = useCallback(
     (kind: "file" | "folder", parentDir = "") => {
       if (!repo) return;
@@ -1139,7 +1083,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         setInitGitOpen(true);
         return;
       }
-      setSidebarOpen(true);
+      revealFiles();
       setInlineCreate({ kind, parentDir: cleanDir });
     },
     [repo]
@@ -1150,12 +1094,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     setInlineCreate(null);
   }, [activeRootDir]);
 
-  // Show a right-panel tab (never toggles). AI / merge are wide, so on narrow windows the
-  // sidebar collapses to keep the document readable; ⌘I and the topbar share this rule.
+  // Show a right-panel tab (never toggles); ⌘I and the topbar share this.
   const revealRightTab = useCallback((tab: RightPanelTab) => {
     setRightPanelTab(tab);
     setRightPanelOpen(true);
-    if (window.innerWidth < ((tab === "outline" || tab === "notes") ? 940 : NARROW_SHELL_WIDTH)) setSidebarOpen(false);
   }, []);
 
   const handleContinuousAISelection = useCallback(
@@ -1257,7 +1199,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         if (repo) void handleToggleSplit();
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "\\") {
         e.preventDefault();
-        setSidebarOpen((v) => !v);
+        dispatchSidebar({ type: "user", open: "toggle" });
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "i") {
         e.preventDefault();
         if (repo && plugins.ai) {
@@ -1284,17 +1226,31 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     }
   };
 
-  useEffect(() => {
-    if (overviewOpen) return;
-    const onResize = () => {
-      if (rightPanelOpen && window.innerWidth < ((rightPanelTab === "outline" || rightPanelTab === "notes") ? 940 : NARROW_SHELL_WIDTH)) {
-        setSidebarOpen(false);
-      }
-    };
-    onResize();
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [overviewOpen, rightPanelOpen, rightPanelTab]);
+  // In a narrow window the sidebar makes room for the right panel and comes back
+  // with the space. Views that cover the documents hide the panel, so they change nothing.
+  // Neither does anything while a new file is being named: its input is in the sidebar.
+  const namingFile = inlineCreate !== null;
+  const documentsCovered = overviewOpen || Boolean(notionView) || Boolean(gdriveView);
+  useLayoutEffect(() => {
+    if (documentsCovered || namingFile) return;
+    const syncLayout = () => dispatchSidebar({ type: "layout", viewportWidth: window.innerWidth, rightPanelOpen });
+    syncLayout();
+    window.addEventListener("resize", syncLayout);
+    return () => window.removeEventListener("resize", syncLayout);
+  }, [documentsCovered, namingFile, rightPanelOpen]);
+
+  // A closing side panel becomes inert, so focus inside it moves to the button that reopens it.
+  useLayoutEffect(() => {
+    if (sidebarOpen || !sidebarRef.current?.contains(document.activeElement)) return;
+    sidebarExpandRef.current?.focus({ preventScroll: true });
+  }, [sidebarOpen]);
+  useLayoutEffect(() => {
+    if (rightPanelOpen || !rightPanelRef.current?.contains(document.activeElement)) return;
+    // Not every tab has its own button in the top bar; the outline button is always there.
+    const trigger = (tab: RightPanelTab) =>
+      document.querySelector<HTMLButtonElement>(`.topbar [data-right-tab-trigger="${tab}"]`);
+    (trigger(rightPanelTabRef.current) ?? trigger("outline"))?.focus({ preventScroll: true });
+  }, [rightPanelOpen]);
 
   const handleJumpHeading = useCallback(
     (heading: OutlineHeading) => {
@@ -1369,7 +1325,8 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           setActiveCtx({ kind: "main" });
           setSplitState(initialSplitState(initialFile));
         } else {
-          setActiveCtx(restoredTaskId ? { kind: "task", taskId: restoredTaskId } : { kind: "main" });
+          setActiveCtx(restoredTaskId ? { kind: "task", taskId: restoredTaskId } : { kind: "main" }, true);
+          if (saved?.split) makeRoomForSplit();
           setSplitState(
             saved?.split
               ? {
@@ -1409,7 +1366,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         return false;
       }
     },
-    [notify, refreshSessions, refreshWorktreeStatuses, runBackgroundSync]
+    [makeRoomForSplit, notify, refreshSessions, refreshWorktreeStatuses, runBackgroundSync]
   );
 
   // When entering the Worktree Status Tracking page, load local Git state immediately then batch-sync remote PRs
@@ -1532,7 +1489,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       const pendingCreate = pendingInlineCreateRef.current;
       pendingInlineCreateRef.current = null;
       if (pendingCreate) {
-        setSidebarOpen(true);
+        revealFiles();
         setInlineCreate(pendingCreate);
         notify(
           tr("已在「{0}」初始化 Git。请在侧边栏输入{1}。", initialized.name, pendingCreate.kind === "folder" ? tr("文件夹名称") : tr("文件名"))
@@ -2346,7 +2303,13 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       active = false;
     };
   }, [plugins.notion]);
-  const notionConnected = Boolean(notionSidebar?.connected) || isSourceConnected(notionStatus);
+  // Whether each source has a tree to show; null until its state has been read.
+  const notionConnected = notionSidebar ? notionSidebar.connected : notionStatus && !isSourceConnected(notionStatus) ? false : null;
+  const gdriveConnected = gdriveSidebar ? gdriveSidebar.connected : gdriveStatus && !isSourceConnected(gdriveStatus) ? false : null;
+  const dockSources = [
+    ...(plugins.notion ? [{ id: "notion" as const, name: "Notion", connected: notionConnected }] : []),
+    ...(plugins.gdrive ? [{ id: "gdrive" as const, name: "Google Drive", connected: gdriveConnected }] : []),
+  ];
 
   // The Notion sidebar mirror: read the cached tree once, then follow sync events.
   const refreshNotionSidebar = useCallback(() => {
@@ -2485,7 +2448,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       const pageId = parseNotionBookmark(key)!;
       if (title?.trim()) reading.rememberNotionTitle(pageId, title, notionSidebarRef.current?.scopeKey || undefined);
       const adding = !reading.bookmarks(root).includes(key);
-      if (adding) setBookmarksOpen(true);
+      if (adding) setSectionOpen("bookmarks", true);
       reading.toggle(root, key);
       setBookmarkVersion((v) => v + 1);
       return adding;
@@ -2745,7 +2708,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     const fileId = parseGDriveBookmark(key)!;
     if (title?.trim()) reading.rememberGDriveTitle(fileId, title, gdriveSidebarRef.current?.scopeKey || undefined);
     const adding = !reading.bookmarks(root).includes(key);
-    if (adding) setBookmarksOpen(true);
+    if (adding) setSectionOpen("bookmarks", true);
     reading.toggle(root, key);
     setBookmarkVersion((v) => v + 1);
     return adding;
@@ -3409,29 +3372,18 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     [sidebarWidth]
   );
 
-  const rightPanelSizeMode: RightPanelSizeMode = (rightPanelTab === "outline" || rightPanelTab === "notes") ? "compact" : "wide";
-  const activeRightPanelWidth = rightPanelWidths[rightPanelSizeMode] ?? null;
-
-  const commitRightPanelWidth = useCallback((mode: RightPanelSizeMode, next: number | null) => {
+  const commitRightPanelWidth = useCallback((next: number | null) => {
     const bodyEl = documentBodyRef.current;
-    const bodyWidth = bodyEl?.getBoundingClientRect().width;
     if (next === null) {
       bodyEl?.style.removeProperty("--right-panel-width");
-      setRightPanelWidths((prev) => {
-        const updated: SavedRightPanelWidths = { ...prev };
-        delete updated[mode];
-        saveRightPanelWidths(updated);
-        return updated;
-      });
+      setRightPanelWidth(null);
+      saveRightPanelWidth(null);
       return;
     }
-    const clamped = clampRightPanelWidth(next, bodyWidth, splitStateRef.current.split);
+    const clamped = clampRightPanelWidth(next, bodyEl?.getBoundingClientRect().width, splitStateRef.current.split);
     bodyEl?.style.setProperty("--right-panel-width", `${clamped}px`);
-    setRightPanelWidths((prev) => {
-      const updated: SavedRightPanelWidths = { ...prev, [mode]: clamped };
-      saveRightPanelWidths(updated);
-      return updated;
-    });
+    setRightPanelWidth(clamped);
+    saveRightPanelWidth(clamped);
   }, []);
 
   const handleRightPanelResizeStart = useCallback(
@@ -3441,12 +3393,11 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       const bodyWidth = documentBodyRef.current?.getBoundingClientRect().width;
       const measured =
         rightPanelRef.current?.getBoundingClientRect().width ??
-        activeRightPanelWidth ??
-        getDefaultRightPanelWidth(rightPanelSizeMode);
+        rightPanelWidth ??
+        getDefaultRightPanelWidth();
       const startWidth = clampRightPanelWidth(measured, bodyWidth, splitStateRef.current.split);
       rightPanelDragRef.current = {
         pointerId: e.pointerId,
-        mode: rightPanelSizeMode,
         startX: e.clientX,
         startWidth,
         latestWidth: startWidth,
@@ -3459,7 +3410,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         // Ignore synthetic events without an active pointer ID
       }
     },
-    [activeRightPanelWidth, rightPanelOpen, rightPanelSizeMode]
+    [rightPanelOpen, rightPanelWidth]
   );
 
   const handleRightPanelResizeMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
@@ -3490,25 +3441,24 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           // Already released
         }
       }
-      if (cancelled) {
-        const saved = rightPanelWidths[drag.mode] ?? null;
-        if (saved === null) {
+      // Ending where the drag began (or pulling against a limit) changes nothing. The
+      // start may be clamped, so put back the preference instead of saving it.
+      if (cancelled || !drag.moved || drag.latestWidth === drag.startWidth) {
+        if (rightPanelWidth === null) {
           documentBodyRef.current?.style.removeProperty("--right-panel-width");
         } else {
-          documentBodyRef.current?.style.setProperty("--right-panel-width", `${saved}px`);
+          documentBodyRef.current?.style.setProperty("--right-panel-width", `${rightPanelWidth}px`);
         }
         return;
       }
-      if (drag.moved) {
-        commitRightPanelWidth(drag.mode, drag.latestWidth);
-      }
+      commitRightPanelWidth(drag.latestWidth);
     },
-    [commitRightPanelWidth, rightPanelWidths]
+    [commitRightPanelWidth, rightPanelWidth]
   );
 
   const handleRightPanelResizeDoubleClick = useCallback(() => {
-    commitRightPanelWidth(rightPanelSizeMode, null);
-  }, [commitRightPanelWidth, rightPanelSizeMode]);
+    commitRightPanelWidth(null);
+  }, [commitRightPanelWidth]);
 
   const handleRightPanelResizeKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -3516,28 +3466,29 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       const bodyWidth = documentBodyRef.current?.getBoundingClientRect().width;
       const measured =
         rightPanelRef.current?.getBoundingClientRect().width ??
-        activeRightPanelWidth ??
-        getDefaultRightPanelWidth(rightPanelSizeMode);
+        rightPanelWidth ??
+        getDefaultRightPanelWidth();
       const current = clampRightPanelWidth(measured, bodyWidth, splitStateRef.current.split);
 
       if (e.key === "ArrowLeft") {
         e.preventDefault();
-        commitRightPanelWidth(rightPanelSizeMode, current + step);
+        // Already as wide as this window allows: keep the saved preference.
+        if (current < getRightPanelMaxWidth(bodyWidth, splitStateRef.current.split)) commitRightPanelWidth(current + step);
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
-        commitRightPanelWidth(rightPanelSizeMode, current - step);
+        commitRightPanelWidth(current - step);
       } else if (e.key === "Home") {
         e.preventDefault();
-        commitRightPanelWidth(rightPanelSizeMode, RIGHT_PANEL_MIN_WIDTH);
+        commitRightPanelWidth(RIGHT_PANEL_MIN_WIDTH);
       } else if (e.key === "End") {
         e.preventDefault();
-        commitRightPanelWidth(rightPanelSizeMode, getRightPanelMaxWidth(bodyWidth, splitStateRef.current.split));
+        commitRightPanelWidth(getRightPanelMaxWidth(bodyWidth, splitStateRef.current.split));
       } else if (e.key === "Enter" || e.key === "0") {
         e.preventDefault();
-        commitRightPanelWidth(rightPanelSizeMode, null);
+        commitRightPanelWidth(null);
       }
     },
-    [activeRightPanelWidth, commitRightPanelWidth, rightPanelSizeMode]
+    [commitRightPanelWidth, rightPanelWidth]
   );
 
   // Keep right splitter ARIA bounds synced when the window is resized without re-rendering App
@@ -3548,7 +3499,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       const bodyWidth = documentBodyRef.current?.getBoundingClientRect().width;
       const max = getRightPanelMaxWidth(bodyWidth, splitState.split);
       const current = clampRightPanelWidth(
-        activeRightPanelWidth ?? getDefaultRightPanelWidth(rightPanelSizeMode, window.innerWidth),
+        rightPanelWidth ?? getDefaultRightPanelWidth(),
         bodyWidth,
         splitState.split
       );
@@ -3558,7 +3509,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     syncRightResizerAria();
     window.addEventListener("resize", syncRightResizerAria);
     return () => window.removeEventListener("resize", syncRightResizerAria);
-  }, [activeRightPanelWidth, rightPanelOpen, rightPanelSizeMode, splitState.split]);
+  }, [rightPanelOpen, rightPanelWidth, splitState.split]);
 
   // --- Split Pane Divider Resizer ---
   const commitSplitRatio = useCallback((next: number | null) => {
@@ -3675,6 +3626,20 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       document.documentElement.classList.remove("is-file-dragging");
     };
   }, []);
+  // A drag that began in one root must not drop its path into another.
+  useEffect(() => {
+    internalDragCleanupRef.current?.();
+  }, [activeRootDir]);
+
+  // Where a dragged file opens in a split. A Notion page, Drive file or the draft
+  // overview may cover the documents; it stays until the file is really dropped.
+  const getDropArea = useCallback(() => {
+    const stage = splitStageRef.current?.getBoundingClientRect();
+    if (stage && stage.width > 0) return stage;
+    const main = mainRef.current?.getBoundingClientRect();
+    const top = mainRef.current?.querySelector(".topbar")?.getBoundingClientRect().bottom;
+    return main && top !== undefined ? { left: main.left, right: main.right, top, bottom: main.bottom, width: main.width } : null;
+  }, []);
 
   const startInternalDrag = useCallback(
     (payload: InternalDragPayload, e: React.PointerEvent) => {
@@ -3727,7 +3692,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
             }
             fileBookmark(payload.path, latestFolder || null);
           } else if (!cancelled && latestHover && !isExternalDrag) {
-            if (payload.kind === "tree-file" && !treeContainsPath(filesRef.current, payload.path)) {
+            if (payload.kind === "tree-file" && !mayOpenFile(payload.path)) {
               // Bookmarks can outlive their file.
               notify(tr("文件已移动或删除：{0}", payload.path), "error");
             } else if (payload.kind === "tree-file") {
@@ -3750,7 +3715,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         latestFolder = filable && folder !== null && reading.canFile(activeRootDirRef.current, payload.path, folder || null)
           ? folder
           : null;
-        const rect = splitStageRef.current?.getBoundingClientRect() ?? null;
+        const rect = getDropArea();
         // External source items only go into bookmark folders, never into a split pane.
         latestHover = isExternalDrag ? null : resolveDropSide(x, y, rect, splitStateRef.current.split, splitRatioRef.current);
         setInternalDrag({ payload, x, y, hoverSide: latestHover, bookmarkFolder: latestFolder });
@@ -3773,8 +3738,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         if (!active) {
           if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
           active = true;
-          // Filing an external bookmark keeps the view that is open.
-          if (payload.kind !== "notion-page" && payload.kind !== "gdrive-file") setOverviewOpen(false);
           document.documentElement.classList.add("is-file-dragging");
           if (payload.kind !== "pane-header") scrollTimer = window.setInterval(scrollSidebar, 16);
         }
@@ -3845,10 +3808,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
 
   const documentBodyStyle = useMemo(
     () =>
-      activeRightPanelWidth !== null
-        ? ({ "--right-panel-width": `${activeRightPanelWidth}px` } as React.CSSProperties)
+      rightPanelWidth !== null
+        ? ({ "--right-panel-width": `${rightPanelWidth}px` } as React.CSSProperties)
         : undefined,
-    [activeRightPanelWidth]
+    [rightPanelWidth]
   );
 
   const previousLocale = useRef(locale);
@@ -4224,12 +4187,22 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     );
   }
 
-  const bodyGridClass = !rightPanelOpen
-    ? "document-body"
-    : rightPanelTab === "outline" || rightPanelTab === "notes"
-    ? "document-body with-right-compact"
-    : "document-body with-right-wide";
+  const dropOverlay = internalDrag ? (
+    <SplitDropOverlay
+      drag={internalDrag.payload}
+      hoverSide={internalDrag.hoverSide}
+      bookmarkLabel={internalDrag.bookmarkFolder === null ? undefined : internalDrag.bookmarkFolder || tr("未分类")}
+      pointer={{ x: internalDrag.x, y: internalDrag.y }}
+      split={splitState.split}
+      splitRatio={splitRatio}
+      leftFile={splitState.leftFile}
+      rightFile={splitState.rightFile}
+    />
+  ) : null;
 
+  const bodyGridClass = rightPanelOpen ? "document-body with-right" : "document-body";
+
+  const draftCount = worktreeReport?.items.length ?? tasks.length;
   const hasAnyRunningAgent = runningTaskIds.length > 0 || runningSessionKeys.length > 0;
   const runningIngestCount = ingestJobs.filter((j) => j.status === "running").length;
 
@@ -4256,6 +4229,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         className="sidebar"
         aria-label={tr("知识库导航")}
         aria-hidden={!sidebarOpen}
+        inert={!sidebarOpen}
       >
         <div className="sidebar-inner">
           {/* Integrated macOS traffic-light strip */}
@@ -4263,7 +4237,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
             <button
               type="button"
               className="icon-btn"
-              onClick={() => setSidebarOpen(false)}
+              onClick={() => dispatchSidebar({ type: "user", open: false })}
               aria-label={tr("收起侧边栏")}
               title={tr("收起侧边栏 (⌘\\)")}
             >
@@ -4285,25 +4259,35 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               onClose={handleCloseRepo}
             />
 
-            <button
-              type="button"
-              className="search-trigger"
-              onClick={() => setSearchOpen(true)}
-            >
-              <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
-                <Search size={13} aria-hidden="true" />
-                {tr("搜索文件…")}
-              </span>
-              <span className="kbd-hint">⌘K</span>
-            </button>
+            <div className="sidebar-search-row">
+              <button
+                type="button"
+                className="search-trigger"
+                onClick={() => setSearchOpen(true)}
+              >
+                <span className="search-trigger-label">
+                  <Search size={13} aria-hidden="true" />
+                  <span className="nav-item-label">{dockSources.some((s) => s.connected) ? tr("搜索全部内容…") : tr("搜索文件…")}</span>
+                </span>
+                <span className="kbd-hint">⌘K</span>
+              </button>
+              {plugins.ai && <button
+                type="button"
+                className={`icon-btn sidebar-inbox-btn ${inboxDropHover ? "is-drop-hover" : ""}`}
+                onClick={() => inboxRef.current?.open()}
+                title={tr("拖入文件、文件夹、链接或文本，或在空白区域按 ⌘V 粘贴。Agent 将在独立草稿中整理资料。")}
+                aria-label={tr("导入资料")}
+                {...{ [INBOX_DROP_ZONE_ATTR]: "" }}
+                {...inboxButtonDropHandlers}
+              >
+                <Inbox size={14} />
+              </button>}
+            </div>
           </div>
 
           <div className="sidebar-scroll scroller">
             {/* Primary Library View */}
             <div className="nav-section">
-              <div className="nav-section-header">
-                <span>{tr("工作区")}</span>
-              </div>
               <button
                 type="button"
                 className={`nav-item ${!overviewOpen && activeCtx.kind === "main" ? "active" : ""}`}
@@ -4315,24 +4299,26 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                   <span className="count-pill warn">
                     {mainHasChanges ? tr("{0} 未提交", mainBranchStatus?.changedFiles.length) : tr("↑{0} 待推送", mainBranchStatus?.unpushedCount)}
                   </span>
-                ) : isGitRepo ? (
-                  <span className="count-pill readonly-pill">{tr("自动保存")}</span>
-                ) : (
+                ) : isGitRepo ? null : (
                   <span className="count-pill readonly-pill"><Lock size={10} />{tr("只读")}</span>
                 )}
               </button>
               {isGitRepo && (
                 <div className="nav-action-row">
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-expanded={draftsExpanded}
-                    aria-controls="recent-drafts"
-                    aria-label={draftsExpanded ? tr("收起最近草稿") : tr("展开最近草稿")}
-                    onClick={() => setDraftsExpanded((open) => !open)}
-                  >
-                    {draftsExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                  </button>
+                  {sidebarDrafts.length > 0 ? (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-expanded={sections.drafts}
+                      aria-controls="recent-drafts"
+                      aria-label={sections.drafts ? tr("收起最近草稿") : tr("展开最近草稿")}
+                      onClick={() => setSectionOpen("drafts", !sections.drafts)}
+                    >
+                      <ChevronRight size={14} className={`tree-chevron ${sections.drafts ? "open" : ""}`} />
+                    </button>
+                  ) : (
+                    <span className="nav-action-icon" aria-hidden="true"><Layers size={14} /></span>
+                  )}
                   <button
                     type="button"
                     className={`nav-item ${overviewOpen ? "active" : ""}`}
@@ -4341,7 +4327,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                     title={tr("查看所有草稿的进度、合并和清理状态 (⌘⇧G)")}
                   >
                     <span className="nav-item-label">{tr("草稿总览")}</span>
-                    <span className="count-pill">{worktreeReport?.items.length ?? tasks.length}</span>
+                    {draftCount > 0 ? <span className="count-pill">{draftCount}</span> : null}
                   </button>
                   <button
                     type="button"
@@ -4367,56 +4353,50 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                     {initializingGit ? tr("正在初始化…") : tr("初始化 Git")}
                   </button>
                 </div>
-              ) : (
-                <div id="recent-drafts" role="group" aria-label={tr("最近草稿")} hidden={!draftsExpanded}>
-                  {sidebarDrafts.length === 0 ? (
-                    <div style={{ padding: "4px 8px", fontSize: "12px", color: "var(--text-muted)" }}>
-                      {tr("暂无活跃草稿")}
-                    </div>
-                  ) : (
-                    sidebarDrafts.map((t) => {
-                      const isSelected = !overviewOpen && activeCtx.kind === "task" && activeCtx.taskId === t.id;
-                      const activity = draftActivity.get(t.id);
-                      const isRunning = busyDrafts.has(t.id) || busyDrafts.has(t.worktreePath);
-                      const byAgent = t.owner === "external";
-                      const creator = byAgent ? (activity ? agentLabel(activity.latestAgent) : "Agent") : "";
-                      const dotClass = byAgent
-                        ? "external"
-                        : t.status === "merged"
-                        ? "merged"
-                        : t.status === "submitted"
-                        ? "submitted"
-                        : "draft";
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          className={`nav-item ${isSelected ? "active" : ""}`}
-                          onClick={() => void switchContext({ kind: "task", taskId: t.id }, true)}
-                          title={tr("{0}{1}{2}\n路径：{3}", t.title, byAgent ? tr("\n由 {0} 创建，仅支持在 Iris 中查看", creator) : "", t.branch ? tr("\n分支：{0}", t.branch) : "", t.worktreePath)}
-                        >
-                          <span className={`status-dot ${dotClass} ${isRunning ? "is-pulsing" : ""}`} />
-                          <span className="nav-item-label">{t.title}</span>
-                          {byAgent ? (
-                            <span className={`agent-mini-tag ${activity ? `agent-${activity.latestAgent}` : ""}`}>
-                              {creator}
-                            </span>
-                          ) : null}
-                          {isRunning ? (
-                            <span className="count-pill accent">{tr("AI 运行中")}</span>
-                          ) : t.pr ? (
-                            <span className="count-pill accent">#{t.pr.number}</span>
-                          ) : t.changedFiles.length > 0 ? (
-                            <span className="count-pill accent" title={tr("{0} 项变更", t.changedFiles.length)}>
-                              {t.changedFiles.length}
-                            </span>
-                          ) : null}
-                        </button>
-                      );
-                    })
-                  )}
+              ) : sidebarDrafts.length > 0 ? (
+                <div id="recent-drafts" role="group" aria-label={tr("最近草稿")} hidden={!sections.drafts}>
+                  {sidebarDrafts.map((t) => {
+                    const isSelected = !overviewOpen && activeCtx.kind === "task" && activeCtx.taskId === t.id;
+                    const activity = draftActivity.get(t.id);
+                    const isRunning = busyDrafts.has(t.id) || busyDrafts.has(t.worktreePath);
+                    const byAgent = t.owner === "external";
+                    const creator = byAgent ? (activity ? agentLabel(activity.latestAgent) : "Agent") : "";
+                    const dotClass = byAgent
+                      ? "external"
+                      : t.status === "merged"
+                      ? "merged"
+                      : t.status === "submitted"
+                      ? "submitted"
+                      : "draft";
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        className={`nav-item ${isSelected ? "active" : ""}`}
+                        onClick={() => void switchContext({ kind: "task", taskId: t.id }, true)}
+                        title={tr("{0}{1}{2}\n路径：{3}", t.title, byAgent ? tr("\n由 {0} 创建，仅支持在 Iris 中查看", creator) : "", t.branch ? tr("\n分支：{0}", t.branch) : "", t.worktreePath)}
+                      >
+                        <span className={`status-dot ${dotClass} ${isRunning ? "is-pulsing" : ""}`} />
+                        <span className="nav-item-label">{t.title}</span>
+                        {byAgent ? (
+                          <span className={`agent-mini-tag ${activity ? `agent-${activity.latestAgent}` : ""}`}>
+                            {creator}
+                          </span>
+                        ) : null}
+                        {isRunning ? (
+                          <span className="count-pill accent">{tr("AI 运行中")}</span>
+                        ) : t.pr ? (
+                          <span className="count-pill accent">#{t.pr.number}</span>
+                        ) : t.changedFiles.length > 0 ? (
+                          <span className="count-pill accent" title={tr("{0} 项变更", t.changedFiles.length)}>
+                            {t.changedFiles.length}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
+              ) : null}
             </div>
 
             <BookmarkSection
@@ -4432,10 +4412,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               describeGDrive={describeGDrive}
               onSelectGDrive={handleSelectGDriveBookmark}
               dropTarget={internalDrag?.bookmarkFolder ?? null}
-              open={bookmarksOpen}
-              onOpenChange={setBookmarksOpen}
+              open={sections.bookmarks}
+              onOpenChange={(open) => setSectionOpen("bookmarks", open)}
               onSelect={(path) => {
-                if (treeContainsPath(files, path)) handleSelectFileClick(path);
+                if (mayOpenFile(path)) handleSelectFileClick(path);
                 else notify(tr("文件已移动或删除：{0}", path), "error");
               }}
               onBookmarkPointerDown={(path, e) => {
@@ -4454,92 +4434,45 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               onChanged={() => setBookmarkVersion(v => v + 1)}
             />
 
-            {/* File Tree */}
-            <div className="nav-section" style={{ flex: 1 }}>
-              <div className="nav-section-header file-tree-header">
-                <span className="nav-item-label" title={activeTask?.title}>
-                  {activeTask ? tr("文件 · {0}", activeTask.title) : isGitRepo ? tr("文件 · 主分支") : tr("文件")}
-                </span>
-                <div className="file-tree-actions">
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    onClick={() => startInlineCreate("file", "")}
-                    title={
-                      !isGitRepo
-                        ? tr("新建文件 (⌘N) · 需先初始化 Git")
-                        : isEditableCurrent
-                        ? tr("新建文件 (⌘N)")
-                        : tr("新建文件 (⌘N) · 将自动创建草稿")
-                    }
-                    aria-label={tr("新建文件")}
-                  >
-                    <FilePlus2 size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    onClick={() => startInlineCreate("folder", "")}
-                    title={
-                      !isGitRepo
-                        ? tr("新建文件夹 · 需先初始化 Git")
-                        : isEditableCurrent
-                        ? tr("新建文件夹")
-                        : tr("新建文件夹 · 将自动创建草稿")
-                    }
-                    aria-label={tr("新建文件夹")}
-                  >
-                    <FolderPlus size={13} />
-                  </button>
-                  {plugins.ai && <button
-                    type="button"
-                    className={`icon-btn nav-section-btn ${inboxDropHover ? "is-drop-hover" : ""}`}
-                    onClick={() => inboxRef.current?.open()}
-                    title={tr("拖入文件、文件夹、链接或文本，或在空白区域按 ⌘V 粘贴。Agent 将在独立草稿中整理资料。")}
-                    aria-label={tr("导入资料")}
-                    {...{ [INBOX_DROP_ZONE_ATTR]: "" }}
-                    {...inboxButtonDropHandlers}
-                  >
-                    <Inbox size={13} />
-                  </button>}
-                  {(plugins.notion || plugins.gdrive) && <button
-                    type="button"
-                    className={`icon-btn nav-section-btn src-entry${sourcesOpen ? " is-active" : ""}`}
-                    onClick={() => openSettings("sources")}
-                    title={notionConnected || Boolean(gdriveSidebar?.connected) || isSourceConnected(gdriveStatus) ? tr("数据源设置 · 已连接") : tr("连接外部数据源")}
-                    aria-label={notionConnected || Boolean(gdriveSidebar?.connected) || isSourceConnected(gdriveStatus) ? tr("数据源设置 · 已连接") : tr("连接外部数据源")}
-                    aria-haspopup="dialog"
-                  >
-                    <Plug size={13} />
-                    {notionConnected || Boolean(gdriveSidebar?.connected) || isSourceConnected(gdriveStatus) ? <span className="src-entry-dot" aria-hidden="true" /> : null}
-                  </button>}
-                </div>
-              </div>
-              <FileTree
-                nodes={files}
-                activePath={overviewOpen || notionView || gdriveView ? "" : activeFile}
-                splitFiles={splitTreeFiles}
-                changedPaths={changedFileSet}
-                inlineCreate={inlineCreate}
-                onSelect={handleSelectFileClick}
-                onOpenInSide={handleOpenInSideClick}
-                onFilePointerDown={handleTreeFilePointerDown}
-                onRequestCreate={startInlineCreate}
-                onSubmitInlineCreate={handleSubmitInlineCreate}
-                onCancelInlineCreate={handleCancelInlineCreate}
-                onRevealInFinder={handleRevealTreePath}
-                selectedPaths={selectedFiles}
-                onMultiSelect={handleTreeMultiSelect}
-                onReadFolder={handleReadFolder}
-                onShowHistory={isGitRepo ? handleShowFileHistory : undefined}
-              />
-            </div>
+            <FileTreeSection
+              title={activeTask ? tr("文件 · {0}", activeTask.title) : isGitRepo ? tr("文件 · 主分支") : tr("文件")}
+              hint={activeTask?.title}
+              open={sections.files}
+              onOpenChange={(open) => setSectionOpen("files", open)}
+              createNote={!isGitRepo ? tr("需先初始化 Git") : isEditableCurrent ? undefined : tr("将自动创建草稿")}
+              rootDir={tree.root}
+              nodes={files}
+              stale={treeStale}
+              activePath={overviewOpen || notionView || gdriveView ? "" : activeFile}
+              splitFiles={splitTreeFiles}
+              changedPaths={changedFileSet}
+              inlineCreate={inlineCreate}
+              onSelect={handleSelectFileClick}
+              onOpenInSide={handleOpenInSideClick}
+              onFilePointerDown={handleTreeFilePointerDown}
+              onRequestCreate={startInlineCreate}
+              onSubmitInlineCreate={handleSubmitInlineCreate}
+              onCancelInlineCreate={handleCancelInlineCreate}
+              onRevealInFinder={handleRevealTreePath}
+              selectedPaths={selectedFiles}
+              onMultiSelect={handleTreeMultiSelect}
+              onReadFolder={handleReadFolder}
+              onShowHistory={isGitRepo ? handleShowFileHistory : undefined}
+              bookmarkedPaths={bookmarkedPaths}
+              onToggleBookmark={toggleBookmark}
+            />
+          </div>
 
-            {plugins.notion && <NotionSidebarTree
+          <ExternalSourcesDock
+            sources={dockSources}
+            fill={!sections.files}
+            onManage={() => openSettings("sources", dockSources.length === 1 ? dockSources[0]!.id : undefined)}
+          >
+            {plugins.notion && notionConnected && <NotionSidebarTree
               state={notionSidebar}
               activeId={notionView}
-              open={notionOpen}
-              onOpenChange={setNotionOpen}
+              open={sections.notion}
+              onOpenChange={(open) => setSectionOpen("notion", open)}
               onOpenPage={handleOpenNotionPage}
               onExpand={handleExpandNotionNode}
               onSync={handleSyncNotion}
@@ -4557,11 +4490,11 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               }}
             />}
 
-            {plugins.gdrive && <GDriveSidebarTree
+            {plugins.gdrive && gdriveConnected && <GDriveSidebarTree
               state={gdriveSidebar}
               activeId={gdriveView}
-              open={gdriveOpen}
-              onOpenChange={setGDriveOpen}
+              open={sections.gdrive}
+              onOpenChange={(open) => setSectionOpen("gdrive", open)}
               onOpenFile={handleOpenGDriveFile}
               onExpand={handleExpandGDriveFolder}
               onSync={handleSyncGDrive}
@@ -4579,7 +4512,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 startInternalDrag({ kind: "gdrive-file", path: key, name: node.title?.trim() || tr("无标题") }, e);
               }}
             />}
-          </div>
+          </ExternalSourcesDock>
 
           <div className="sidebar-footer">
             <SyncStatusButton repo={repo} syncing={syncing} onSync={() => void handleSyncRepo()} />
@@ -4595,7 +4528,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       </aside>
 
       {/* Main Content Area */}
-      <main className="workspace-main">
+      <main ref={mainRef} className="workspace-main">
         {sidebarOpen ? (
           <div
             ref={sidebarResizerRef}
@@ -4622,9 +4555,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           <div className="topbar-left">
             {!sidebarOpen ? (
               <button
+                ref={sidebarExpandRef}
                 type="button"
                 className="icon-btn"
-                onClick={() => setSidebarOpen(true)}
+                onClick={() => dispatchSidebar({ type: "user", open: true })}
                 aria-label={tr("展开侧边栏")}
                 title={tr("展开侧边栏 (⌘\\)")}
               >
@@ -4829,6 +4763,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 {plugins.ai && (
                   <button
                     type="button"
+                    data-right-tab-trigger="ai"
                     className={`btn ${rightPanelOpen && rightPanelTab === "ai" ? "btn-soft-active" : ""}`}
                     onClick={() => revealRightTab("ai")}
                     title={tr("让 AI 围绕这 {0} 篇文档总结、对比或修改 (⌘I)", selectedFiles.length)}
@@ -4848,6 +4783,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 </button>
                 <button
                   type="button"
+                  data-right-tab-trigger="outline"
                   className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
                   onClick={() => openRightTab("outline")}
                   title={tr("大纲")}
@@ -4906,6 +4842,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 {/* Direct AI Edit Sidebar Launcher — uses soft active style so only 1 solid btn-primary exists */}
                 {plugins.ai && <button
                   type="button"
+                  data-right-tab-trigger="ai"
                   className={`btn ${rightPanelOpen && rightPanelTab === "ai" ? "btn-soft-active" : ""}`}
                   onClick={() => openRightTab("ai")}
                   title={hasAnyRunningAgent ? tr("查看 AI 编辑进度 (⌘I)") : tr("使用 AI 编辑当前文档 (⌘I)")}
@@ -4948,6 +4885,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                   // While the merge tab is open its own button is the primary action, so this one goes soft.
                   <button
                     type="button"
+                    data-right-tab-trigger="submit"
                     className={`btn ${rightPanelOpen && rightPanelTab === "submit" ? "btn-soft-active" : "btn-primary"}`}
                     onClick={async () => {
                       if (!(await flushSave())) return;
@@ -4977,6 +4915,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 {isGitRepo ? (
                   <button
                     type="button"
+                    data-right-tab-trigger="history"
                     className={`icon-btn ${rightPanelOpen && rightPanelTab === "history" ? "is-active" : ""}`}
                     onClick={() => openRightTab("history")}
                     title={tr("历史")}
@@ -4989,9 +4928,9 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
 
                 <button
                   type="button"
+                  data-right-tab-trigger="outline"
                   className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
                   onClick={() => openRightTab("outline")}
-                  disabled={!outlineAvailable}
                   title={outlineAvailable ? tr("大纲") : tr("当前文件无可用大纲")}
                   aria-label={rightPanelOpen && rightPanelTab === "outline" ? tr("隐藏大纲") : tr("显示大纲")}
                   aria-pressed={rightPanelOpen && rightPanelTab === "outline"}
@@ -5292,18 +5231,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               ) : null}
             </div>
 
-            {internalDrag ? (
-              <SplitDropOverlay
-                drag={internalDrag.payload}
-                hoverSide={internalDrag.hoverSide}
-                bookmarkLabel={internalDrag.bookmarkFolder === null ? undefined : internalDrag.bookmarkFolder || tr("未分类")}
-                pointer={{ x: internalDrag.x, y: internalDrag.y }}
-                split={splitState.split}
-                splitRatio={splitRatio}
-                leftFile={splitState.leftFile}
-                rightFile={splitState.rightFile}
-              />
-            ) : null}
+            {documentsCovered ? null : dropOverlay}
           </div>
 
           {rightPanelOpen ? (
@@ -5316,7 +5244,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               aria-valuemin={RIGHT_PANEL_MIN_WIDTH}
               aria-valuemax={getRightPanelMaxWidth(undefined, splitState.split)}
               aria-valuenow={clampRightPanelWidth(
-                activeRightPanelWidth ?? getDefaultRightPanelWidth(rightPanelSizeMode),
+                rightPanelWidth ?? getDefaultRightPanelWidth(),
                 undefined,
                 splitState.split
               )}
@@ -5334,6 +5262,8 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
 
           <RightPanel
             annotationProps={continuousActive ? undefined : annotationProps}
+            notesAvailable={!continuousActive}
+            notesEmptyHint={notesEmptyHint}
             aiSelection={aiSelection}
             open={rightPanelOpen}
             tab={rightPanelTab}
@@ -5389,6 +5319,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
             historyLines={historyLines}
           />
         </div>
+        {documentsCovered && dropOverlay ? <div className="covered-drop-stage">{dropOverlay}</div> : null}
       </main>
 
       {plugins.ai && fileDragging && !inboxOpen && !previewPath ? (

@@ -1,7 +1,10 @@
 import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bookmark, BookmarkMinus, BookmarkPlus, ChevronRight, Database, Download, Ellipsis, FileText, Lock, Plug, Plus, RefreshCw, Search, Settings2, X } from "lucide-react";
+import { Bookmark, BookmarkMinus, BookmarkPlus, ChevronRight, Database, Download, Ellipsis, FileText, Lock, Plus, RefreshCw, Search, X } from "lucide-react";
 import { anchorBelow, BookmarkMenu, type MenuAnchor } from "./BookmarkFolderPicker";
+import { SourceActions, SourceStatus } from "./ExternalSourcesDock";
+import { SidebarSection } from "./SidebarSection";
+import { useRevealAncestors } from "../hooks/useRevealAncestors";
 import type { NotionNode, NotionSidebarState } from "../mygo";
 import {
   ancestorsOf,
@@ -11,8 +14,8 @@ import {
   loadExpanded,
   nodeTitle,
   rowAction,
+  SOURCE_FILTER_MIN_NODES,
   saveExpanded,
-  syncStatusText,
   visibleRows,
   type NotionRow,
 } from "../lib/notionTree";
@@ -51,8 +54,8 @@ type RowMenu = { node: NotionNode; anchor: MenuAnchor };
 /**
  * The sidebar's Notion section: what the user mounted (pages, whole
  * databases, single entries) as a lazily expanded, read-only tree served from
- * the local cache, with a quick filter over it, a manual sync button and the
- * way into the mount picker.
+ * the local cache, with a quick filter once it is long. Mounting is one click
+ * in the header; syncing, settings and collapsing sit in its menu.
  */
 export function NotionSidebarTree({
   state,
@@ -78,16 +81,8 @@ export function NotionSidebarTree({
   const [expanded, setExpanded] = useState<Set<string>>(() => loadExpanded());
   const [loading, setLoading] = useState<Set<string>>(() => new Set());
   const [filter, setFilter] = useState("");
-  const [now, setNow] = useState(() => Date.now());
   // Expanded nodes whose children were requested automatically (once each).
   const attempted = useRef(new Set<string>());
-
-  // Relative sync time ("5 分钟前同步") stays current.
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  useEffect(() => setNow(Date.now()), [state?.lastSyncedAt, state?.syncing]);
 
   // Disconnecting or switching accounts (even while `connected` stays true)
   // forgets the query and pending loads.
@@ -163,11 +158,10 @@ export function NotionSidebarTree({
   );
 
   // The open page's ancestors are expanded so it is visible in the tree.
-  useEffect(() => {
-    if (!activeId || !state) return;
-    const missing = ancestorsOf(state, activeId).filter((id) => !expanded.has(id));
-    if (missing.length > 0) updateExpanded((cur) => new Set([...cur, ...missing]));
-  }, [activeId, state, expanded, updateExpanded]);
+  useRevealAncestors(activeId, Boolean(activeId && state?.nodes[activeId]), (id) => {
+    const ancestors = ancestorsOf(state, id);
+    if (ancestors.length > 0) updateExpanded((cur) => new Set([...cur, ...ancestors]));
+  });
 
   const rows = useMemo(() => (filter.trim() ? filterRows(state, filter) : visibleRows(state, expanded)), [state, expanded, filter]);
 
@@ -187,166 +181,131 @@ export function NotionSidebarTree({
   const mountedIds = useMemo(() => new Set((state?.mounts ?? []).map((m) => m.id)), [state?.mounts]);
   const hasMounts = mountedIds.size > 0;
   const workspace = state?.workspaceName || state?.accountLabel || "";
-  const statusText = connected ? syncStatusText(state, now) : "";
+  // A short tree is scanned faster than filtered.
+  const nodeCount = useMemo(() => visibleRows(state, new Set(Object.keys(state?.nodes ?? {}))).length, [state]);
+  const showFilter = nodeCount >= SOURCE_FILTER_MIN_NODES || filter !== "";
+  const query = filter.trim();
+
+  if (!connected) return null;
 
   return (
-    <section className="nav-section notion-section" aria-label="Notion">
-      <div className="nav-section-header file-tree-header notion-header">
-        <button
-          type="button"
-          className="notion-header-toggle"
-          aria-expanded={open}
-          aria-controls="notion-section-body"
-          onClick={() => onOpenChange(!open)}
-          title={workspace ? `Notion · ${workspace}` : "Notion"}
-        >
-          <ChevronRight size={12} className={`tree-chevron ${open ? "open" : ""}`} aria-hidden="true" />
-          <span className="nav-item-label">
-            Notion
-            {workspace ? <span className="notion-workspace"> · {workspace}</span> : null}
-          </span>
-        </button>
-        {connected ? (
-          <span className={`notion-sync-time${state?.lastError ? " is-error" : ""}`} role="status" title={state?.lastError || statusText}>
-            {statusText}
-          </span>
-        ) : null}
-        <div className="file-tree-actions">
-          {connected ? (
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => onOpenPicker()}
-              title={tr("选择要挂载的页面或数据库")}
-              aria-label={tr("选择要挂载的页面或数据库")}
-              aria-haspopup="dialog"
-            >
-              <Plus size={13} />
-            </button>
-          ) : null}
-          {connected ? (
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={onSync}
-              disabled={syncing}
-              title={syncing ? tr("正在同步…") : tr("立即同步 Notion（每 {0} 分钟自动同步）", state?.intervalMinutes || 15)}
-              aria-label={tr("立即同步 Notion")}
-            >
-              <RefreshCw size={13} className={syncing ? "icon-spin" : ""} />
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={onOpenSettings}
-            title={tr("Notion 连接与同步设置")}
-            aria-label={tr("Notion 连接与同步设置")}
-            aria-haspopup="dialog"
-          >
-            <Settings2 size={13} />
+    <SidebarSection
+      bodyId="notion-section-body"
+      className="dock-section"
+      label="Notion"
+      title={
+        <>
+          Notion
+          {workspace ? <span className="notion-workspace"> · {workspace}</span> : null}
+        </>
+      }
+      hint={workspace ? `Notion · ${workspace}` : "Notion"}
+      open={open}
+      onOpenChange={onOpenChange}
+      meta={<SourceStatus state={state} />}
+      actions={
+        <SourceActions
+          name="Notion"
+          state={state}
+          addLabel={tr("选择要挂载的页面或数据库")}
+          onAdd={() => onOpenPicker()}
+          onSync={onSync}
+          syncHint={tr("立即同步 Notion（每 {0} 分钟自动同步）", state?.intervalMinutes || 15)}
+          settingsLabel={tr("Notion 连接与同步设置")}
+          onOpenSettings={onOpenSettings}
+          canCollapse={!query && rows.some((row) => row.expanded)}
+          onCollapseAll={() => updateExpanded(() => new Set())}
+        />
+      }
+    >
+      {state?.needsReauth ? (
+        <div className="notion-alert" role="alert">
+          <span>{state.lastError || tr("Notion 授权已失效，请重新连接")}</span>
+          <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenSettings}>
+            {tr("重新连接")}
           </button>
         </div>
-      </div>
+      ) : null}
 
-      <div id="notion-section-body" hidden={!open} className="notion-section-body">
-        {!connected ? (
-          <div className="sidebar-init-card notion-connect-card">
-            <p>{tr("连接后，Notion 页面会出现在这里，并在本地缓存、定时同步。")}</p>
-            <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
-              <Plug size={12} aria-hidden="true" />
-              {tr("连接 Notion")}
-            </button>
+      {!hasMounts ? (
+        <div className="sidebar-init-card notion-connect-card">
+          <p>{tr("还没有挂载 Notion 内容。挂载页面、整个数据库，或数据库里的几条页面后，它们会出现在这里并定时同步。")}</p>
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => onOpenPicker()}>
+            <Plus size={12} aria-hidden="true" />
+            {tr("选择要挂载的页面或数据库")}
+          </button>
+        </div>
+      ) : (
+        <>
+          {showFilter ? (
+            <div className="notion-filter">
+              <Search size={12} className="notion-filter-icon" aria-hidden="true" />
+              <input
+                className="notion-filter-input"
+                type="search"
+                value={filter}
+                placeholder={tr("筛选已挂载的页面")}
+                aria-label={tr("筛选已挂载的页面")}
+                spellCheck={false}
+                onChange={(e) => setFilter(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && filter) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setFilter("");
+                  }
+                }}
+              />
+              {filter ? (
+                <button type="button" className="notion-filter-clear" onClick={() => setFilter("")} aria-label={tr("清空筛选词")}>
+                  <X size={11} />
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div className="notion-tree" role="tree" aria-label={tr("Notion 页面")} aria-busy={syncing}>
+            {rows.map((row) => (
+              <NotionTreeRow
+                key={row.node.id}
+                row={row}
+                active={row.node.id === activeId}
+                loading={loading.has(row.node.id)}
+                mounted={row.depth === 0 && mountedIds.has(row.node.id)}
+                bookmarked={Boolean(isBookmarked?.(row.node.id))}
+                menuOpen={menu?.node.id === row.node.id}
+                onToggle={toggle}
+                onOpen={onOpenPage}
+                onUnmount={onUnmount}
+                onMenu={hasRowActions(row.node) ? openMenu : undefined}
+                onPointerDown={onRowPointerDown}
+              />
+            ))}
+            {rows.length === 0 ? <p className="notion-tree-hint">{filter.trim() ? tr("已挂载的页面中没有匹配项") : tr("没有可访问的页面")}</p> : null}
           </div>
-        ) : (
-          <>
-            {state?.needsReauth ? (
-              <div className="notion-alert" role="alert">
-                <span>{state.lastError || tr("Notion 授权已失效，请重新连接")}</span>
-                <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenSettings}>
-                  {tr("重新连接")}
-                </button>
-              </div>
-            ) : null}
 
-            {!hasMounts ? (
-              <div className="sidebar-init-card notion-connect-card">
-                <p>{tr("还没有挂载 Notion 内容。挂载页面、整个数据库，或数据库里的几条页面后，它们会出现在这里并定时同步。")}</p>
-                <button type="button" className="btn btn-sm btn-primary" onClick={() => onOpenPicker()}>
-                  <Plus size={12} aria-hidden="true" />
-                  {tr("选择要挂载的页面或数据库")}
-                </button>
-              </div>
-            ) : (
-              <>
-                <div className="notion-filter">
-                  <Search size={12} className="notion-filter-icon" aria-hidden="true" />
-                  <input
-                    className="notion-filter-input"
-                    type="search"
-                    value={filter}
-                    placeholder={tr("筛选已挂载的页面")}
-                    aria-label={tr("筛选已挂载的页面")}
-                    spellCheck={false}
-                    onChange={(e) => setFilter(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape" && filter) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setFilter("");
-                      }
-                    }}
-                  />
-                  {filter ? (
-                    <button type="button" className="notion-filter-clear" onClick={() => setFilter("")} aria-label={tr("清空筛选词")}>
-                      <X size={11} />
-                    </button>
-                  ) : null}
-                </div>
+          {menu ? (
+            <NotionRowMenu
+              menu={menu}
+              bookmarked={Boolean(isBookmarked?.(menu.node.id))}
+              canBookmark={Boolean(onToggleBookmark)}
+              canImport={Boolean(onImport)}
+              importBlockedReason={importBlockedReason}
+              onClose={() => setMenu(null)}
+              onToggleBookmark={(node) => onToggleBookmark?.(node)}
+              onImport={(node) => onImport?.(node)}
+            />
+          ) : null}
 
-                <div className="notion-tree" role="tree" aria-label={tr("Notion 页面")} aria-busy={syncing}>
-                  {rows.map((row) => (
-                    <NotionTreeRow
-                      key={row.node.id}
-                      row={row}
-                      active={row.node.id === activeId}
-                      loading={loading.has(row.node.id)}
-                      mounted={row.depth === 0 && mountedIds.has(row.node.id)}
-                      bookmarked={Boolean(isBookmarked?.(row.node.id))}
-                      menuOpen={menu?.node.id === row.node.id}
-                      onToggle={toggle}
-                      onOpen={onOpenPage}
-                      onUnmount={onUnmount}
-                      onMenu={hasRowActions(row.node) ? openMenu : undefined}
-                      onPointerDown={onRowPointerDown}
-                    />
-                  ))}
-                  {rows.length === 0 ? <p className="notion-tree-hint">{filter.trim() ? tr("已挂载的页面中没有匹配项") : tr("没有可访问的页面")}</p> : null}
-                </div>
-
-                {menu ? (
-                  <NotionRowMenu
-                    menu={menu}
-                    bookmarked={Boolean(isBookmarked?.(menu.node.id))}
-                    canBookmark={Boolean(onToggleBookmark)}
-                    canImport={Boolean(onImport)}
-                    importBlockedReason={importBlockedReason}
-                    onClose={() => setMenu(null)}
-                    onToggleBookmark={(node) => onToggleBookmark?.(node)}
-                    onImport={(node) => onImport?.(node)}
-                  />
-                ) : null}
-
-                <button type="button" className="notion-more" onClick={() => onOpenPicker(filter.trim() || undefined)}>
-                  <Plus size={12} aria-hidden="true" />
-                  <span className="nav-item-label">{filter.trim() ? tr("在 Notion 中查找「{0}」并挂载…", filter.trim()) : tr("挂载更多 Notion 内容…")}</span>
-                </button>
-              </>
-            )}
-          </>
-        )}
-      </div>
-    </section>
+          {query ? (
+            <button type="button" className="notion-more" onClick={() => onOpenPicker(query)}>
+              <Search size={12} aria-hidden="true" />
+              <span className="nav-item-label">{tr("在 Notion 中查找「{0}」并挂载…", query)}</span>
+            </button>
+          ) : null}
+        </>
+      )}
+    </SidebarSection>
   );
 }
 

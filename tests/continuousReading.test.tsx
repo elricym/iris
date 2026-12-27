@@ -27,6 +27,7 @@ import {
 import { extractOutline, renderMarkdownSegments } from "../src/components/MarkdownReader";
 import { ContinuousSection, CONTINUOUS_MAX_TEXT_BYTES, type ContinuousDoc } from "../src/components/ContinuousReader";
 import { ContinuousOutlineList, FocusFilesHint } from "../src/components/RightPanel";
+import { initialTreeExpansion } from "../src/lib/treeExpansion";
 import { FileTree } from "../src/components/FileTree";
 
 // The reader's sanitizer needs a DOM; install one for this file only. (happy-dom
@@ -396,7 +397,10 @@ describe("continuous reader rendering", () => {
   test("the file tree marks the selection as one block, without a bar over the files", () => {
     const html = renderToStaticMarkup(
       <FileTree
+        rootDir="/repo"
         nodes={TREE}
+        expansion={initialTreeExpansion(TREE)}
+        onExpansionChange={noop}
         activePath="README.md"
         changedPaths={new Set()}
         inlineCreate={null}
@@ -418,7 +422,7 @@ describe("continuous reader rendering", () => {
     expect(html).not.toMatch(/tree-file-row active/);
 
     const single = renderToStaticMarkup(
-      <FileTree nodes={TREE} activePath="README.md" changedPaths={new Set()} inlineCreate={null} onSelect={noop}
+      <FileTree rootDir="/repo" nodes={TREE} expansion={initialTreeExpansion(TREE)} onExpansionChange={noop} activePath="README.md" changedPaths={new Set()} inlineCreate={null} onSelect={noop}
         onRequestCreate={noop} onSubmitInlineCreate={async () => {}} onCancelInlineCreate={noop} selectedPaths={[]} />
     );
     expect(single).not.toContain("is-multi-selected");

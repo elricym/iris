@@ -1,7 +1,7 @@
 import { tr } from "../i18n";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Bookmark, Check, Folder, FolderPlus } from "lucide-react";
+import { Bookmark, BookmarkMinus, Check, Folder, FolderPlus } from "lucide-react";
 import { reading, type BookmarkFolder } from "../lib/reading";
 
 export interface MenuAnchor {
@@ -98,7 +98,7 @@ export function BookmarkMenu({ anchor, label, onClose, children }: {
   });
 
   useEffect(() => {
-    menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+    menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
     const close = () => closeRef.current();
     const closeOutside = (e: Event) => {
       const target = e.target as Node;
@@ -115,7 +115,7 @@ export function BookmarkMenu({ anchor, label, onClose, children }: {
         close();
         anchor.trigger.focus();
       } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        const items = Array.from(menuRef.current?.querySelectorAll("button") ?? []);
+        const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
         if (items.length === 0) return;
         e.preventDefault();
         const index = items.indexOf(document.activeElement as HTMLButtonElement);
@@ -168,12 +168,14 @@ export function FolderOptions({ folders, current, onPick }: {
 }
 
 /** Files one bookmark, from either the sidebar or the document's bookmark button. */
-export function BookmarkFolderPicker({ root, path, folders, anchor, heading, onClose, onChanged }: {
+export function BookmarkFolderPicker({ root, path, folders, anchor, heading, onRemove, onClose, onChanged }: {
   root: string;
   path: string;
   folders: BookmarkFolder[];
   anchor: MenuAnchor;
   heading?: string;
+  /** Adds "remove bookmark" below the folders. */
+  onRemove?: () => void;
   onClose: () => void;
   onChanged: () => void;
 }) {
@@ -208,6 +210,23 @@ export function BookmarkFolderPicker({ root, path, folders, anchor, heading, onC
           <span>{tr("新建文件夹…")}</span>
         </button>
       )}
+      {onRemove ? (
+        <>
+          <div className="tree-context-sep" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            className="tree-context-item"
+            onClick={() => {
+              onClose();
+              onRemove();
+            }}
+          >
+            <BookmarkMinus size={13.5} aria-hidden="true" />
+            <span>{tr("移除书签")}</span>
+          </button>
+        </>
+      ) : null}
     </BookmarkMenu>
   );
 }
