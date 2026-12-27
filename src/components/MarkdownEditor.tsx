@@ -795,7 +795,7 @@ function editorScrollAnchor(view: EditorView, host: HTMLElement): ScrollAnchor {
 
 export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEditorProps>(
   function MarkdownEditor(
-    { notes, onAI, start, onFinish, value, fileKey, onChange, onSaveNow, onWikiLink, onOpenExternalURL, onRelativeLink },
+    { notes, onAI, onHistory, start, onFinish, value, fileKey, onChange, onSaveNow, onWikiLink, onOpenExternalURL, onRelativeLink },
     ref
   ) {
     const finishRef = useRef(onFinish);
@@ -1025,7 +1025,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
     return (
       <>
         <div ref={hostRef} className="cm-editor-host scroller" />
-        <SelectionToolbar key={fileKey} host={hostRef} editor={viewRef} notes={notes} onAI={onAI} />
+        <SelectionToolbar key={fileKey} host={hostRef} editor={viewRef} notes={notes} onAI={onAI} onHistory={onHistory} />
       </>
     );
   }

@@ -10,6 +10,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  History,
   PanelLeft,
   PanelRight,
   RefreshCw,
@@ -55,6 +56,8 @@ export interface FileTreeProps {
   onReadFolder?: (folderPath: string) => void;
   bookmarkedPaths?: ReadonlySet<string>;
   onToggleBookmark?: (path: string) => void;
+  /** "查看文件历史" in a file's context menu. */
+  onShowHistory?: (path: string) => void;
 }
 
 interface ContextMenuState {
@@ -215,6 +218,7 @@ export const FileTree = React.memo(function FileTree({
   onReadFolder,
   bookmarkedPaths,
   onToggleBookmark,
+  onShowHistory,
 }: FileTreeProps) {
   useLocale();
   const selectedSet = useMemo(() => new Set(selectedPaths ?? []), [selectedPaths]);
@@ -518,6 +522,24 @@ export const FileTree = React.memo(function FileTree({
                       ? <BookmarkMinus size={13.5} aria-hidden="true" />
                       : <BookmarkPlus size={13.5} aria-hidden="true" />}
                     <span>{bookmarkedPaths?.has(menu.targetPath) ? tr("移除书签") : tr("加入书签")}</span>
+                  </button>
+                  <div className="tree-context-sep" role="separator" />
+                </>
+              ) : null}
+              {menu.isFile && onShowHistory ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tree-context-item"
+                    onClick={() => {
+                      const target = menu.targetPath;
+                      setMenu(null);
+                      onShowHistory(target);
+                    }}
+                  >
+                    <History size={13.5} aria-hidden="true" />
+                    <span>{tr("查看文件历史")}</span>
                   </button>
                   <div className="tree-context-sep" role="separator" />
                 </>

@@ -389,4 +389,5 @@ var en = map[string]string{
 	"路径中不能包含 ..":                                                         "Path cannot contain ..",
 	"缺少目标仓库路径":                                                           "Missing target repository path",
 	"目标仓库目录不存在":                                                          "Target repository directory does not exist",
+	"提交编号无效":                                                             "Invalid commit ID",
 }

@@ -72,6 +72,7 @@ Each **draft** has a separate branch (`task/<time>-<title>`) and Git worktree un
 - CodeMirror 6 inline live preview: what you see is close to the rendered result, but the file stays plain Markdown.
 - Debounced autosave. Changes are written to disk before you switch files or close the window (`⌘W`).
 - A per-file diff of each draft against the main version.
+- Git history in the right panel: all commits, the history of the open file (across renames), or how the selected lines changed, each with its diffs.
 - New files and folders go directly into the current checkout.
 
 ### AI collaboration

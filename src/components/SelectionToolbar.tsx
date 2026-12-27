@@ -1,5 +1,5 @@
 import { tr } from "../i18n";
-import { EditorState } from "@codemirror/state";
+import { EditorState, Text } from "@codemirror/state";
 import type { StartEditing } from "../hooks/useMarkdownMode";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
@@ -10,6 +10,7 @@ import {
   Code,
   Copy,
   Highlighter,
+  History,
   Italic,
   Link2,
   MessageSquarePlus,
@@ -22,6 +23,7 @@ import type { Notes } from "../hooks/useAnnotations";
 import { colors, exactNote, type Span } from "../lib/annotations";
 import { captureAnnotationScroll, collapseAnnotatedSelection } from "../lib/annotationMarks";
 import { indexReader } from "../lib/readerNotes";
+import { lineRangeOf, type LineRange } from "../lib/history";
 import {
   blocks,
   blockIndex,
@@ -36,6 +38,8 @@ export interface NoteProps {
   onEdit?: StartEditing;
   notes: Notes;
   onAI?: (text: string) => void;
+  /** Shows the Git history of the selected lines. */
+  onHistory?: (range: LineRange) => void;
 }
 
 type Menu = "choose" | "tools" | "blocks" | "colors" | "link" | "comment";
@@ -58,6 +62,7 @@ const inline = () => [
 export function SelectionToolbar({
   notes,
   onAI,
+  onHistory,
   onEdit,
   host,
   editor,
@@ -528,6 +533,18 @@ export function SelectionToolbar({
               )}
               <i />
             </>
+          )}
+          {onHistory && (
+            <button
+              title={tr("查看这些行的历史")}
+              aria-label={tr("查看这些行的历史")}
+              onClick={() => {
+                onHistory(lineRangeOf(Text.of(notes.doc.split("\n")), from, to));
+                close();
+              }}
+            >
+              <History />
+            </button>
           )}
           {onAI && <button
             className="note-ai"

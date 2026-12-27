@@ -243,3 +243,32 @@ test("dragging the right panel back to its clamped start restores the saved widt
   expect(width()).toBe("380px");
   expect(localStorage.getItem("iris:right-panel-width:v2")).toBe("380");
 });
+
+test("the file menu offers bookmarks and history; closing the history tab returns the focus to its button", async () => {
+  handlers.GetFileHistory = () => ({ commits: [], hasMore: false, uncommitted: false });
+  await start(1280);
+  await list("/a", [file("a.md"), file("b.md")]);
+  await contextMenu("b.md");
+  expect(named('[role="menuitem"]', "加入书签")).toBeDefined();
+  await click(named('[role="menuitem"]', "查看文件历史"));
+  await settle();
+  expect($('[data-tab="history"]')!.getAttribute("aria-selected")).toBe("true");
+  expect($(".hist-target")!.textContent).toContain("b.md");
+
+  $('[data-tab="history"]')!.focus();
+  await click($('.right-panel-header button[aria-label="收起右侧栏"]'));
+  expect((document.activeElement as HTMLElement).dataset.rightTabTrigger).toBe("history");
+});
+
+test("in a narrow window the history tab makes room like any other tab", async () => {
+  handlers.GetFileHistory = () => ({ commits: [], hasMore: false, uncommitted: false });
+  await start(900);
+  await list("/a", [file("a.md")]);
+  expect($(".sidebar")!.inert).toBe(false);
+  await click($('.topbar [data-right-tab-trigger="history"]'));
+  expect($(".sidebar")!.inert).toBe(true);
+  await click($('[data-tab="outline"]'));
+  expect($(".sidebar")!.inert).toBe(true);
+  await click($('.topbar [data-right-tab-trigger="outline"]'));
+  expect($(".sidebar")!.inert).toBe(false);
+});

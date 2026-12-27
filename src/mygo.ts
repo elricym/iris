@@ -75,11 +75,51 @@ export interface CleanupItemResult {
   error?: string;
 }
 
+export interface Commit {
+  sha: string;
+  shortSha: string;
+  author: string;
+  date: string;
+  subject: string;
+  body: string;
+  isMerge: boolean;
+  tags: string[];
+  unshared: boolean;
+  path?: string;
+  oldPath?: string;
+  status?: string;
+}
+
+export interface CommitDetail {
+  commit: Commit;
+  files: CommitFile[];
+}
+
+export interface CommitDiff {
+  diff: string;
+  truncated: boolean;
+}
+
+export interface CommitFile {
+  path: string;
+  oldPath?: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+}
+
 export interface CommitMainResult {
   committed: boolean;
   pushed: boolean;
   pushError?: string;
   status: MainBranchStatus;
+}
+
+export interface CommitPage {
+  commits: Commit[];
+  hasMore: boolean;
+  uncommitted: boolean;
 }
 
 export interface DefaultAppChangeEvent {
@@ -309,6 +349,18 @@ export interface LifecycleStep {
   label: string;
   state: string;
   detail?: string;
+}
+
+export interface LineCommit {
+  commit: Commit;
+  diff: string;
+}
+
+export interface LineHistory {
+  commits: LineCommit[];
+  hasMore: boolean;
+  uncommitted: boolean;
+  tracked: boolean;
 }
 
 export interface LogEvent {
@@ -670,8 +722,17 @@ export const AppService = {
   generateMergePrompt: bind<[string, string], string>("AppService.GenerateMergePrompt", (repoPath: string, taskID: string) => [repoPath, taskID]),
   /** GetActiveAgentCount reports how many local Agent CLI processes are currently running. */
   getActiveAgentCount: bind<[], number>("AppService.GetActiveAgentCount", () => []),
+  /** GetCommitDetail returns a commit's message and changed files (merges against their first parent). */
+  getCommitDetail: bind<[string, string], CommitDetail>("AppService.GetCommitDetail", (rootDir: string, sha: string) => [rootDir, sha]),
+  /**
+   * GetCommitDiff returns the unified diff of one file in a commit; oldPath is its path before a rename.
+   * An empty sha returns the file's uncommitted changes.
+   */
+  getCommitDiff: bind<[string, string, string, string], CommitDiff>("AppService.GetCommitDiff", (rootDir: string, sha: string, relPath: string, oldPath: string) => [rootDir, sha, relPath, oldPath]),
   /** GetDefaultMarkdownAppStatus reports whether Iris is the current macOS default app for Markdown files. */
   getDefaultMarkdownAppStatus: bind<[], DefaultAppStatus>("AppService.GetDefaultMarkdownAppStatus", () => []),
+  /** GetFileHistory lists the newest commits that changed relPath, following renames. */
+  getFileHistory: bind<[string, string, string, number], CommitPage>("AppService.GetFileHistory", (rootDir: string, relPath: string, baseBranch: string, limit: number) => [rootDir, relPath, baseBranch, limit]),
   /** GetFileURL returns a local loopback URL for natively rendering PDF, HTML (with relative assets), images, and media. */
   getFileURL: bind<[string, string], string>("AppService.GetFileURL", (rootDir: string, relPath: string) => [rootDir, relPath]),
   /**
@@ -681,6 +742,11 @@ export const AppService = {
   getGDriveOAuthClientStatus: bind<[], GDriveOAuthClientStatus>("AppService.GetGDriveOAuthClientStatus", () => []),
   /** GetGDriveSidebarState returns the Google Drive sidebar tree from local cache (no network). */
   getGDriveSidebarState: bind<[], GDriveSidebarState>("AppService.GetGDriveSidebarState", () => []),
+  /**
+   * GetLineHistory lists the commits that changed lines startLine..endLine (1-based, inclusive) of
+   * relPath as it is on disk, each with the diff of just those lines.
+   */
+  getLineHistory: bind<[string, string, number, number, number], LineHistory>("AppService.GetLineHistory", (rootDir: string, relPath: string, startLine: number, endLine: number, limit: number) => [rootDir, relPath, startLine, endLine, limit]),
   /** GetMainBranchStatus inspects uncommitted changes and unpushed commits on the main branch. */
   getMainBranchStatus: bind<[string], MainBranchStatus>("AppService.GetMainBranchStatus", (repoPath: string) => [repoPath]),
   /**
@@ -690,6 +756,11 @@ export const AppService = {
   getNotionSidebarState: bind<[], NotionSidebarState>("AppService.GetNotionSidebarState", () => []),
   /** GetRecentRepos lists recently opened repositories. */
   getRecentRepos: bind<[], RecentRepo[]>("AppService.GetRecentRepos", () => []),
+  /**
+   * GetRepoHistory lists the newest commits of the checkout at rootDir. baseBranch is the branch a
+   * draft started from ("" for the main version) and decides which commits are marked unshared.
+   */
+  getRepoHistory: bind<[string, string, number], CommitPage>("AppService.GetRepoHistory", (rootDir: string, baseBranch: string, limit: number) => [rootDir, baseBranch, limit]),
   /** GetSessionMessages loads the most recent cleaned user/assistant messages for a discovered Agent session. */
   getSessionMessages: bind<[string, string, string, number], SessionMessage[]>("AppService.GetSessionMessages", (agentName: string, sessionID: string, workDir: string, limit: number) => [agentName, sessionID, workDir, limit]),
   /**

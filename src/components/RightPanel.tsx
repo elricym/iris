@@ -54,6 +54,8 @@ import { prStateLabel } from "../lib/labels";
 import { agentLabel, MAIN_EDIT_TASK_ID } from "../lib/drafts";
 import type { Notify } from "../lib/notify";
 import { ConversationSwitcher } from "./ConversationSwitcher";
+import { HistoryPanel } from "./HistoryPanel";
+import type { HistoryScope, LineTarget } from "../lib/history";
 import {
   docOrdinal,
   filterContinuousOutline,
@@ -113,7 +115,7 @@ function AgentLogCodeBlock({
   );
 }
 
-export type RightPanelTab = "ai" | "submit" | "outline" | "notes";
+export type RightPanelTab = "ai" | "submit" | "history" | "outline" | "notes";
 
 interface TaskRunState {
   runner: string | null;
@@ -186,6 +188,11 @@ interface RightPanelProps {
    * requests name them as the files to work around instead of `activeFile`.
    */
   focusFiles?: string[];
+  historyScope: HistoryScope;
+  onHistoryScopeChange: (scope: HistoryScope) => void;
+  /** The document whose history the panel shows: `activeFile`, or the one being read in the stream. */
+  historyFile: string;
+  historyLines: LineTarget | null;
 }
 
 /**
@@ -313,6 +320,10 @@ export const RightPanel = React.memo(function RightPanel({
   continuousPosition = null,
   onJumpContinuous,
   focusFiles,
+  historyScope,
+  onHistoryScopeChange,
+  historyFile,
+  historyLines,
 }: RightPanelProps) {
   const focus = focusFiles && focusFiles.length >= 2 ? focusFiles : null;
   useLocale();
@@ -1016,7 +1027,7 @@ export const RightPanel = React.memo(function RightPanel({
             aria-label={tr("右侧栏")}
             onKeyDown={(e) => {
               // Arrow keys move between tabs and activate them.
-              const order: RightPanelTab[] = providers.length ? ["ai", "submit"] : ["submit"];
+              const order: RightPanelTab[] = providers.length ? ["ai", "submit", "history"] : ["submit", "history"];
               order.push("outline");
               if (notesAvailable) order.push("notes");
               const idx = Math.max(0, order.indexOf(tab));
@@ -1057,6 +1068,17 @@ export const RightPanel = React.memo(function RightPanel({
             >
               <span>{isMainContext || !providers.length ? tr("提交") : tr("合并")}</span>
               {mergeRunning ? <span className="pulse-dot" /> : null}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-tab="history"
+              tabIndex={tab === "history" ? 0 : -1}
+              aria-selected={tab === "history"}
+              className={`rp-tab ${tab === "history" ? "active" : ""}`}
+              onClick={() => onTabChange("history")}
+            >
+              <span>{tr("历史")}</span>
             </button>
             <button
               type="button"
@@ -1427,6 +1449,22 @@ export const RightPanel = React.memo(function RightPanel({
             )}
           </div>
           </>
+        ) : null}
+
+        {open && tab === "history" ? (
+          <HistoryPanel
+            rootDir={activeTask?.worktreePath ?? repoPath}
+            baseBranch={activeTask?.baseBranch ?? ""}
+            versionLabel={activeTask?.title ?? mainBranchName}
+            isGitRepo={isGitRepo}
+            onRequestInitGit={onRequestInitGit}
+            scope={historyScope}
+            onScopeChange={onHistoryScopeChange}
+            filePath={historyFile}
+            lines={historyLines}
+            refreshToken={activeTask ?? mainBranchStatus}
+            onFlushSave={onFlushSave}
+          />
         ) : null}
 
         {/* TAB 2: Non-Blocking Submit Review & AI Merge Console */}
