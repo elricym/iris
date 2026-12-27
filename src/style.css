@@ -2012,8 +2012,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   :lang(en) .rp-tab svg { display: none; }
 }
 @container (max-width: 310px) {
-  :lang(en) .rp-tab:not(.active) svg { display: inline; }
-  :lang(en) .rp-tab:not(.active) svg + span {
+  /* Outranks the rule in annotations.css that drops the icons once there are notes. */
+  :lang(en) .right-panel-header .rp-tab:not(.active) svg { display: inline; }
+  :lang(en) .right-panel-header .rp-tab:not(.active) svg + span {
     position: absolute;
     width: 1px;
     height: 1px;
