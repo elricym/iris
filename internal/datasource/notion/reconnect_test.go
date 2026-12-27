@@ -230,6 +230,10 @@ func TestGrantReplacedMidInspectAborts(t *testing.T) {
 	if !errors.Is(err, mcpclient.ErrGrantReplaced) || tree.Root != nil {
 		t.Fatalf("want an aborted traversal, got tree=%v err=%v", tree.Root != nil, err)
 	}
+	// The HTTP client can return on cancellation before the fake server's
+	// handler has finished recording the aborted request. Drain those handlers
+	// before taking the baseline for the replacement session.
+	f.waitIdle()
 	for _, bearer := range f.bearerLog()[before:] {
 		if bearer == b.AccessToken {
 			t.Fatal("a request of the A traversal was sent with B's token")
