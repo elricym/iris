@@ -1,13 +1,14 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { act, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Window } from "happy-dom";
 import type { FileNode, GDriveSidebarState, NotionNode, NotionSidebarState } from "../src/mygo";
 import { BookmarkSection } from "../src/components/BookmarkSection";
-import { ExternalSourcesDock } from "../src/components/ExternalSourcesDock";
 import { FileTreeSection } from "../src/components/FileTreeSection";
 import { GDriveSidebarTree } from "../src/components/GDriveSidebarTree";
 import { NotionSidebarTree } from "../src/components/NotionSidebarTree";
+import { ConnectSourcesRow } from "../src/components/SourceSection";
 import { SIDEBAR_SECTIONS_KEY, loadSidebarSections, saveSidebarSections } from "../src/lib/sidebarSections";
 import {
   hidingDir,
@@ -154,7 +155,7 @@ type SectionProps = Partial<Parameters<typeof FileTreeSection>[0]>;
 function Files(props: SectionProps) {
   const [open, setOpen] = useState(true);
   return (
-    <FileTreeSection title="文件 · 主分支" open={open} onOpenChange={setOpen} rootDir="/repo" nodes={TREE} activePath="" changedPaths={new Set()}
+    <FileTreeSection detail="主分支" open={open} onOpenChange={setOpen} rootDir="/repo" nodes={TREE} activePath="" changedPaths={new Set()}
       inlineCreate={null} onSelect={noop} onRequestCreate={noop} onSubmitInlineCreate={async () => {}} onCancelInlineCreate={noop} {...props} />
   );
 }
@@ -353,23 +354,44 @@ describe("external sources", () => {
     expect(host.textContent).not.toContain("Roadmap");
   });
 
-  const dock = (sources: Parameters<typeof ExternalSourcesDock>[0]["sources"], fill = false) =>
-    renderToStaticMarkup(<ExternalSourcesDock sources={sources} fill={fill} onManage={noop}><i>trees</i></ExternalSourcesDock>);
+  test("a source folds like any other section, under the same header", async () => {
+    const states: boolean[] = [];
+    const { host } = await mount(
+      <NotionSidebarTree state={notion({ workspaceName: "Acme" })} activeId={null} open onOpenChange={(open) => states.push(open)} onOpenPage={noop}
+        onExpand={async () => {}} onSync={noop} onOpenSettings={noop} onOpenPicker={noop} onUnmount={noop} />
+    );
+    const toggle = host.querySelector<HTMLButtonElement>(".side-section-toggle")!;
+    expect(toggle.textContent).toBe("Notion · Acme");
+    expect(toggle.querySelector(".side-section-detail")!.textContent).toBe(" · Acme");
+    await click(toggle);
+    expect(states).toEqual([false]);
+  });
 
-  test("the dock: nothing when off or loading, one row to connect, else the connected trees", () => {
-    expect(dock([])).toBe("");
-    expect(dock([{ name: "Notion", connected: null }])).toBe("");
-    expect(dock([{ name: "Notion", connected: false }, { name: "Google Drive", connected: null }])).toBe("");
+  test("one row offers to connect, only once every enabled source is known to be disconnected", () => {
+    const row = (...connected: (boolean | null)[]) =>
+      renderToStaticMarkup(<ConnectSourcesRow sources={connected.map((c, i) => ({ name: ["Notion", "Google Drive"][i]!, connected: c }))} onConnect={noop} />);
+    expect(row()).toBe("");
+    expect(row(null)).toBe("");
+    expect(row(false, null)).toBe("");
+    expect(row(true, false)).toBe("");
+    expect(row(false, false)).toContain("连接 Notion / Google Drive…");
+  });
+});
 
-    const none = dock([{ name: "Notion", connected: false }, { name: "Google Drive", connected: false }], true);
-    expect(none).toContain("连接 Notion / Google Drive…");
-    expect(none).not.toMatch(/trees|sidebar-init-card|is-filling/);
+describe("the shared grid", () => {
+  const css = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
 
-    const one = dock([{ name: "Notion", connected: true }, { name: "Google Drive", connected: false }]);
-    expect(one).toContain("trees");
-    expect(one).toContain('aria-label="管理外部数据源"');
-    expect(one).not.toContain("连接 ");
-    expect(one).not.toContain("is-filling");
-    expect(dock([{ name: "Notion", connected: true }], true)).toContain("is-filling");
+  test("rows only tell their depth; the stylesheet does the indenting", async () => {
+    const { host } = await mount(<Files />);
+    expect(row(host, "docs")!.style.getPropertyValue("--depth")).toBe("0");
+    expect(row(host, "guide.md")!.style.getPropertyValue("--depth")).toBe("1");
+    expect(row(host, "guide.md")!.style.paddingLeft).toBe("");
+  });
+
+  test("the sidebar scrolls as one: no section scrolls or caps its own height", () => {
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, selector]) => /\.(side-section|notion-tree\b|file-tree-root)/.test(selector!));
+    expect(rules.length).toBeGreaterThan(10);
+    for (const [, , body] of rules) expect(body).not.toMatch(/overflow(-y)?:\s*(auto|scroll)|max-height/);
+    expect(css).not.toContain("sidebar-dock");
   });
 });

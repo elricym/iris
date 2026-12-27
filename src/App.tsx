@@ -23,6 +23,7 @@ import {
   MessageSquareCode,
   PanelLeft,
   PencilLine,
+  Plug,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -72,7 +73,8 @@ import { anchorBelow, BookmarkFolderPicker, type MenuAnchor } from "./components
 import { BOOKMARK_DROP_ATTR, BookmarkSection } from "./components/BookmarkSection";
 import type { InlineCreateState } from "./components/FileTree";
 import { FileTreeSection } from "./components/FileTreeSection";
-import { ExternalSourcesDock } from "./components/ExternalSourcesDock";
+import { ConnectSourcesRow } from "./components/SourceSection";
+import { SidebarSection } from "./components/SidebarSection";
 import { ContinuousReader, type ContinuousReaderHandle } from "./components/ContinuousReader";
 import {
   applyTreeClick,
@@ -2306,10 +2308,11 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   // Whether each source has a tree to show; null until its state has been read.
   const notionConnected = notionSidebar ? notionSidebar.connected : notionStatus && !isSourceConnected(notionStatus) ? false : null;
   const gdriveConnected = gdriveSidebar ? gdriveSidebar.connected : gdriveStatus && !isSourceConnected(gdriveStatus) ? false : null;
-  const dockSources = [
+  const externalSources = [
     ...(plugins.notion ? [{ id: "notion" as const, name: "Notion", connected: notionConnected }] : []),
     ...(plugins.gdrive ? [{ id: "gdrive" as const, name: "Google Drive", connected: gdriveConnected }] : []),
   ];
+  const openSourceSettings = () => openSettings("sources", externalSources.length === 1 ? externalSources[0]!.id : undefined);
 
   // The Notion sidebar mirror: read the cached tree once, then follow sync events.
   const refreshNotionSidebar = useCallback(() => {
@@ -4244,6 +4247,18 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               <PanelLeft size={15} />
             </button>
             <div className="sidebar-actions">
+              {externalSources.length > 0 ? (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-haspopup="dialog"
+                  aria-label={tr("管理外部数据源")}
+                  title={tr("管理外部数据源")}
+                  onClick={openSourceSettings}
+                >
+                  <Plug size={15} />
+                </button>
+              ) : null}
               <SettingsButton onOpen={() => openSettings("appearance")} />
             </div>
           </div>
@@ -4267,7 +4282,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               >
                 <span className="search-trigger-label">
                   <Search size={13} aria-hidden="true" />
-                  <span className="nav-item-label">{dockSources.some((s) => s.connected) ? tr("搜索全部内容…") : tr("搜索文件…")}</span>
+                  <span className="nav-item-label">{externalSources.some((s) => s.connected) ? tr("搜索全部内容…") : tr("搜索文件…")}</span>
                 </span>
                 <span className="kbd-hint">⌘K</span>
               </button>
@@ -4303,43 +4318,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                   <span className="count-pill readonly-pill"><Lock size={10} />{tr("只读")}</span>
                 )}
               </button>
-              {isGitRepo && (
-                <div className="nav-action-row">
-                  {sidebarDrafts.length > 0 ? (
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      aria-expanded={sections.drafts}
-                      aria-controls="recent-drafts"
-                      aria-label={sections.drafts ? tr("收起最近草稿") : tr("展开最近草稿")}
-                      onClick={() => setSectionOpen("drafts", !sections.drafts)}
-                    >
-                      <ChevronRight size={14} className={`tree-chevron ${sections.drafts ? "open" : ""}`} />
-                    </button>
-                  ) : (
-                    <span className="nav-action-icon" aria-hidden="true"><Layers size={14} /></span>
-                  )}
-                  <button
-                    type="button"
-                    className={`nav-item ${overviewOpen ? "active" : ""}`}
-                    aria-current={overviewOpen ? "page" : undefined}
-                    onClick={() => void switchContext({ kind: "worktrees" })}
-                    title={tr("查看所有草稿的进度、合并和清理状态 (⌘⇧G)")}
-                  >
-                    <span className="nav-item-label">{tr("草稿总览")}</span>
-                    {draftCount > 0 ? <span className="count-pill">{draftCount}</span> : null}
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    onClick={() => setNewTaskOpen(true)}
-                    title={tr("新建草稿")}
-                    aria-label={tr("新建草稿")}
-                  >
-                    <Plus size={14} />
-                  </button>
-                </div>
-              )}
               {!isGitRepo ? (
                 <div className="sidebar-init-card">
                   <p>{tr("初始化 Git 后可创建草稿并使用 AI 编辑。")}</p>
@@ -4353,51 +4331,78 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                     {initializingGit ? tr("正在初始化…") : tr("初始化 Git")}
                   </button>
                 </div>
-              ) : sidebarDrafts.length > 0 ? (
-                <div id="recent-drafts" role="group" aria-label={tr("最近草稿")} hidden={!sections.drafts}>
-                  {sidebarDrafts.map((t) => {
-                    const isSelected = !overviewOpen && activeCtx.kind === "task" && activeCtx.taskId === t.id;
-                    const activity = draftActivity.get(t.id);
-                    const isRunning = busyDrafts.has(t.id) || busyDrafts.has(t.worktreePath);
-                    const byAgent = t.owner === "external";
-                    const creator = byAgent ? (activity ? agentLabel(activity.latestAgent) : "Agent") : "";
-                    const dotClass = byAgent
-                      ? "external"
-                      : t.status === "merged"
-                      ? "merged"
-                      : t.status === "submitted"
-                      ? "submitted"
-                      : "draft";
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        className={`nav-item ${isSelected ? "active" : ""}`}
-                        onClick={() => void switchContext({ kind: "task", taskId: t.id }, true)}
-                        title={tr("{0}{1}{2}\n路径：{3}", t.title, byAgent ? tr("\n由 {0} 创建，仅支持在 Iris 中查看", creator) : "", t.branch ? tr("\n分支：{0}", t.branch) : "", t.worktreePath)}
-                      >
-                        <span className={`status-dot ${dotClass} ${isRunning ? "is-pulsing" : ""}`} />
-                        <span className="nav-item-label">{t.title}</span>
-                        {byAgent ? (
-                          <span className={`agent-mini-tag ${activity ? `agent-${activity.latestAgent}` : ""}`}>
-                            {creator}
-                          </span>
-                        ) : null}
-                        {isRunning ? (
-                          <span className="count-pill accent">{tr("AI 运行中")}</span>
-                        ) : t.pr ? (
-                          <span className="count-pill accent">#{t.pr.number}</span>
-                        ) : t.changedFiles.length > 0 ? (
-                          <span className="count-pill accent" title={tr("{0} 项变更", t.changedFiles.length)}>
-                            {t.changedFiles.length}
-                          </span>
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </div>
               ) : null}
             </div>
+
+            {isGitRepo ? (
+              <SidebarSection
+                bodyId="recent-drafts"
+                label={tr("最近草稿")}
+                title={tr("草稿总览")}
+                hint={tr("查看所有草稿的进度、合并和清理状态 (⌘⇧G)")}
+                open={sections.drafts}
+                onOpenChange={(open) => setSectionOpen("drafts", open)}
+                page={{
+                  active: overviewOpen,
+                  onOpen: () => void switchContext({ kind: "worktrees" }),
+                  toggleLabel: sections.drafts ? tr("收起最近草稿") : tr("展开最近草稿"),
+                  emptyIcon: sidebarDrafts.length === 0 ? <Layers size={12} /> : undefined,
+                }}
+                meta={draftCount > 0 ? <span className="side-section-count">{draftCount}</span> : null}
+                actions={
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => setNewTaskOpen(true)}
+                    title={tr("新建草稿")}
+                    aria-label={tr("新建草稿")}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                  </button>
+                }
+              >
+                {sidebarDrafts.map((t) => {
+                  const isSelected = !overviewOpen && activeCtx.kind === "task" && activeCtx.taskId === t.id;
+                  const activity = draftActivity.get(t.id);
+                  const isRunning = busyDrafts.has(t.id) || busyDrafts.has(t.worktreePath);
+                  const byAgent = t.owner === "external";
+                  const creator = byAgent ? (activity ? agentLabel(activity.latestAgent) : "Agent") : "";
+                  const dotClass = byAgent
+                    ? "external"
+                    : t.status === "merged"
+                    ? "merged"
+                    : t.status === "submitted"
+                    ? "submitted"
+                    : "draft";
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`nav-item ${isSelected ? "active" : ""}`}
+                      onClick={() => void switchContext({ kind: "task", taskId: t.id }, true)}
+                      title={tr("{0}{1}{2}\n路径：{3}", t.title, byAgent ? tr("\n由 {0} 创建，仅支持在 Iris 中查看", creator) : "", t.branch ? tr("\n分支：{0}", t.branch) : "", t.worktreePath)}
+                    >
+                      <span className={`status-dot ${dotClass} ${isRunning ? "is-pulsing" : ""}`} />
+                      <span className="nav-item-label">{t.title}</span>
+                      {byAgent ? (
+                        <span className={`agent-mini-tag ${activity ? `agent-${activity.latestAgent}` : ""}`}>
+                          {creator}
+                        </span>
+                      ) : null}
+                      {isRunning ? (
+                        <span className="count-pill accent">{tr("AI 运行中")}</span>
+                      ) : t.pr ? (
+                        <span className="count-pill accent">#{t.pr.number}</span>
+                      ) : t.changedFiles.length > 0 ? (
+                        <span className="side-section-count" title={tr("{0} 项变更", t.changedFiles.length)}>
+                          {t.changedFiles.length}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </SidebarSection>
+            ) : null}
 
             <BookmarkSection
               key={activeRootDir}
@@ -4435,7 +4440,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
             />
 
             <FileTreeSection
-              title={activeTask ? tr("文件 · {0}", activeTask.title) : isGitRepo ? tr("文件 · 主分支") : tr("文件")}
+              detail={activeTask ? activeTask.title : isGitRepo ? tr("主分支") : undefined}
               hint={activeTask?.title}
               open={sections.files}
               onOpenChange={(open) => setSectionOpen("files", open)}
@@ -4461,13 +4466,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               bookmarkedPaths={bookmarkedPaths}
               onToggleBookmark={toggleBookmark}
             />
-          </div>
 
-          <ExternalSourcesDock
-            sources={dockSources}
-            fill={!sections.files}
-            onManage={() => openSettings("sources", dockSources.length === 1 ? dockSources[0]!.id : undefined)}
-          >
             {plugins.notion && notionConnected && <NotionSidebarTree
               state={notionSidebar}
               activeId={notionView}
@@ -4512,7 +4511,9 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 startInternalDrag({ kind: "gdrive-file", path: key, name: node.title?.trim() || tr("无标题") }, e);
               }}
             />}
-          </ExternalSourcesDock>
+
+            <ConnectSourcesRow sources={externalSources} onConnect={openSourceSettings} />
+          </div>
 
           <div className="sidebar-footer">
             <SyncStatusButton repo={repo} syncing={syncing} onSync={() => void handleSyncRepo()} />

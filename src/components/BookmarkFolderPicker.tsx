@@ -45,7 +45,7 @@ export function FolderNameInput({ initial = "", commitOnBlur = false, onSubmit, 
 
   return (
     <div className="tree-inline-wrap">
-      <div className={`tree-inline-row ${error ? "has-error" : ""}`} style={{ paddingLeft: 8 }}>
+      <div className={`tree-inline-row ${error ? "has-error" : ""}`}>
         <Folder size={14} style={{ flexShrink: 0, color: "var(--accent)" }} aria-hidden="true" />
         <input
           ref={inputRef}

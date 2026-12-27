@@ -2,8 +2,8 @@ import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bookmark, BookmarkMinus, BookmarkPlus, ChevronRight, Database, Download, Ellipsis, FileText, Lock, Plus, RefreshCw, Search, X } from "lucide-react";
 import { anchorBelow, BookmarkMenu, type MenuAnchor } from "./BookmarkFolderPicker";
-import { SourceActions, SourceStatus } from "./ExternalSourcesDock";
-import { SidebarSection } from "./SidebarSection";
+import { SourceActions, SourceStatus } from "./SourceSection";
+import { rowDepth, SidebarSection } from "./SidebarSection";
 import { useRevealAncestors } from "../hooks/useRevealAncestors";
 import type { NotionNode, NotionSidebarState } from "../mygo";
 import {
@@ -191,14 +191,9 @@ export function NotionSidebarTree({
   return (
     <SidebarSection
       bodyId="notion-section-body"
-      className="dock-section"
       label="Notion"
-      title={
-        <>
-          Notion
-          {workspace ? <span className="notion-workspace"> · {workspace}</span> : null}
-        </>
-      }
+      title="Notion"
+      detail={workspace}
       hint={workspace ? `Notion · ${workspace}` : "Notion"}
       open={open}
       onOpenChange={onOpenChange}
@@ -405,7 +400,7 @@ function NotionTreeRow({ row, active, loading, mounted, bookmarked, menuOpen, on
       aria-selected={active}
       aria-expanded={expandable ? expanded : undefined}
       aria-busy={loading || undefined}
-      style={{ paddingLeft: `${4 + depth * 14}px` }}
+      style={rowDepth(depth)}
     >
       {expandable ? (
         <button
@@ -418,7 +413,7 @@ function NotionTreeRow({ row, active, loading, mounted, bookmarked, menuOpen, on
           {loading ? (
             <RefreshCw size={11} className="icon-spin" aria-hidden="true" />
           ) : (
-            <ChevronRight size={13} className={`tree-chevron ${expanded ? "open" : ""}`} aria-hidden="true" />
+            <ChevronRight size={12} className={`tree-chevron ${expanded ? "open" : ""}`} aria-hidden="true" />
           )}
         </button>
       ) : (
@@ -444,32 +439,36 @@ function NotionTreeRow({ row, active, loading, mounted, bookmarked, menuOpen, on
         title={node.inaccessible ? tr("{0}（无法访问）", title) : isDatabase ? tr("{0}（数据库，展开查看条目）", title) : title}
       >
         {node.inaccessible ? (
-          <Lock size={13} className="notion-row-icon" aria-hidden="true" />
+          <Lock size={14} className="notion-row-icon" aria-hidden="true" />
         ) : isDatabase ? (
-          <Database size={13} className="notion-row-icon" aria-hidden="true" />
+          <Database size={14} className="notion-row-icon" aria-hidden="true" />
         ) : (
-          <FileText size={13} className="notion-row-icon" aria-hidden="true" />
+          <FileText size={14} className="notion-row-icon" aria-hidden="true" />
         )}
         <span className="nav-item-label">{title}</span>
         {bookmarked ? <Bookmark size={11} fill="currentColor" className="notion-row-bookmark" aria-label={tr("已加书签")} /> : null}
       </button>
-      {onMenu ? (
-        <button
-          type="button"
-          className="notion-row-action"
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          aria-label={tr("{0} 的操作", title)}
-          title={tr("书签与导入")}
-          onClick={(e) => onMenu(node, e)}
-        >
-          <Ellipsis size={13} aria-hidden="true" />
-        </button>
-      ) : null}
-      {mounted ? (
-        <button type="button" className="notion-unmount" onClick={() => onUnmount(node.id)} title={tr("从侧栏移除（取消挂载）")} aria-label={tr("取消挂载 {0}", title)}>
-          <X size={11} />
-        </button>
+      {onMenu || mounted ? (
+        <div className="notion-row-tools">
+          {onMenu ? (
+            <button
+              type="button"
+              className="notion-row-action"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              aria-label={tr("{0} 的操作", title)}
+              title={tr("书签与导入")}
+              onClick={(e) => onMenu(node, e)}
+            >
+              <Ellipsis size={13} aria-hidden="true" />
+            </button>
+          ) : null}
+          {mounted ? (
+            <button type="button" className="notion-unmount" onClick={() => onUnmount(node.id)} title={tr("从侧栏移除（取消挂载）")} aria-label={tr("取消挂载 {0}", title)}>
+              <X size={11} />
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
