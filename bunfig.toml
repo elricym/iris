@@ -1,0 +1,3 @@
+[test]
+# Native host steps and the disposable baseline checkouts contain their own tests.
+pathIgnorePatterns = ["**/benchmarks/out/**", "**/nsh/.nsh/**", "**/nsh/target/**"]

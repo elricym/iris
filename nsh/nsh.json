@@ -1,0 +1,26 @@
+{
+  "name": "Iris NSH",
+  "id": "com.iris.nsh.experiment",
+  "version": "0.1.0",
+  "theme": "theme.json",
+  "icon": "../resources/icon.png",
+  "assets": ["iris-service", "notices"],
+  "window": {
+    "title": "Iris NSH",
+    "defaultSize": { "width": 1280, "height": 820 },
+    "minSize": { "width": 740, "height": 480 },
+    "titleBar": { "style": "hidden" }
+  },
+  "fileTypes": [
+    { "name": "Document", "extensions": ["md", "markdown", "mdx", "txt", "csv", "tsv", "json", "yaml", "log", "pdf"], "contentTypes": ["public.text", "public.source-code", "public.folder", "com.adobe.pdf"] }
+  ],
+  "capabilities": {
+    "process": { "env": ["IRIS_CREDENTIAL_STORE", "IRIS_GDRIVE_CLIENT_ID", "IRIS_GDRIVE_CLIENT_SECRET", "SSH_AUTH_SOCK"] },
+    "clipboard": true,
+    "picker": true,
+    "application": true,
+    "windows": { "kinds": ["normal"], "max": 1 },
+    "network": { "hosts": ["127.0.0.1"] },
+    "webview": { "runtimeOrigin": true }
+  }
+}

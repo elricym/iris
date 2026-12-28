@@ -52,3 +52,28 @@ jobs:
 
       - name: Typecheck & build frontend
         run: bun run build:web
+
+  nsh:
+    name: NSH desktop experiment
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Verify native service and shared business logic
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go vet -tags nsh ./...
+          go test -tags nsh -count=1 ./...
+          if go list -deps -tags nsh . | grep -q '^github.com/egoist/mygo'; then
+            echo 'Unexpected MyGo dependency in the NSH service'
+            exit 1
+          fi
+      - run: bun run check:nsh
+      - run: bun run build:nsh
+      - run: bun run test:nsh
