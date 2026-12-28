@@ -189,6 +189,8 @@ bun run typecheck
 bun run build:app
 ```
 
+macOS 加载、渲染和 Zed 对比测试见[性能基准指南](./benchmarks/README.md)。
+
 更详细的开发与 UI 审查约定见 [AGENTS.md](./AGENTS.md)。
 
 ---

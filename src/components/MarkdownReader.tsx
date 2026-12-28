@@ -1,3 +1,4 @@
+import { timings } from "../lib/performance";
 import { readerLineTarget, readerPositionTop, readerScrollAnchor } from "../lib/readerNotes";
 import { tr } from "../i18n";
 import { frontmatterPreview, parseFrontmatter, type Frontmatter } from "../lib/frontmatter";
@@ -203,6 +204,9 @@ function parseTokensToSegments(
     }
 
     htmlBatch.push(token);
+    // Keep large documents in browser-sized chunks. This lets CSS content
+    // visibility skip layout below the viewport while preserving token order.
+    if (htmlBatch.length >= 24) flushBatch();
   }
 
   flushBatch();
@@ -346,6 +350,23 @@ export interface MarkdownArticleProps {
   onImage: (image: ReaderImage) => void;
 }
 
+const LARGE_READER_BYTES = 256 * 1024;
+const INITIAL_READER_BYTES = 64 * 1024;
+
+function initialMarkdownContent(content: string): string {
+  if (content.length <= LARGE_READER_BYTES) return content;
+  const end = content.lastIndexOf("\n", INITIAL_READER_BYTES);
+  const prefix = content.slice(0, end > 0 ? end : INITIAL_READER_BYTES);
+  let fences = 0;
+  for (const line of prefix.split("\n")) {
+    const trimmed = line.trimStart();
+    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) fences++;
+  }
+  // Keep an unfinished code block valid in the first paint. The full document
+  // replaces it during idle time, so this marker never enters the saved text.
+  return prefix + (fences % 2 ? "\n```\n" : "\n");
+}
+
 /**
  * One Markdown document as reader HTML: frontmatter bar, Shiki code blocks,
  * bounded images, `[[wikilinks]]` and links routed to the callbacks. The
@@ -354,7 +375,31 @@ export interface MarkdownArticleProps {
 export function MarkdownArticle({ content, localMedia, idPrefix = "", onWikiLink, onOpenExternalURL, onRelativeLink, onAnchor, onImage }: MarkdownArticleProps) {
   const frontmatter = useMemo(() => parseFrontmatter(content), [content]);
   const mediaFrom = localMedia?.rootDir ? localMedia.filePath : undefined;
-  const segments = useMemo(() => renderMarkdownSegments(content, idPrefix, mediaFrom), [content, idPrefix, mediaFrom]);
+  const [expandedContent, setExpandedContent] = useState<string | null>(null);
+  const isLarge = content.length > LARGE_READER_BYTES;
+  const isExpanded = !isLarge || expandedContent === content;
+  useEffect(() => {
+    if (!isLarge) return;
+    setExpandedContent(null);
+    const complete = () => setExpandedContent(content);
+    const idle = (globalThis as typeof globalThis & {
+      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    }).requestIdleCallback;
+    if (idle) {
+      const id = idle(complete, { timeout: 250 });
+      return () => (globalThis as typeof globalThis & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(id);
+    }
+    const id = window.setTimeout(complete, 50);
+    return () => window.clearTimeout(id);
+  }, [content, isLarge]);
+  const renderContent = isExpanded ? content : initialMarkdownContent(content);
+  const segments = useMemo(() => {
+    const start = timings && performance.now();
+    const result = renderMarkdownSegments(renderContent, idPrefix, mediaFrom);
+    timings?.end("markdown.segments", start);
+    return result;
+  }, [renderContent, idPrefix, mediaFrom]);
 
   const handleClick = (e: React.MouseEvent<HTMLElement>) => {
     const targetEl = e.target as HTMLElement;
@@ -411,6 +456,7 @@ export function MarkdownArticle({ content, localMedia, idPrefix = "", onWikiLink
     <article className="markdown-prose" onClick={handleClick} onKeyDown={handleKeyDown}>
       {frontmatter ? <FrontmatterBar frontmatter={frontmatter} /> : null}
       {renderSegments(segments, "seg", localMedia?.rootDir ?? "")}
+      {!isExpanded ? <div className="md-reader-continuation" role="status">继续加载文档…</div> : null}
     </article>
   );
 }

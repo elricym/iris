@@ -13,7 +13,12 @@
     "dev:web": "vite",
     "build:web": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test",
+    "bench:generate": "bun benchmarks/generate.ts",
+    "bench:iris": "bun benchmarks/iris.ts",
+    "bench:desktop": "mkdir -p benchmarks/out && swiftc -O -parse-as-library benchmarks/desktop/Measure.swift -o benchmarks/out/measure && benchmarks/out/measure",
+    "bench:zed": "bun run bench:desktop --app zed",
+    "bench:compare": "bun benchmarks/report.ts"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

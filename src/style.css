@@ -2768,6 +2768,13 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   caret-color: var(--accent);
 }
 
+/* Large readers keep their existing document order while WebKit skips layout
+   for chunks that are well below the viewport. */
+.markdown-prose > .md-html-chunk {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
+}
+
 .markdown-prose h1 {
   font-size: calc(2 * var(--prose-rem));
   font-weight: 700;

@@ -1,3 +1,4 @@
+import { timings } from "../lib/performance";
 import { useEditorLanguage } from "../i18n/editor";
 import { useTypographyRemeasure } from "../lib/typography";
 import { tr, getLocale } from "../i18n";
@@ -347,7 +348,36 @@ function markerWidthEm(font: string, marker: string, tabSize: number): number {
   return w;
 }
 
-function buildLivePreviewDecorations(view: EditorView, contentFont: string): DecorationSet {
+const fenceStateCache = new WeakMap<Text, Map<number, boolean>>();
+
+function fenceStateBefore(doc: Text, firstLine: number, startLine: number): boolean {
+  if (firstLine <= startLine) return false;
+  let checkpoints = fenceStateCache.get(doc);
+  if (!checkpoints) {
+    checkpoints = new Map([[startLine, false]]);
+    fenceStateCache.set(doc, checkpoints);
+  }
+  const stride = 256;
+  const targetCheckpoint = startLine + Math.floor((firstLine - startLine) / stride) * stride;
+  let nearest = startLine;
+  let state = checkpoints.get(startLine) ?? false;
+  for (const [line, value] of checkpoints) {
+    if (line <= targetCheckpoint && line >= nearest) {
+      nearest = line;
+      state = value;
+    }
+  }
+  for (let ln = nearest; ln < firstLine; ln++) {
+    const trimmed = doc.line(ln).text.trimStart();
+    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) state = !state;
+    const next = ln + 1;
+    if (next >= startLine && next % stride === startLine % stride) checkpoints.set(next, state);
+  }
+  return state;
+}
+
+export function buildLivePreviewDecorations(view: Pick<EditorView, "state" | "visibleRanges">, contentFont: string): DecorationSet {
+  const started = timings && performance.now();
   const ranges: Range<Decoration>[] = [];
   const doc = view.state.doc;
   const tabSize = view.state.tabSize;
@@ -369,11 +399,7 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
     const firstLine = Math.max(doc.lineAt(from).number, fmLast + 1);
     const lastLine = doc.lineAt(to).number;
 
-    inFence = false;
-    for (let ln = fmLast + 1; ln < firstLine; ln++) {
-      const t = doc.line(ln).text.trimStart();
-      if (t.startsWith("```") || t.startsWith("~~~")) inFence = !inFence;
-    }
+    inFence = fenceStateBefore(doc, firstLine, fmLast + 1);
 
     for (let ln = firstLine; ln <= lastLine; ln++) {
       const line = doc.line(ln);
@@ -737,7 +763,9 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
     }
   }
 
-  return Decoration.set(ranges, true);
+  const result = Decoration.set(ranges, true);
+  timings?.end("editor.decorations", started);
+  return result;
 }
 
 const livePreviewPlugin = ViewPlugin.fromClass(
@@ -989,6 +1017,9 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
 
       const view = new EditorView({ state, parent });
       viewRef.current = view;
+      // DOM input events only. CodeMirror commands may skip the input event.
+      const onInput = () => timings?.frame("editor.input.frame", performance.now());
+      if (timings) view.contentDOM.addEventListener("input", onInput, true);
       // A format chosen in the reader is the first undoable editor transaction.
       if (start.format) view.dispatch(start.format);
       if (start.span) {
@@ -1003,6 +1034,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
       focusWithoutScroll(view, parent);
 
       return () => {
+        if (timings) view.contentDOM.removeEventListener("input", onInput, true);
         view.destroy();
         viewRef.current = null;
       };

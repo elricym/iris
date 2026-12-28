@@ -189,6 +189,8 @@ bun run typecheck
 bun run build:app
 ```
 
+For macOS loading, rendering and Zed measurements, see the [benchmark guide](./benchmarks/README.md).
+
 See [AGENTS.md](./AGENTS.md) for detailed development and UI review guidelines.
 
 ---
