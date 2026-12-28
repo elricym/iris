@@ -1,3 +1,4 @@
+import { timings } from "../lib/performance";
 import { useEditorLanguage } from "../i18n/editor";
 import { tr, getLocale } from "../i18n";
 import type { MarkdownEditStart } from "../hooks/useMarkdownMode";
@@ -346,7 +347,8 @@ function markerWidthEm(font: string, marker: string, tabSize: number): number {
   return w;
 }
 
-function buildLivePreviewDecorations(view: EditorView, contentFont: string): DecorationSet {
+export function buildLivePreviewDecorations(view: Pick<EditorView, "state" | "visibleRanges">, contentFont: string): DecorationSet {
+  const started = timings && performance.now();
   const ranges: Range<Decoration>[] = [];
   const doc = view.state.doc;
   const tabSize = view.state.tabSize;
@@ -736,7 +738,9 @@ function buildLivePreviewDecorations(view: EditorView, contentFont: string): Dec
     }
   }
 
-  return Decoration.set(ranges, true);
+  const result = Decoration.set(ranges, true);
+  timings?.end("editor.decorations", started);
+  return result;
 }
 
 const livePreviewPlugin = ViewPlugin.fromClass(
@@ -986,6 +990,9 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
 
       const view = new EditorView({ state, parent });
       viewRef.current = view;
+      // DOM input events only. CodeMirror commands may skip the input event.
+      const onInput = () => timings?.frame("editor.input.frame", performance.now());
+      if (timings) view.contentDOM.addEventListener("input", onInput, true);
       // A format chosen in the reader is the first undoable editor transaction.
       if (start.format) view.dispatch(start.format);
       if (start.span) {
@@ -1000,6 +1007,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
       focusWithoutScroll(view, parent);
 
       return () => {
+        if (timings) view.contentDOM.removeEventListener("input", onInput, true);
         view.destroy();
         viewRef.current = null;
       };

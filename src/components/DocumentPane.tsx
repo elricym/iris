@@ -1,3 +1,4 @@
+import { timings } from "../lib/performance";
 import { tr, useLocale } from "../i18n";
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -181,6 +182,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
   const [saves] = useState(() => new SaveQueue());
   const saveTimerRef = useRef<number | null>(null);
   const loadSeqRef = useRef(0);
+  const switchStart = useRef<number | undefined>(undefined);
   const docScrollRef = useRef<DocumentScrollHandle | null>(null);
   const pendingLinkRef = useRef<{ line?: number; fragment?: string } | null>(null);
   const pendingScrollRef = useRef<number | null>(null);
@@ -204,6 +206,14 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
 
   const contentRef = useRef<HTMLDivElement>(null);
   const readingKey = loadedKey === `${rootDir}::${filePath}` ? JSON.stringify([rootDir, filePath]) : "";
+  useLayoutEffect(() => {
+    const start = switchStart.current;
+    switchStart.current = undefined;
+    if (!timings || start === undefined || !readingKey || !visible) return;
+    timings.end("switch.commit", start);
+    return timings.frame("switch.frame", start);
+  }, [readingKey, visible]);
+
   useEffect(() => {
     if (!readingKey) return;
 
@@ -268,8 +278,11 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
       }
       if (saves.dirty) return;
       const seq = ++loadSeqRef.current;
+      const started = timings?.takeSwitch(side, targetRoot, targetPath);
       try {
+        const statStart = timings && performance.now();
         const stat = await AppService.statFile(targetRoot, targetPath);
+        timings?.end("file.stat", statStart);
         const needsUrl =
           stat.kind === "pdf" ||
           stat.kind === "image" ||
@@ -278,11 +291,14 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
 
         const url = needsUrl ? await AppService.getFileURL(targetRoot, targetPath).catch(() => "") : "";
         const readableText = !stat.isBinary || stat.ext === ".svg";
-        const text =
-          readableText && stat.size <= MAX_TEXT_BYTES
-            ? await AppService.readFile(targetRoot, targetPath)
-            : "";
+        let text = "";
+        if (readableText && stat.size <= MAX_TEXT_BYTES) {
+          const readStart = timings && performance.now();
+          text = await AppService.readFile(targetRoot, targetPath);
+          timings?.end("file.read", readStart);
+        }
         if (seq !== loadSeqRef.current || saves.dirty) return;
+        switchStart.current = started;
         setFileStat(stat);
         setFileUrl(url);
         setContent(text);

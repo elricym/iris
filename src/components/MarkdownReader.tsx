@@ -1,3 +1,4 @@
+import { timings } from "../lib/performance";
 import { readerLineTarget, readerPositionTop, readerScrollAnchor } from "../lib/readerNotes";
 import { tr } from "../i18n";
 import { frontmatterPreview, parseFrontmatter, type Frontmatter } from "../lib/frontmatter";
@@ -354,7 +355,12 @@ export interface MarkdownArticleProps {
 export function MarkdownArticle({ content, localMedia, idPrefix = "", onWikiLink, onOpenExternalURL, onRelativeLink, onAnchor, onImage }: MarkdownArticleProps) {
   const frontmatter = useMemo(() => parseFrontmatter(content), [content]);
   const mediaFrom = localMedia?.rootDir ? localMedia.filePath : undefined;
-  const segments = useMemo(() => renderMarkdownSegments(content, idPrefix, mediaFrom), [content, idPrefix, mediaFrom]);
+  const segments = useMemo(() => {
+    const start = timings && performance.now();
+    const result = renderMarkdownSegments(content, idPrefix, mediaFrom);
+    timings?.end("markdown.segments", start);
+    return result;
+  }, [content, idPrefix, mediaFrom]);
 
   const handleClick = (e: React.MouseEvent<HTMLElement>) => {
     const targetEl = e.target as HTMLElement;

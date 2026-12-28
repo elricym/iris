@@ -1,3 +1,4 @@
+import { timings } from "./lib/performance";
 import { tr, useLocale } from "./i18n";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { currentWindow, isMyGo, onFileDrop } from "mygo-runtime";
@@ -869,7 +870,9 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       const seq = ++treeSeq.current;
       const isCurrent = () => seq === treeSeq.current && rootDir === activeRootDirRef.current;
       try {
+        const started = timings && performance.now();
         const list = (await AppService.listFiles(rootDir)) ?? [];
+        timings?.end("tree.list", started);
         if (!isCurrent()) return;
         setTree({ root: rootDir, nodes: list });
         const fallback = findFirstMarkdown(list);
@@ -984,7 +987,9 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         }
         return;
       }
+      const started = timings && performance.now();
       if (!(await (getPaneRef(targetSide)?.flushSave() ?? Promise.resolve(true)))) return;
+      if (started !== undefined) timings?.beginSwitch(targetSide, activeRootDirRef.current, relPath, started);
       schedulePaneLink(targetSide, linkTarget);
       setSplitState((prev) => selectFileInActivePane(prev, relPath));
     },
