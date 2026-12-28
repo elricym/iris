@@ -252,6 +252,7 @@ func BuildIngestPrompt(in IngestPromptInput) string {
 
 // Runner manages running local Agent CLIs (agy, claude, codex, gemini) with cancellation.
 type Runner struct {
+	jobs     sync.WaitGroup
 	mu       sync.Mutex
 	cancels  map[string]context.CancelFunc
 	workDirs map[string]string
@@ -263,6 +264,17 @@ func NewRunner() *Runner {
 		cancels:  make(map[string]context.CancelFunc),
 		workDirs: make(map[string]string),
 	}
+}
+
+// Shutdown cancels and waits for child groups after the host stops accepting
+// requests. In particular a stopped inbox run must get to finalize its batch.
+func (r *Runner) Shutdown() {
+	r.mu.Lock()
+	for _, cancel := range r.cancels {
+		cancel()
+	}
+	r.mu.Unlock()
+	r.jobs.Wait()
 }
 
 // ActiveCount returns the number of currently running Agent CLI processes.
@@ -503,7 +515,9 @@ func (r *Runner) startCommand(taskID, mode, runnerName, workDir string, args []s
 		Timestamp: time.Now().Format(time.RFC3339),
 	})
 
+	r.jobs.Add(1)
 	go func() {
+		defer r.jobs.Done()
 		defer func() {
 			cancel()
 			r.mu.Lock()

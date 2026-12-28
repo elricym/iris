@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/url"
 	"os"
 	"os/exec"
@@ -15,13 +14,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/egoist/mygo"
 	"iris/internal/agent"
 	"iris/internal/assetserver"
 	"iris/internal/datasource"
 	"iris/internal/datasource/gdrive"
 	"iris/internal/datasource/notion"
-	"iris/internal/fileassoc"
 	"iris/internal/gdriveimport"
 	"iris/internal/gitcli"
 	"iris/internal/i18n"
@@ -29,24 +26,6 @@ import (
 	"iris/internal/updater"
 	"iris/internal/workspace"
 )
-
-// AgentLog streams stdout/stderr chunks and lifecycle status from a local Agent CLI merge run.
-var AgentLog = mygo.NewEvent[agent.LogEvent]("agent:log")
-
-// UpdateState streams auto-updater lifecycle transitions and download progress to the frontend.
-var UpdateState = mygo.NewEvent[updater.State]("update:state")
-
-// FileOpened delivers a local file path opened via macOS Finder, Dock drop, or CLI launch.
-var FileOpened = mygo.NewEvent[string]("file:opened")
-
-// NotionSync streams Notion sidebar sync transitions and cache updates (with the resulting state).
-var NotionSync = mygo.NewEvent[datasource.NotionSyncEvent]("notion:sync")
-
-// GDriveSync streams Google Drive sidebar sync transitions and cache updates (with the resulting state).
-var GDriveSync = mygo.NewEvent[datasource.GDriveSyncEvent]("gdrive:sync")
-
-// DefaultAppChanged notifies the frontend when macOS default Markdown app status changes from the native menu.
-var DefaultAppChanged = mygo.NewEvent[fileassoc.DefaultAppChangeEvent]("default-app:changed")
 
 // AppService exposes repository, worktree task, file, and Agent merge operations to the frontend.
 type AppService struct {
@@ -69,8 +48,7 @@ type AppService struct {
 	assetMu sync.RWMutex
 	assets  *assetserver.Server
 
-	winMu sync.RWMutex
-	win   *mygo.Window
+	host desktopHost
 
 	openFileMu       sync.Mutex
 	frontendReady    bool
@@ -78,7 +56,11 @@ type AppService struct {
 }
 
 func newAppService() (*AppService, error) {
-	wm, err := workspace.NewManager("")
+	return newAppServiceAt("")
+}
+
+func newAppServiceAt(stateDir string) (*AppService, error) {
+	wm, err := workspace.NewManager(stateDir)
 	if err != nil {
 		return nil, err
 	}
@@ -91,16 +73,8 @@ func newAppService() (*AppService, error) {
 	}
 	svc.sources, svc.notion, svc.gdriveProvider, svc.gdrive, err = newSourceManager(
 		appCtx,
-		func(ev datasource.NotionSyncEvent) {
-			if win := svc.getWindow(); win != nil {
-				_ = NotionSync.Emit(win, ev)
-			}
-		},
-		func(ev datasource.GDriveSyncEvent) {
-			if win := svc.getWindow(); win != nil {
-				_ = GDriveSync.Emit(win, ev)
-			}
-		},
+		svc.emitNotionSync,
+		svc.emitGDriveSync,
 		func(rootDir, relPath string) (string, error) {
 			srv, err := svc.ensureAssetServer()
 			if err != nil {
@@ -122,11 +96,7 @@ func newAppService() (*AppService, error) {
 		return nil, err
 	}
 	svc.upd = updater.NewManager(updater.Options{
-		OnChange: func(st updater.State) {
-			if win := svc.getWindow(); win != nil {
-				_ = UpdateState.Emit(win, st)
-			}
-		},
+		OnChange: svc.emitUpdateState,
 	})
 	return svc, nil
 }
@@ -195,18 +165,6 @@ func (s *AppService) shutdown() {
 	}
 }
 
-func (s *AppService) setWindow(w *mygo.Window) {
-	s.winMu.Lock()
-	s.win = w
-	s.winMu.Unlock()
-}
-
-func (s *AppService) getWindow() *mygo.Window {
-	s.winMu.RLock()
-	defer s.winMu.RUnlock()
-	return s.win
-}
-
 func (s *AppService) ensureAssetServer() (*assetserver.Server, error) {
 	s.assetMu.RLock()
 	srv := s.assets
@@ -237,20 +195,6 @@ func (s *AppService) CheckEnv() gitcli.EnvStatus {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
 	return gitcli.CheckEnv(ctx)
-}
-
-// PickRepoFolder opens a native directory picker dialog and returns the selected path (or empty string if cancelled).
-func (s *AppService) PickRepoFolder() (string, error) {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Parent:      s.getWindow(),
-		Title:       i18n.T("选择知识库文件夹"),
-		ButtonLabel: i18n.T("打开文件夹"),
-		Directory:   true,
-	})
-	if err != nil || len(paths) == 0 {
-		return "", err
-	}
-	return paths[0], nil
 }
 
 // OpenRepo opens any local folder (Git repository or plain directory).
@@ -316,7 +260,7 @@ func (s *AppService) OpenFileExternal(rootDir, relPath string) error {
 	if err != nil {
 		return err
 	}
-	return mygo.Shell.OpenPath(full)
+	return openPath(full)
 }
 
 // WriteFile saves changes to relPath inside an active task worktree.
@@ -631,11 +575,7 @@ func (s *AppService) RunMergeAgent(taskID, runnerName, workDir, prompt string) e
 			return agent.VerifyResult{OK: res.Merged, Message: res.Message}
 		}
 	}
-	return s.runner.StartWithOptions(taskID, "merge", runnerName, workDir, prompt, opts, func(ev agent.LogEvent) {
-		if win := s.getWindow(); win != nil {
-			_ = AgentLog.Emit(win, ev)
-		}
-	})
+	return s.runner.StartWithOptions(taskID, "merge", runnerName, workDir, prompt, opts, s.emitAgentLog)
 }
 
 // RunEditAgent launches a local AI Agent CLI (e.g. agy, claude, codex) to edit files inside a Task worktree or main branch.
@@ -668,11 +608,7 @@ func (s *AppService) runEditAgent(taskID, runnerName, workDir, taskTitle, active
 		IsMainBranch: taskID == "__main__",
 		FocusFiles:   focusFiles,
 	})
-	return s.runner.Start(taskID, "edit", runnerName, workDir, prompt, func(ev agent.LogEvent) {
-		if win := s.getWindow(); win != nil {
-			_ = AgentLog.Emit(win, ev)
-		}
-	})
+	return s.runner.Start(taskID, "edit", runnerName, workDir, prompt, s.emitAgentLog)
 }
 
 // IngestResult is returned by IngestToProject once the inbox agent has started.
@@ -749,9 +685,7 @@ func (s *AppService) IngestToProject(repoPath, runnerName string, input workspac
 			apply()
 			ev.Chunk += fmt.Sprintf(i18n.T("暂存文件已保留在 %s/ 目录中。\n"), workspace.InboxFallbackDir)
 		}
-		if win := s.getWindow(); win != nil {
-			_ = AgentLog.Emit(win, ev)
-		}
+		s.emitAgentLog(ev)
 	}
 	if err := s.runner.StartWithOptions(task.ID, "edit", runnerName, task.WorktreePath, prompt, opts, emit); err != nil {
 		dctx, dcancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -859,11 +793,7 @@ func (s *AppService) ResumeAgentSession(sessionKey, agentName, sessionID, workDi
 	if sessionID == "" {
 		return errors.New(i18n.T("缺少会话 ID"))
 	}
-	return s.runner.ResumeSession(sessionKey, agentName, sessionID, workDir, message, func(ev agent.LogEvent) {
-		if win := s.getWindow(); win != nil {
-			_ = AgentLog.Emit(win, ev)
-		}
-	})
+	return s.runner.ResumeSession(sessionKey, agentName, sessionID, workDir, message, s.emitAgentLog)
 }
 
 // ResumeAgentSessionWithFocus is ResumeAgentSession for a follow-up sent while
@@ -1180,11 +1110,6 @@ func (s gdriveImportSource) Fetch(ctx context.Context, id string) (gdriveimport.
 	return out, nil
 }
 
-// CopyText copies text to the native system clipboard.
-func (s *AppService) CopyText(text string) {
-	mygo.Clipboard.WriteText(text)
-}
-
 // OpenExternalURL opens a URL (e.g. a link in Markdown or a GitHub PR) in Google Chrome on macOS
 // (falling back to the system default browser if Chrome is unavailable).
 func (s *AppService) OpenExternalURL(rawURL string) error {
@@ -1250,7 +1175,7 @@ func openExternalURL(rawURL string) error {
 			return nil
 		}
 	}
-	return mygo.Shell.OpenExternal(target)
+	return openURL(target)
 }
 
 func shouldInterceptNavigation(rawURL string, userInitiated, isDev bool) (string, bool) {
@@ -1265,11 +1190,6 @@ func shouldInterceptNavigation(rawURL string, userInitiated, isDev bool) (string
 		return "", false
 	}
 	return u.String(), true
-}
-
-// RevealInFinder reveals a file or worktree directory in Finder / file explorer.
-func (s *AppService) RevealInFinder(path string) {
-	mygo.Shell.ShowItemInFolder(path)
 }
 
 // GetUpdateState returns the latest snapshot of the in-app updater state.
@@ -1310,34 +1230,6 @@ func (s *AppService) RelaunchToUpdate() error {
 		return errors.New(i18n.T("更新模块未初始化"))
 	}
 	return s.upd.Relaunch()
-}
-
-// GetDefaultMarkdownAppStatus reports whether Iris is the current macOS default app for Markdown files.
-func (s *AppService) GetDefaultMarkdownAppStatus() fileassoc.DefaultAppStatus {
-	return fileassoc.GetMarkdownDefaultStatus()
-}
-
-// SetDefaultMarkdownApp sets Iris as the macOS default application for Markdown files
-// (at most one confirmation dialog; other declared types rely on Info.plist Owner rank).
-func (s *AppService) SetDefaultMarkdownApp() (fileassoc.DefaultAppStatus, error) {
-	st, err := fileassoc.SetDefaultMarkdownApp()
-	if err == nil {
-		if win := s.getWindow(); win != nil {
-			_ = DefaultAppChanged.Emit(win, fileassoc.DefaultAppChangeEvent{Status: st})
-		}
-	}
-	return st, err
-}
-
-// RestoreDefaultMarkdownApp restores the previous macOS default application for Markdown files.
-func (s *AppService) RestoreDefaultMarkdownApp() (fileassoc.DefaultAppStatus, error) {
-	st, err := fileassoc.RestoreDefaultMarkdownApp()
-	if err == nil {
-		if win := s.getWindow(); win != nil {
-			_ = DefaultAppChanged.Emit(win, fileassoc.DefaultAppChangeEvent{Status: st})
-		}
-	}
-	return st, err
 }
 
 // TakePendingOpenFiles marks the frontend ready for file:opened events and drains any files queued at cold launch.
@@ -1382,211 +1274,10 @@ func (s *AppService) queueOpenFile(rawPath string) (string, bool) {
 	return cleaned, false
 }
 
-func (s *AppService) handleOpenFile(rawPath string) {
-	cleaned, emitNow := s.queueOpenFile(rawPath)
-	if cleaned == "" {
-		return
-	}
-	if mygo.App.IsReady() {
-		_ = mygo.App.AddRecentDocument(cleaned)
-	}
-	win := s.getWindow()
-	if win != nil {
-		win.Show()
-		mygo.App.Focus()
-	}
-	if !emitNow {
-		return
-	}
-	if win != nil {
-		if err := FileOpened.Emit(win, cleaned); err == nil {
-			return
-		}
-	}
-	// If the window wasn't ready yet, re-queue so TakePendingOpenFiles can pick it up.
-	s.openFileMu.Lock()
-	s.frontendReady = false
-	s.pendingOpenFiles = append(s.pendingOpenFiles, cleaned)
-	s.openFileMu.Unlock()
-}
-
-func main() {
-	svc, err := newAppService()
-	if err != nil {
-		log.Fatal(err)
-	}
-	mygo.Bind(svc)
-	// Users with a traditional Chinese system locale fall back to the simplified catalog.
-	mygo.App.SetLanguages("en", "zh-CN", "zh-Hant")
-	mygo.App.OnLocaleChanged(svc.applyLocale)
-
-	// Register before App.Run so files opened on cold start (Finder double-click / Dock drop / CLI) are captured.
-	mygo.App.OnOpenFile(func(path string) {
-		svc.handleOpenFile(path)
-	})
-
-	var quitting atomic.Bool
-
-	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
-		quitting.Store(true)
-	})
-	mygo.App.OnQuitCanceled(func() {
-		quitting.Store(false)
-	})
-	mygo.App.OnQuit(func() {
-		svc.shutdown()
-	})
-	if runtime.GOOS == "darwin" {
-		// Keep the macOS app alive in the Dock when all windows are closed; only Cmd+Q quits.
-		mygo.App.OnWindowAllClosed(func() {})
-	}
-	mygo.App.WhenReady(func() {
-		svc.applyLocale(mygo.App.Locale())
-		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:                "Iris",
-			Width:                1280,
-			Height:               820,
-			MinWidth:             820,
-			MinHeight:            540,
-			BackgroundColor:      "light-dark(#faf8fc, #14121a)",
-			TitleBarStyle:        mygo.TitleBarHiddenInset,
-			TrafficLightPosition: &mygo.Point{X: 16, Y: 16},
-			StateKey:             "main",
-			URL:                  "/",
-		})
-		svc.setWindow(win)
-		svc.startBackgroundUpdates()
-
-		// Keep the main WebView anchored on the Iris UI and open external links directly in Chrome.
-		win.Page().SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
-			if req.UserInitiated {
-				if u, err := parseExternalURL(req.URL); err == nil {
-					go func(target string) {
-						_ = svc.OpenExternalURL(target)
-					}(u.String())
-				}
-			}
-			return nil
-		})
-		win.Page().OnWillNavigate(func(e *mygo.NavigateEvent) {
-			if target, ok := shouldInterceptNavigation(e.URL, e.UserInitiated, mygo.IsDev()); ok {
-				e.PreventDefault()
-				go func(u string) {
-					_ = svc.OpenExternalURL(u)
-				}(target)
-			}
-		})
-
-		if runtime.GOOS == "darwin" {
-			win.OnClose(func(e *mygo.CloseEvent) {
-				if !quitting.Load() {
-					e.PreventDefault()
-					win.Hide()
-				}
-			})
-			mygo.App.OnActivate(func(hasVisibleWindows bool) {
-				if !hasVisibleWindows {
-					win.Show()
-				}
-			})
-		}
-	})
-
-	if err := mygo.App.Run(); err != nil {
-		log.Fatal(err)
-	}
-}
-
 func (s *AppService) ReadAnnotations(root, path string) ([]workspace.Annotation, error) {
 	return s.wm.ReadAnnotations(root, path)
 }
 
 func (s *AppService) SaveAnnotations(root, path string, notes []workspace.Annotation) error {
 	return s.wm.SaveAnnotations(root, path, notes)
-}
-
-// SetLocale keeps MyGo's menus and the WebView on the same language.
-func (svc *AppService) SetLocale(language string) {
-	switch language {
-	case "auto":
-		language = ""
-	case "en", "zh-CN":
-	default:
-		return
-	}
-	if mygo.App.ChosenLocale() != language {
-		mygo.App.SetLocale(language)
-	}
-}
-
-func (svc *AppService) applyLocale(locale string) {
-	i18n.SetLocale(locale)
-	if runtime.GOOS == "darwin" {
-		svc.installMenu()
-	}
-}
-
-func (svc *AppService) installMenu() {
-	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
-		{
-			Label: "Iris",
-			Submenu: []*mygo.MenuItem{
-				{Role: mygo.RoleAbout},
-				{
-					Label: i18n.T("检查更新…"),
-					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-						if win := svc.getWindow(); win != nil {
-							win.Show()
-						}
-						mygo.App.Focus()
-						go func() {
-							_ = svc.CheckForUpdates(true)
-						}()
-					},
-				},
-				{
-					Label: i18n.T("将 Iris 设为默认应用"),
-					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-						if win := svc.getWindow(); win != nil {
-							win.Show()
-						}
-						mygo.App.Focus()
-						go func() {
-							cur := fileassoc.GetMarkdownDefaultStatus()
-							var (
-								st  fileassoc.DefaultAppStatus
-								err error
-								msg string
-							)
-							if cur.IsDefault {
-								st, err = fileassoc.RestoreDefaultMarkdownApp()
-								msg = i18n.T("已恢复原有的默认应用设置")
-							} else {
-								st, err = fileassoc.SetDefaultMarkdownApp()
-								msg = i18n.T("已将 Iris 设为默认应用")
-							}
-							ev := fileassoc.DefaultAppChangeEvent{Status: st}
-							if err != nil {
-								ev.Error = err.Error()
-							} else {
-								ev.Message = msg
-							}
-							if win := svc.getWindow(); win != nil {
-								_ = DefaultAppChanged.Emit(win, ev)
-							}
-						}()
-					},
-				},
-				mygo.Separator(),
-				{Role: mygo.RoleHide},
-				{Role: mygo.RoleHideOthers},
-				{Role: mygo.RoleUnhide},
-				mygo.Separator(),
-				{Role: mygo.RoleQuit},
-			},
-		},
-		{Role: mygo.RoleEditMenu},
-		{Role: mygo.RoleViewMenu},
-		{Role: mygo.RoleWindowMenu},
-	}))
 }
