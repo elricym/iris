@@ -55,8 +55,9 @@ jobs:
 
   nsh:
     name: NSH desktop experiment
-    # Exercise AppKit on a stable Apple Silicon image close to the macOS 14 minimum.
-    runs-on: macos-15
+    # Exercise AppKit on the Intel pool and cross-package the Apple Silicon
+    # app separately. Both the runner and its Go service must match the CPU.
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -78,3 +79,5 @@ jobs:
       - run: bun run check:nsh
       - run: bun run build:nsh
       - run: bun run test:nsh
+      - name: Package and verify both arm64 executables
+        run: bun run build:nsh:arm64

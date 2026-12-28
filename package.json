@@ -11,6 +11,7 @@
     "build": "bash scripts/nsh.sh build",
     "build:app": "bash scripts/nsh.sh build",
     "build:nsh": "bash scripts/nsh.sh build",
+    "build:nsh:arm64": "bash scripts/nsh.sh arm64",
     "build:nsh:lto": "bash scripts/nsh.sh lto",
     "start:nsh": "bash scripts/nsh.sh launch",
     "check:nsh": "bash scripts/nsh.sh check",

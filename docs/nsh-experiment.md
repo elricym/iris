@@ -49,13 +49,14 @@ bun run build:app
 open "build/nsh/Iris NSH.app"
 ```
 
-首次运行会检查 [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1)。如果本机没有对应 CLI，构建脚本将官方 arm64 发行包下载到 `build/tools`，按固定 SHA-256 校验。CLI 首次检查和打包可能额外下载 TypeScript 和链接器。构建结果为本机 ad hoc 签名，未经公证。双击打开时无需 Go、Bun、NSH 或本地开发服务器。进行版本控制和调用 Agent 时仍需相应命令行工具。
+首次运行会检查 [NSH 0.11.1](https://github.com/longbridge/nsh/releases/tag/v0.11.1)。如果本机没有对应 CLI，构建脚本将官方对应架构的发行包下载到 `build/tools`，按固定 SHA-256 校验。CLI 首次检查和打包可能额外下载 TypeScript 和链接器。构建结果为本机 ad hoc 签名，未经公证。双击打开时无需 Go、Bun、NSH 或本地开发服务器。进行版本控制和调用 Agent 时仍需相应命令行工具。
 
 | 命令 | 用途 |
 | --- | --- |
 | `bun run dev` | 用 AppKit 开发宿主启动，TSX 热更新。改动 Go 代码后重启 |
 | `bun run check:nsh` | 生成 NSH 类型并用 TypeScript 检查原生端 |
 | `bun run test:nsh` | 使用临时 HOME、真实 AppKit 和 Go 服务运行本地测试 |
+| `bun run build:nsh:arm64` | 在 Mac 上生成 `build/nsh-arm64/Iris NSH.app`，验证主程序和 Go 服务的 arm64 架构与应用签名。Intel 主机使用完整的预编译 arm64 运行时 |
 | `bun run build:nsh:lto` | 让 Cargo 编译使用到的运行时代码，生成 `build/nsh-lto/Iris NSH.app`。需要 Rust 1.97+。若 CLI 输出回退到预编译运行时，请检查 Rust 构建日志 |
 | `bun run build:mygo:app` | 生成原有 `build/darwin-arm64/Iris.app` |
 | `bun run bench:nsh` | 在临时目录重新构建两版，输出 HTML、CSV 和原始 JSONL |
@@ -85,4 +86,4 @@ open "build/nsh/Iris NSH.app"
 | 可用性 | 原生测试覆盖宽窄窗口、侧栏避让、标签切换、键盘搜索、浅色深色、中英文和弹窗退出。锁屏时 AppKit 截图来自进程内绘制，不能证明 WindowServer 已显示 |
 | 差异 | Markdown 编辑采用源码和可选并排预览。原有 CodeMirror 行内装饰、全部选择工具、跨段落批注和所有桌面拖放细节没有逐项复刻。单文档文本上限 8 MiB，连续阅读每篇文本上限 1 MiB。媒体编解码器、完整输入法、辅助技术、带复杂 HTML 的预览仍需人工验证 |
 
-本次只评估现有 Apple Silicon 桌面目标。iOS、Android、Windows、Linux 和浏览器不在验证结果内。
+性能对比和交付包面向 Apple Silicon。GitHub 的 arm64 队列连续三次在分配机器前取消，故 PR 改在 Intel Mac 上运行 AppKit 测试，同时交叉打包和验签 arm64 双可执行文件。本机另外通过 Rosetta 验证 x86_64 测试宿主，未将转译数据混入性能对比。iOS、Android、Windows、Linux 和 NSH 的 Web 目标未验证。
