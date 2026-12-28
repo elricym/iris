@@ -76,8 +76,8 @@ case "$command" in
     "$NSH_BIN" package nsh --target macos --arch "$target" --sign - -o "$output"
     app="$output/Iris NSH.app"
     codesign --verify --deep --strict "$app"
-    lipo -verify_arch "$target" "$app/Contents/MacOS/IrisNSH"
-    lipo -verify_arch "$target" "$app/Contents/Resources/nsh/assets/iris-service"
+    lipo "$app/Contents/MacOS/IrisNSH" -verify_arch "$target"
+    lipo "$app/Contents/Resources/nsh/assets/iris-service" -verify_arch "$target"
     if [[ "$command" == launch ]]; then open "$app"; fi
     ;;
   bench) export NSH_BIN; exec bun benchmarks/nsh/prepare.ts "$@" ;;
