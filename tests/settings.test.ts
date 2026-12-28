@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_SETTINGS, parseSettings, resolveTheme } from "../src/lib/settings";
+import { CODE_SIZE_RANGE, DEFAULT_SETTINGS, PROSE_SIZE_RANGE, parseSettings, resolveTheme, stepSize } from "../src/lib/settings";
 
 describe("parseSettings", () => {
   test("missing or corrupt values fall back to defaults", () => {
@@ -9,13 +9,38 @@ describe("parseSettings", () => {
   });
 
   test("keeps known values", () => {
-    expect(parseSettings('{"theme":"dark","proseSize":"large","proseWidth":"wide"}')).toEqual({
+    expect(parseSettings('{"theme":"dark","proseSize":18,"codeSize":15,"proseWidth":"wide"}')).toEqual({
       language: "auto",
       theme: "dark",
       themeStyle: "default",
-      proseSize: "large",
+      proseSize: 18,
+      codeSize: 15,
       proseWidth: "wide",
     });
+  });
+
+  test("the former three text sizes keep their px value", () => {
+    expect(parseSettings('{"proseSize":"small"}').proseSize).toBe(14.5);
+    expect(parseSettings('{"proseSize":"standard"}').proseSize).toBe(15.5);
+    expect(parseSettings('{"proseSize":"large"}').proseSize).toBe(17);
+  });
+
+  test("sizes stay within their range, and anything but a number is the default", () => {
+    expect(parseSettings('{"proseSize":400,"codeSize":-3}')).toEqual({
+      ...DEFAULT_SETTINGS,
+      proseSize: PROSE_SIZE_RANGE.max,
+      codeSize: CODE_SIZE_RANGE.min,
+    });
+    expect(parseSettings('{"proseSize":null,"codeSize":"13"}')).toEqual(DEFAULT_SETTINGS);
+    expect(parseSettings('{"proseSize":"constructor"}')).toEqual(DEFAULT_SETTINGS);
+  });
+
+  test("steps by whole px and stops at the ends", () => {
+    expect(stepSize(15.5, 1, PROSE_SIZE_RANGE)).toBe(16);
+    expect(stepSize(15.5, -1, PROSE_SIZE_RANGE)).toBe(15);
+    expect(stepSize(16, 1, PROSE_SIZE_RANGE)).toBe(17);
+    expect(stepSize(24, 1, PROSE_SIZE_RANGE)).toBe(24);
+    expect(stepSize(10, -1, CODE_SIZE_RANGE)).toBe(10);
   });
 
   test("keeps the minimal interface style", () => {

@@ -1,4 +1,5 @@
 import { useEditorLanguage } from "../i18n/editor";
+import { useTypographyRemeasure } from "../lib/typography";
 import { tr, getLocale } from "../i18n";
 import type { MarkdownEditStart } from "../hooks/useMarkdownMode";
 import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
@@ -805,6 +806,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
     const hostRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
     const language = useEditorLanguage(viewRef);
+    const typography = useTypographyRemeasure(viewRef);
     const onChangeRef = useRef(onChange);
     const onSaveRef = useRef(onSaveNow);
     const onWikiLinkRef = useRef(onWikiLink);
@@ -955,6 +957,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
         selection: start.span ? { anchor: start.span.from, head: start.span.to } : { anchor: cursor },
         extensions: [
           language,
+          typography,
           history(),
           saveKeymap,
           keymap.of([...defaultKeymap, ...historyKeymap, ...editorSearchKeymap, indentWithTab]),
