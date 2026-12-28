@@ -6,11 +6,11 @@
 
 <p align="center">
   <b>支持多人和多个 AI Agent 并行协作的桌面文档工作区。</b><br />
-  双击 Markdown 正文即可直接编辑本地主分支，也可以和 AI 在独立草稿中修改，审阅后再合并。
+  点击「编辑」可直接修改本地主分支上的文档，也可以和 AI 在独立草稿中修改，审阅后再合并。
 </p>
 
 <p align="center">
-  macOS（Apple Silicon）· 纯 Go 零 CGO + 系统原生 WebView · React 19 · CodeMirror 6 · MIT
+  macOS（Apple Silicon）· Native Shell 0.11.1 · AppKit · Go · MIT
 </p>
 
 <p align="center">
@@ -18,6 +18,8 @@
 </p>
 
 ---
+
+**NSH 实验分支**　用 `bun run build:app` 在本机生成 `build/nsh/Iris NSH.app`。原生界面、兼容范围和指标见[迁移报告](docs/nsh-experiment.md)。下面的发布下载和原有演示仍指向 MyGo 正式版。
 
 > 在 **应用设置 → 语言** 中选择「跟随系统」「简体中文」或「English」。默认跟随系统，中文环境使用简体中文，其他环境使用英文。设置保存在本机，切换后新生成的 Agent 指令也会使用所选语言。已有文档和历史对话保持原样。
 
@@ -27,7 +29,7 @@ Iris 用于管理本地文档和 Git 知识库。日常修订可直接保存至�
 
 | 使用场景 | 操作方式 |
 | --- | --- |
-| 修订文档 | 双击 Markdown 正文开始编辑。变更自动保存至本地，提交和推送由用户控制。 |
+| 修订文档 | 点击「编辑」开始修改 Markdown。变更自动保存至本地，提交和推送由用户控制。 |
 | 独立起草 | 选择「新建草稿」。Iris 创建独立分支和工作树，正式版保持不变。 |
 | 多个 Agent 并行编辑 | 在「草稿总览」中查看各草稿的变更、对话、审核和合并状态。 |
 | 整理外部资料 | 选择「导入资料」，添加文件、链接或文本。Agent 将整理结果保存至新草稿。 |
@@ -169,8 +171,13 @@ flowchart LR
 # 安装前端依赖
 bun install
 
-# 完整桌面端热重载开发（MyGo + Vite）
+# macOS 14+ 原生 AppKit 开发，首次运行会下载并校验固定版本的 NSH
 bun run dev
+bun run check:nsh
+bun run test:nsh
+
+# 运行原版 MyGo + Vite
+bun run dev:mygo
 
 # 仅启动前端（http://localhost:5173），自动注入开发态 Mock：
 # 示例知识库、草稿、外部 Agent 与流式日志，用于浏览器界面调试
@@ -187,6 +194,8 @@ bun run typecheck
 
 # 打包 macOS .app（跳过 DMG）
 bun run build:app
+bun run build:mygo:app
+bun run bench:nsh
 ```
 
 macOS 加载、渲染和 Zed 对比测试见[性能基准指南](./benchmarks/README.md)。

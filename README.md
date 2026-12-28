@@ -6,11 +6,11 @@
 
 <p align="center">
   <b>A desktop workspace for collaborative writing with multiple AI agents.</b><br />
-  Double-click Markdown text to edit the local main branch directly, or work with AI in an isolated draft and review before merging.
+  Choose Edit to change a document on the local main branch, or work with AI in an isolated draft and review before merging.
 </p>
 
 <p align="center">
-  macOS (Apple Silicon) · Pure Go, zero CGO + native system WebView · React 19 · CodeMirror 6 · MIT
+  macOS (Apple Silicon) · Native Shell 0.11.1 · AppKit · Go · MIT
 </p>
 
 <p align="center">
@@ -18,6 +18,8 @@
 </p>
 
 ---
+
+**NSH experiment**   Run `bun run build:app` to create `build/nsh/Iris NSH.app`. See the [migration report](docs/nsh-experiment.md) for coverage and measurements. Published downloads and earlier demos below still refer to the MyGo release.
 
 ## Overview
 
@@ -169,8 +171,13 @@ Download the latest `iris-<version>-arm64.dmg` from [GitHub Releases](https://gi
 # Install frontend dependencies
 bun install
 
-# Full desktop dev mode with hot reload (MyGo + Vite)
+# Native AppKit dev mode on macOS 14+. First use downloads and verifies NSH.
 bun run dev
+bun run check:nsh
+bun run test:nsh
+
+# Original MyGo + Vite frontend
+bun run dev:mygo
 
 # Frontend only (http://localhost:5173), with a dev-only mock that injects
 # a sample knowledge base, drafts, outside agents and streaming logs for UI work in the browser
@@ -187,6 +194,8 @@ bun run typecheck
 
 # Build the macOS .app (skips the DMG, fast)
 bun run build:app
+bun run build:mygo:app
+bun run bench:nsh
 ```
 
 For macOS loading, rendering and Zed measurements, see the [benchmark guide](./benchmarks/README.md).
