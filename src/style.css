@@ -252,6 +252,13 @@
     --find-current-text: light-dark(var(--find-current-text-light), var(--find-current-text-dark));
   }
 
+  /* Text sizes from 显示设置, set by src/lib/typography.ts. --prose-rem is the
+     unit for everything that grows with body text: 14px at the default size. */
+  --prose-size: 15.5px;
+  --prose-scale: 1;
+  --prose-rem: calc(14px * var(--prose-scale));
+  --code-size: 13px;
+
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
@@ -2748,66 +2755,66 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .document-measure {
-  /* --prose-* come from 显示设置 (src/lib/settings.ts) */
-  max-width: var(--prose-measure, 72ch);
+  /* ch is the interface font's here, so the column follows the text size by scale. */
+  max-width: calc(var(--prose-measure, 72ch) * var(--prose-scale));
   margin: 0 auto;
 }
 
 /* Editorial Markdown Reading Typography */
 .markdown-prose {
-  font-size: var(--prose-size, 15.5px);
+  font-size: var(--prose-size);
   line-height: 1.78;
   color: var(--text-primary);
   caret-color: var(--accent);
 }
 
 .markdown-prose h1 {
-  font-size: 2rem;
+  font-size: calc(2 * var(--prose-rem));
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.25;
-  margin: 0 0 1rem;
-  padding-bottom: 0.45rem;
+  margin: 0 0 calc(1 * var(--prose-rem));
+  padding-bottom: calc(0.45 * var(--prose-rem));
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .markdown-prose h2 {
-  font-size: 1.42rem;
+  font-size: calc(1.42 * var(--prose-rem));
   font-weight: 650;
   letter-spacing: -0.02em;
   line-height: 1.32;
-  margin: 2rem 0 0.75rem;
+  margin: calc(2 * var(--prose-rem)) 0 calc(0.75 * var(--prose-rem));
 }
 
 .markdown-prose h3 {
-  font-size: 1.16rem;
+  font-size: calc(1.16 * var(--prose-rem));
   font-weight: 600;
-  margin: 1.5rem 0 0.55rem;
+  margin: calc(1.5 * var(--prose-rem)) 0 calc(0.55 * var(--prose-rem));
 }
 
 .markdown-prose h4 {
-  font-size: 1.02rem;
+  font-size: calc(1.02 * var(--prose-rem));
   font-weight: 600;
-  margin: 1.2rem 0 0.45rem;
+  margin: calc(1.2 * var(--prose-rem)) 0 calc(0.45 * var(--prose-rem));
   color: var(--text-secondary);
 }
 
 .markdown-prose p {
-  margin: 0 0 1.05rem;
+  margin: 0 0 calc(1.05 * var(--prose-rem));
 }
 
 .markdown-prose ul, .markdown-prose ol {
-  margin: 0 0 1.05rem;
-  padding-left: 1.5rem;
+  margin: 0 0 calc(1.05 * var(--prose-rem));
+  padding-left: calc(1.5 * var(--prose-rem));
 }
 
 .markdown-prose li {
-  margin: 0.3rem 0;
+  margin: calc(0.3 * var(--prose-rem)) 0;
 }
 
 .markdown-prose li:has(> input[type="checkbox"]) {
   list-style: none;
-  margin-left: -1.35rem;
+  margin-left: calc(-1.35 * var(--prose-rem));
 }
 
 .markdown-prose li > input[type="checkbox"] {
@@ -2818,8 +2825,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .markdown-prose blockquote {
-  margin: 1.2rem 0;
-  padding: 0.25rem 0 0.25rem 1.1rem;
+  margin: calc(1.2 * var(--prose-rem)) 0;
+  padding: calc(0.25 * var(--prose-rem)) 0 calc(0.25 * var(--prose-rem)) calc(1.1 * var(--prose-rem));
   border-inline-start: 2px solid var(--border-strong);
   color: var(--text-secondary);
 }
@@ -2846,7 +2853,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .markdown-prose pre code {
   background: transparent;
   padding: 0;
-  font-size: 13px;
+  font-size: var(--code-size);
   line-height: 1.65;
   font-size-adjust: from-font;
   font-optical-sizing: auto;
@@ -3061,7 +3068,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   overflow: auto;
   text-align: start;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--code-size);
   line-height: 1.65;
   font-size-adjust: from-font;
   font-optical-sizing: auto;
@@ -4107,8 +4114,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .markdown-prose table {
   width: 100%;
   border-collapse: collapse;
-  margin: 1.2rem 0;
-  font-size: 14px;
+  margin: calc(1.2 * var(--prose-rem)) 0;
+  font-size: var(--prose-rem);
 }
 
 .markdown-prose th, .markdown-prose td {
@@ -4376,7 +4383,7 @@ dialog.image-lightbox {
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: var(--prose-size, 15.5px);
+  font-size: var(--prose-size);
   line-height: 1.78;
 }
 
@@ -4415,7 +4422,7 @@ dialog.image-lightbox {
 }
 
 .cm-lp-h1 {
-  font-size: 1.95rem;
+  font-size: calc(1.95 * var(--prose-rem));
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.3;
@@ -4423,7 +4430,7 @@ dialog.image-lightbox {
 }
 
 .cm-lp-h2 {
-  font-size: 1.42rem;
+  font-size: calc(1.42 * var(--prose-rem));
   font-weight: 650;
   letter-spacing: -0.02em;
   line-height: 1.38;
@@ -4431,29 +4438,29 @@ dialog.image-lightbox {
 }
 
 .cm-lp-h3 {
-  font-size: 1.16rem;
+  font-size: calc(1.16 * var(--prose-rem));
   font-weight: 600;
   line-height: 1.45;
   color: var(--text-primary);
 }
 
 .cm-lp-h4 {
-  font-size: 1.02rem;
+  font-size: calc(1.02 * var(--prose-rem));
   font-weight: 600;
   color: var(--text-secondary);
 }
 
 /* Live Preview spacing matches the reader (.markdown-prose h2–h4 margins); no heading underline */
 .cm-editor-host .cm-line.cm-lp-line-h2 {
-  padding-top: 1.4rem;
+  padding-top: calc(1.4 * var(--prose-rem));
 }
 
 .cm-editor-host .cm-line.cm-lp-line-h3 {
-  padding-top: 1rem;
+  padding-top: calc(1 * var(--prose-rem));
 }
 
 .cm-editor-host .cm-line.cm-lp-line-h4 {
-  padding-top: 0.7rem;
+  padding-top: calc(0.7 * var(--prose-rem));
 }
 
 /* Hanging indent: --lp-indent is the measured marker width, set per line by the editor */
@@ -4497,7 +4504,7 @@ dialog.image-lightbox {
 
 .cm-lp-codeblock {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--code-size);
   line-height: 1.65;
   font-size-adjust: from-font;
   font-optical-sizing: auto;
@@ -5216,7 +5223,7 @@ dialog.image-lightbox {
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--code-size);
   line-height: 1.65;
   font-size-adjust: from-font;
   font-optical-sizing: auto;
@@ -7148,6 +7155,10 @@ dialog:has(> .preferences) {
 .preferences .settings-row:has(.settings-seg) { flex-direction: row; justify-content: space-between; align-items: center; flex-wrap: wrap; }
 .preferences .settings-label, .preferences strong { color: var(--text-primary); font-size: 13px; font-weight: 550; }
 .preferences .settings-seg .seg-btn { padding: 5px 13px; }
+.preferences .settings-stepper .seg-btn { padding: 6px 8px; }
+.settings-stepper .seg-btn:focus-visible { border-color: var(--accent); background-color: var(--accent-soft); }
+.settings-stepper .seg-btn:disabled { opacity: 0.4; cursor: default; }
+.settings-stepper-value { min-width: 56px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-primary); }
 .preferences .settings-switch-text { flex: 1; gap: 5px; }
 .preferences .settings-hint { max-width: none; overflow-wrap: anywhere; font-size: 12px; }
 .preferences .src-dialog-body { gap: 0; }

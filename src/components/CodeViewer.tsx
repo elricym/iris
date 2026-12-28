@@ -1,4 +1,5 @@
 import { useEditorLanguage } from "../i18n/editor";
+import { useTypographyRemeasure } from "../lib/typography";
 import { tr } from "../i18n";
 import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Compartment, EditorState, Transaction, StateEffect, StateField } from "@codemirror/state";
@@ -103,6 +104,7 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const language = useEditorLanguage(viewRef);
+  const typography = useTypographyRemeasure(viewRef);
   const langCompRef = useRef(new Compartment());
   const wrapCompRef = useRef(new Compartment());
   const flashTimerRef = useRef<number | null>(null);
@@ -218,6 +220,7 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
 
     const extensions = [
       language,
+      typography,
       lineNumbers(),
       foldGutter(),
       bracketMatching(),

@@ -161,7 +161,8 @@ import { prStateLabel } from "./lib/labels";
 import { Toaster } from "./components/Toaster";
 import { SettingsPage, SettingsButton, type Section } from "./components/SettingsPage";
 import { activeProviders, pluginKey, providerNames, type Plugins } from "./lib/plugins";
-import { loadSettings, PROSE_SIZE_VALUE, PROSE_WIDTH_VALUE, resolveTheme, saveSettings, type Settings } from "./lib/settings";
+import { loadSettings, resolveTheme, saveSettings, type Settings } from "./lib/settings";
+import { applyTypography } from "./lib/typography";
 import { pushNotice, toNotice, type Notice, type Notify } from "./lib/notify";
 import { updateFollowUp } from "./lib/updateFlow";
 
@@ -590,12 +591,11 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     }
   }, [themeStyle]);
 
-  // Body text size and width from 显示设置, shared by the reader and the editor.
+  // Text sizes and width from 显示设置, shared by the reader and the editors.
+  const { proseSize, codeSize, proseWidth } = settings;
   useEffect(() => {
-    const root = document.documentElement;
-    root.style.setProperty("--prose-size", PROSE_SIZE_VALUE[settings.proseSize]);
-    root.style.setProperty("--prose-measure", PROSE_WIDTH_VALUE[settings.proseWidth]);
-  }, [settings.proseSize, settings.proseWidth]);
+    applyTypography({ proseSize, codeSize, proseWidth });
+  }, [proseSize, codeSize, proseWidth]);
 
   useEffect(() => {
     void AppService.setLocale(settings.language).catch(console.error);

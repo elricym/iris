@@ -2,9 +2,19 @@ import { tr, useLocale } from "../i18n";
 import React, { useEffect, useId } from "react";
 import { providerNames, providerIds, toggleProvider, type Plugins } from "../lib/plugins";
 import { getRunnerIcon } from "../lib/codeIcons";
-import { Palette, Database, Sparkles, Settings2 } from "lucide-react";
+import { Palette, Database, Minus, Plus, RotateCcw, Sparkles, Settings2 } from "lucide-react";
 import type { DefaultAppStatus, ProviderStatus } from "../mygo";
-import type { ProseSize, ProseWidth, Settings, ThemePref, ThemeStyle } from "../lib/settings";
+import {
+  CODE_SIZE_RANGE,
+  DEFAULT_SETTINGS,
+  PROSE_SIZE_RANGE,
+  stepSize,
+  type ProseWidth,
+  type Settings,
+  type SizeRange,
+  type ThemePref,
+  type ThemeStyle,
+} from "../lib/settings";
 import { NativeDialog } from "./NativeDialog";
 
 interface SettingsPageProps {
@@ -88,6 +98,62 @@ function Segmented<T extends string>({
             {o.label}
           </button>
         ))}
+      </div>
+    </div>
+  );
+}
+
+function SizeStepper({
+  label,
+  value,
+  defaultValue,
+  range,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  defaultValue: number;
+  range: SizeRange;
+  onChange: (v: number) => void;
+}) {
+  const labelId = useId();
+  return (
+    <div className="settings-row">
+      <span className="settings-label" id={labelId}>
+        {label}
+      </span>
+      <div className="segmented-control settings-seg settings-stepper" role="group" aria-labelledby={labelId}>
+        <button
+          type="button"
+          className="seg-btn"
+          aria-label={tr("恢复默认字号")}
+          title={tr("恢复默认字号")}
+          disabled={value === defaultValue}
+          onClick={() => onChange(defaultValue)}
+        >
+          <RotateCcw size={13} />
+        </button>
+        <button
+          type="button"
+          className="seg-btn"
+          aria-label={tr("减小字号")}
+          title={tr("减小字号")}
+          disabled={value <= range.min}
+          onClick={() => onChange(stepSize(value, -1, range))}
+        >
+          <Minus size={13} />
+        </button>
+        <output className="settings-stepper-value">{value} px</output>
+        <button
+          type="button"
+          className="seg-btn"
+          aria-label={tr("增大字号")}
+          title={tr("增大字号")}
+          disabled={value >= range.max}
+          onClick={() => onChange(stepSize(value, 1, range))}
+        >
+          <Plus size={13} />
+        </button>
       </div>
     </div>
   );
@@ -237,15 +303,19 @@ export function SettingsPage({
                   { value: "minimal", label: tr("极简") },
                 ]}
               />
-              <Segmented<ProseSize>
+              <SizeStepper
                 label={tr("正文字号")}
                 value={settings.proseSize}
+                defaultValue={DEFAULT_SETTINGS.proseSize}
+                range={PROSE_SIZE_RANGE}
                 onChange={(v) => set("proseSize", v)}
-                options={[
-                  { value: "small", label: tr("小") },
-                  { value: "standard", label: tr("标准") },
-                  { value: "large", label: tr("大") },
-                ]}
+              />
+              <SizeStepper
+                label={tr("代码字号")}
+                value={settings.codeSize}
+                defaultValue={DEFAULT_SETTINGS.codeSize}
+                range={CODE_SIZE_RANGE}
+                onChange={(v) => set("codeSize", v)}
               />
               <Segmented<ProseWidth>
                 label={tr("正文宽度")}
