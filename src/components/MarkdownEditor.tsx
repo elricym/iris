@@ -347,6 +347,34 @@ function markerWidthEm(font: string, marker: string, tabSize: number): number {
   return w;
 }
 
+const fenceStateCache = new WeakMap<Text, Map<number, boolean>>();
+
+function fenceStateBefore(doc: Text, firstLine: number, startLine: number): boolean {
+  if (firstLine <= startLine) return false;
+  let checkpoints = fenceStateCache.get(doc);
+  if (!checkpoints) {
+    checkpoints = new Map([[startLine, false]]);
+    fenceStateCache.set(doc, checkpoints);
+  }
+  const stride = 256;
+  const targetCheckpoint = startLine + Math.floor((firstLine - startLine) / stride) * stride;
+  let nearest = startLine;
+  let state = checkpoints.get(startLine) ?? false;
+  for (const [line, value] of checkpoints) {
+    if (line <= targetCheckpoint && line >= nearest) {
+      nearest = line;
+      state = value;
+    }
+  }
+  for (let ln = nearest; ln < firstLine; ln++) {
+    const trimmed = doc.line(ln).text.trimStart();
+    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) state = !state;
+    const next = ln + 1;
+    if (next >= startLine && next % stride === startLine % stride) checkpoints.set(next, state);
+  }
+  return state;
+}
+
 export function buildLivePreviewDecorations(view: Pick<EditorView, "state" | "visibleRanges">, contentFont: string): DecorationSet {
   const started = timings && performance.now();
   const ranges: Range<Decoration>[] = [];
@@ -370,11 +398,7 @@ export function buildLivePreviewDecorations(view: Pick<EditorView, "state" | "vi
     const firstLine = Math.max(doc.lineAt(from).number, fmLast + 1);
     const lastLine = doc.lineAt(to).number;
 
-    inFence = false;
-    for (let ln = fmLast + 1; ln < firstLine; ln++) {
-      const t = doc.line(ln).text.trimStart();
-      if (t.startsWith("```") || t.startsWith("~~~")) inFence = !inFence;
-    }
+    inFence = fenceStateBefore(doc, firstLine, fmLast + 1);
 
     for (let ln = firstLine; ln <= lastLine; ln++) {
       const line = doc.line(ln);

@@ -204,6 +204,9 @@ function parseTokensToSegments(
     }
 
     htmlBatch.push(token);
+    // Keep large documents in browser-sized chunks. This lets CSS content
+    // visibility skip layout below the viewport while preserving token order.
+    if (htmlBatch.length >= 24) flushBatch();
   }
 
   flushBatch();
