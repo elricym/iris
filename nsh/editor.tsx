@@ -1,6 +1,7 @@
-import { cleanup, computed, effect, Scroll, signal, View, windowSize } from "nsh";
-import { Editor, TextView, type EditorRef, type EditorSelection } from "nsh/base";
-import { measure } from "./reader";
+import { cleanup, computed, effect, List, signal, View, windowSize } from "nsh";
+import { Editor, type EditorRef, type EditorSelection } from "nsh/base";
+import { Article, measure } from "./reader";
+import { markdownParts } from "./markdown";
 import { settings, t } from "./preferences";
 import { Action, Field, Hint, Spacer } from "./ui";
 import { edit, prompt, setTab, split, type Page } from "./workbench";
@@ -171,14 +172,18 @@ export function SourceEditor(p: { page: Page }) {
           onSelectionChange={(e) => selection(e.selections.at(-1))}
         />
         <If when={preview() && !split() && windowSize().width >= 940}>
-          <Scroll class="flex-1 border-l border-border" contentClass="p-5">
-            <TextView
-              markdown={live()}
-              links="report"
-              class="text-foreground"
-              styles={{ root: { fontSize: settings().proseSize } }}
-            />
-          </Scroll>
+          <List
+            class="flex-1 border-l border-border"
+            each={markdownParts(live())}
+            keyExtractor={(part) => String(part.offset)}
+            estimatedItemSize={400}
+          >
+            {(part) => (
+              <View class="px-5 py-3">
+                <Article page={page} part={part()} />
+              </View>
+            )}
+          </List>
         </If>
       </View>
       <View class="h-8 flex-row items-center gap-2 border-t border-border px-3">

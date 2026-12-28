@@ -13,6 +13,10 @@ const check = (ok, message) => {
 
 await app.setViewport(1280, 820);
 await app.waitUntil(() => app.enabled("id:demo"));
+await press("settings");
+await press("lang-en");
+await app.keyboard.press("escape");
+await gone("lang-en");
 await press("demo");
 await wait("edit");
 await wait("file:README.md");
@@ -23,6 +27,9 @@ await app.waitUntil(() => !has("IRIS-NATIVE-EDIT"));
 await press("file:README.md");
 await app.waitUntil(() => has("IRIS-NATIVE-EDIT"));
 await press("edit");
+await app.press("text:Live preview");
+await app.waitUntil(() => app.shows("text:Product roadmap"));
+await app.press("text:Live preview");
 await app.type("id:editor", "ANNOTATE ");
 await app.keyboard.press("mod+a");
 await press("panel");
