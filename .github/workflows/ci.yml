@@ -55,7 +55,8 @@ jobs:
 
   nsh:
     name: NSH desktop experiment
-    runs-on: macos-latest
+    # Exercise AppKit on a stable Apple Silicon image close to the macOS 14 minimum.
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
