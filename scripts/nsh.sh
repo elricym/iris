@@ -93,7 +93,7 @@ case "$command" in
     export NSH_HOME="${NSH_HOME:-$HOME/.nsh}"
     export HOME="$(mktemp -d "$dev/home.XXXXXXXX")"
     echo "NSH test profile: $HOME" >&2
-    exec "$NSH_BIN" test "$dev/App.tsx" --target macos "$@"
+    exec "$NSH_BIN" test "$dev/workspace.test.ts" --target macos "$@"
     ;;
   *) echo "Expected build, arm64, lto, launch, check, bench, run or test" >&2; exit 2 ;;
 esac

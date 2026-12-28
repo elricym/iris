@@ -15,7 +15,7 @@
     "build:nsh:lto": "bash scripts/nsh.sh lto",
     "start:nsh": "bash scripts/nsh.sh launch",
     "check:nsh": "bash scripts/nsh.sh check",
-    "test:nsh": "bash scripts/nsh.sh test < nsh/smoke.steps.js",
+    "test:nsh": "bash scripts/nsh.sh test",
     "bench:nsh": "bash scripts/nsh.sh bench",
     "build:mygo": "mygo build",
     "build:mygo:app": "mygo build -skip-dmg",

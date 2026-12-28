@@ -40,6 +40,19 @@ exec "$dir/../../iris-service"
 `
   );
   chmodSync(program, 0o755);
+  // CLI stdin steps impose a 30-second timeout on the entire workflow.
+  // Keep short waits per assertion but budget for a slower hosted Mac.
+  await Bun.write(
+    resolve(out, "workspace.test.ts"),
+    `import { open, test } from "nsh/test";
+import { verifyWorkspace } from "../../smoke";
+
+test("Iris workspace with the Go service", async () => {
+  const app = await open(${JSON.stringify(resolve(out, "App.tsx"))});
+  await verifyWorkspace(app);
+}, 120000);
+`
+  );
 }
 const manifest = {
   ...app,
