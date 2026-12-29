@@ -686,10 +686,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 /* App Shell Layout with smooth sidebar transition & drag resize */
 .app-shell {
+  --status-bar-height: 24px;
   --sidebar-width: 276px;
   --sidebar-effective-width: clamp(200px, var(--sidebar-width), min(520px, 45vw));
   display: grid;
   grid-template-columns: var(--sidebar-effective-width) 1fr;
+  grid-template-rows: minmax(0, 1fr) var(--status-bar-height);
   height: 100%;
   width: 100%;
   transition: grid-template-columns 220ms var(--ease-out);
@@ -786,6 +788,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .sidebar-titlebar {
+  position: relative;
   height: 44px;
   padding: 0 10px 0 max(82px, var(--mygo-titlebar-left, 82px));
   display: flex;
@@ -804,16 +807,15 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 /* Library switcher: one entry point for switch / open / reveal / close */
-.repo-menu-root {
-  position: relative;
-}
+.repo-menu-root { min-width: 0; margin-left: -6px; }
 
 .repo-switcher {
   display: flex;
   align-items: center;
-  gap: 9px;
-  width: 100%;
-  padding: 5px 8px 5px 5px;
+  gap: 4px;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 6px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
@@ -839,44 +841,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   opacity: 0.7;
 }
 
-.repo-switcher-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  flex-shrink: 0;
-}
-
-.repo-switcher-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
-  line-height: 1.25;
-}
-
 .repo-name {
   font-size: 13.5px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.repo-sub {
-  font-size: 11px;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.repo-sub.is-branch {
-  font-family: var(--font-mono);
 }
 
 .repo-switcher-chevron {
@@ -892,10 +862,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .tree-context-menu.repo-menu {
   position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  min-width: 200px;
+  top: calc(100% - 4px);
+  left: 8px;
+  right: 8px;
 }
 
 .repo-menu-label {
@@ -936,12 +905,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .repo-menu-item:hover .repo-menu-item-path,
 .repo-menu-item:focus-visible .repo-menu-item-path {
   color: color-mix(in srgb, var(--accent) 70%, var(--text-muted));
-}
-
-.sidebar-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
 }
 
 .sidebar-search-row { display: flex; align-items: stretch; gap: 6px; }
@@ -1320,6 +1283,30 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   word-break: break-word;
 }
 
+/* Labels for icon-only controls (src/components/Tooltip.tsx) */
+.app-tooltip {
+  position: fixed;
+  inset: auto;
+  z-index: 200;
+  width: max-content;
+  max-width: 280px;
+  margin: 0;
+  padding: 3px 7px;
+  overflow: visible;
+  border: none;
+  border-radius: 5px;
+  background: var(--text-primary);
+  color: var(--bg-canvas);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 60ms ease;
+}
+.app-tooltip[data-open] { opacity: 1; transition-duration: 140ms; }
+
 /* VS Code-style Explorer Context Menu */
 .tree-context-menu {
   position: fixed;
@@ -1359,6 +1346,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--accent);
   outline: none;
 }
+
+.menu-shortcut { margin-left: auto; padding-left: 16px; font-size: 11px; color: var(--text-muted); }
 
 .tree-context-item:disabled {
   color: var(--text-muted);
@@ -1403,70 +1392,53 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   flex-shrink: 0;
 }
 
-.sidebar-footer {
-  min-height: 36px;
-  padding: 4px 8px;
-  border-top: 1px solid var(--border-subtle);
+/* Bottom bar: where you are and what is going on */
+.status-bar {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-/* Single sync control: status readout + click to sync */
-.sync-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  gap: 2px;
   min-width: 0;
-  flex: 1 1 auto;
-  height: 26px;
-  padding: 0 7px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  font-family: var(--font-sans);
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-
-.sync-status > svg:first-child {
-  flex-shrink: 0;
-}
-
-.sync-status-label {
-  min-width: 0;
+  padding: 0 8px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.sync-status-action {
-  flex-shrink: 0;
-  margin-left: auto;
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-
-.sync-status:hover:not(:disabled) {
-  background: var(--bg-hover);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
   color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.sync-status:hover:not(:disabled) .sync-status-action,
-.sync-status:focus-visible .sync-status-action {
-  opacity: 1;
+.status-item {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
 }
-
-.sync-status:disabled {
-  cursor: progress;
-}
+.status-item > svg { flex-shrink: 0; width: 13px; height: 13px; }
+button.status-item { cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
+button.status-item:disabled { cursor: progress; }
+button.status-item:is(:hover, :focus-visible):not(:disabled) { background: var(--bg-active); color: var(--text-primary); }
+/* The draft's name is the one item that gives way in a narrow window. */
+.status-context { flex-shrink: 1; min-width: 48px; max-width: 360px; }
+.status-context > .status-label { overflow: hidden; text-overflow: ellipsis; }
+.status-context.is-main > svg { color: var(--success); }
+.status-context.is-draft > svg { color: var(--accent); }
+.status-context.is-external > svg { color: var(--agent); }
+.status-spacer { flex: 1; }
+.status-save { flex-shrink: 0; color: var(--text-muted); }
+.status-save:not(:empty) { padding: 0 5px; }
+.status-bar .pulse-dot { width: 6px; height: 6px; }
+.status-bar .update-btn { height: 18px; padding: 0 8px; font-size: 11px; }
 
 .sync-status.tone-ok > svg:first-child {
   color: var(--success);
@@ -1484,7 +1456,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--danger);
 }
 
-.sync-status.tone-danger:hover:not(:disabled) {
+.status-item.sync-status.tone-danger:hover:not(:disabled) {
   background: var(--danger-soft);
   color: var(--danger);
 }
@@ -1572,26 +1544,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--text-muted);
 }
 
-.draft-breadcrumb {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 6px;
-  margin-left: -6px;
-  max-width: 100%;
-  background: transparent;
-  border: none;
-  border-radius: var(--radius-sm);
-  color: inherit;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.draft-breadcrumb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.draft-breadcrumb svg { flex-shrink: 0; }
-.draft-breadcrumb:hover, .draft-breadcrumb:focus-visible { background: var(--bg-active); }
-
 .breadcrumb strong {
   color: var(--text-primary);
   font-weight: 600;
@@ -1625,19 +1577,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-size: 12.5px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   border-bottom: 1px solid var(--border-subtle);
-}
-
-.context-banner.task {
-  background: var(--accent-soft);
-  color: var(--text-primary);
-}
-
-.context-banner.external {
-  background: var(--agent-soft);
-  color: var(--text-primary);
 }
 
 .context-banner.main-warn {
@@ -1646,29 +1587,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border-bottom-color: color-mix(in srgb, var(--warning) 28%, var(--border-subtle));
 }
 
-.context-banner.main-summary {
-  color: var(--text-secondary);
-  background: var(--bg-canvas);
-}
-
-.branch-name {
-  max-width: min(18vw, 220px);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-family: var(--font-mono);
-}
-
-.save-label {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
 @media (max-width: 940px) {
   .topbar-right { gap: 4px; }
   .topbar-right .btn { padding-inline: 8px; }
-  .context-banner { padding-inline: 10px; gap: 6px; }
-  .context-banner-info { column-gap: 6px; row-gap: 2px; }
 }
 
 .main-ai-checkbox {
@@ -1692,14 +1613,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   flex-shrink: 0;
 }
 
-.context-banner-info {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
 .context-branch {
   font-family: var(--font-mono);
   font-size: 11.5px;
@@ -1708,13 +1621,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--bg-canvas);
   color: var(--text-secondary);
   border: 1px solid var(--border-subtle);
-}
-
-.context-banner-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
 }
 
 /* Buttons */
@@ -1936,16 +1842,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   transition: background-color 180ms ease, color 180ms ease;
 }
 
-.mode-badge.main {
-  background: var(--success-soft);
-  color: var(--success);
-}
-
-.mode-badge.plain {
-  background: var(--bg-hover);
-  color: var(--text-secondary);
-}
-
 .sidebar-init-card {
   margin: 2px 4px;
   padding: 9px 10px;
@@ -1962,16 +1858,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-size: 12px;
   line-height: 1.45;
   color: var(--text-secondary);
-}
-
-.mode-badge.task {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.mode-badge.external {
-  background: var(--agent-soft);
-  color: var(--agent);
 }
 
 /* Editor / Reader Body + Smooth Non-Blocking Right Side Panel */
@@ -5005,7 +4891,7 @@ dialog.image-lightbox {
 
 .toast-stack {
   position: fixed;
-  bottom: 20px;
+  bottom: 40px; /* above the status bar */
   left: 50%;
   translate: -50% 0;
   display: flex;

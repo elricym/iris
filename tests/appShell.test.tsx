@@ -121,6 +121,7 @@ async function start(width = 1280) {
   await settle();
 }
 
+const PANEL_TOGGLE = ".topbar [data-right-panel-toggle]";
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector);
 const named = (selector: string, text: string) =>
   [...document.querySelectorAll<HTMLElement>(selector)].find((el) => el.textContent!.includes(text));
@@ -390,7 +391,7 @@ test("dragging the right panel back to its clamped start restores the saved widt
   expect(localStorage.getItem("iris:right-panel-width:v2")).toBe("380");
 });
 
-test("the file menu offers bookmarks and history; closing the history tab returns the focus to its button", async () => {
+test("the file menu offers bookmarks and history; closing the panel returns the focus to its button", async () => {
   handlers.GetFileHistory = () => ({ commits: [], hasMore: false, uncommitted: false });
   await start(1280);
   await list("/a", [file("a.md"), file("b.md")]);
@@ -402,20 +403,21 @@ test("the file menu offers bookmarks and history; closing the history tab return
   expect($(".hist-target")!.textContent).toContain("b.md");
 
   $('[data-tab="history"]')!.focus();
-  await click($('.right-panel-header button[aria-label="收起右侧栏"]'));
-  expect((document.activeElement as HTMLElement).dataset.rightTabTrigger).toBe("history");
+  await click($(PANEL_TOGGLE));
+  expect($(".right-panel")!.className).toContain("is-closed");
+  expect(document.activeElement === $(PANEL_TOGGLE)).toBe(true);
 });
 
-test("in a narrow window the history tab makes room like any other tab", async () => {
+test("in a narrow window the panel makes room and switching tabs moves nothing", async () => {
   handlers.GetFileHistory = () => ({ commits: [], hasMore: false, uncommitted: false });
   await start(900);
   await list("/a", [file("a.md")]);
   expect($(".sidebar")!.inert).toBe(false);
-  await click($('.topbar [data-right-tab-trigger="history"]'));
+  await click($(PANEL_TOGGLE));
   expect($(".sidebar")!.inert).toBe(true);
-  await click($('[data-tab="outline"]'));
+  await click($('[data-tab="history"]'));
   expect($(".sidebar")!.inert).toBe(true);
-  await click($('.topbar [data-right-tab-trigger="outline"]'));
+  await click($(PANEL_TOGGLE));
   expect($(".sidebar")!.inert).toBe(false);
 });
 
@@ -596,4 +598,41 @@ test("plain folders do not request worktrees, even with a saved draft", async ()
   expect(startup.requests).toHaveLength(0);
   expect(startup.reads).toEqual(["/a/a.md"]);
   expect(savedA()).toEqual({ activeFile: "a.md", taskId: null });
+});
+
+test("the status bar says where you are and what changed, and speaks up only when there is news", async () => {
+  await start();
+  await list("/a", [file("a.md")]);
+  const bar = $(".status-bar")!;
+  expect(bar.textContent).toContain("主分支 (main)");
+  expect(bar.textContent).not.toContain("个变更");
+  expect(bar.querySelector('[aria-label="应用设置"]')).toBeTruthy();
+  expect($(".sync-status")!.textContent).toBe("");
+  await unmount!();
+
+  handlers.GetMainBranchStatus = () => ({ branch: "main", dirty: true, unpushedCount: 3, changedFiles: [{ path: "a.md", status: "M" }] });
+  await start();
+  await list("/a", [file("a.md")]);
+  expect($(".status-bar")!.textContent).toContain("1 个变更");
+  expect($(".status-bar")!.textContent).toContain("3 个提交待推送");
+  expect(named(".topbar button", "提交…")).toBeDefined();
+  await click(named(".status-bar button", "个提交待推送"));
+  await settle();
+  expect($('[data-tab="submit"]')!.getAttribute("aria-selected")).toBe("true");
+});
+
+test("bookmarks and split view live in the top bar's more menu", async () => {
+  await start();
+  await list("/a", [file("a.md")]);
+  await openFile("a.md");
+  await settle();
+  const more = () => click($('.topbar [aria-label="更多操作"]'));
+  await more();
+  await click(named('[role="menuitem"]', "添加书签"));
+  expect(localStorage.getItem("iris.bookmarks.v1:/a")).toContain("a.md");
+  await more();
+  expect(named('[role="menuitem"]', "取消书签")).toBeDefined();
+  await click(named('[role="menuitem"]', "分栏视图"));
+  await settle();
+  expect(document.querySelectorAll(".document-pane")).toHaveLength(2);
 });

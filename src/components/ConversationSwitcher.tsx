@@ -110,7 +110,7 @@ export function ConversationSwitcher({
           type="button"
           className="icon-btn conv-new-btn"
           onClick={onNew}
-          title={tr("新建对话")}
+          data-tip={tr("新建对话")}
           aria-label={tr("新建对话")}
         >
           <Plus size={14} />

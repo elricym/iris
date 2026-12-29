@@ -136,7 +136,6 @@ interface RightPanelProps {
   onTabChange: (tab: RightPanelTab) => void;
   /** False for formats without an outline (CSV, PDF, images): the outline tab is skipped. */
   outlineAvailable: boolean;
-  onClose: () => void;
   repoPath: string;
   hasRemote: boolean;
   isGitRepo: boolean;
@@ -277,7 +276,6 @@ export const RightPanel = React.memo(function RightPanel({
   panelRef,
   onTabChange,
   outlineAvailable,
-  onClose,
   repoPath,
   hasRemote,
   isGitRepo,
@@ -1106,15 +1104,6 @@ export const RightPanel = React.memo(function RightPanel({
             )}
           </div>
 
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={onClose}
-            aria-label={tr("收起右侧栏")}
-            title={tr("收起右侧栏")}
-          >
-            <X size={15} />
-          </button>
         </div>
 
         {/* TAB 1: Continue Existing Agent Session OR Fresh AI Edit */}

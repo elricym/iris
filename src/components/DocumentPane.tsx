@@ -570,7 +570,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
                 type="button"
                 className={`icon-btn pane-header-btn ${markdownMode.active ? "is-active" : ""}`}
                 onClick={() => (markdownMode.active ? void markdownMode.finish() : markdownMode.start?.())}
-                title={markdownMode.active ? tr("保存并返回阅读") : tr("编辑此文件")}
+                data-tip={markdownMode.active ? tr("保存并返回阅读") : tr("编辑此文件")}
                 aria-label={markdownMode.active ? tr("完成编辑") : tr("编辑此文件")}
               >
                 {markdownMode.active ? <BookOpen size={13} /> : <PencilLine size={13} />}
@@ -582,7 +582,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
                 type="button"
                 className="icon-btn pane-header-btn"
                 onClick={onSwapPanes}
-                title={tr("交换左右分栏")}
+                data-tip={tr("交换左右分栏")}
                 aria-label={tr("交换左右分栏")}
               >
                 <ArrowLeftRight size={13} />
@@ -594,7 +594,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
                 type="button"
                 className="icon-btn pane-header-btn"
                 onClick={() => onClosePane(side)}
-                title={tr("关闭此栏")}
+                data-tip={tr("关闭此栏")}
                 aria-label={tr("关闭此栏")}
               >
                 <X size={13} />

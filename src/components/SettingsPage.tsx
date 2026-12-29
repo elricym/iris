@@ -161,14 +161,14 @@ function SizeStepper({
 
 export type Section = "appearance" | "sources" | "ai";
 
-export function SettingsButton({ onOpen }: { onOpen: () => void }) {
+export function SettingsButton({ onOpen, className = "icon-btn" }: { onOpen: () => void; className?: string }) {
   return (
     <button
       type="button"
-      className="icon-btn"
+      className={className}
       aria-haspopup="dialog"
       aria-label={tr("应用设置")}
-      title={`${tr("应用设置")} (⌘,)`}
+      data-tip={`${tr("应用设置")} (⌘,)`}
       onClick={onOpen}
     >
       <Settings2 size={15} />

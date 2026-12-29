@@ -288,7 +288,7 @@ function DatabaseEntries({ database, draft, onBack, onToggle }: { database: Remo
   return (
     <div className="mp-db">
       <div className="mp-db-head">
-        <button type="button" className="icon-btn" onClick={onBack} aria-label={tr("返回搜索结果")} title={tr("返回搜索结果")}>
+        <button type="button" className="icon-btn" onClick={onBack} aria-label={tr("返回搜索结果")} data-tip={tr("返回搜索结果")}>
           <ArrowLeft size={14} />
         </button>
         <Database size={14} className="mp-row-icon" aria-hidden="true" />

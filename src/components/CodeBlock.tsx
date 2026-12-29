@@ -215,7 +215,7 @@ export function CodeBlockCopyButton({
         data-copied={status === "copied" ? "" : undefined}
         data-failed={status === "failed" ? "" : undefined}
         aria-label={status === "copied" ? tr("已复制") : status === "failed" ? tr("复制失败") : label}
-        title={status === "copied" ? tr("已复制") : status === "failed" ? tr("复制失败") : label}
+        data-tip={status === "copied" ? tr("已复制") : status === "failed" ? tr("复制失败") : label}
         className={cx("cb-icon-btn cb-copy-btn", className)}
         onClick={handleClick}
         {...props}

@@ -7,24 +7,19 @@ import {
   BookOpen,
   BookOpenText,
   CheckCircle2,
-  ChevronRight,
-  Columns2,
   Compass,
-  FileDiff,
   FolderOpen,
   GitBranch,
   GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
-  History,
   Inbox,
   Layers,
   Lock,
-  ListTree,
   MessageSquareCode,
   PanelLeft,
+  PanelRight,
   PencilLine,
-  Plug,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -154,6 +149,9 @@ import { NativeDialog } from "./components/NativeDialog";
 import { UpdateButton } from "./components/UpdateButton";
 import { RepoMenu } from "./components/RepoMenu";
 import { SyncStatusButton } from "./components/SyncStatusButton";
+import { StatusBar, type StatusContext } from "./components/StatusBar";
+import { MoreMenu } from "./components/MoreMenu";
+import { TooltipLayer } from "./components/Tooltip";
 import { prStateLabel } from "./lib/labels";
 import { Toaster } from "./components/Toaster";
 import { SettingsPage, SettingsButton, type Section } from "./components/SettingsPage";
@@ -441,8 +439,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   // The outline starts closed on narrow windows instead of squeezing the text.
   const [rightPanelOpen, setRightPanelOpen] = useState(() => window.innerWidth >= NARROW_SHELL_WIDTH);
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>("outline");
-  const rightPanelTabRef = useRef(rightPanelTab);
-  rightPanelTabRef.current = rightPanelTab;
   // One width for every tab; null follows the default.
   const [rightPanelWidth, setRightPanelWidth] = useState<number | null>(() => loadRightPanelWidth());
   const [resizingRightPanel, setResizingRightPanel] = useState(false);
@@ -672,7 +668,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const mainHasChanges = Boolean(mainBranchStatus?.dirty);
   const mainHasUnpushed = Boolean((mainBranchStatus?.unpushedCount ?? 0) > 0);
   const mainAIRunning = runningSet.has(MAIN_EDIT_TASK_ID);
-  const showMainInProgress = isGitRepo && (mainHasChanges || mainHasUnpushed || mainAIRunning);
   const editRoot = editableRoot(activeCtx.kind, repo, activeTask);
   const isEditableMain = activeCtx.kind === "main" && Boolean(editRoot);
   const isEditableCurrent = Boolean(editRoot);
@@ -1255,14 +1250,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [openSettings, plugins.ai, activeCtx, overviewOpen, activeFile, flushSave, getActiveFindHandle, handleToggleSplit, notionSearchable, gdriveSearchable, repo, revealRightTab, startInlineCreate, switchContext]);
 
-  const openRightTab = (tab: RightPanelTab) => {
-    if (rightPanelOpen && rightPanelTab === tab) {
-      setRightPanelOpen(false);
-    } else {
-      revealRightTab(tab);
-    }
-  };
-
   // In a narrow window the sidebar makes room for the right panel and comes back
   // with the space. Views that cover the documents hide the panel, so they change nothing.
   // Neither does anything while a new file is being named: its input is in the sidebar.
@@ -1283,10 +1270,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   }, [sidebarOpen]);
   useLayoutEffect(() => {
     if (rightPanelOpen || !rightPanelRef.current?.contains(document.activeElement)) return;
-    // Not every tab has its own button in the top bar; the outline button is always there.
-    const trigger = (tab: RightPanelTab) =>
-      document.querySelector<HTMLButtonElement>(`.topbar [data-right-tab-trigger="${tab}"]`);
-    (trigger(rightPanelTabRef.current) ?? trigger("outline"))?.focus({ preventScroll: true });
+    document.querySelector<HTMLButtonElement>(".topbar [data-right-panel-toggle]")?.focus({ preventScroll: true });
   }, [rightPanelOpen]);
 
   const handleJumpHeading = useCallback(
@@ -2162,7 +2146,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       return next;
     });
   }, [activeContextKey]);
-  const handleCloseRightPanel = useCallback(() => setRightPanelOpen(false), []);
   const handleRequestInitGit = useCallback(() => setInitGitOpen(true), []);
   const handleOpenDiffModal = useCallback(() => {
     setDiffTarget(null);
@@ -4025,6 +4008,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         onNotify={notify}
       />
       <Toaster notices={notices} onDismiss={dismissNotice} />
+      <TooltipLayer />
     </>
   );
 
@@ -4230,8 +4214,59 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const bodyGridClass = rightPanelOpen ? "document-body with-right" : "document-body";
 
   const draftCount = worktreeReport?.items.length ?? tasks.length;
-  const hasAnyRunningAgent = runningTaskIds.length > 0 || runningSessionKeys.length > 0;
+  const runningCount = runningTaskIds.length + runningSessionKeys.length;
   const runningIngestCount = ingestJobs.filter((j) => j.status === "running").length;
+
+  const openOverview = () => void switchContext({ kind: "worktrees" });
+  const openChanges = async () => {
+    if (await flushSave()) handleOpenDiffModal();
+  };
+  const openSubmit = async () => {
+    if (await flushSave()) revealRightTab("submit");
+  };
+  // Work in the open draft shows in its panel; anything else is found from the overview.
+  const openRunning = () => {
+    const runningHere = activeTask
+      ? busyDrafts.has(activeTask.id) || busyDrafts.has(activeTask.worktreePath)
+      : mainAIRunning || contextSessions.some((session) => runningSessionSet.has(session.key));
+    if (!runningHere && isGitRepo) return openOverview();
+    setNotionView(null);
+    setGDriveView(null);
+    setOverviewOpen(false);
+    // A merge runs in the merge tab, so that one stays.
+    revealRightTab(rightPanelTab === "submit" ? "submit" : "ai");
+  };
+  const statusContext: StatusContext = activeTask && activeCtx.kind === "task"
+    ? {
+        kind: isExternalAgent ? "external" : "draft",
+        label: isExternalAgent ? tr("Agent 草稿：{0}", activeTask.title) : tr("草稿：{0}", activeTask.title),
+        hint: tr("打开草稿总览\n{0}路径：{1}", activeTask.branch ? tr("分支：{0}\n", activeTask.branch) : "", activeTask.worktreePath),
+        onOpen: openOverview,
+      }
+    : isGitRepo
+      ? {
+          kind: "main",
+          label: tr("主分支 ({0})", mainBranchName),
+          hint: tr("打开草稿总览\n编辑自动保存至本地，不会自动提交或推送"),
+          onOpen: openOverview,
+        }
+      : { kind: "folder", label: tr("本地文件夹"), hint: repo.path };
+  const changeCount = activeTask ? activeTask.changedFiles.length : mainHasChanges ? mainBranchStatus?.changedFiles.length ?? 0 : 0;
+  const onMain = !activeTask && isGitRepo;
+
+  const rightPanelToggle = (
+    <button
+      type="button"
+      data-right-panel-toggle=""
+      className={`icon-btn ${rightPanelOpen ? "is-active" : ""}`}
+      onClick={() => setRightPanelOpen((open) => !open)}
+      data-tip={rightPanelOpen ? tr("收起右侧栏") : plugins.ai ? tr("展开右侧栏\nAI 编辑：⌘I") : tr("展开右侧栏")}
+      aria-label={rightPanelOpen ? tr("收起右侧栏") : tr("展开右侧栏")}
+      aria-expanded={rightPanelOpen}
+    >
+      <PanelRight size={16} aria-hidden="true" />
+    </button>
+  );
 
   // --- Main App Shell ---
   return (
@@ -4261,33 +4296,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         <div className="sidebar-inner">
           {/* Integrated macOS traffic-light strip */}
           <div className="sidebar-titlebar drag-region">
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => dispatchSidebar({ type: "user", open: false })}
-              aria-label={tr("收起侧边栏")}
-              title={tr("收起侧边栏 (⌘\\)")}
-            >
-              <PanelLeft size={15} />
-            </button>
-            <div className="sidebar-actions">
-              {externalSources.length > 0 ? (
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-haspopup="dialog"
-                  aria-label={tr("管理外部数据源")}
-                  title={tr("管理外部数据源")}
-                  onClick={openSourceSettings}
-                >
-                  <Plug size={15} />
-                </button>
-              ) : null}
-              <SettingsButton onOpen={() => openSettings("appearance")} />
-            </div>
-          </div>
-
-          <div className="sidebar-top">
             <RepoMenu
               repo={repo}
               recentRepos={recentRepos}
@@ -4297,7 +4305,18 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               onRevealInFinder={() => void AppService.revealInFinder(repo.path)}
               onClose={handleCloseRepo}
             />
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => dispatchSidebar({ type: "user", open: false })}
+              aria-label={tr("收起侧边栏")}
+              data-tip={tr("收起侧边栏 (⌘\\)")}
+            >
+              <PanelLeft size={15} />
+            </button>
+          </div>
 
+          <div className="sidebar-top">
             <div className="sidebar-search-row">
               <button
                 type="button"
@@ -4314,7 +4333,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 type="button"
                 className={`icon-btn sidebar-inbox-btn ${inboxDropHover ? "is-drop-hover" : ""}`}
                 onClick={() => inboxRef.current?.open()}
-                title={tr("拖入文件、文件夹、链接或文本，或在空白区域按 ⌘V 粘贴。Agent 将在独立草稿中整理资料。")}
+                data-tip={tr("拖入文件、文件夹、链接或文本，或在空白区域按 ⌘V 粘贴。Agent 将在独立草稿中整理资料。")}
                 aria-label={tr("导入资料")}
                 {...{ [INBOX_DROP_ZONE_ATTR]: "" }}
                 {...inboxButtonDropHandlers}
@@ -4378,7 +4397,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                     type="button"
                     className="icon-btn"
                     onClick={() => setNewTaskOpen(true)}
-                    title={tr("新建草稿")}
+                    data-tip={tr("新建草稿")}
                     aria-label={tr("新建草稿")}
                   >
                     <Plus size={14} aria-hidden="true" />
@@ -4538,17 +4557,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
 
             <ConnectSourcesRow sources={externalSources} onConnect={openSourceSettings} />
           </div>
-
-          <div className="sidebar-footer">
-            <SyncStatusButton repo={repo} syncing={syncing} onSync={() => void handleSyncRepo()} />
-            <UpdateButton
-              compact
-              state={updateState}
-              relaunching={relaunchingUpdate}
-              onDownload={() => void handleStartUpdateDownload()}
-              onRelaunch={() => void handleRequestRelaunchUpdate()}
-            />
-          </div>
         </div>
       </aside>
 
@@ -4585,17 +4593,16 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 className="icon-btn"
                 onClick={() => dispatchSidebar({ type: "user", open: true })}
                 aria-label={tr("展开侧边栏")}
-                title={tr("展开侧边栏 (⌘\\)")}
+                data-tip={tr("展开侧边栏 (⌘\\)")}
               >
                 <PanelLeft size={16} />
               </button>
             ) : null}
 
-            {!sidebarOpen && <SettingsButton onOpen={() => openSettings("appearance")} />}
             {notionView ? (
               <>
                 <button type="button" className="icon-btn" onClick={() => setNotionView(null)}
-                  aria-label={tr("返回文档")} title={tr("返回 {0}", activeFile || tr("工作区"))}>
+                  aria-label={tr("返回文档")} data-tip={tr("返回 {0}", activeFile || tr("工作区"))}>
                   <ArrowLeft size={16} />
                 </button>
                 <span className="mode-badge notion">{tr("Notion · 只读")}</span>
@@ -4627,7 +4634,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
             ) : gdriveView ? (
               <>
                 <button type="button" className="icon-btn" onClick={() => setGDriveView(null)}
-                  aria-label={tr("返回文档")} title={tr("返回 {0}", activeFile || tr("工作区"))}>
+                  aria-label={tr("返回文档")} data-tip={tr("返回 {0}", activeFile || tr("工作区"))}>
                   <ArrowLeft size={16} />
                 </button>
                 <span className="mode-badge gdrive">{tr("Google Drive · 只读")}</span>
@@ -4659,7 +4666,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
             ) : overviewOpen ? (
               <>
                 <button type="button" className="icon-btn" onClick={() => setOverviewOpen(false)}
-                  aria-label={tr("返回文档")} title={tr("返回 {0} (⌘⇧G)", activeFile || tr("工作区"))}>
+                  aria-label={tr("返回文档")} data-tip={tr("返回 {0} (⌘⇧G)", activeFile || tr("工作区"))}>
                   <ArrowLeft size={16} />
                 </button>
                 <div className="breadcrumb"><strong>{tr("草稿总览")}</strong></div>
@@ -4684,19 +4691,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               </>
             ) : (
               <>
-                <span className={`mode-badge ${isEditableTask ? "task" : isExternalAgent ? "external" : isGitRepo ? "main" : "plain"}`}>
-                  {isEditableTask ? tr("草稿") : isExternalAgent ? tr("Agent 草稿") : isGitRepo ? tr("主分支") : tr("本地文件夹")}
-                </span>
-                {activeFile && (
-                  <BookmarkToggle
-                    active={bookmarked}
-                    onToggle={(trigger) => {
-                      toggleBookmark(activeFile);
-                      setFolderPicker(bookmarked ? null
-                        : { root: activeRootDir, path: activeFile, anchor: anchorBelow(trigger) });
-                    }}
-                  />
-                )}
                 {folderPicker && bookmarked && folderPicker.root === activeRootDir && folderPicker.path === activeFile && (
                   <BookmarkFolderPicker
                     root={folderPicker.root}
@@ -4719,27 +4713,8 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           </div>
 
           <div className="topbar-right">
-            {notionView || gdriveView ? (
-              !sidebarOpen ? (
-                <UpdateButton
-                  compact
-                  state={updateState}
-                  relaunching={relaunchingUpdate}
-                  onDownload={() => void handleStartUpdateDownload()}
-                  onRelaunch={() => void handleRequestRelaunchUpdate()}
-                />
-              ) : null
-            ) : overviewOpen ? (
+            {notionView || gdriveView ? null : overviewOpen ? (
               <>
-                {!sidebarOpen ? (
-                  <UpdateButton
-                    compact
-                    state={updateState}
-                    relaunching={relaunchingUpdate}
-                    onDownload={() => void handleStartUpdateDownload()}
-                    onRelaunch={() => void handleRequestRelaunchUpdate()}
-                  />
-                ) : null}
                 <button
                   type="button"
                   className="btn"
@@ -4776,24 +4751,14 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               </>
             ) : continuousActive ? (
               <>
-                {!sidebarOpen ? (
-                  <UpdateButton
-                    compact
-                    state={updateState}
-                    relaunching={relaunchingUpdate}
-                    onDownload={() => void handleStartUpdateDownload()}
-                    onRelaunch={() => void handleRequestRelaunchUpdate()}
-                  />
-                ) : null}
                 {plugins.ai && (
                   <button
                     type="button"
-                    data-right-tab-trigger="ai"
                     className={`btn ${rightPanelOpen && rightPanelTab === "ai" ? "btn-soft-active" : ""}`}
                     onClick={() => revealRightTab("ai")}
                     title={tr("让 AI 围绕这 {0} 篇文档总结、对比或修改 (⌘I)", selectedFiles.length)}
                   >
-                    {hasAnyRunningAgent ? <span className="pulse-dot" aria-hidden="true" /> : <MessageSquareCode size={14} aria-hidden="true" />}
+                    <MessageSquareCode size={14} aria-hidden="true" />
                     {tr("用 AI 一起读")}
                   </button>
                 )}
@@ -4806,75 +4771,27 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                   <X size={14} aria-hidden="true" />
                   {tr("退出连贯阅读")}
                 </button>
-                <button
-                  type="button"
-                  data-right-tab-trigger="outline"
-                  className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
-                  onClick={() => openRightTab("outline")}
-                  title={tr("大纲")}
-                  aria-label={rightPanelOpen && rightPanelTab === "outline" ? tr("隐藏大纲") : tr("显示大纲")}
-                  aria-pressed={rightPanelOpen && rightPanelTab === "outline"}
-                >
-                  <ListTree size={16} />
-                </button>
+                {rightPanelToggle}
               </>
             ) : (
               <>
-                {activeSnapshot.canEditMarkdown && (
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${activeSnapshot.markdownEditing ? "btn-soft-active" : ""}`}
-                    title={activeSnapshot.markdownEditing ? tr("保存并返回阅读") : tr("编辑 Markdown 文档（也可双击正文）")}
-                    onClick={() => {
-                      const pane = getActivePaneRef();
-                      if (activeSnapshot.markdownEditing) void pane?.finishEdit();
-                      else pane?.startEdit();
-                    }}
-                  >
-                    {activeSnapshot.markdownEditing ? <BookOpen size={14} /> : <PencilLine size={14} />}
-                    {activeSnapshot.markdownEditing ? tr("完成") : tr("编辑")}
-                  </button>
-                )}
                 {saveState === "error" ? (
                   <button className="btn btn-sm btn-danger" onClick={() => void flushSave()}>{tr("重试保存")}</button>
-                ) : saveState !== "saved" ? (
-                  <span className="save-label" role="status">{saveState === "saving" ? tr("正在保存…") : tr("未保存")}</span>
                 ) : null}
-
-                {!sidebarOpen ? (
-                  <UpdateButton
-                    compact
-                    state={updateState}
-                    relaunching={relaunchingUpdate}
-                    onDownload={() => void handleStartUpdateDownload()}
-                    onRelaunch={() => void handleRequestRelaunchUpdate()}
-                  />
+                {activeSnapshot.canEditMarkdown ? (
+                  activeSnapshot.markdownEditing ? (
+                    <button type="button" className="btn btn-sm btn-soft-active" data-tip={tr("保存并返回阅读")}
+                      onClick={() => void getActivePaneRef()?.finishEdit()}>
+                      <BookOpen size={14} aria-hidden="true" />
+                      {tr("完成")}
+                    </button>
+                  ) : (
+                    <button type="button" className="icon-btn" aria-label={tr("编辑")} data-tip={tr("编辑（也可双击正文）")}
+                      onClick={() => getActivePaneRef()?.startEdit()}>
+                      <PencilLine size={15} aria-hidden="true" />
+                    </button>
+                  )
                 ) : null}
-
-                {/* Importing is occasional, so it lives in the file area; the topbar only shows it while it runs */}
-                {runningIngestCount > 0 || inboxOpen ? (
-                  <button
-                    type="button"
-                    className="btn btn-soft-active"
-                    onClick={() => inboxRef.current?.open()}
-                    title={runningIngestCount > 0 ? tr("查看资料导入进度") : tr("导入资料")}
-                  >
-                    {runningIngestCount > 0 ? <span className="pulse-dot" aria-hidden="true" /> : <Inbox size={14} aria-hidden="true" />}
-                    {runningIngestCount > 0 ? tr("整理中") : tr("导入资料")}
-                  </button>
-                ) : null}
-
-                {/* Direct AI Edit Sidebar Launcher — uses soft active style so only 1 solid btn-primary exists */}
-                {plugins.ai && <button
-                  type="button"
-                  data-right-tab-trigger="ai"
-                  className={`btn ${rightPanelOpen && rightPanelTab === "ai" ? "btn-soft-active" : ""}`}
-                  onClick={() => openRightTab("ai")}
-                  title={hasAnyRunningAgent ? tr("查看 AI 编辑进度 (⌘I)") : tr("使用 AI 编辑当前文档 (⌘I)")}
-                >
-                  {hasAnyRunningAgent ? <span className="pulse-dot" aria-hidden="true" /> : <MessageSquareCode size={14} aria-hidden="true" />}
-                  {tr("AI 编辑")}
-                </button>}
 
                 {activeCtx.kind === "main" && !isGitRepo ? (
                   <button
@@ -4896,150 +4813,66 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                     )}
                   </button>
                 ) : activeCtx.kind === "main" ? (
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={handleNewDraft}
-                    disabled={creatingTask || movingMainToDraft}
-                    title={tr("基于已提交的版本创建独立草稿，不包含本地未提交的变更")}
-                  >
-                    <GitBranch size={14} />
-                    {creatingTask ? tr("正在创建…") : tr("新建草稿")}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={handleNewDraft}
+                      disabled={creatingTask || movingMainToDraft}
+                      data-tip={tr("基于已提交的版本创建独立草稿，不包含本地未提交的变更")}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      {creatingTask ? tr("正在创建…") : tr("新建草稿")}
+                    </button>
+                    {mainHasChanges || mainHasUnpushed ? (
+                      <button
+                        type="button"
+                        className={`btn ${rightPanelOpen && rightPanelTab === "submit" ? "btn-soft-active" : "btn-primary"}`}
+                        disabled={mainAIRunning}
+                        onClick={() => void openSubmit()}
+                      >
+                        <GitCommitHorizontal size={14} aria-hidden="true" />
+                        {mainHasChanges ? tr("提交…") : tr("推送…")}
+                      </button>
+                    ) : null}
+                  </>
                 ) : isEditableTask && activeTask ? (
                   // While the merge tab is open its own button is the primary action, so this one goes soft.
                   <button
                     type="button"
-                    data-right-tab-trigger="submit"
                     className={`btn ${rightPanelOpen && rightPanelTab === "submit" ? "btn-soft-active" : "btn-primary"}`}
-                    onClick={async () => {
-                      if (!(await flushSave())) return;
-                      revealRightTab("submit");
-                    }}
+                    onClick={() => void openSubmit()}
                   >
                     <GitMerge size={14} aria-hidden="true" />
-                    {activeTask.status === "submitted" || activeTask.pr ? tr("合并进度") : plugins.ai ? tr("合并到正式版…") : tr("提交草稿…")}
+                    {activeTask.status === "submitted" || activeTask.pr ? tr("合并进度") : plugins.ai ? tr("合并…") : tr("提交草稿…")}
                   </button>
                 ) : null}
 
-                <button
-                  type="button"
-                  className={`icon-btn ${splitState.split ? "is-active" : ""}`}
-                  onClick={() => void handleToggleSplit()}
-                  title={
-                    splitState.split
-                      ? tr("退出分栏视图 (⌘⇧\\)")
-                      : tr("启用分栏视图 (⌘⇧\\)，或将文件拖至任一栏")
-                  }
-                  aria-label={splitState.split ? tr("退出分栏视图") : tr("启用分栏视图")}
-                  aria-pressed={splitState.split}
-                >
-                  <Columns2 size={16} />
-                </button>
-
-                {isGitRepo ? (
-                  <button
-                    type="button"
-                    data-right-tab-trigger="history"
-                    className={`icon-btn ${rightPanelOpen && rightPanelTab === "history" ? "is-active" : ""}`}
-                    onClick={() => openRightTab("history")}
-                    title={tr("历史")}
-                    aria-label={rightPanelOpen && rightPanelTab === "history" ? tr("隐藏历史") : tr("显示历史")}
-                    aria-pressed={rightPanelOpen && rightPanelTab === "history"}
-                  >
-                    <History size={16} />
-                  </button>
-                ) : null}
-
-                <button
-                  type="button"
-                  data-right-tab-trigger="outline"
-                  className={`icon-btn ${rightPanelOpen && rightPanelTab === "outline" ? "is-active" : ""}`}
-                  onClick={() => openRightTab("outline")}
-                  title={outlineAvailable ? tr("大纲") : tr("当前文件无可用大纲")}
-                  aria-label={rightPanelOpen && rightPanelTab === "outline" ? tr("隐藏大纲") : tr("显示大纲")}
-                  aria-pressed={rightPanelOpen && rightPanelTab === "outline"}
-                >
-                  <ListTree size={16} />
-                </button>
+                <MoreMenu
+                  onOpen={() => setFolderPicker(null)}
+                  bookmark={activeFile ? {
+                    active: bookmarked,
+                    onToggle: (trigger) => {
+                      toggleBookmark(activeFile);
+                      setFolderPicker(bookmarked ? null
+                        : { root: activeRootDir, path: activeFile, anchor: anchorBelow(trigger) });
+                    },
+                  } : undefined}
+                  split={{ active: splitState.split, onToggle: () => void handleToggleSplit() }}
+                />
+                {rightPanelToggle}
               </>
             )}
           </div>
         </header>
 
-        {/* Smooth Grid-Animated Task / External Agent / Direct Main-Branch Warning Context Banner */}
-        <div
-          style={overviewOpen || notionView || gdriveView ? { display: "none" } : undefined}
-          className={`context-banner-wrap ${
-            (activeTask && activeCtx.kind === "task") || (activeCtx.kind === "main" && showMainInProgress)
-              ? "open"
-              : ""
-          }`}
-        >
+        {/* The one state too risky for the status bar: AI is writing to the main branch. */}
+        <div className={`context-banner-wrap ${onMain && mainAIRunning && !documentsCovered ? "open" : ""}`}>
           <div className="context-banner-inner">
-            {activeTask && activeCtx.kind === "task" ? (
-              <div className={`context-banner ${isEditableTask ? "task" : "external"}`}>
-                <div className="context-banner-info">
-                  <button type="button" className="draft-breadcrumb"
-                    onClick={() => void switchContext({ kind: "worktrees" })}
-                    title={tr("打开草稿总览\n{0}路径：{1}", activeTask.branch ? tr("分支：{0}\n", activeTask.branch) : "", activeTask.worktreePath)}
-                  >
-                    <GitBranch size={14} />
-                    <span>{activeTask.title}</span>
-                    <Layers size={13} aria-label={tr("草稿总览")} />
-                  </button>
-                  <span style={{ color: "var(--text-secondary)" }}>
-                    {activeTask.changedFiles.length > 0
-                      ? tr("{0} 个文件已变更", activeTask.changedFiles.length)
-                      : tr("暂无变更")}
-                  </span>
-                  {activeTask.pr ? (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      title={prStateLabel(activeTask.pr.state)}
-                      onClick={() => activeTask.pr && AppService.openExternalURL(activeTask.pr.url)}
-                    >
-                      #{activeTask.pr.number}
-                    </button>
-                  ) : null}
-                </div>
-
-                <div className="context-banner-actions">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={async () => { if (await flushSave()) handleOpenDiffModal(); }}
-                  >
-                    <FileDiff size={13} aria-hidden="true" />
-                    {tr("查看变更")}
-                  </button>
-                </div>
-              </div>
-            ) : activeCtx.kind === "main" && showMainInProgress ? (
-              <div className={`context-banner ${mainAIRunning ? "main-warn" : "main-summary"}`}>
-                <div className="context-banner-info" role="status">
-                  <GitBranch size={14} aria-hidden="true" />
-                  <strong className="branch-name" title={mainBranchName}>{mainBranchName}</strong>
-                  {mainAIRunning ? tr("AI 正在编辑主分支") : tr("自动保存至本地")}
-                  {mainHasChanges && <span>{tr("{0} 个文件未提交", mainBranchStatus?.changedFiles.length)}</span>}
-                  {mainHasUnpushed && <span>{tr("{0} 个提交待推送", mainBranchStatus?.unpushedCount)}</span>}
-                </div>
-                <div className="context-banner-actions">
-                  {mainHasChanges && (
-                    <button type="button" className="btn btn-sm" onClick={async () => {
-                      if (await flushSave()) handleOpenDiffModal();
-                    }}><FileDiff size={13} />{tr("查看变更")}</button>
-                  )}
-                  {mainHasChanges || mainHasUnpushed ? (
-                    <button type="button" className={`btn btn-sm ${rightPanelOpen && rightPanelTab === "submit" ? "btn-soft-active" : "btn-primary"}`}
-                      disabled={mainAIRunning} onClick={async () => {
-                        if (await flushSave()) revealRightTab("submit");
-                      }}>
-                      <GitCommitHorizontal size={13} />{mainHasChanges ? tr("提交…") : tr("推送…")}
-                    </button>
-                  ) : <span>{tr("不会自动提交或推送变更")}</span>}
-                </div>
+            {onMain && mainAIRunning ? (
+              <div className="context-banner main-warn" role="status">
+                <GitBranch size={14} aria-hidden="true" />
+                {tr("AI 正在编辑主分支")}
               </div>
             ) : null}
           </div>
@@ -5295,7 +5128,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
             panelRef={rightPanelRef}
             onTabChange={revealRightTab}
             outlineAvailable={panelOutlineAvailable}
-            onClose={handleCloseRightPanel}
             repoPath={repo.path}
             hasRemote={repo.hasRemote}
             isGitRepo={isGitRepo}
@@ -5346,6 +5178,44 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         </div>
         {documentsCovered && dropOverlay ? <div className="covered-drop-stage">{dropOverlay}</div> : null}
       </main>
+
+      <StatusBar
+        leading={
+          <>
+            <SettingsButton className="status-item" onOpen={() => openSettings("appearance")} />
+            <SyncStatusButton repo={repo} syncing={syncing} onSync={() => void handleSyncRepo()} />
+          </>
+        }
+        context={statusContext}
+        changeCount={changeCount}
+        onOpenChanges={() => void openChanges()}
+        unpushedCount={onMain ? mainBranchStatus?.unpushedCount ?? 0 : 0}
+        onOpenUnpushed={() => {
+          setNotionView(null);
+          setGDriveView(null);
+          setOverviewOpen(false);
+          void openSubmit();
+        }}
+        pullRequest={activeTask?.pr ? {
+          number: activeTask.pr.number,
+          hint: tr("在 GitHub 中打开 · {0}", prStateLabel(activeTask.pr.state)),
+          onOpen: () => void AppService.openExternalURL(activeTask.pr!.url),
+        } : undefined}
+        saveLabel={saveState === "saving" ? tr("正在保存…") : saveState === "saved" || saveState === "error" ? undefined : tr("未保存")}
+        runningCount={runningCount}
+        onOpenRunning={openRunning}
+        importing={runningIngestCount > 0}
+        onOpenImport={() => inboxRef.current?.open()}
+        trailing={
+          <UpdateButton
+            compact
+            state={updateState}
+            relaunching={relaunchingUpdate}
+            onDownload={() => void handleStartUpdateDownload()}
+            onRelaunch={() => void handleRequestRelaunchUpdate()}
+          />
+        }
+      />
 
       {plugins.ai && fileDragging && !inboxOpen && !previewPath ? (
         <FileDropOverlay

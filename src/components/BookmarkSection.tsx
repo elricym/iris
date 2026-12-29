@@ -191,7 +191,7 @@ export function BookmarkSection({
           aria-haspopup="menu"
           aria-expanded={isMenuTarget}
           aria-label={tr("书签 {0} 的操作", item.name)}
-          title={tr("移动或移除书签")}
+          data-tip={tr("移动或移除书签")}
           onClick={(e) => openMenu(e, { kind: "bookmark", path })}
         >
           <Ellipsis size={14} aria-hidden="true" />
@@ -231,7 +231,7 @@ export function BookmarkSection({
               aria-haspopup="menu"
               aria-expanded={isMenuTarget}
               aria-label={tr("书签文件夹 {0} 的操作", name)}
-              title={tr("书签文件夹操作")}
+              data-tip={tr("书签文件夹操作")}
               onClick={(e) => openMenu(e, { kind: "folder", name })}
             >
               <Ellipsis size={14} aria-hidden="true" />
@@ -264,7 +264,7 @@ export function BookmarkSection({
           type="button"
           className="icon-btn"
           aria-label={tr("新建书签文件夹")}
-          title={tr("新建书签文件夹")}
+          data-tip={tr("新建书签文件夹")}
           onClick={() => startEdit({ kind: "create" })}
         >
           <FolderPlus size={13} aria-hidden="true" />

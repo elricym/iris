@@ -661,7 +661,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                     type="button"
                     className="icon-btn"
                     onClick={() => void AppService.revealInFinder(item.worktreePath)}
-                    title={tr("在 Finder 中显示")}
+                    data-tip={tr("在 Finder 中显示")}
                     aria-label={tr("在 Finder 中显示")}
                   >
                     <FolderOpen size={12} aria-hidden="true" />
@@ -674,7 +674,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                     void AppService.copyText(item.worktreePath);
                     onNotify(tr("草稿路径已复制"));
                   }}
-                  title={tr("复制路径")}
+                  data-tip={tr("复制路径")}
                   aria-label={tr("复制路径")}
                 >
                   <Copy size={12} aria-hidden="true" />

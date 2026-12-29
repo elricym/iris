@@ -169,7 +169,7 @@ function EntryDetail({ rootDir, entry, onBack }: { rootDir: string; entry: OpenE
           {commit.body ? <p className="hist-body">{commit.body}</p> : null}
           <div className="hist-meta">
             <CommitMeta commit={commit} />
-            <button type="button" className="icon-btn hist-copy" title={tr("复制提交编号")} aria-label={tr("复制提交编号")} onClick={() => void AppService.copyText(commit.sha)}>
+            <button type="button" className="icon-btn hist-copy" data-tip={tr("复制提交编号")} aria-label={tr("复制提交编号")} onClick={() => void AppService.copyText(commit.sha)}>
               <Copy size={12} aria-hidden="true" />
             </button>
           </div>
@@ -257,7 +257,7 @@ function CommitList({ rootDir, baseBranch, versionLabel, filePath, refreshToken 
       <div className="hist-target">
         {filePath ? null : <GitBranch size={12} aria-hidden="true" />}
         <span title={filePath || versionLabel}>{filePath ? baseName(filePath) : versionLabel}</span>
-        <button type="button" className="icon-btn" disabled={loading} title={tr("刷新")} aria-label={tr("刷新")} onClick={() => setReload((n) => n + 1)}>
+        <button type="button" className="icon-btn" disabled={loading} data-tip={tr("刷新")} aria-label={tr("刷新")} onClick={() => setReload((n) => n + 1)}>
           <RefreshCw size={12} className={loading ? "icon-spin" : ""} aria-hidden="true" />
         </button>
       </div>

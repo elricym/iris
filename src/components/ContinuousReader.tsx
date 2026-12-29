@@ -252,7 +252,7 @@ function SectionHead({ index, path, onOpenFile, onRemove }: Pick<SectionProps, "
         type="button"
         className="icon-btn cr-doc-remove"
         onClick={() => onRemove(path)}
-        title={tr("从连贯阅读中移除")}
+        data-tip={tr("从连贯阅读中移除")}
         aria-label={tr("从连贯阅读中移除「{0}」", title)}
       >
         <X size={14} aria-hidden="true" />
