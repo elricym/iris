@@ -41,7 +41,12 @@
     await wait(()=>query("article.markdown-prose")?.textContent.includes("IRIS-DISK-OK"),"Edit missing on reopen");
     const status='.document-pane-content > .document-scroll[role="status"]';
     const pane = query(".document-pane-content");
-    const originalWindow = performance.timeOrigin;
+    // WebKit can reduce timestamp precision between reads. Check actual
+    // document and pane identity instead of comparing timeOrigin floats.
+    const originalDocument = document;
+    let pageHidden = false;
+    const recordPageHide = () => { pageHidden = true; };
+    window.addEventListener("pagehide", recordPageHide);
     let blank = false, interactive = false, loadingCount=0;
     const guard = new MutationObserver(() => {
       if (query(status)) loadingCount++;
@@ -73,15 +78,18 @@
        await sleep(35);
     }
     guard.disconnect();
-    assert(performance.timeOrigin===originalWindow && pane.isConnected, "Document window was reloaded");
+    window.removeEventListener("pagehide", recordPageHide);
+    assert(document === originalDocument && !pageHidden, "Document window was reloaded");
+    assert(pane.isConnected && pane===query(".document-pane-content"), "Document pane was remounted");
     assert(!blank && !interactive && !loadingCount, "Missing or interactive stale body during file switch");
     assert(measurements.every(m=>m.loading===0 && m.fade==="none"), "Loading or fade on a document switch");
     window.dispatchEvent(new KeyboardEvent("keydown",{key:"k",metaKey:true,bubbles:true,cancelable:true}));
     const search=await until('[role="combobox"]');
     const hasFrames = await Promise.race([new Promise(ok => requestAnimationFrame(() => ok(true))),sleep(1200).then(()=>false)]);
-    const focus = hasFrames ? document.activeElement === search : "no animation frames";
+    let focus = "no animation frames";
     if(hasFrames) {
       await wait(()=>document.activeElement===search,"Search focus");
+      focus = true;
       search.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
     } else {
       // A locked Mac pauses WebKit frame callbacks, including dialog
