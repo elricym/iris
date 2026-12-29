@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import type { FileStat } from "../mygo";
 import type { DocumentScrollHandle, OutlineHeading } from "./MarkdownReader";
-import { CodeViewer } from "./CodeViewer";
+import { CodeViewer } from "./OnDemand";
 import type { LineRange } from "../lib/history";
 
 interface RichFileViewerProps {

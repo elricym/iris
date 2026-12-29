@@ -27,14 +27,13 @@ import { getCodeLanguageIcon } from "../lib/codeIcons";
 import type { Notify } from "../lib/notify";
 import type { PaneSide } from "../lib/splitView";
 import type { LineRange } from "../lib/history";
-import { MarkdownEditor } from "./MarkdownEditor";
+import { useCodeViewer, useMarkdownEditor } from "./OnDemand";
 import {
   MarkdownReader,
   extractOutline,
   type DocumentScrollHandle,
   type OutlineHeading,
 } from "./MarkdownReader";
-import { CodeViewer } from "./CodeViewer";
 import { RichFileViewer } from "./RichFileViewer";
 import type { NoteProps } from "./SelectionToolbar";
 import { DocumentFindBar, useDocumentFind, type DocumentFindHandle } from "./DocumentFindBar";
@@ -189,6 +188,11 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
   const lastConsumedLinkNonceRef = useRef(0);
   const lastConsumedScrollNonceRef = useRef(0);
   const currentRef = useRef({ rootDir, filePath, loadedKey });
+  if (currentRef.current.rootDir !== rootDir || currentRef.current.filePath !== filePath) {
+    // A file can change again before the previous viewer finishes importing.
+    pendingLinkRef.current = null;
+    pendingScrollRef.current = null;
+  }
   currentRef.current = { rootDir, filePath, loadedKey };
 
   if (pendingLinkTarget && pendingLinkTarget.nonce !== lastConsumedLinkNonceRef.current) {
@@ -205,11 +209,18 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
   }
 
   const contentRef = useRef<HTMLDivElement>(null);
-  const readingKey = loadedKey === `${rootDir}::${filePath}` ? JSON.stringify([rootDir, filePath]) : "";
+  const currentFile = !!filePath && !!fileStat && loadedKey === `${rootDir}::${filePath}`;
+  const tooLarge = fileStat && !fileStat.isBinary && fileStat.size > MAX_TEXT_BYTES && fileStat.kind !== "html";
+  const needsCode = currentFile && fileStat.kind === "code" && !tooLarge;
+  const { module: code, error: codeError } = useCodeViewer(needsCode);
+  const CodeViewer = code?.CodeViewer;
+  // Don't consume a pending jump or report a committed switch on a loading placeholder.
+  const readingKey = currentFile && (!needsCode || CodeViewer) ? JSON.stringify([rootDir, filePath]) : "";
   useLayoutEffect(() => {
+    if (!readingKey) return;
     const start = switchStart.current;
     switchStart.current = undefined;
-    if (!timings || start === undefined || !readingKey || !visible) return;
+    if (!timings || start === undefined || !visible) return;
     timings.end("switch.commit", start);
     return timings.frame("switch.frame", start);
   }, [readingKey, visible]);
@@ -389,6 +400,15 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     flushSave
   );
 
+  const { module: editor, error: editorError } = useMarkdownEditor(!!markdownMode.active);
+  const MarkdownEditor = editor?.MarkdownEditor;
+  useEffect(() => {
+    if (editorError && markdownMode.active) {
+      onNotify(tr("无法打开：{0}", editorError.message), "error");
+      void markdownMode.finish();
+    }
+  }, [editorError, markdownMode.active]);
+
   const handleSelectionAI = useCallback(
     (text: string) => {
       onAISelection?.(side, filePath, text);
@@ -455,7 +475,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
   const editedKeyRef = useRef("");
   if (markdownMode.active) editedKeyRef.current = loadedKey;
 
-  const markdownEditing = Boolean(markdownMode.active);
+  const markdownEditing = Boolean(markdownMode.active && MarkdownEditor);
   const canEditMarkdown = Boolean(markdownMode.start);
 
   useEffect(() => {
@@ -492,13 +512,12 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     side,
   ]);
 
-  const documentLoaded = Boolean(filePath && fileStat && loadedKey === `${rootDir}::${filePath}`);
   const find = useDocumentFind({
     containerRef: contentRef,
     getFindTarget: () => docScrollRef.current?.find,
     contentKey: `${loadedKey}:${markdownEditing ? "edit" : "read"}:${fileStat?.kind ?? ""}:${content.length}`,
     scopeKey: loadedKey,
-    enabled: visible && documentLoaded,
+    enabled: visible && currentFile,
   });
 
   useImperativeHandle(
@@ -660,16 +679,17 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
               </div>
             )}
           </div>
-        ) : !fileStat || loadedKey !== `${rootDir}::${filePath}` ? (
+        ) : !currentFile || (needsCode && !CodeViewer) ? (
           <div className="document-scroll" role="status">
-            {tr("正在读取文件…")}
+            {codeError ? tr("无法打开：{0}", codeError.message) : tr("正在读取文件…")}
           </div>
-        ) : !fileStat.isBinary && fileStat.size > MAX_TEXT_BYTES && fileStat.kind !== "html" ? (
+        ) : tooLarge ? (
           <div className="document-scroll">{tr("文件大小超过 3 MB。请使用外部编辑器打开。")}</div>
         ) : fileStat.kind === "markdown" ? (
-          markdownMode.active ? (
+          markdownMode.active && MarkdownEditor ? (
             <MarkdownEditor
               start={markdownMode.active}
+              focusOnMount={isActive && visible}
               onFinish={() => void markdownMode.finish()}
               {...annotationProps}
               ref={docScrollRef}
@@ -694,7 +714,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
               onRelativeLink={handlePaneRelativeLink}
             />
           )
-        ) : fileStat.kind === "code" ? (
+        ) : fileStat.kind === "code" && CodeViewer ? (
           <CodeViewer
             ref={docScrollRef}
             value={content}

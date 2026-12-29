@@ -4,7 +4,8 @@ import { syntaxTree } from "@codemirror/language";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { history, undoDepth } from "@codemirror/commands";
-import { annotationLayer, captureAnnotationScroll, collapseAnnotatedSelection, syncAnnotations } from "../src/lib/annotationMarks";
+import { captureAnnotationScroll, collapseAnnotatedSelection } from "../src/lib/selectionTools";
+import { annotationLayer, syncAnnotations } from "../src/lib/annotationMarks";
 import { anchor } from "../src/lib/annotations";
 
 const doc = [
