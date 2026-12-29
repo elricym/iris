@@ -30,6 +30,17 @@ bun benchmarks/webkit/run.ts 20 benchmarks/out/fixtures/medium/table-1m.md > ben
 bun run bench:compare benchmarks/out/medium.jsonl benchmarks/out/table.jsonl
 ```
 
+## MyGo 升级兼容性检查
+
+在 macOS 图形会话中从仓库根目录执行。两条命令分别验证当前提交锁定的版本和指定版本，后者同时调整 Go 模块、CLI 和前端 runtime。
+
+```sh
+benchmarks/desktop/mygo-smoke.sh
+benchmarks/desktop/mygo-smoke.sh v1.0.0-beta.18
+```
+
+脚本在临时目录构建 HEAD，使用单独的 HOME 和应用标识。签名校验后启动隐藏的 WKWebView，在欢迎页通过生成的客户端检查文件不存在时的错误、中文文件读写、文件树和正文搜索。随后由 Go 发出 `file:opened` 事件，检查预览中的 Markdown 标题。看到 `PASS: WebView` 且脚本正常退出即通过。该检查不需要屏幕录制权限，不测量上屏耗时，也不覆盖 Finder 分发。
+
 ## 桌面比较
 
 见 [macOS 采集步骤](desktop/README.md)。两种方法分开汇报。
