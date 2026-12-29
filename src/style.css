@@ -7403,6 +7403,7 @@ html.is-file-dragging * {
 }
 
 .document-pane {
+  position: relative;
   container: doc-pane / inline-size;
   min-width: 0;
   min-height: 0;
@@ -7425,6 +7426,36 @@ html.is-file-dragging * {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* Workspace entry animates once. Code and rich viewers also serve dialogs
+   outside the pane, where their own entrance still applies. */
+.document-pane-content .doc-enter {
+  animation: none;
+}
+
+.document-pane-content[inert] {
+  pointer-events: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.pane-loading {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: var(--bg-canvas);
+  color: var(--text-muted);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.pane-loading + .document-pane-content[inert] {
+  opacity: 0.45;
 }
 
 .document-pane-content > .document-scroll,

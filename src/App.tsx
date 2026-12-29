@@ -735,7 +735,11 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const userTasks = useMemo(() => tasks.filter((t) => t.owner === "user"), [tasks]);
 
   const activePaneSide: PaneSide = splitState.split ? splitState.activePane : "left";
-  const activeSnapshot = paneSnapshots[activePaneSide];
+  // Pane snapshots arrive after commit. Hide the previous document's actions
+  // and notes immediately, including when switching roots at the same path.
+  const snapshot = paneSnapshots[activePaneSide];
+  const activeSnapshot = snapshot.filePath === activeFile && snapshot.loadedKey === `${activeRootDir}::${activeFile}`
+    ? snapshot : EMPTY_PANE_SNAPSHOT;
   const outline = activeSnapshot.outline;
   const outlineMode = activeSnapshot.outlineMode;
   const outlineEmptyHint = activeSnapshot.outlineEmptyHint;
@@ -4549,7 +4553,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       </aside>
 
       {/* Main Content Area */}
-      <main ref={mainRef} className="workspace-main">
+      <main ref={mainRef} className="workspace-main doc-enter">
         {sidebarOpen ? (
           <div
             ref={sidebarResizerRef}

@@ -180,6 +180,152 @@ test("if the new listing fails, the old files do not stay behind", async () => {
 
 const splitSession = JSON.stringify({ "/a": { activeFile: "a.md", split: true, rightFile: "b.md", activePane: "left" } });
 
+const paneContent = (side = "left") => $(`[data-pane-side="${side}"] .document-pane-content`)!;
+const openFile = (name: string) => click(named(".tree-row", name));
+const waitForHint = () => act(async () => void (await new Promise(resolve => setTimeout(resolve, 125))));
+
+test("fast switches retain only an inert reader, leave the sibling live and drop stale responses", async () => {
+  localStorage.setItem("iris:repo-sessions:v1", splitSession);
+  const late = Promise.withResolvers<string>();
+  const next = Promise.withResolvers<string>();
+  const actions: string[] = [];
+  handlers.ReadFile = (_root: string, path: string) => {
+    if (path === "c.md") return late.promise;
+    if (path === "d.md") return next.promise;
+    return "# " + path + "\n\n[link](https://example.org)";
+  };
+  for (const method of ["WriteFile", "SaveAnnotations", "OpenExternalURL"]) handlers[method] = () => actions.push(method);
+  await start();
+  await list("/a", ["a.md", "b.md", "c.md", "d.md"].map(file));
+  const original = paneContent().querySelector("article")!;
+  const sibling = paneContent("right").querySelector("article")!;
+  const workspace = $(".workspace-main.doc-enter");
+  expect(workspace).toBeTruthy();
+  await openFile("c.md");
+  expect(original.isConnected).toBe(true);
+  expect(paneContent().inert).toBe(true);
+  expect(paneContent("right").inert).toBe(false);
+  expect(sibling.isConnected).toBe(true);
+  expect($('[data-pane-side="left"] [aria-label="编辑此文件"]')).toBeNull();
+  expect($('[data-pane-side="right"] [aria-label="编辑此文件"]')).toBeTruthy();
+  await click(original.querySelector("a"));
+  await fire(original, new MouseEvent("dblclick", { bubbles: true }));
+  await press("f");
+  expect($(".doc-find-bar")).toBeNull();
+  expect($(".pane-loading")).toBeNull();
+  await openFile("d.md");
+  await act(async () => late.reject(new Error("obsolete")));
+  expect(listings).toHaveLength(0);
+  expect(original.isConnected).toBe(true);
+  expect($(".pane-loading")).toBeNull();
+  await act(async () => next.resolve("# New"));
+  expect(paneContent().textContent).toContain("New");
+  expect(paneContent().inert).toBe(false);
+  expect(original.isConnected).toBe(false);
+  expect(sibling.isConnected).toBe(true);
+  expect($(".workspace-main")).toBe(workspace);
+  expect($(".document-pane .doc-enter")).toBeNull();
+  await waitForHint();
+  expect($(".pane-loading")).toBeNull();
+  expect(actions).toEqual([]);
+});
+
+test("returning to the same path waits for a fresh read and a failed load clears the held reader", async () => {
+  localStorage.setItem("iris:repo-sessions:v1", JSON.stringify({ "/a": { activeFile: "a.md" } }));
+  await start();
+  await list("/a", [file("a.md"), file("b.md")]);
+  const b = Promise.withResolvers<string>();
+  const a = Promise.withResolvers<string>();
+  handlers.ReadFile = (_root: string, path: string) => path === "b.md" ? b.promise : a.promise;
+  await openFile("b.md");
+  await waitForHint();
+  expect($(".pane-loading")?.textContent).toContain("正在读取文件");
+  await openFile("a.md");
+  expect($(".pane-loading")).toBeNull();
+  expect(paneContent().inert).toBe(true);
+  await act(async () => b.resolve("# Stale"));
+  expect(paneContent().textContent).toContain("Title");
+  await act(async () => a.reject(new Error("missing")));
+  expect(paneContent().querySelector("article")).toBeNull();
+  expect(paneContent().querySelector('[role="alert"]')?.textContent).toContain("missing");
+  expect(listings.map(l => l.root)).toEqual(["/a"]);
+  await waitForHint();
+  expect($(".pane-loading")).toBeNull();
+});
+
+test("switching roots drops the previous reader even when the relative path is identical", async () => {
+  localStorage.setItem("iris:repo-sessions:v1", JSON.stringify({ "/a": { activeFile: "same.md" }, "/b": { activeFile: "same.md" } }));
+  const next = Promise.withResolvers<string>();
+  handlers.ReadFile = (root: string) => root === "/a" ? "# Private A" : next.promise;
+  await start();
+  await list("/a", [file("same.md")]);
+  expect(paneContent().textContent).toContain("Private A");
+  await switchToB();
+  expect(paneContent().querySelector("article")).toBeNull();
+  expect(document.body.textContent).not.toContain("Private A");
+  await list("/b", [file("same.md")]);
+  await act(async () => next.resolve("# Public B"));
+  expect(paneContent().textContent).toContain("Public B");
+});
+
+test("the lazy code viewer becomes interactive only for its own file and is never held", async () => {
+  localStorage.setItem("iris:repo-sessions:v1", JSON.stringify({ "/a": { activeFile: "a.md" } }));
+  const stat = handlers.StatFile!;
+  handlers.StatFile = (root: string, path: string) => path === "code.txt"
+    ? { path, kind: "code", size: 6, isBinary: false, ext: ".txt" } : stat(root, path);
+  await start();
+  await list("/a", [file("a.md"), file("code.txt")]);
+  await openFile("code.txt");
+  await act(async () => { await import("../src/components/CodeViewer"); });
+  const editor = paneContent().querySelector(".cm-editor")!;
+  expect(editor).toBeTruthy();
+  expect(paneContent().inert).toBe(false);
+  const { EditorView } = await import("@codemirror/view");
+  const view = EditorView.findFromDOM(editor)!;
+  const writes: string[][] = [];
+  handlers.WriteFile = (...args: string[]) => writes.push(args);
+  await act(async () => view.dispatch({ changes: { from: view.state.doc.length, insert: "!" } }));
+  const next = Promise.withResolvers<string>();
+  handlers.ReadFile = () => next.promise;
+  await openFile("a.md");
+  expect(paneContent().querySelector(".cm-editor")).toBeNull();
+  expect(writes).toEqual([["/a", "code.txt", "# Title!"]]);
+  expect($(".pane-loading")).toBeNull();
+  await act(async () => next.resolve("# Back"));
+  expect(paneContent().textContent).toContain("Back");
+});
+
+test("a pending stat cannot start another read after the pane disappears", async () => {
+  localStorage.setItem("iris:repo-sessions:v1", JSON.stringify({ "/a": { activeFile: "a.md" } }));
+  const late = Promise.withResolvers<unknown>();
+  const stat = handlers.StatFile!;
+  const reads: string[] = [];
+  handlers.StatFile = () => late.promise;
+  handlers.ReadFile = (_root: string, path: string) => reads.push(path);
+  await start();
+  await list("/a", [file("a.md")]);
+  await waitForHint();
+  expect($(".pane-loading")).toBeTruthy();
+  await unmount!();
+  unmount = null;
+  await act(async () => late.resolve(stat("/a", "a.md")));
+  expect(reads).toEqual([]);
+});
+
+test("a reader with a media player is removed immediately", async () => {
+  localStorage.setItem("iris:repo-sessions:v1", JSON.stringify({ "/a": { activeFile: "a.md" } }));
+  const next = Promise.withResolvers<string>();
+  handlers.GetFileURL = () => "http://localhost/sample.mp4";
+  handlers.ReadFile = (_root: string, path: string) => path === "a.md" ? "![](sample.mp4)" : next.promise;
+  await start();
+  await list("/a", [file("a.md"), file("b.md")]);
+  expect(paneContent().querySelector("video")).toBeTruthy();
+  await openFile("b.md");
+  expect(paneContent().querySelector("article")).toBeNull();
+  await act(async () => next.resolve("# Next"));
+  expect(paneContent().textContent).toContain("Next");
+});
+
 test("restoring a split session makes the same room as starting one", async () => {
   localStorage.setItem("iris:repo-sessions:v1", splitSession);
   await start(1024);
