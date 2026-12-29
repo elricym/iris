@@ -20,6 +20,7 @@ import {
 import { reading, trackPosition } from "../lib/reading";
 import { AppService, type FileStat } from "../mygo";
 import { SaveQueue } from "../lib/saveQueue";
+import { MAX_TEXT_BYTES, usePaneFile } from "../hooks/usePaneFile";
 import { useMarkdownMode } from "../hooks/useMarkdownMode";
 import { useAnnotations } from "../hooks/useAnnotations";
 import { findActiveOutlineId } from "../lib/codeOutline";
@@ -38,7 +39,20 @@ import { RichFileViewer } from "./RichFileViewer";
 import type { NoteProps } from "./SelectionToolbar";
 import { DocumentFindBar, useDocumentFind, type DocumentFindHandle } from "./DocumentFindBar";
 
-export const MAX_TEXT_BYTES = 3 * 1024 * 1024;
+export { MAX_TEXT_BYTES };
+
+function PendingFile() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), 100);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return slow ? <div className="pane-loading" role="status">{tr("正在读取文件…")}</div> : null;
+}
+
+// While inert, parent snapshots and slow-load hints need no reader work.
+const PaneReader = React.memo(MarkdownReader);
+const ignoreLink = () => {};
 
 export type PaneSaveState = "saved" | "saving" | "dirty" | "error";
 
@@ -170,30 +184,27 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
   },
   ref
 ) {
-  const [fileStat, setFileStat] = useState<FileStat | null>(null);
-  const [fileUrl, setFileUrl] = useState<string>("");
-  const [content, setContent] = useState<string>("");
-  const [loadedKey, setLoadedKey] = useState<string>("");
   const [codeOutline, setCodeOutline] = useState<OutlineHeading[]>([]);
   const [activeCodeLine, setActiveCodeLine] = useState<number>(0);
   const [saveState, setSaveState] = useState<PaneSaveState>("saved");
 
   const [saves] = useState(() => new SaveQueue());
   const saveTimerRef = useRef<number | null>(null);
-  const loadSeqRef = useRef(0);
-  const switchStart = useRef<number | undefined>(undefined);
+  const { fileStat, fileUrl, content, setContent, error: fileError, reload, switchStart } =
+    usePaneFile(side, rootDir, filePath, saves, onFileMissing);
+  const loadedKey = fileStat ? `${rootDir}::${filePath}` : "";
   const docScrollRef = useRef<DocumentScrollHandle | null>(null);
   const pendingLinkRef = useRef<{ line?: number; fragment?: string } | null>(null);
   const pendingScrollRef = useRef<number | null>(null);
   const lastConsumedLinkNonceRef = useRef(0);
   const lastConsumedScrollNonceRef = useRef(0);
-  const currentRef = useRef({ rootDir, filePath, loadedKey });
+  const currentRef = useRef({ rootDir, filePath });
   if (currentRef.current.rootDir !== rootDir || currentRef.current.filePath !== filePath) {
     // A file can change again before the previous viewer finishes importing.
     pendingLinkRef.current = null;
     pendingScrollRef.current = null;
   }
-  currentRef.current = { rootDir, filePath, loadedKey };
+  currentRef.current = { rootDir, filePath };
 
   if (pendingLinkTarget && pendingLinkTarget.nonce !== lastConsumedLinkNonceRef.current) {
     lastConsumedLinkNonceRef.current = pendingLinkTarget.nonce;
@@ -209,13 +220,15 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
   }
 
   const contentRef = useRef<HTMLDivElement>(null);
-  const currentFile = !!filePath && !!fileStat && loadedKey === `${rootDir}::${filePath}`;
+  const currentFile = !!fileStat;
   const tooLarge = fileStat && !fileStat.isBinary && fileStat.size > MAX_TEXT_BYTES && fileStat.kind !== "html";
   const needsCode = currentFile && fileStat.kind === "code" && !tooLarge;
   const { module: code, error: codeError } = useCodeViewer(needsCode);
   const CodeViewer = code?.CodeViewer;
+  const error = fileError ?? codeError;
+  const pending = !!filePath && !error && (!currentFile || (needsCode && !CodeViewer));
   // Don't consume a pending jump or report a committed switch on a loading placeholder.
-  const readingKey = currentFile && (!needsCode || CodeViewer) ? JSON.stringify([rootDir, filePath]) : "";
+  const readingKey = currentFile && !pending && !error ? JSON.stringify([rootDir, filePath]) : "";
   useLayoutEffect(() => {
     if (!readingKey) return;
     const start = switchStart.current;
@@ -269,70 +282,13 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     };
   }, [readingKey]);
 
-  const isEditableCurrent = Boolean(editRoot);
+  const isEditableCurrent = !!editRoot && editRoot === rootDir;
   const isMarkdownFile = !fileStat || fileStat.kind === "markdown";
 
   useEffect(() => {
-    setCodeOutline([]);
+    setCodeOutline(prev => prev.length ? [] : prev);
     setActiveCodeLine(0);
   }, [rootDir, filePath]);
-
-  const loadFileContent = useCallback(
-    async (targetRoot: string, targetPath: string) => {
-      if (!targetRoot || !targetPath) {
-        setFileStat(null);
-        setFileUrl("");
-        setContent("");
-        setLoadedKey("");
-        setSaveState("saved");
-        return;
-      }
-      if (saves.dirty) return;
-      const seq = ++loadSeqRef.current;
-      const started = timings?.takeSwitch(side, targetRoot, targetPath);
-      try {
-        const statStart = timings && performance.now();
-        const stat = await AppService.statFile(targetRoot, targetPath);
-        timings?.end("file.stat", statStart);
-        const needsUrl =
-          stat.kind === "pdf" ||
-          stat.kind === "image" ||
-          stat.kind === "media" ||
-          stat.kind === "html";
-
-        const url = needsUrl ? await AppService.getFileURL(targetRoot, targetPath).catch(() => "") : "";
-        const readableText = !stat.isBinary || stat.ext === ".svg";
-        let text = "";
-        if (readableText && stat.size <= MAX_TEXT_BYTES) {
-          const readStart = timings && performance.now();
-          text = await AppService.readFile(targetRoot, targetPath);
-          timings?.end("file.read", readStart);
-        }
-        if (seq !== loadSeqRef.current || saves.dirty) return;
-        switchStart.current = started;
-        setFileStat(stat);
-        setFileUrl(url);
-        setContent(text);
-        setLoadedKey(`${targetRoot}::${targetPath}`);
-        setSaveState("saved");
-      } catch {
-        if (seq !== loadSeqRef.current || saves.dirty) return;
-        setFileStat(null);
-        setFileUrl("");
-        setContent("");
-        setLoadedKey("");
-        onFileMissing(side, targetRoot, targetPath);
-      }
-    },
-    [onFileMissing, saves, side]
-  );
-
-  useEffect(() => {
-    void loadFileContent(rootDir, filePath);
-    return () => {
-      loadSeqRef.current++;
-    };
-  }, [rootDir, filePath, loadFileContent]);
 
   useEffect(() => {
     return () => {
@@ -365,9 +321,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
 
   const handleEditorChange = useCallback(
     (next: string) => {
-      if (!editRoot || !filePath) return;
-      setContent(next);
-      loadSeqRef.current++;
+      if (!isEditableCurrent || !loadedKey || !setContent(next)) return;
       saves.enqueue(() => AppService.writeFile(editRoot, filePath, next));
       setSaveState("dirty");
       onContentEdited?.(side, editRoot, filePath, next);
@@ -376,15 +330,10 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
         void flushSave();
       }, 450);
     },
-    [editRoot, filePath, flushSave, onContentEdited, saves, side]
+    [editRoot, filePath, flushSave, isEditableCurrent, loadedKey, onContentEdited, saves, setContent, side]
   );
 
-  const markdownPath =
-    fileStat?.kind === "markdown" &&
-    fileStat.size <= MAX_TEXT_BYTES &&
-    loadedKey === `${rootDir}::${filePath}`
-      ? filePath
-      : "";
+  const markdownPath = fileStat?.kind === "markdown" && fileStat.size <= MAX_TEXT_BYTES ? filePath : "";
 
   const localMediaSource = useMemo(
     () => (rootDir && markdownPath ? { rootDir, filePath: markdownPath } : undefined),
@@ -470,13 +419,25 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     [activeCodeLine, codeOutline, isMarkdownFile]
   );
 
-  // Switching between reading and editing the same file swaps views in place:
-  // the reader that comes back after editing does not fade in again.
-  const editedKeyRef = useRef("");
-  if (markdownMode.active) editedKeyRef.current = loadedKey;
-
   const markdownEditing = Boolean(markdownMode.active && MarkdownEditor);
   const canEditMarkdown = Boolean(markdownMode.start);
+
+  // Retain only the mounted reader's data, never its edit/selection/link
+  // callbacks or imperative handle. A code import can outlive the file read.
+  const previous = useRef<{ key: string; content: string; source: NonNullable<typeof localMediaSource> } | null>(null);
+  const [discarded, setDiscarded] = useState(false);
+  const held = pending && visible && !discarded && previous.current?.source.rootDir === rootDir
+    ? previous.current : null;
+  useLayoutEffect(() => {
+    if (held) {
+      // Modal dialogs escape inert, and media could continue playing.
+      if (contentRef.current?.querySelector("dialog, .media-embed, audio, video, iframe")) setDiscarded(true);
+      return;
+    }
+    previous.current = visible && localMediaSource && !markdownMode.active
+      ? { key: loadedKey, content, source: localMediaSource } : null;
+    if (!pending && discarded) setDiscarded(false);
+  }, [held, discarded, visible, pending, localMediaSource, markdownMode.active, loadedKey, content]);
 
   useEffect(() => {
     onSnapshotChange(side, {
@@ -485,7 +446,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
       loadedKey,
       markdownPath,
       saveState,
-      outline,
+      outline: readingKey ? outline : [],
       outlineMode,
       outlineEmptyHint,
       outlineAvailable,
@@ -504,6 +465,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     markdownEditing,
     markdownPath,
     onSnapshotChange,
+    readingKey,
     outline,
     outlineAvailable,
     outlineEmptyHint,
@@ -517,14 +479,14 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     getFindTarget: () => docScrollRef.current?.find,
     contentKey: `${loadedKey}:${markdownEditing ? "edit" : "read"}:${fileStat?.kind ?? ""}:${content.length}`,
     scopeKey: loadedKey,
-    enabled: visible && currentFile,
+    enabled: visible && !!readingKey,
   });
 
   useImperativeHandle(
     ref,
     () => ({
       flushSave,
-      reload: () => loadFileContent(currentRef.current.rootDir, currentRef.current.filePath),
+      reload,
       getScrollRatio: () => docScrollRef.current?.getScrollRatio() ?? 0,
       setScrollRatio: (ratio: number) => docScrollRef.current?.setScrollRatio(ratio),
       scrollToHeading: (heading: OutlineHeading) => docScrollRef.current?.scrollToHeading(heading),
@@ -533,12 +495,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
       startEdit: () => markdownMode.start?.(),
       finishEdit: () => markdownMode.finish(),
       syncExternalContent: (targetRoot: string, targetPath: string, nextContent: string) => {
-        if (
-          currentRef.current.rootDir === targetRoot &&
-          currentRef.current.filePath === targetPath &&
-          currentRef.current.loadedKey === `${targetRoot}::${targetPath}` &&
-          !saves.dirty
-        ) {
+        if (rootDir === targetRoot && filePath === targetPath && loadedKey && !saves.dirty) {
           setContent(nextContent);
         }
       },
@@ -548,7 +505,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
       closeFind: find.closeFind,
       isFindOpen: find.isOpen,
     }),
-    [find.closeFind, find.isOpen, find.openFind, find.step, flushSave, loadFileContent, markdownMode, saves]
+    [find.closeFind, find.isOpen, find.openFind, find.step, flushSave, reload, markdownMode, filePath, loadedKey, rootDir, saves, setContent]
   );
 
   const handlePaneWikiLink = useCallback(
@@ -647,7 +604,13 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
         </div>
       ) : null}
 
-      <div ref={contentRef} className="document-pane-content">
+      {pending && <PendingFile key={JSON.stringify([rootDir, filePath])} />}
+      <div
+        ref={contentRef}
+        className="document-pane-content"
+        inert={!!held}
+        onClickCapture={held ? e => { e.preventDefault(); e.stopPropagation(); } : undefined}
+      >
         <DocumentFindBar find={find} />
         {!filePath ? (
           <div className="document-scroll scroller document-pane-empty">
@@ -679,11 +642,18 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
               </div>
             )}
           </div>
-        ) : !currentFile || (needsCode && !CodeViewer) ? (
-          <div className="document-scroll" role="status">
-            {codeError ? tr("无法打开：{0}", codeError.message) : tr("正在读取文件…")}
-          </div>
-        ) : tooLarge ? (
+        ) : error ? (
+          <div className="document-scroll" role="alert">{tr("无法打开：{0}", error.message)}</div>
+        ) : held ? (
+          <PaneReader
+            key={held.key}
+            content={held.content}
+            localMedia={held.source}
+            animateEnter={false}
+            onWikiLink={ignoreLink}
+            onOpenExternalURL={ignoreLink}
+          />
+        ) : !currentFile || pending ? null : tooLarge ? (
           <div className="document-scroll">{tr("文件大小超过 3 MB。请使用外部编辑器打开。")}</div>
         ) : fileStat.kind === "markdown" ? (
           markdownMode.active && MarkdownEditor ? (
@@ -702,12 +672,12 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
               onRelativeLink={handlePaneRelativeLink}
             />
           ) : (
-            <MarkdownReader
+            <PaneReader
               key={loadedKey}
               annotationProps={{ ...annotationProps, onEdit: markdownMode.start }}
               ref={docScrollRef}
               content={content}
-              animateEnter={editedKeyRef.current !== loadedKey}
+              animateEnter={false}
               localMedia={localMediaSource}
               onWikiLink={handlePaneWikiLink}
               onOpenExternalURL={onOpenExternalURL}
