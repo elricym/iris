@@ -25,6 +25,8 @@ interface StatusBarProps {
   onOpenRunning: () => void;
   importing: boolean;
   onOpenImport: () => void;
+  /** The open document's length. */
+  stats?: React.ReactNode;
   /** The app update, last. */
   trailing?: React.ReactNode;
 }
@@ -47,6 +49,7 @@ export function StatusBar({
   onOpenRunning,
   importing,
   onOpenImport,
+  stats,
   trailing,
 }: StatusBarProps) {
   useLocale();
@@ -106,6 +109,7 @@ export function StatusBar({
           {tr("{0} 个任务运行中", runningCount)}
         </button>
       ) : null}
+      {stats}
       {trailing}
     </footer>
   );

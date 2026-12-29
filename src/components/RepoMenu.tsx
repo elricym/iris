@@ -1,6 +1,6 @@
 import { tr } from "../i18n";
 import React, { useEffect, useRef, useState } from "react";
-import { ChevronsUpDown, Folder, FolderOpen, LogOut } from "lucide-react";
+import { ChevronsUpDown, Folder, FolderOpen, LogOut, RefreshCw } from "lucide-react";
 import type { RecentRepo, RepoInfo } from "../mygo";
 
 interface RepoMenuProps {
@@ -79,7 +79,7 @@ export function RepoMenu({
   };
 
   return (
-    <div className="repo-menu-root no-drag" ref={rootRef}>
+    <div className="repo-menu-root" ref={rootRef}>
       <button
         ref={triggerRef}
         type="button"
@@ -91,7 +91,11 @@ export function RepoMenu({
         title={repo.path}
       >
         <span className="repo-name">{repo.name}</span>
-        <ChevronsUpDown size={13} className="repo-switcher-chevron" aria-hidden="true" />
+        {busy ? (
+          <RefreshCw size={13} className="icon-spin" role="status" aria-label={tr("正在打开知识库")} />
+        ) : (
+          <ChevronsUpDown size={13} className="repo-switcher-chevron" aria-hidden="true" />
+        )}
       </button>
 
       {open ? (

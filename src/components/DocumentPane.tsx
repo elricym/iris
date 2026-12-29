@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { reading, trackPosition } from "../lib/reading";
+import { publishDocument, publishSelection } from "../lib/documentStats";
 import { AppService, type FileStat } from "../mygo";
 import { SaveQueue } from "../lib/saveQueue";
 import { MAX_TEXT_BYTES, usePaneFile } from "../hooks/usePaneFile";
@@ -282,6 +283,11 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     };
   }, [readingKey]);
 
+  // Counted in the status bar; formats without text of their own have no length.
+  const countable = Boolean(readingKey && !tooLarge && fileStat && (!fileStat.isBinary || fileStat.ext === ".svg"));
+  useEffect(() => publishDocument(side, countable ? content : null), [side, countable, content]);
+  useEffect(() => () => publishDocument(side, null), [side]);
+
   const isEditableCurrent = !!editRoot && editRoot === rootDir;
   const isMarkdownFile = !fileStat || fileStat.kind === "markdown";
 
@@ -348,6 +354,9 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     docScrollRef,
     flushSave
   );
+
+  // A selection belongs to the view it was made in.
+  useEffect(() => () => publishSelection(null), [readingKey, markdownMode.active]);
 
   const { module: editor, error: editorError } = useMarkdownEditor(!!markdownMode.active);
   const MarkdownEditor = editor?.MarkdownEditor;

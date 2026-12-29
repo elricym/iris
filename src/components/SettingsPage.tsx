@@ -127,7 +127,7 @@ function SizeStepper({
           type="button"
           className="seg-btn"
           aria-label={tr("恢复默认字号")}
-          title={tr("恢复默认字号")}
+          data-tip={tr("恢复默认字号")}
           disabled={value === defaultValue}
           onClick={() => onChange(defaultValue)}
         >
@@ -137,7 +137,7 @@ function SizeStepper({
           type="button"
           className="seg-btn"
           aria-label={tr("减小字号")}
-          title={tr("减小字号")}
+          data-tip={tr("减小字号")}
           disabled={value <= range.min}
           onClick={() => onChange(stepSize(value, -1, range))}
         >
@@ -148,7 +148,7 @@ function SizeStepper({
           type="button"
           className="seg-btn"
           aria-label={tr("增大字号")}
-          title={tr("增大字号")}
+          data-tip={tr("增大字号")}
           disabled={value >= range.max}
           onClick={() => onChange(stepSize(value, 1, range))}
         >
@@ -246,16 +246,9 @@ export function SettingsPage({
   }, [open, section, focusSource]);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value });
   const sections = [
-    { id: "appearance", label: tr("外观"), icon: Palette, hint: tr("调整界面语言和阅读体验。") },
-    { id: "sources", label: tr("数据源"), icon: Database, hint: tr("管理外部内容的连接和同步。") },
-    {
-      id: "ai",
-      label: tr("AI 提供方"),
-      icon: Sparkles,
-      hint: plugins.ai
-        ? tr("选择 Iris 可以调用的本地命令行工具。")
-        : tr("单独开启下方工具，或使用总开关启用所选工具。"),
-    },
+    { id: "appearance", label: tr("外观"), icon: Palette },
+    { id: "sources", label: tr("数据源"), icon: Database },
+    { id: "ai", label: tr("AI 提供方"), icon: Sparkles },
   ] as const;
   const current = sections.find((item) => item.id === section)!;
   return (
@@ -263,17 +256,17 @@ export function SettingsPage({
       <nav aria-label={tr("应用设置")}>
         {sections.map(({ id, label, icon: Icon }) => (
           <button key={id} aria-current={section === id ? "page" : undefined} onClick={() => onNavigate(id)}>
-            <Icon size={16} />
+            <Icon size={14} aria-hidden="true" />
             {label}
           </button>
         ))}
       </nav>
-      <main key={section} className="scroller">
+      <main key={section} className="scroller" aria-label={current.label}>
         <div className="preferences-content">
-          <h2>{current.label}</h2>
-          <p>{current.hint}</p>
           {section === "appearance" && (
+            <>
             <section>
+              <h3>{tr("界面")}</h3>
               <Segmented<Settings["language"]>
                 label={tr("语言")}
                 value={settings.language}
@@ -303,6 +296,9 @@ export function SettingsPage({
                   { value: "minimal", label: tr("极简") },
                 ]}
               />
+            </section>
+            <section>
+              <h3>{tr("文字")}</h3>
               <SizeStepper
                 label={tr("正文字号")}
                 value={settings.proseSize}
@@ -327,9 +323,10 @@ export function SettingsPage({
                   { value: "wide", label: tr("宽") },
                 ]}
               />
+            </section>
               {defaultAppStatus?.supported ? (
-                <>
-                  <div className="settings-divider" role="separator" />
+                <section>
+                  <h3>{tr("系统")}</h3>
                   <div className="settings-row">
                     <div className="settings-switch-row">
                       <div className="settings-switch-text">
@@ -366,9 +363,9 @@ export function SettingsPage({
                       <span className="settings-hint">{defaultAppStatus.reason}</span>
                     ) : null}
                   </div>
-                </>
+                </section>
               ) : null}
-            </section>
+            </>
           )}
           {section === "sources" && (
             <div ref={sourcesRef} className="settings-sources-stack">
@@ -412,6 +409,7 @@ export function SettingsPage({
           {section === "ai" && (
             <>
               <section>
+                <h3>{tr("总开关")}</h3>
                 <Toggle
                   label={
                     plugins.ai
@@ -429,6 +427,7 @@ export function SettingsPage({
                 />
               </section>
               <section>
+                <h3>{tr("命令行工具")}</h3>
                 {providerIds.map((id) => {
                   const Icon = getRunnerIcon(id);
                   const selected = plugins.providers.includes(id);
@@ -436,7 +435,7 @@ export function SettingsPage({
                   return (
                     <Toggle
                       key={id}
-                      icon={<Icon size={19} />}
+                      icon={<Icon size={16} />}
                       label={providerNames[id]}
                       checked={plugins.ai && selected}
                       hint={

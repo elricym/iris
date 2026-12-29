@@ -30,6 +30,7 @@ import { Check, Copy, WrapText } from "lucide-react";
 import { getCodeLanguageIcon } from "../lib/codeIcons";
 import { extractCodeOutline, type OutlineHeading } from "../lib/codeOutline";
 import { lineRangeOf, type LineRange } from "../lib/history";
+import { publishEditorSelection } from "../lib/documentStats";
 import type { DocumentScrollHandle } from "./MarkdownReader";
 import { IconButton } from "./IconButton";
 
@@ -243,6 +244,10 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
           onActiveLineChangeRef.current?.(line);
           const { from, to } = update.state.selection.main;
           onLinesChangeRef.current?.(lineRangeOf(update.state.doc, from, to));
+        }
+        if (update.selectionSet || (update.focusChanged && update.view.hasFocus)) {
+          const { from, to } = update.state.selection.main;
+          publishEditorSelection(update.state.doc, from, to);
         }
       }),
     ];

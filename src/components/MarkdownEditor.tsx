@@ -4,6 +4,7 @@ import { useTypographyRemeasure } from "../hooks/useTypographyRemeasure";
 import { tr, getLocale } from "../i18n";
 import type { MarkdownEditStart } from "../hooks/useMarkdownMode";
 import * as selection from "../lib/selectionTools";
+import { publishEditorSelection } from "../lib/documentStats";
 import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
 import { annotationLayer, syncAnnotations } from "../lib/annotationMarks";
 import React, { useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
@@ -1014,6 +1015,10 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
               const next = update.state.doc.toString();
               onChangeRef.current(next);
               notesRef.current.mapChanges(next, update.changes);
+            }
+            if (update.selectionSet || (update.focusChanged && update.view.hasFocus)) {
+              const { from, to } = update.state.selection.main;
+              publishEditorSelection(update.state.doc, from, to);
             }
           }),
         ],

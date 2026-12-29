@@ -475,7 +475,7 @@ test("main restores both documents before listing drafts and ignores an older li
 
   handlers.CreateTask = () => draft;
   handlers.ListTasks = () => [draft];
-  await click(named(".topbar button", "新建草稿"));
+  await click($('.topbar [aria-label="新建草稿"]'));
   await settle();
   await list("/w/1", [file("a.md"), file("b.md")]);
   await act(async () => startup.resolve([]));
@@ -621,18 +621,15 @@ test("the status bar says where you are and what changed, and speaks up only whe
   expect($('[data-tab="submit"]')!.getAttribute("aria-selected")).toBe("true");
 });
 
-test("bookmarks and split view live in the top bar's more menu", async () => {
+test("bookmarks and split view are one click away in the top bar", async () => {
   await start();
   await list("/a", [file("a.md")]);
   await openFile("a.md");
   await settle();
-  const more = () => click($('.topbar [aria-label="更多操作"]'));
-  await more();
-  await click(named('[role="menuitem"]', "添加书签"));
+  await click($('.topbar [aria-label="添加书签"]'));
   expect(localStorage.getItem("iris.bookmarks.v1:/a")).toContain("a.md");
-  await more();
-  expect(named('[role="menuitem"]', "取消书签")).toBeDefined();
-  await click(named('[role="menuitem"]', "分栏视图"));
+  expect($('.topbar [aria-label="取消书签"]')!.getAttribute("aria-pressed")).toBe("true");
+  await click($('.topbar [aria-label="分栏视图"]'));
   await settle();
   expect(document.querySelectorAll(".document-pane")).toHaveLength(2);
 });

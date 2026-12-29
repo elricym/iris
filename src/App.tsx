@@ -4,12 +4,15 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, us
 import { currentWindow, isMyGo, onFileDrop } from "mygo-runtime";
 import {
   ArrowLeft,
+  Bookmark,
   BookOpen,
   BookOpenText,
   CheckCircle2,
+  Columns2,
   Compass,
   FolderOpen,
   GitBranch,
+  GitBranchPlus,
   GitCommitHorizontal,
   GitMerge,
   GitPullRequest,
@@ -151,7 +154,7 @@ import { UpdateButton } from "./components/UpdateButton";
 import { RepoMenu } from "./components/RepoMenu";
 import { SyncStatusButton } from "./components/SyncStatusButton";
 import { StatusBar, type StatusContext } from "./components/StatusBar";
-import { MoreMenu } from "./components/MoreMenu";
+import { DocumentStats } from "./components/DocumentStats";
 import { TooltipLayer } from "./components/Tooltip";
 import { prStateLabel } from "./lib/labels";
 import { Toaster } from "./components/Toaster";
@@ -3874,9 +3877,8 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   // --- Bootstrapping (prevent welcome screen flash while restoring last session repo) ---
   if (bootstrapping && !repo) {
     return (
-      <div className="welcome-screen" aria-busy="true">
+      <div className="welcome-screen" aria-busy="true" aria-label={tr("正在恢复上次会话")}>
         <div className="welcome-drag-strip" aria-hidden="true" />
-        <div className="top-loading-bar" role="progressbar" aria-label={tr("正在恢复上次会话")} />
       </div>
     );
   }
@@ -4046,7 +4048,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           />
           <SettingsButton onOpen={() => openSettings("appearance")} />
         </div>
-        {openingTarget ? <div className="top-loading-bar" role="progressbar" aria-label={tr("正在打开知识库")} /> : null}
         {notionView ? (
           <div className="welcome-notion-reader">
             <NotionPageView
@@ -4280,13 +4281,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       } ${resizingRightPanel ? "is-resizing-right-panel" : ""}`}
       style={appShellStyle}
     >
-      {openingTarget || syncing ? (
-        <div
-          className="top-loading-bar"
-          role="progressbar"
-          aria-label={openingTarget ? tr("正在打开知识库") : tr("正在后台同步远程仓库")}
-        />
-      ) : null}
       {/* Left Sidebar */}
       <aside
         ref={sidebarRef}
@@ -4298,15 +4292,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         <div className="sidebar-inner">
           {/* Integrated macOS traffic-light strip */}
           <div className="sidebar-titlebar drag-region">
-            <RepoMenu
-              repo={repo}
-              recentRepos={recentRepos}
-              busy={Boolean(openingTarget)}
-              onOpenRecent={handleSwitchToRecentRepo}
-              onPickFolder={() => void handlePickRepo()}
-              onRevealInFinder={() => void AppService.revealInFinder(repo.path)}
-              onClose={handleCloseRepo}
-            />
             <button
               type="button"
               className="icon-btn"
@@ -4319,6 +4304,15 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           </div>
 
           <div className="sidebar-top">
+            <RepoMenu
+              repo={repo}
+              recentRepos={recentRepos}
+              busy={Boolean(openingTarget)}
+              onOpenRecent={handleSwitchToRecentRepo}
+              onPickFolder={() => void handlePickRepo()}
+              onRevealInFinder={() => void AppService.revealInFinder(repo.path)}
+              onClose={handleCloseRepo}
+            />
             <div className="sidebar-search-row">
               <button
                 type="button"
@@ -4721,7 +4715,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                 {isGitRepo ? (
                   <button
                     type="button"
-                    className="btn btn-primary"
+                    className="btn"
                     onClick={() => setNewTaskOpen(true)}
                   >
                     <Plus size={14} aria-hidden="true" />
@@ -4782,6 +4776,31 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                   )
                 ) : null}
 
+                {activeFile ? (
+                  <IconButton
+                    label={bookmarked ? tr("取消书签") : tr("添加书签")}
+                    className={bookmarked ? "is-active" : ""}
+                    aria-pressed={bookmarked}
+                    onClick={(e) => {
+                      const { currentTarget } = e;
+                      toggleBookmark(activeFile);
+                      setFolderPicker(bookmarked ? null
+                        : { root: activeRootDir, path: activeFile, anchor: anchorBelow(currentTarget) });
+                    }}
+                  >
+                    <Bookmark size={15} fill={bookmarked ? "currentColor" : "none"} aria-hidden="true" />
+                  </IconButton>
+                ) : null}
+                <IconButton
+                  label={splitState.split ? tr("退出分栏视图") : tr("分栏视图")}
+                  tip={`${splitState.split ? tr("退出分栏视图") : tr("分栏视图")} (⌘⇧\\)`}
+                  className={splitState.split ? "is-active" : ""}
+                  aria-pressed={splitState.split}
+                  onClick={() => void handleToggleSplit()}
+                >
+                  <Columns2 size={15} aria-hidden="true" />
+                </IconButton>
+
                 {activeCtx.kind === "main" && !isGitRepo ? (
                   <button
                     type="button"
@@ -4803,16 +4822,16 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                   </button>
                 ) : activeCtx.kind === "main" ? (
                   <>
-                    <button
-                      type="button"
-                      className="btn"
+                    <IconButton
+                      label={creatingTask ? tr("正在创建…") : tr("新建草稿")}
+                      tip={tr("新建草稿：基于已提交的版本，不包含本地未提交的变更")}
                       onClick={handleNewDraft}
                       disabled={creatingTask || movingMainToDraft}
-                      data-tip={tr("基于已提交的版本创建独立草稿，不包含本地未提交的变更")}
                     >
-                      <Plus size={14} aria-hidden="true" />
-                      {creatingTask ? tr("正在创建…") : tr("新建草稿")}
-                    </button>
+                      {creatingTask
+                        ? <RefreshCw size={15} className="icon-spin" aria-hidden="true" />
+                        : <GitBranchPlus size={15} aria-hidden="true" />}
+                    </IconButton>
                     {mainHasChanges || mainHasUnpushed ? (
                       <button
                         type="button"
@@ -4837,18 +4856,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                   </button>
                 ) : null}
 
-                <MoreMenu
-                  onOpen={() => setFolderPicker(null)}
-                  bookmark={activeFile ? {
-                    active: bookmarked,
-                    onToggle: (trigger) => {
-                      toggleBookmark(activeFile);
-                      setFolderPicker(bookmarked ? null
-                        : { root: activeRootDir, path: activeFile, anchor: anchorBelow(trigger) });
-                    },
-                  } : undefined}
-                  split={{ active: splitState.split, onToggle: () => void handleToggleSplit() }}
-                />
                 {rightPanelToggle}
               </>
             )}
@@ -5195,6 +5202,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         onOpenRunning={openRunning}
         importing={runningIngestCount > 0}
         onOpenImport={() => inboxRef.current?.open()}
+        stats={documentsCovered || continuousActive ? null : <DocumentStats side={activePaneSide} />}
         trailing={
           <UpdateButton
             compact
