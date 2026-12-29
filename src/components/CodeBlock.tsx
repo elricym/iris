@@ -351,13 +351,71 @@ function classifyDiffLine(line: string): { variant: CodeBlockLineVariant; text: 
   return { variant: "default", text: line };
 }
 
+// Share one observer per reader (including split panes). Using the scroll
+// container as root lets the preload margin extend past its clipping edge.
+type VisibilityHandler = (near: boolean) => void;
+const readers = new WeakMap<Element | Document, {
+  observer: IntersectionObserver;
+  handlers: Map<Element, VisibilityHandler>;
+}>();
+
+function observeCodeBlock(pre: HTMLElement, onChange: VisibilityHandler) {
+  const root = pre.closest(".document-scroll");
+  const key = root ?? pre.ownerDocument;
+  let reader = readers.get(key);
+  if (!reader) {
+    const handlers = new Map<Element, VisibilityHandler>();
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) handlers.get(entry.target)?.(entry.isIntersecting);
+    }, { root, rootMargin: "600px 0px" });
+    reader = { observer, handlers };
+    readers.set(key, reader);
+  }
+  reader.handlers.set(pre, onChange);
+  reader.observer.observe(pre);
+  return () => {
+    reader.handlers.delete(pre);
+    reader.observer.unobserve(pre);
+    if (!reader.handlers.size) {
+      reader.observer.disconnect();
+      readers.delete(key);
+    }
+  };
+}
+
+// Keep line targets for #L links, scroll anchors and block-aware find, even
+// when the tokenizer and the rich line tree have been unmounted.
+function plainLines(lines: string[], lang: string) {
+  return lines.map((line, idx) => {
+    const text = lang === "diff" || lang === "patch" ? classifyDiffLine(line).text
+      : lang === "ansi" ? stripAnsi(line) : line;
+    return <span className="cb-line" key={idx}>{text || "\n"}</span>;
+  });
+}
+
+function HighlightedLines({ code, meta }: {
+  code: string;
+  meta: ReturnType<typeof parseFenceInfo>;
+}) {
+  const lines = useHighlightedCode(code, meta.lang);
+  return lines.map((line, idx) => (
+    <CodeBlockLine
+      key={idx}
+      variant={meta.highlightLines.has(meta.startLine + idx) ? "highlighted" : "default"}
+    >
+      {line}
+    </CodeBlockLine>
+  ));
+}
+
 export function MarkdownCodeBlock({ code, info }: MarkdownCodeBlockProps) {
   const meta = useMemo(() => parseFenceInfo(info), [info]);
   const normalizedCode = useMemo(() => (code.endsWith("\n") ? code.slice(0, -1) : code), [code]);
   const rawLines = useMemo(() => normalizedCode.split("\n"), [normalizedCode]);
   const lineCount = rawLines.length;
 
-  const isDiff = meta.lang.toLowerCase() === "diff" || meta.lang.toLowerCase() === "patch";
+  const lang = meta.lang.toLowerCase();
+  const isDiff = lang === "diff" || lang === "patch";
   const isTerminal = isTerminalLanguage(meta.lang);
   const hasHeader = Boolean(meta.title || meta.lang);
 
@@ -372,18 +430,38 @@ export function MarkdownCodeBlock({ code, info }: MarkdownCodeBlockProps) {
 
   const isCollapsible = lineCount > COLLAPSE_LINE_THRESHOLD;
 
-  const diffEntries = useMemo(
-    () => (isDiff ? rawLines.map(classifyDiffLine) : null),
-    [isDiff, rawLines]
-  );
-
-  // Highlight code via Shiki (skip diff grammar when rendering semantic CodeBlockLine diff variants)
-  const highlightedLines = useHighlightedCode(normalizedCode, isDiff ? "" : meta.lang);
+  const pre = useRef<HTMLPreElement>(null);
+  const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (!pre.current || typeof IntersectionObserver === "undefined") return;
+    return observeCodeBlock(pre.current, setNear);
+  }, []);
 
   const copyValue = useMemo(
-    () => (meta.lang.toLowerCase() === "ansi" ? stripAnsi(normalizedCode) : normalizedCode),
-    [meta.lang, normalizedCode]
+    () => (lang === "ansi" ? stripAnsi(normalizedCode) : normalizedCode),
+    [lang, normalizedCode]
   );
+
+  // The collapsed tail stays searchable and copyable without paying for
+  // tokenization. Keep the same pre, scroll position and controls throughout.
+  const collapsed = isCollapsible && !expanded;
+  const head = collapsed ? rawLines.slice(0, COLLAPSE_LINE_THRESHOLD) : rawLines;
+  const tail = useMemo(() => collapsed
+    ? plainLines(rawLines.slice(COLLAPSE_LINE_THRESHOLD), lang)
+    : null, [collapsed, rawLines, lang]);
+
+  let lines: React.ReactNode;
+  if (!near) {
+    lines = plainLines(head, lang);
+  } else if (isDiff) {
+    lines = head.map((line, idx) => {
+      const { text, variant } = classifyDiffLine(line);
+      return <CodeBlockLine key={idx} variant={variant}>{text}</CodeBlockLine>;
+    });
+  } else {
+    // The hook trims one final newline. Preserve blank lines at the fold.
+    lines = <HighlightedLines code={collapsed ? head.join("\n") + "\n" : code} meta={meta} />;
+  }
 
   const Icon = getCodeLanguageIcon(isDiff ? "diff" : (meta.title ?? meta.lang));
   const headerLabel = meta.title ?? formatLanguageLabel(meta.lang);
@@ -397,7 +475,7 @@ export function MarkdownCodeBlock({ code, info }: MarkdownCodeBlockProps) {
           title={lineNumbers ? tr("隐藏行号") : tr("显示行号")}
           onClick={() => setLineNumbers((v) => !v)}
         >
-          <ListOrdered size={14} aria-hidden="true" />
+          {near && <ListOrdered size={14} aria-hidden="true" />}
         </CodeBlockActionButton>
       ) : null}
       <CodeBlockActionButton
@@ -406,18 +484,20 @@ export function MarkdownCodeBlock({ code, info }: MarkdownCodeBlockProps) {
         title={wrap ? tr("关闭自动换行") : tr("开启自动换行")}
         onClick={() => setWrap((v) => !v)}
       >
-        <WrapText size={14} aria-hidden="true" />
+        {near && <WrapText size={14} aria-hidden="true" />}
       </CodeBlockActionButton>
       <CodeBlockCopyButton value={copyValue} label={tr("复制 {0} 代码", headerLabel)} />
     </CodeBlockActions>
   );
 
+  // WebKit sizes flex children before accounting for a horizontal scrollbar.
+  // Normal block flow reserves its height on the very first layout.
   return (
-    <CodeBlock className="cb-markdown-block">
+    <CodeBlock className="cb-markdown-block" style={{ display: "block" }}>
       {hasHeader ? (
         <CodeBlockHeader>
           <CodeBlockTitle title={headerLabel}>
-            <Icon size={14} aria-hidden="true" />
+            {near && <Icon size={14} aria-hidden="true" />}
             <span className="cb-title-text">{headerLabel}</span>
             {meta.title && meta.lang ? (
               <span className="cb-lang-badge">{formatLanguageLabel(meta.lang)}</span>
@@ -430,32 +510,18 @@ export function MarkdownCodeBlock({ code, info }: MarkdownCodeBlockProps) {
       )}
 
       <CodeBlockContent
+        ref={pre}
         id={contentId}
         wrap={wrap}
         lineNumbers={lineNumbers}
         startLine={meta.startLine}
         className={cx(
-          isCollapsible && !expanded && "cb-collapsed",
+          collapsed && "cb-collapsed",
           isCollapsible && expanded && "cb-expanded-scroll"
         )}
       >
-        {diffEntries
-          ? diffEntries.map((entry, idx) => (
-              <CodeBlockLine key={idx} variant={entry.variant}>
-                {entry.text}
-              </CodeBlockLine>
-            ))
-          : highlightedLines.map((line, idx) => {
-              const lineNum = meta.startLine + idx;
-              return (
-                <CodeBlockLine
-                  key={idx}
-                  variant={meta.highlightLines.has(lineNum) ? "highlighted" : "default"}
-                >
-                  {line}
-                </CodeBlockLine>
-              );
-            })}
+        {lines}
+        {tail}
       </CodeBlockContent>
 
       {isCollapsible ? (
