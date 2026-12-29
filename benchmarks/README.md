@@ -2,6 +2,8 @@
 
 从仓库根目录运行。需要 macOS、Swift 工具链、Go 和 Bun。先执行 `bun install --frozen-lockfile`。所有生成物都放在 Git 忽略的 `benchmarks/out/`。
 
+[MyGo 0.10.0 与 1.0.0-beta.18 的 macOS 实测](results/mygo-1-beta18/README.md)包含启动、实际正文可见时间、文件调用、CPU 和内存的逐次记录。
+
 ## 本地基线
 
 ```sh
