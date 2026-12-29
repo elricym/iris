@@ -31,6 +31,7 @@ import { getCodeLanguageIcon } from "../lib/codeIcons";
 import { extractCodeOutline, type OutlineHeading } from "../lib/codeOutline";
 import { lineRangeOf, type LineRange } from "../lib/history";
 import type { DocumentScrollHandle } from "./MarkdownReader";
+import { IconButton } from "./IconButton";
 
 interface CodeViewerProps {
   value: string;
@@ -366,20 +367,17 @@ export const CodeViewer = React.forwardRef<DocumentScrollHandle, CodeViewerProps
         </div>
         <div className="viewer-toolbar-right">
           {extraToolbar}
-          <button
-            type="button"
-            className={`btn btn-sm ${wordWrap ? "btn-soft-active" : "btn-ghost"}`}
+          <IconButton
+            label={tr("切换自动换行")}
+            className={wordWrap ? "is-active" : ""}
             aria-pressed={wordWrap}
             onClick={() => setWordWrap((v) => !v)}
-            title={tr("切换自动换行")}
           >
-            <WrapText size={13} aria-hidden="true" />
-            {tr("换行")}
-          </button>
-          <button type="button" className="btn btn-sm btn-ghost" onClick={handleCopy}>
-            {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-            {copied ? tr("已复制") : tr("复制")}
-          </button>
+            <WrapText size={14} aria-hidden="true" />
+          </IconButton>
+          <IconButton label={copied ? tr("已复制") : tr("复制")} onClick={handleCopy}>
+            {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+          </IconButton>
         </div>
       </div>
       <div ref={hostRef} className="code-cm-host scroller" />

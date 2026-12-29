@@ -9,6 +9,7 @@ import type { Notify } from "../lib/notify";
 import { syncedAgo } from "../lib/notionTree";
 import { gdriveFileIdFromURL, gdriveKindLabel, gdriveNodeTitle } from "../lib/gdriveTree";
 import { LatestRequest, isSafeGDriveURL, runLatest } from "../lib/sourceSearch";
+import { IconButton } from "./IconButton";
 
 export interface GDriveFileViewProps {
   fileId: string;
@@ -174,10 +175,9 @@ export const GDriveFileView = React.forwardRef<DocumentFindHandle, GDriveFileVie
     <section className="notion-view" aria-label={tr("Google Drive 文件：{0}", title)}>
       <div className="notion-view-bar">
         {onClose ? (
-          <button type="button" className="btn btn-sm btn-ghost notion-view-back" onClick={onClose}>
-            <ArrowLeft size={13} aria-hidden="true" />
-            {tr("返回")}
-          </button>
+          <IconButton label={tr("返回")} onClick={onClose}>
+            <ArrowLeft size={14} aria-hidden="true" />
+          </IconButton>
         ) : null}
         <span className="notion-mark" aria-hidden="true">
           G
@@ -204,21 +204,18 @@ export const GDriveFileView = React.forwardRef<DocumentFindHandle, GDriveFileVie
             {tr("导入到仓库")}
           </button>
         ) : null}
-        <button
-          type="button"
-          className="btn btn-sm"
+        <IconButton
+          label={refreshing ? tr("正在刷新…") : tr("刷新文件")}
+          tip={tr("从 Google Drive 重新获取此文件")}
           onClick={() => void load(true)}
           disabled={refreshing || loading}
-          title={tr("从 Google Drive 重新获取此文件")}
         >
-          <RefreshCw size={13} className={refreshing ? "icon-spin" : ""} aria-hidden="true" />
-          {refreshing ? tr("正在刷新…") : tr("刷新文件")}
-        </button>
+          <RefreshCw size={14} className={refreshing ? "icon-spin" : ""} aria-hidden="true" />
+        </IconButton>
         {isSafeGDriveURL(url) ? (
-          <button type="button" className="btn btn-sm" onClick={() => void AppService.openExternalURL(url!.trim()).catch(() => {})}>
-            <ExternalLink size={13} aria-hidden="true" />
-            {tr("在 Google Drive 中打开")}
-          </button>
+          <IconButton label={tr("在 Google Drive 中打开")} onClick={() => void AppService.openExternalURL(url!.trim()).catch(() => {})}>
+            <ExternalLink size={14} aria-hidden="true" />
+          </IconButton>
         ) : null}
       </div>
 

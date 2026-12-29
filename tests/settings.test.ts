@@ -19,9 +19,16 @@ describe("parseSettings", () => {
     });
   });
 
-  test("the former three text sizes keep their px value", () => {
+  test("an untouched old default follows the new one; a chosen size stays", () => {
+    expect(parseSettings('{"proseSize":15.5,"codeSize":13}')).toEqual(DEFAULT_SETTINGS);
+    expect(parseSettings('{"proseSize":16,"codeSize":14}')).toEqual({ ...DEFAULT_SETTINGS, proseSize: 16, codeSize: 14 });
+    // Saved since then, 13px code is a choice of its own.
+    expect(parseSettings('{"codeSize":13,"version":2}').codeSize).toBe(13);
+  });
+
+  test("the former three text sizes keep their px value, and standard means the default", () => {
     expect(parseSettings('{"proseSize":"small"}').proseSize).toBe(14.5);
-    expect(parseSettings('{"proseSize":"standard"}').proseSize).toBe(15.5);
+    expect(parseSettings('{"proseSize":"standard"}').proseSize).toBe(DEFAULT_SETTINGS.proseSize);
     expect(parseSettings('{"proseSize":"large"}').proseSize).toBe(17);
   });
 

@@ -63,6 +63,7 @@ import {
   summarizeDraftActivity,
   busyDraftKeys,
   recentDrafts,
+  taskTone,
 } from "./lib/drafts";
 import { WorktreeStatusPage } from "./components/WorktreeStatusPage";
 import { anchorBelow, BookmarkFolderPicker, type MenuAnchor } from "./components/BookmarkFolderPicker";
@@ -160,6 +161,7 @@ import { loadSettings, resolveTheme, saveSettings, type Settings } from "./lib/s
 import { applyTypography } from "./lib/typography";
 import { pushNotice, toNotice, type Notice, type Notify } from "./lib/notify";
 import { updateFollowUp } from "./lib/updateFlow";
+import { IconButton } from "./components/IconButton";
 
 type ActiveContext =
   | { kind: "main" }
@@ -193,8 +195,8 @@ const REPO_SESSIONS_STORAGE_KEY = "iris:repo-sessions:v1";
 const SIDEBAR_WIDTH_STORAGE_KEY = "iris:sidebar-width:v1";
 const SIDEBAR_MIN_WIDTH = 200;
 const SIDEBAR_MAX_WIDTH = 520;
-const SIDEBAR_DEFAULT_WIDTH = 276;
-const SIDEBAR_NARROW_DEFAULT_WIDTH = 232;
+const SIDEBAR_DEFAULT_WIDTH = 248;
+const SIDEBAR_NARROW_DEFAULT_WIDTH = 220;
 // Keep room for files. The overview lists all drafts.
 const SIDEBAR_DRAFT_LIMIT = 4;
 
@@ -4410,13 +4412,6 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                   const isRunning = busyDrafts.has(t.id) || busyDrafts.has(t.worktreePath);
                   const byAgent = t.owner === "external";
                   const creator = byAgent ? (activity ? agentLabel(activity.latestAgent) : "Agent") : "";
-                  const dotClass = byAgent
-                    ? "external"
-                    : t.status === "merged"
-                    ? "merged"
-                    : t.status === "submitted"
-                    ? "submitted"
-                    : "draft";
                   return (
                     <button
                       key={t.id}
@@ -4425,7 +4420,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
                       onClick={() => void switchContext({ kind: "task", taskId: t.id }, true)}
                       title={tr("{0}{1}{2}\n路径：{3}", t.title, byAgent ? tr("\n由 {0} 创建，仅支持在 Iris 中查看", creator) : "", t.branch ? tr("\n分支：{0}", t.branch) : "", t.worktreePath)}
                     >
-                      <span className={`status-dot ${dotClass} ${isRunning ? "is-pulsing" : ""}`} />
+                      <span className={`status-dot tone-${taskTone(t, worktreeReport?.items ?? [])} ${isRunning ? "is-pulsing" : ""}`} />
                       <span className="nav-item-label">{t.title}</span>
                       {byAgent ? (
                         <span className={`agent-mini-tag ${activity ? `agent-${activity.latestAgent}` : ""}`}>
@@ -4715,20 +4710,14 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           <div className="topbar-right">
             {notionView || gdriveView ? null : overviewOpen ? (
               <>
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={loadingWorktrees || refreshingWorktreesRemote}
+                <IconButton
+                  label={refreshingWorktreesRemote ? tr("正在同步 PR…") : tr("刷新状态")}
+                  tip={tr("重新扫描本地 Git 仓库并同步 GitHub PR 状态")}
                   onClick={() => void handleRefreshWorktreesFromPage(true)}
-                  title={tr("重新扫描本地 Git 仓库并同步 GitHub PR 状态")}
+                  disabled={loadingWorktrees || refreshingWorktreesRemote}
                 >
-                  <RefreshCw
-                    size={14}
-                    className={loadingWorktrees || refreshingWorktreesRemote ? "icon-spin" : ""}
-                    aria-hidden="true"
-                  />
-                  {refreshingWorktreesRemote ? tr("正在同步 PR…") : tr("刷新状态")}
-                </button>
+                  <RefreshCw size={15} className={loadingWorktrees || refreshingWorktreesRemote ? "icon-spin" : ""} aria-hidden="true" />
+                </IconButton>
                 {isGitRepo ? (
                   <button
                     type="button"
@@ -5351,7 +5340,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         <div className="notice-banner">
           {tr("Iris 将在当前文件夹创建本地 Git 仓库，默认分支为 main，并将现有文件记录为初始版本。")}
         </div>
-        <p style={{ margin: 0, lineHeight: 1.65, color: "var(--text-secondary)", fontSize: "13px" }}>
+        <p style={{ margin: 0, lineHeight: 1.65, color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
           <strong>{tr("现有文件不会被修改或删除")}</strong>{tr("，也不会上传至远程仓库。初始化后可创建文件和草稿、使用 AI 编辑并查看变更。")}
         </p>
       </NativeDialog>

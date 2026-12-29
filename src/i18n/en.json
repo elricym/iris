@@ -243,7 +243,6 @@
   "展开全部 ({0} 行)": "Show all ({0} {0:line|lines})",
   "只读源码": "Read-only source",
   "可编辑": "Editable",
-  "换行": "Wrap",
   "复制": "Copy",
   "切换当前草稿的对话": "Switch conversations in this draft",
   "新建对话": "New conversation",
@@ -271,9 +270,7 @@
   "对比视图布局": "Diff layout",
   "双栏对比（窗口宽度足够时自动恢复）": "Side by side (resumes when the window is wider)",
   "双栏对比": "Compare side by side",
-  "双栏": "Split",
   "单栏对比": "Unified diff",
-  "单栏": "Unified",
   "关闭自动换行（横向滚动）": "Disable wrap and scroll horizontally",
   "复制差异内容": "Copy diff",
   "正在计算差异…": "Calculating diff…",
@@ -1213,5 +1210,6 @@
   "正在整理资料": "Organizing import",
   "查看 AI 编辑进度": "View AI editing progress",
   "{0} 个任务运行中": "{0} {0:task|tasks} running",
-  "展开右侧栏\nAI 编辑：⌘I": "Expand right panel\nAI edit: ⌘I"
+  "展开右侧栏\nAI 编辑：⌘I": "Expand right panel\nAI edit: ⌘I",
+  "发送 (⌘↩)": "Send (⌘↩)"
 }

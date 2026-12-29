@@ -19,6 +19,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  ArrowUp,
   Send,
   Square,
   Terminal,
@@ -62,6 +63,7 @@ import {
   type ContinuousOutlineDoc,
   type ContinuousPosition,
 } from "../lib/fileSelection";
+import { IconButton } from "./IconButton";
 
 function AgentLogCodeBlock({
   title,
@@ -1210,23 +1212,15 @@ export const RightPanel = React.memo(function RightPanel({
                 <span className="session-composer-hint" title={activeSession.sessionId}>
                   --resume {activeSession.sessionId.slice(0, 8)}
                 </span>
-                <div style={{ display: "flex", gap: 6 }}>
-                  {sessionRunning ? (
-                    <button type="button" className="btn btn-danger btn-sm" onClick={handleStopSession}>
-                      <Square size={11} />
-                      {tr("停止")}
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    disabled={sessionRunning || !sessionInput.trim()}
-                    onClick={() => void handleSendSessionMessage()}
-                  >
-                    <Send size={12} />
-                    {tr("发送")}
-                  </button>
-                </div>
+                {sessionRunning ? (
+                  <IconButton danger label={tr("停止")} onClick={handleStopSession}>
+                    <Square size={12} fill="currentColor" aria-hidden="true" />
+                  </IconButton>
+                ) : (
+                  <IconButton primary label={tr("发送")} tip={tr("发送 (⌘↩)")} disabled={!sessionInput.trim()} onClick={() => void handleSendSessionMessage()}>
+                    <ArrowUp size={15} aria-hidden="true" />
+                  </IconButton>
+                )}
               </div>
             </div>
           </div>
@@ -1519,14 +1513,14 @@ export const RightPanel = React.memo(function RightPanel({
                           onClick={() => onSelectFile(f.path)}
                           title={f.path}
                         >
-                          <span style={{ fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          <span style={{ fontSize: "var(--text-sm)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                             {f.path}
                           </span>
                           <span className="count-pill warn">{changeLabels[f.status] ?? f.status}</span>
                         </button>
                       ))}
                       {(mainBranchStatus?.changedFiles.length ?? 0) > 8 ? (
-                        <span style={{ fontSize: 12, color: "var(--text-muted)", paddingLeft: 4 }}>
+                        <span style={{ fontSize: "var(--text-sm)", color: "var(--text-muted)", paddingLeft: 4 }}>
                           {tr("另有 {0} 个文件。选择「查看变更」可浏览全部文件。", (mainBranchStatus?.changedFiles.length ?? 0) - 8)}
                         </span>
                       ) : null}
@@ -1702,7 +1696,7 @@ export const RightPanel = React.memo(function RightPanel({
                     ) : null}
                   </div>
                   {activeTask.changedFiles.length === 0 ? (
-                    <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>
+                    <div style={{ fontSize: "var(--text-sm)", color: "var(--text-muted)" }}>
                       {tr("未检测到新增变更，仍可继续提交。")}
                     </div>
                   ) : (
@@ -1775,7 +1769,7 @@ export const RightPanel = React.memo(function RightPanel({
                     <div>
                       <strong>{tr("GitHub 审核：")}{prStateLabel(activePR.state)}</strong>
                       <span className="rp-pr-number"> · #{activePR.number}</span>
-                      <div style={{ fontSize: "12px", marginTop: 2, opacity: 0.9 }}>{activePR.title}</div>
+                      <div style={{ fontSize: "var(--text-sm)", marginTop: 2, opacity: 0.9 }}>{activePR.title}</div>
                     </div>
                     <button
                       type="button"
@@ -1907,7 +1901,7 @@ export const RightPanel = React.memo(function RightPanel({
                 ) : null}
 
                 {filteredOutline.length === 0 ? (
-                  <div style={{ fontSize: "12.5px", color: "var(--text-muted)", padding: "6px 2px" }}>
+                  <div style={{ fontSize: "var(--text-sm)", color: "var(--text-muted)", padding: "6px 2px" }}>
                     {tr("未找到匹配的符号")}
                   </div>
                 ) : (
@@ -2020,7 +2014,7 @@ export function ContinuousOutlineList({ docs, filtered, query, onQueryChange, ac
         </div>
       ) : null}
       {filtered.length === 0 ? (
-        <div style={{ fontSize: "12.5px", color: "var(--text-muted)", padding: "6px 2px" }}>{tr("未找到匹配的文档或标题")}</div>
+        <div style={{ fontSize: "var(--text-sm)", color: "var(--text-muted)", padding: "6px 2px" }}>{tr("未找到匹配的文档或标题")}</div>
       ) : (
         <nav aria-label={tr("连贯阅读大纲")} className="outline-list continuous-outline">
           {filtered.map((doc) => {

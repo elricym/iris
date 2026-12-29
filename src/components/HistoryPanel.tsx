@@ -5,6 +5,7 @@ import { AppService, type Commit, type CommitFile, type CommitPage, type LineHis
 import { parseUnifiedDiff } from "../lib/diffParser";
 import { formatCommitDate, type HistoryScope, type LineTarget } from "../lib/history";
 import { FileDiffSection, STATUS_META } from "./DiffModal";
+import { IconButton } from "./IconButton";
 
 const PAGE_SIZE = 50;
 /** Files listed for one commit, e.g. a first import with thousands of them. */
@@ -159,10 +160,9 @@ function EntryDetail({ rootDir, entry, onBack }: { rootDir: string; entry: OpenE
   useEffect(() => backRef.current?.focus({ preventScroll: true }), []);
   return (
     <div className="hist-scroll scroller">
-      <button ref={backRef} type="button" className="btn btn-ghost btn-sm hist-back" onClick={onBack}>
-        <ArrowLeft size={13} aria-hidden="true" />
-        {tr("返回历史列表")}
-      </button>
+      <IconButton label={tr("返回历史列表")} className="hist-back" ref={backRef} onClick={onBack}>
+        <ArrowLeft size={14} aria-hidden="true" />
+      </IconButton>
       {commit ? (
         <>
           <h3 className="hist-title">{commit.subject || tr("（无提交说明）")}</h3>

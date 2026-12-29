@@ -144,7 +144,7 @@ export function ConversationSwitcher({
                   onClick={pick(() => onSelect(s))}
                   title={s.preview ? `${s.title}\n${s.preview}` : s.title}
                 >
-                  <span className={`status-dot conv-menu-lead ${replying ? "draft is-pulsing" : "plain"}`} />
+                  <span className={`status-dot conv-menu-lead ${replying ? "tone-accent is-pulsing" : "plain"}`} />
                   <span className="conv-menu-title">{s.title}</span>
                   <span className={`agent-mini-tag agent-${s.agent}`}>{agentLabel(s.agent)}</span>
                   <span className="conv-menu-time">{replying ? tr("正在回复") : formatRelativeTime(s.updatedAt)}</span>

@@ -45,9 +45,9 @@ async function mount(node: React.ReactNode) {
 test("text sizes reach the page, and the default leaves prose unscaled", () => {
   const css = (name: string) => document.documentElement.style.getPropertyValue(name);
   applyTypography(DEFAULT_SETTINGS);
-  expect([css("--prose-size"), css("--prose-scale"), css("--code-size")]).toEqual(["15.5px", "1", "13px"]);
-  applyTypography({ ...DEFAULT_SETTINGS, proseSize: 18.6, codeSize: 16 });
-  expect(css("--prose-size")).toBe("18.6px");
+  expect([css("--prose-size"), css("--prose-scale"), css("--code-size")]).toEqual(["14.5px", "1", "12px"]);
+  applyTypography({ ...DEFAULT_SETTINGS, proseSize: 17.4, codeSize: 16 });
+  expect(css("--prose-size")).toBe("17.4px");
   expect(Number(css("--prose-scale"))).toBeCloseTo(1.2);
   expect(css("--code-size")).toBe("16px");
 });
@@ -92,11 +92,11 @@ test("the size steppers change one size, stop at the ends and reset", async () =
   };
 
   let page = await render(DEFAULT_SETTINGS);
-  expect(page.prose.textContent).toBe("15.5 px");
+  expect(page.prose.textContent).toBe("14.5 px");
   expect(page.button(page.prose, "恢复默认字号").disabled).toBe(true);
   page.button(page.prose, "增大字号").click();
   page.button(page.code, "减小字号").click();
-  expect(page.changes).toEqual([{ ...DEFAULT_SETTINGS, proseSize: 16 }, { ...DEFAULT_SETTINGS, codeSize: 12 }]);
+  expect(page.changes).toEqual([{ ...DEFAULT_SETTINGS, proseSize: 15 }, { ...DEFAULT_SETTINGS, codeSize: 11 }]);
   await page.unmount();
 
   page = await render({ ...DEFAULT_SETTINGS, proseSize: 24, codeSize: 10 });

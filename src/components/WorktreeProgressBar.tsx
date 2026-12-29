@@ -1,15 +1,14 @@
 import { getLocale, tr, useLocale } from "../i18n";
 import React from "react";
+import type { DraftTone } from "../lib/drafts";
 import type { LifecycleStep } from "../mygo";
-
-export type ProgressTone = "accent" | "success" | "warning" | "agent" | "danger";
 
 interface WorktreeProgressBarProps {
   steps: LifecycleStep[];
   percent: number;
   stageLabel: string;
   statusSummary: string;
-  tone?: ProgressTone;
+  tone?: DraftTone;
   isAgentRunning?: boolean;
 }
 

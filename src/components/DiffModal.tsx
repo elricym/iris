@@ -611,24 +611,24 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
                   className={`diff-mode-btn ${preferredMode === "split" ? "is-active" : ""}`}
                   aria-pressed={preferredMode === "split"}
                   onClick={() => setPreferredMode("split")}
-                  title={
+                  aria-label={tr("双栏对比")}
+                  data-tip={
                     autoCollapsed
                       ? tr("双栏对比（窗口宽度足够时自动恢复）")
                       : tr("双栏对比")
                   }
                 >
                   <Columns2 size={13} aria-hidden="true" />
-                  <span className="diff-mode-label">{tr("双栏")}</span>
                 </button>
                 <button
                   type="button"
                   className={`diff-mode-btn ${preferredMode === "unified" ? "is-active" : ""}`}
                   aria-pressed={preferredMode === "unified"}
                   onClick={() => setPreferredMode("unified")}
-                  title={tr("单栏对比")}
+                  aria-label={tr("单栏对比")}
+                  data-tip={tr("单栏对比")}
                 >
                   <Rows3 size={13} aria-hidden="true" />
-                  <span className="diff-mode-label">{tr("单栏")}</span>
                 </button>
               </div>
 

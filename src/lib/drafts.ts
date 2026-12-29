@@ -162,3 +162,25 @@ export function recentDrafts(
   active.sort((a, b) => updated(b) - updated(a));
   return visibleDrafts(active, limit, currentId);
 }
+
+export type DraftTone = "accent" | "success" | "warning" | "agent" | "danger";
+
+/** The one colour of a draft's state, for its overview row and its sidebar dot. */
+export function draftTone(item: WorktreeStatus): DraftTone {
+  if (item.canCleanSafely) return "success";
+  const needsAttention =
+    item.stage === "merged" ||
+    item.pr?.mergeable?.toUpperCase() === "CONFLICTING" ||
+    item.pr?.reviewDecision?.toUpperCase() === "CHANGES_REQUESTED" ||
+    item.isLocked;
+  if (needsAttention) return "warning";
+  return item.owner === "external" ? "agent" : "accent";
+}
+
+/** `draftTone` for a listed draft; until its status is loaded, what the task alone can tell. */
+export function taskTone(task: TaskInfo, statuses: readonly WorktreeStatus[]): DraftTone {
+  const item = statuses.find((s) => s.worktreePath === task.worktreePath);
+  if (item) return draftTone(item);
+  if (task.owner === "external") return "agent";
+  return task.status === "merged" ? "success" : "accent";
+}
