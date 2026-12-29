@@ -784,9 +784,26 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     setNotices((prev) => prev.filter((notice) => notice.source !== "save"));
   }, []);
 
+  // A new identity on each successful open (including reopening the same path).
+  // A failed open leaves the current repository and its pending reads intact.
+  const repoLoad = useRef({ path: "", requested: 0, applied: 0, tasks: [] as TaskInfo[] });
   const statusSeq = useRef(0);
+  const replaceRepo = useCallback((info: RepoInfo | null, list: TaskInfo[] = []) => {
+    repoLoad.current = { path: info?.path ?? "", requested: 0, applied: 0, tasks: list };
+    statusSeq.current++;
+    setRepo(info);
+    setTasks(list);
+    setSyncing(false);
+    setWorktreeReport(null);
+    setLoadingWorktrees(false);
+    setRefreshingWorktreesRemote(false);
+    setSessionByContext({});
+    setAgentSessions([]);
+    setOpeningTarget(null);
+  }, []);
+
   const refreshMainBranchStatus = useCallback(async (repoPath: string) => {
-    if (!repoPath) return null;
+    if (!repoPath || repoPath !== repoLoad.current.path) return null;
     const seq = ++statusSeq.current;
     try {
       const st = await AppService.getMainBranchStatus(repoPath);
@@ -809,27 +826,39 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     return () => { statusSeq.current++; };
   }, [repo?.path, isGitRepo, refreshMainBranchStatus]);
 
+  // Startup, explicit refreshes and remote reconciliation all publish to the
+  // same list. Allow a fast local result while a slower sync is pending, but
+  // never roll back a newer snapshot (e.g. one containing a just-created draft).
+  const loadTasks = useCallback(async (repoPath: string, read = AppService.listTasks) => {
+    const load = repoLoad.current;
+    if (!repoPath || repoPath !== load.path) return;
+    const seq = ++load.requested;
+    const list = (await read(repoPath)) ?? [];
+    if (repoLoad.current !== load || seq <= load.applied) return;
+    load.applied = seq;
+    load.tasks = list;
+    setTasks(list);
+  }, []);
+
   // Refresh tasks list (and main-branch status so external edits are picked up immediately)
   const refreshTasks = useCallback(async (repoPath: string) => {
-    try {
-      const [list] = await Promise.all([
-        AppService.listTasks(repoPath),
-        refreshMainBranchStatus(repoPath),
-      ]);
-      setTasks(list ?? []);
-      return list ?? [];
-    } catch {
-      return [];
-    }
-  }, [refreshMainBranchStatus]);
+    const load = repoLoad.current;
+    if (repoPath !== load.path) return [];
+    await Promise.all([
+      loadTasks(repoPath).catch(() => {}),
+      refreshMainBranchStatus(repoPath),
+    ]);
+    return repoLoad.current === load ? load.tasks : [];
+  }, [loadTasks, refreshMainBranchStatus]);
 
   // Refresh local Agent CLI sessions (agy / claude / codex) associated with repoPath & its worktrees
   const refreshSessions = useCallback(async (repoPath: string) => {
     const allowed = providersRef.current;
-    if (!repoPath || !allowed.length) return [];
+    const load = repoLoad.current;
+    if (!repoPath || repoPath !== load.path || !allowed.length) return [];
     try {
       const list = (await AppService.listAgentSessions(repoPath) ?? []).filter(session => allowed.some(id => id === session.agent));
-      if (allowed !== providersRef.current) return [];
+      if (load !== repoLoad.current || allowed !== providersRef.current) return [];
       setAgentSessions(list);
       return list;
     } catch {
@@ -839,7 +868,8 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
 
   // Refresh full Worktree lifecycle report (fast local pass or remote batch PR sync)
   const refreshWorktreeStatuses = useCallback(async (repoPath: string, refreshRemote: boolean) => {
-    if (!repoPath) return null;
+    const load = repoLoad.current;
+    if (!repoPath || repoPath !== load.path) return null;
     if (refreshRemote) {
       setRefreshingWorktreesRemote(true);
     } else {
@@ -847,15 +877,15 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     }
     try {
       const rep = await AppService.getWorktreeStatuses(repoPath, refreshRemote);
+      if (load !== repoLoad.current) return null;
       setWorktreeReport(rep ?? null);
       return rep ?? null;
     } catch {
       return null;
     } finally {
-      if (refreshRemote) {
-        setRefreshingWorktreesRemote(false);
-      } else {
-        setLoadingWorktrees(false);
+      if (load === repoLoad.current) {
+        if (refreshRemote) setRefreshingWorktreesRemote(false);
+        else setLoadingWorktrees(false);
       }
     }
   }, []);
@@ -1269,31 +1299,34 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   // Background remote sync (non-blocking after instant local open)
   const runBackgroundSync = useCallback(
     async (repoPath: string, silent = false) => {
+      const load = repoLoad.current;
+      if (repoPath !== load.path) return;
       setSyncing(true);
       try {
         const synced = await AppService.syncRepo(repoPath);
+        if (load !== repoLoad.current) return;
         setRepo((cur) => (cur && cur.path === synced.path ? synced : cur));
-        const updatedTasks = await AppService.reconcileTasks(repoPath);
-        setTasks(updatedTasks ?? []);
+        await loadTasks(repoPath, AppService.reconcileTasks);
+        if (load !== repoLoad.current) return;
         void refreshMainBranchStatus(repoPath);
         if (synced.lastSync.updated && currentFile.current.activeRootDir === synced.path) {
           await refreshTree(synced.path);
-          if (currentFile.current.activeRootDir === synced.path) {
-            await reloadOpenPanes();
-          }
+          if (load !== repoLoad.current || currentFile.current.activeRootDir !== synced.path) return;
+          await reloadOpenPanes();
+          if (load !== repoLoad.current) return;
           notify(tr("已同步：{0}", synced.lastSync.message));
         } else if (!silent) {
           notify(synced.lastSync.message || tr("已是最新版本"));
         }
       } catch (err) {
-        if (!silent) {
+        if (!silent && load === repoLoad.current) {
           notify(tr("同步失败：{0}", err instanceof Error ? err.message : String(err)), "error");
         }
       } finally {
-        setSyncing(false);
+        if (load === repoLoad.current) setSyncing(false);
       }
     },
-    [notify, refreshTree, refreshMainBranchStatus, reloadOpenPanes]
+    [loadTasks, notify, refreshTree, refreshMainBranchStatus, reloadOpenPanes]
   );
 
   // Open any local folder immediately (Git repository or plain directory; remote sync runs in background)
@@ -1305,6 +1338,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       if (!dir) return false;
       const seq = ++openSeqRef.current;
       const silent = Boolean(options?.silent);
+      let draftId: string | null = null;
       if (!silent) {
         setOpeningTarget(options?.sourceKey ?? dir);
       }
@@ -1312,27 +1346,26 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         const info = await AppService.openRepo(dir);
         if (openSeqRef.current !== seq) return false;
 
-        const saved = loadSavedRepoSession(info.path);
-        const taskList = info.isGitRepo
-          ? (await AppService.listTasks(info.path).catch(() => [])) ?? []
-          : [];
-        if (openSeqRef.current !== seq) return false;
-
         const initialFile = options?.initialFile?.trim() || "";
-        const restoredTaskId =
-          !initialFile && saved?.taskId && taskList.some((t) => t.id === saved.taskId)
-            ? saved.taskId
-            : null;
+        const saved = initialFile ? null : loadSavedRepoSession(info.path);
+        // Only a draft needs the list to determine its document root. Publishing
+        // main even briefly would read the wrong files and persist over the draft.
+        draftId = info.isGitRepo ? saved?.taskId ?? null : null;
+        const list = draftId ? await AppService.listTasks(info.path) : [];
+        if (openSeqRef.current !== seq) return false;
+        // Only a successful list with no match confirms the draft is gone.
+        if (!Array.isArray(list)) throw new Error(tr("请稍后重试"));
+        const restoredTask = draftId && list.find((t) => t.id === draftId);
+        if (restoredTask && (!restoredTask.worktreePath || restoredTask.worktreePath === info.path)) {
+          throw new Error(tr("请稍后重试"));
+        }
 
-        setTasks(taskList);
-        setRepo(info);
-        setWorktreeReport(null);
+        replaceRepo(info, list);
         if (initialFile) {
-          setOverviewOpen(false);
           setActiveCtx({ kind: "main" });
           setSplitState(initialSplitState(initialFile));
         } else {
-          setActiveCtx(restoredTaskId ? { kind: "task", taskId: restoredTaskId } : { kind: "main" }, true);
+          setActiveCtx(restoredTask ? { kind: "task", taskId: restoredTask.id } : { kind: "main" }, true);
           if (saved?.split) makeRoomForSplit();
           setSplitState(
             saved?.split
@@ -1345,16 +1378,11 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
               : initialSplitState(saved?.activeFile ?? "")
           );
         }
-        setSessionByContext({});
-        setAgentSessions([]);
-        setOpeningTarget(null);
 
         void AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
         if (info.isGitRepo) {
+          if (!draftId) void loadTasks(info.path).catch(() => {});
           void refreshWorktreeStatuses(info.path, false);
-        }
-
-        if (info.isGitRepo) {
           if (info.hasRemote) {
             void runBackgroundSync(info.path, true);
           } else if (!silent) {
@@ -1367,13 +1395,13 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       } catch (err) {
         if (openSeqRef.current !== seq) return false;
         setOpeningTarget(null);
-        if (!silent) {
+        if (!silent || draftId) {
           notify(tr("无法打开文件夹：{0}", err instanceof Error ? err.message : String(err)), "error");
         }
         return false;
       }
     },
-    [makeRoomForSplit, notify, refreshSessions, refreshWorktreeStatuses, runBackgroundSync]
+    [loadTasks, makeRoomForSplit, notify, replaceRepo, refreshWorktreeStatuses, runBackgroundSync, setActiveCtx]
   );
 
   // When entering the Worktree Status Tracking page, load local Git state immediately then batch-sync remote PRs
@@ -1534,14 +1562,11 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   };
 
   const handleCloseRepo = () => {
-    openSeqRef.current += 1;
+    const seq = ++openSeqRef.current;
     void flushSave().then((ok) => {
-      if (!ok) return;
-      setSessionByContext({});
-      setAgentSessions([]);
+      if (!ok || seq !== openSeqRef.current) return;
       setNotices([]);
-      setWorktreeReport(null);
-      setRepo(null);
+      replaceRepo(null);
     });
   };
 
@@ -1552,16 +1577,10 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
     try {
       const info = await AppService.createDemoRepo();
       if (openSeqRef.current !== seq) return;
-      const taskList = (await AppService.listTasks(info.path).catch(() => [])) ?? [];
-      if (openSeqRef.current !== seq) return;
-      setTasks(taskList);
-      setRepo(info);
-      setWorktreeReport(null);
+      replaceRepo(info);
       setActiveCtx({ kind: "main" });
       setSplitState(initialSplitState(""));
-      setSessionByContext({});
-      setAgentSessions([]);
-      setOpeningTarget(null);
+      void loadTasks(info.path).catch(() => {});
       void refreshWorktreeStatuses(info.path, false);
       void AppService.getRecentRepos().then((r) => setRecentRepos(r ?? [])).catch(() => {});
       notify(tr("已打开示例知识库。双击 Markdown 正文开始编辑，变更将自动保存到本地主分支。"));
