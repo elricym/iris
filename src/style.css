@@ -41,7 +41,6 @@
   --syn-func-light: #6941b8;
   --syn-prop-light: #8f3d7a;
   --scrollbar-thumb-light: #9384b0;
-  --scrollbar-track-light: transparent;
   --diff-add-bg-light: rgba(37, 115, 89, 0.09);
   --diff-add-emph-light: rgba(37, 115, 89, 0.24);
   --diff-del-bg-light: rgba(190, 59, 82, 0.09);
@@ -92,7 +91,6 @@
   --syn-func-dark: #d9b8ff;
   --syn-prop-dark: #f09bc6;
   --scrollbar-thumb-dark: #665d7d;
-  --scrollbar-track-dark: transparent;
   --diff-add-bg-dark: rgba(94, 196, 158, 0.12);
   --diff-add-emph-dark: rgba(94, 196, 158, 0.3);
   --diff-del-bg-dark: rgba(239, 118, 138, 0.12);
@@ -140,7 +138,6 @@
   --syn-func: var(--syn-func-light);
   --syn-prop: var(--syn-prop-light);
   --scrollbar-thumb: var(--scrollbar-thumb-light);
-  --scrollbar-track: var(--scrollbar-track-light);
   --diff-add-bg: var(--diff-add-bg-light);
   --diff-add-emph: var(--diff-add-emph-light);
   --diff-del-bg: var(--diff-del-bg-light);
@@ -189,7 +186,6 @@
     --syn-func: var(--syn-func-dark);
     --syn-prop: var(--syn-prop-dark);
     --scrollbar-thumb: var(--scrollbar-thumb-dark);
-    --scrollbar-track: var(--scrollbar-track-dark);
     --diff-add-bg: var(--diff-add-bg-dark);
     --diff-add-emph: var(--diff-add-emph-dark);
     --diff-del-bg: var(--diff-del-bg-dark);
@@ -239,7 +235,6 @@
     --syn-func: light-dark(var(--syn-func-light), var(--syn-func-dark));
     --syn-prop: light-dark(var(--syn-prop-light), var(--syn-prop-dark));
     --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
-    --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
     --diff-add-bg: light-dark(var(--diff-add-bg-light), var(--diff-add-bg-dark));
     --diff-add-emph: light-dark(var(--diff-add-emph-light), var(--diff-add-emph-dark));
     --diff-del-bg: light-dark(var(--diff-del-bg-light), var(--diff-del-bg-dark));
@@ -338,7 +333,6 @@
   --syn-func: light-dark(#4c4c4c, #dedede);
   --syn-prop: light-dark(#6a485c, #d1a9bd);
   --scrollbar-thumb: light-dark(#a2a2a2, #606060);
-  --scrollbar-track: transparent;
   --diff-add-bg: light-dark(rgba(53, 102, 90, 0.08), rgba(130, 194, 172, 0.11));
   --diff-add-emph: light-dark(rgba(53, 102, 90, 0.22), rgba(130, 194, 172, 0.26));
   --diff-del-bg: light-dark(rgba(139, 63, 76, 0.08), rgba(224, 154, 165, 0.11));
@@ -512,27 +506,31 @@ a:focus-visible,
   animation: fr-heading-flash 700ms ease-out;
 }
 
-/* Custom scrollbars per modern-web-guidance */
-.scroller {
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+/*
+ * Scroll bars are invisible at rest. `src/lib/scrollbars.ts` sets data-scroll while an
+ * element scrolls: the bar appears at once and fades after it. The colour is a registered
+ * property so that it can fade, and set on every element since scrollbar-color inherits
+ * and a scrolling document must not light up the code blocks in it.
+ */
+@property --scroll-thumb {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
 }
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+[data-scroll] { transition: --scroll-thumb 320ms ease-out; }
+[data-scroll="on"] { --scroll-thumb: var(--scrollbar-thumb); transition-duration: 0s; }
 
+/* WebKit before scrollbar-color: the same, without the fade. */
 @supports not (scrollbar-color: auto) {
-  .scroller {
-    scrollbar-width: auto;
-  }
-  .scroller::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-  .scroller::-webkit-scrollbar-thumb {
-    background: var(--scrollbar-thumb);
-    border-radius: 99px;
-  }
-  .scroller::-webkit-scrollbar-track {
-    background: var(--scrollbar-track);
-  }
+  * { scrollbar-width: auto; }
+  .scroller::-webkit-scrollbar { width: 8px; height: 8px; }
+  .scroller::-webkit-scrollbar-track { background: transparent; }
+  .scroller::-webkit-scrollbar-thumb { background: transparent; border-radius: 99px; }
+  .scroller[data-scroll="on"]::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); }
 }
 
 /* Native <dialog> top-layer entry & exit animation per modern-web-guidance */
@@ -7001,14 +6999,13 @@ dialog.image-lightbox {
 
 /* Keep the native dialog's shared backdrop, transitions and closed display state. */
 dialog:has(> .preferences) {
-  max-width: min(760px, calc(100vw - 48px));
-  height: min(560px, calc(100vh - 48px));
+  max-width: min(860px, calc(100vw - 48px));
+  height: min(680px, calc(100vh - 48px));
 }
-dialog:has(> .preferences) > .dialog-header { padding: 8px 10px 8px 16px; }
-dialog:has(> .preferences) .dialog-title { font-size: var(--text-md); }
+dialog:has(> .preferences) > .dialog-header { padding: 12px 14px 12px 22px; }
 .dialog-body.preferences {
   display: grid;
-  grid-template-columns: 160px minmax(0, 1fr);
+  grid-template-columns: 192px minmax(0, 1fr);
   padding: 0;
   overflow: hidden;
   background: var(--bg-canvas);
@@ -7017,16 +7014,16 @@ dialog:has(> .preferences) .dialog-title { font-size: var(--text-md); }
 .preferences nav {
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border-subtle);
-  padding: 8px;
+  padding: 16px 12px;
 }
 .preferences nav button {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  height: 28px;
-  padding: 0 8px;
-  margin-bottom: 2px;
+  height: 34px;
+  padding: 0 10px;
+  margin-bottom: 4px;
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -7037,26 +7034,27 @@ dialog:has(> .preferences) .dialog-title { font-size: var(--text-md); }
 .preferences nav button:hover { background: var(--bg-hover); }
 .preferences nav button[aria-current] { color: var(--accent-ink); background: var(--bg-active); font-weight: 600; }
 .preferences nav button:focus-visible { border-color: var(--accent); background: var(--bg-active); }
-.preferences main { overflow: auto; padding: 14px 20px 18px; }
-.preferences-content > section + section { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
-.preferences-content > section > h3 { margin: 0 0 4px; font-size: var(--text-xs); font-weight: 500; color: var(--text-muted); }
-.preferences section > .settings-row { min-height: 32px; justify-content: center; }
-.preferences section > .settings-switch-row, .preferences section > .settings-row:not(:has(.settings-seg)) { padding: 5px 0; }
+.preferences main { overflow: auto; padding: 24px 28px 32px; }
+.preferences-content > section + section { margin-top: 28px; }
+.preferences-content > section > h3 { margin: 0 0 8px 2px; font-size: var(--text-sm); font-weight: 600; color: var(--text-secondary); }
+.settings-group { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--bg-elevated); }
+.settings-group > * { min-height: 52px; padding: 10px 16px; justify-content: center; }
+.settings-group > * + * { border-top: 1px solid var(--border-subtle); }
 .preferences .settings-row:has(.settings-seg) { flex-direction: row; justify-content: space-between; align-items: center; flex-wrap: wrap; }
 .preferences .settings-label, .preferences strong { color: var(--text-primary); font-size: var(--text-sm); font-weight: 550; }
 .preferences .settings-seg { align-self: center; }
-.preferences .settings-seg .seg-btn { min-height: 22px; padding: 1px 10px; }
-.preferences .settings-stepper .seg-btn { padding: 1px 6px; }
+.preferences .settings-seg .seg-btn { min-height: 26px; padding: 2px 12px; }
+.preferences .settings-stepper .seg-btn { padding: 2px 8px; }
 .settings-stepper .seg-btn:focus-visible { border-color: var(--accent); background-color: var(--accent-soft); }
 .settings-stepper .seg-btn:disabled { opacity: 0.4; cursor: default; }
 .settings-stepper-value { min-width: 56px; text-align: center; font-size: var(--text-sm); font-variant-numeric: tabular-nums; color: var(--text-primary); }
-.preferences .settings-switch-text { flex: 1; gap: 1px; }
+.preferences .settings-switch-text { flex: 1; gap: 3px; }
 .preferences .settings-hint { max-width: none; overflow-wrap: anywhere; }
 .preferences .src-dialog-body { gap: 0; }
 .settings-sources-stack {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 20px;
 }
 .settings-source-card {
   border: 1px solid var(--border-subtle);
@@ -7065,7 +7063,7 @@ dialog:has(> .preferences) .dialog-title { font-size: var(--text-md); }
   overflow: hidden;
 }
 .settings-source-head {
-  padding: 10px 12px;
+  padding: 14px 16px;
 }
 .settings-source-head .settings-switch-row {
   padding: 0;
@@ -7080,7 +7078,7 @@ dialog:has(> .preferences) .dialog-title { font-size: var(--text-md); }
   gap: 0;
 }
 .settings-source-body .src-connect-card {
-  padding: 10px 12px;
+  padding: 14px 16px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -7096,15 +7094,15 @@ dialog:has(> .preferences) .dialog-title { font-size: var(--text-md); }
   background: transparent;
 }
 .settings-source-body .src-token > summary {
-  padding: 7px 12px;
+  padding: 10px 16px;
   border-radius: 0;
 }
 .settings-source-body .src-token-form {
-  padding: 2px 12px 10px;
+  padding: 4px 16px 14px;
 }
 .settings-source-body .src-status-card,
 .settings-source-body .src-sync-card {
-  padding: 10px 12px;
+  padding: 14px 16px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -7114,7 +7112,7 @@ dialog:has(> .preferences) .dialog-title { font-size: var(--text-md); }
   border-top: 1px solid var(--border-subtle);
 }
 .settings-source-body .src-connected > .notice-banner {
-  margin: 0 12px 10px;
+  margin: 0 16px 14px;
 }
 .src-provider-mark.is-sm {
   width: 28px;
@@ -7129,7 +7127,7 @@ dialog:has(> .preferences) .dialog-title { font-size: var(--text-md); }
   .dialog-body.preferences { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .preferences nav { display: flex; flex-wrap: wrap; padding: 6px 8px 4px; }
   .preferences nav button { width: auto; padding: 7px; gap: 5px; }
-  .preferences main { padding: 14px; }
+  .preferences main { padding: 18px 16px; }
 }
 
 .settings-row {
@@ -7216,24 +7214,6 @@ dialog:has(> .preferences) .dialog-title { font-size: var(--text-md); }
 
 .settings-seg .seg-btn {
   padding: 2px 9px;
-}
-
-/*
- * Long code lines in the reader: the edge fade alone didn't say "scroll me", so code
- * blocks get a visible thin horizontal scrollbar.
- */
-.markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar {
-  height: 10px;
-}
-
-.markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--scrollbar-thumb) 70%, transparent);
-  border: 3px solid var(--code-bg);
-  border-radius: 999px;
-}
-
-.markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar-track {
-  background: transparent;
 }
 
 /* ==========================================================================

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { reading, trackPosition } from "../lib/reading";
 import { publishDocument, publishSelection } from "../lib/documentStats";
+import { fileTypeLabel } from "../lib/fileType";
 import { AppService, type FileStat } from "../mygo";
 import { SaveQueue } from "../lib/saveQueue";
 import { MAX_TEXT_BYTES, usePaneFile } from "../hooks/usePaneFile";
@@ -60,6 +61,8 @@ export type PaneSaveState = "saved" | "saving" | "dirty" | "error";
 export interface PaneSnapshot {
   filePath: string;
   fileStat: FileStat | null;
+  /** "Markdown", "Go", "PNG 图片"; empty until the file is on screen. */
+  fileType: string;
   loadedKey: string;
   markdownPath: string;
   saveState: PaneSaveState;
@@ -283,6 +286,10 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     };
   }, [readingKey]);
 
+  const fileType = readingKey && fileStat
+    ? fileTypeLabel(fileStat, needsCode ? code?.detectLanguageLabel(filePath) : undefined)
+    : "";
+
   // Counted in the status bar; formats without text of their own have no length.
   const countable = Boolean(readingKey && !tooLarge && fileStat && (!fileStat.isBinary || fileStat.ext === ".svg"));
   useEffect(() => publishDocument(side, countable ? content : null), [side, countable, content]);
@@ -452,6 +459,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     onSnapshotChange(side, {
       filePath,
       fileStat,
+      fileType,
       loadedKey,
       markdownPath,
       saveState,
@@ -470,6 +478,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     canEditMarkdown,
     filePath,
     fileStat,
+    fileType,
     loadedKey,
     markdownEditing,
     markdownPath,

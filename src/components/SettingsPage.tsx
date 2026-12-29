@@ -103,6 +103,16 @@ function Segmented<T extends string>({
   );
 }
 
+/** A titled card of rows. */
+function Group({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section>
+      <h3>{title}</h3>
+      <div className="settings-group">{children}</div>
+    </section>
+  );
+}
+
 function SizeStepper({
   label,
   value,
@@ -265,8 +275,7 @@ export function SettingsPage({
         <div className="preferences-content">
           {section === "appearance" && (
             <>
-            <section>
-              <h3>{tr("界面")}</h3>
+            <Group title={tr("界面")}>
               <Segmented<Settings["language"]>
                 label={tr("语言")}
                 value={settings.language}
@@ -296,9 +305,8 @@ export function SettingsPage({
                   { value: "minimal", label: tr("极简") },
                 ]}
               />
-            </section>
-            <section>
-              <h3>{tr("文字")}</h3>
+            </Group>
+            <Group title={tr("文字")}>
               <SizeStepper
                 label={tr("正文字号")}
                 value={settings.proseSize}
@@ -323,10 +331,9 @@ export function SettingsPage({
                   { value: "wide", label: tr("宽") },
                 ]}
               />
-            </section>
+            </Group>
               {defaultAppStatus?.supported ? (
-                <section>
-                  <h3>{tr("系统")}</h3>
+                <Group title={tr("系统")}>
                   <div className="settings-row">
                     <div className="settings-switch-row">
                       <div className="settings-switch-text">
@@ -363,7 +370,7 @@ export function SettingsPage({
                       <span className="settings-hint">{defaultAppStatus.reason}</span>
                     ) : null}
                   </div>
-                </section>
+                </Group>
               ) : null}
             </>
           )}
@@ -408,8 +415,7 @@ export function SettingsPage({
           )}
           {section === "ai" && (
             <>
-              <section>
-                <h3>{tr("总开关")}</h3>
+              <Group title={tr("总开关")}>
                 <Toggle
                   label={
                     plugins.ai
@@ -425,9 +431,8 @@ export function SettingsPage({
                   }
                   onToggle={() => onPlugins({ ...plugins, ai: !plugins.ai })}
                 />
-              </section>
-              <section>
-                <h3>{tr("命令行工具")}</h3>
+              </Group>
+              <Group title={tr("命令行工具")}>
                 {providerIds.map((id) => {
                   const Icon = getRunnerIcon(id);
                   const selected = plugins.providers.includes(id);
@@ -452,7 +457,7 @@ export function SettingsPage({
                     />
                   );
                 })}
-              </section>
+              </Group>
             </>
           )}
         </div>

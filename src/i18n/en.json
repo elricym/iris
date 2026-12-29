@@ -1211,5 +1211,9 @@
   "文字": "Text",
   "系统": "System",
   "总开关": "All AI features",
-  "命令行工具": "Command line tools"
+  "命令行工具": "Command line tools",
+  "{0} 图片": "{0} image",
+  "{0} 音频": "{0} audio",
+  "{0} 视频": "{0} video",
+  "未知类型": "Unknown type"
 }

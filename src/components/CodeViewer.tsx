@@ -80,7 +80,7 @@ const codeHighlightStyle = HighlightStyle.define([
   { tag: [tags.operator, tags.punctuation], color: "var(--text-secondary)" },
 ]);
 
-function detectLanguageLabel(filePath: string): string {
+export function detectLanguageLabel(filePath: string): string {
   const matched = LanguageDescription.matchFilename(languages, filePath);
   if (matched) return matched.name;
   const ext = filePath.split(".").pop()?.toUpperCase();

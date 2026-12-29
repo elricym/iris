@@ -25,7 +25,7 @@ interface StatusBarProps {
   onOpenRunning: () => void;
   importing: boolean;
   onOpenImport: () => void;
-  /** The open document's length. */
+  /** The open document's length and file type. */
   stats?: React.ReactNode;
   /** The app update, last. */
   trailing?: React.ReactNode;

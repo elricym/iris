@@ -182,6 +182,7 @@ interface SavedRepoSession {
 const EMPTY_PANE_SNAPSHOT: PaneSnapshot = {
   filePath: "",
   fileStat: null,
+  fileType: "",
   loadedKey: "",
   markdownPath: "",
   saveState: "saved",
@@ -5202,7 +5203,12 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         onOpenRunning={openRunning}
         importing={runningIngestCount > 0}
         onOpenImport={() => inboxRef.current?.open()}
-        stats={documentsCovered || continuousActive ? null : <DocumentStats side={activePaneSide} />}
+        stats={documentsCovered || continuousActive ? null : (
+          <>
+            <DocumentStats side={activePaneSide} />
+            {activeSnapshot.fileType ? <span className="status-item">{activeSnapshot.fileType}</span> : null}
+          </>
+        )}
         trailing={
           <UpdateButton
             compact
