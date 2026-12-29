@@ -234,9 +234,13 @@ func (m *Manager) OpenRepo(ctx context.Context, dir string) (RepoInfo, error) {
 	if gitRoot, gitErr := gitcli.RepoRoot(ctx, normDir); gitErr == nil {
 		root = gitRoot
 		isGitRepo = true
-		defBranch = gitcli.DefaultBranch(ctx, root)
-		remote = gitcli.RemoteURL(ctx, root)
-		mainDirty = gitcli.IsDirty(ctx, root)
+
+		var queries sync.WaitGroup
+		queries.Go(func() { defBranch = gitcli.DefaultBranch(ctx, root) })
+		queries.Go(func() { remote = gitcli.RemoteURL(ctx, root) })
+		queries.Go(func() { mainDirty = gitcli.IsDirty(ctx, root) })
+		queries.Wait()
+
 		if remote != "" {
 			syncMsg = i18n.T("正在后台同步远程仓库…")
 		} else {
