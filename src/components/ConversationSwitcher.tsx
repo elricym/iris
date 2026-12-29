@@ -1,7 +1,9 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown, MessageSquare, Plus } from "lucide-react";
 import type { AgentSession } from "../mygo";
 import { agentLabel, formatRelativeTime } from "../lib/drafts";
+import { useAnchoredOverlay } from "../hooks/useAnchoredOverlay";
 
 interface ConversationSwitcherProps {
   /** Conversations of the open draft (or the main version), newest first. */
@@ -31,16 +33,33 @@ export function ConversationSwitcher({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const hasHistory = sessions.length > 0;
+  const closeMenu = useCallback(() => setOpen(false), []);
+
+  const { pos, minWidth } = useAnchoredOverlay({
+    open,
+    triggerRef,
+    panelRef: menuRef,
+    preferredSide: "bottom",
+    align: "start",
+    offset: 8,
+    padding: 16,
+    matchTriggerWidth: true,
+    onScrollOutside: closeMenu,
+  });
 
   useEffect(() => {
     if (!open) return;
     const items = () =>
       Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? []);
-    const list = items();
-    (list.find((el) => el.getAttribute("aria-checked") === "true") ?? list[0])?.focus();
+    requestAnimationFrame(() => {
+      const list = items();
+      (list.find((el) => el.getAttribute("aria-checked") === "true") ?? list[0])?.focus();
+    });
 
     const onPointerDown = (e: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -116,43 +135,64 @@ export function ConversationSwitcher({
         </button>
       ) : null}
 
-      {open ? (
-        <div ref={menuRef} className="tree-context-menu conv-menu" role="menu" aria-label="这份草稿的对话">
-          <button
-            type="button"
-            role="menuitemradio"
-            aria-checked={!active}
-            className={`tree-context-item conv-menu-item ${!active ? "is-current" : ""}`}
-            onClick={pick(onNew)}
-          >
-            <Plus size={13} className="conv-menu-lead" aria-hidden="true" />
-            <span className="conv-menu-title">新对话</span>
-          </button>
-          <div className="tree-context-sep" role="separator" />
-          <div className="conv-menu-list scroller">
-            {sessions.map((s) => {
-              const replying = isReplying(s);
-              const current = active?.key === s.key;
-              return (
-                <button
-                  key={s.key}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={current}
-                  className={`tree-context-item conv-menu-item ${current ? "is-current" : ""}`}
-                  onClick={pick(() => onSelect(s))}
-                  title={s.preview ? `${s.title}\n${s.preview}` : s.title}
-                >
-                  <span className={`status-dot conv-menu-lead ${replying ? "draft is-pulsing" : "plain"}`} />
-                  <span className="conv-menu-title">{s.title}</span>
-                  <span className={`agent-mini-tag agent-${s.agent}`}>{agentLabel(s.agent)}</span>
-                  <span className="conv-menu-time">{replying ? "回复中" : formatRelativeTime(s.updatedAt)}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ) : null}
+      {open
+        ? createPortal(
+            <div
+              ref={menuRef}
+              className="tree-context-menu conv-menu"
+              role="menu"
+              aria-label="这份草稿的对话"
+              data-placement={pos?.placement ?? "bottom-start"}
+              style={
+                pos
+                  ? ({
+                      top: pos.top,
+                      left: pos.left,
+                      width: minWidth ? Math.max(240, minWidth) : undefined,
+                      maxWidth: "calc(100vw - 32px)",
+                      maxHeight: pos.maxHeight,
+                      "--overlay-origin": pos.origin,
+                    } as React.CSSProperties)
+                  : { top: 0, left: 0, visibility: "hidden" }
+              }
+            >
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={!active}
+                className={`tree-context-item conv-menu-item ${!active ? "is-current" : ""}`}
+                onClick={pick(onNew)}
+              >
+                <Plus size={13} className="conv-menu-lead" aria-hidden="true" />
+                <span className="conv-menu-title">新对话</span>
+              </button>
+              <div className="tree-context-sep" role="separator" />
+              <div className="conv-menu-list scroller">
+                {sessions.map((s) => {
+                  const replying = isReplying(s);
+                  const current = active?.key === s.key;
+                  return (
+                    <button
+                      key={s.key}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={current}
+                      className={`tree-context-item conv-menu-item ${current ? "is-current" : ""}`}
+                      onClick={pick(() => onSelect(s))}
+                      title={s.preview ? `${s.title}\n${s.preview}` : s.title}
+                    >
+                      <span className={`status-dot conv-menu-lead ${replying ? "draft is-pulsing" : "plain"}`} />
+                      <span className="conv-menu-title">{s.title}</span>
+                      <span className={`agent-mini-tag agent-${s.agent}`}>{agentLabel(s.agent)}</span>
+                      <span className="conv-menu-time">{replying ? "回复中" : formatRelativeTime(s.updatedAt)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
     </div>
   );
 }

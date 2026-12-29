@@ -30,6 +30,7 @@ import {
 } from "../mygo";
 import { WorktreeProgressBar, type ProgressTone } from "./WorktreeProgressBar";
 import { NativeDialog } from "./NativeDialog";
+import { SegmentedControl } from "./SegmentedControl";
 import { prStateLabel } from "../lib/labels";
 import type { Notify } from "../lib/notify";
 
@@ -392,26 +393,28 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
               ) : null}
             </label>
 
-            <label className="wt-sort-select">
-              <select value={ownerFilter} aria-label="草稿来源"
-                onChange={(e) => setOwnerFilter(e.target.value as OwnerFilter)}>
-                <option value="all">全部来源</option>
-                <option value="user">我创建的</option>
-                <option value="external">Agent 创建</option>
-              </select>
-            </label>
-            <label className="wt-sort-select">
-              <span className="sr-only">排序方式</span>
-              <select
-                value={sortMode}
-                onChange={(e) => setSortMode(e.target.value as SortMode)}
-                aria-label="排序方式"
-              >
-                <option value="cleanable">可清理优先</option>
-                <option value="recent">最近活跃</option>
-                <option value="progress">按进度</option>
-              </select>
-            </label>
+            <SegmentedControl<OwnerFilter>
+              ariaLabel="草稿来源"
+              className="wt-seg"
+              value={ownerFilter}
+              onChange={setOwnerFilter}
+              options={[
+                { value: "all", label: "全部" },
+                { value: "user", label: "我的" },
+                { value: "external", label: "Agent" },
+              ]}
+            />
+            <SegmentedControl<SortMode>
+              ariaLabel="排序方式"
+              className="wt-seg"
+              value={sortMode}
+              onChange={setSortMode}
+              options={[
+                { value: "cleanable", label: "可清理" },
+                { value: "recent", label: "最近" },
+                { value: "progress", label: "进度" },
+              ]}
+            />
 
             {stageFilter === "cleanable" && cleanableItems.length > 0 ? (
               <button

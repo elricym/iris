@@ -285,21 +285,27 @@ export function SelectionToolbar({
   useLayoutEffect(() => {
     const el = box.current;
     if (!popup || !el) return;
+    const pad = 16;
+    const topSafe = 52; // clear 44px macOS topbar + 8px gap
     el.style.left =
-      Math.max(8, Math.min(innerWidth - el.offsetWidth - 8, popup.x - el.offsetWidth / 2)) + "px";
+      Math.max(pad, Math.min(innerWidth - el.offsetWidth - pad, popup.x - el.offsetWidth / 2)) + "px";
     const above = popup.top - el.offsetHeight - 8;
+    const placedAbove = above >= topSafe;
+    el.dataset.placement = placedAbove ? "top" : "bottom";
     el.style.top =
-      Math.max(8, Math.min(innerHeight - el.offsetHeight - 8, above >= 8 ? above : popup.bottom + 8)) +
-      "px";
+      Math.max(
+        topSafe,
+        Math.min(innerHeight - el.offsetHeight - pad, placedAbove ? above : popup.bottom + 8)
+      ) + "px";
     const trigger = blockMenu.current;
     const list = trigger?.querySelector<HTMLElement>(".note-blocks");
     if (trigger && list) {
       const rect = trigger.getBoundingClientRect();
-      const below = innerHeight - rect.bottom - 16;
-      const above = rect.top - 16;
-      const up = below < list.scrollHeight + 2 && above > below;
+      const below = innerHeight - rect.bottom - pad;
+      const aboveSpace = rect.top - topSafe;
+      const up = below < list.scrollHeight + 2 && aboveSpace > below;
       trigger.classList.toggle("opens-up", up);
-      list.style.maxHeight = Math.max(0, up ? above : below) + "px";
+      list.style.maxHeight = Math.max(0, up ? aboveSpace : below) + "px";
     }
   }, [popup]);
 

@@ -1,6 +1,8 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { BookOpen, ChevronsUpDown, Folder, FolderOpen, LogOut } from "lucide-react";
 import type { RecentRepo, RepoInfo } from "../mygo";
+import { useAnchoredOverlay } from "../hooks/useAnchoredOverlay";
 
 interface RepoMenuProps {
   repo: RepoInfo;
@@ -32,6 +34,19 @@ export function RepoMenu({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const closeMenu = useCallback(() => setOpen(false), []);
+
+  const { pos, minWidth } = useAnchoredOverlay({
+    open,
+    triggerRef,
+    panelRef: menuRef,
+    preferredSide: "bottom",
+    align: "start",
+    offset: 8,
+    padding: 16,
+    matchTriggerWidth: true,
+    onScrollOutside: closeMenu,
+  });
 
   const others = recentRepos.filter((r) => r.path !== repo.path).slice(0, MAX_RECENT);
   const subtitle = repo.isGitRepo ? repo.defaultBranch || "Git 仓库" : "本地文件夹";
@@ -40,10 +55,12 @@ export function RepoMenu({
     if (!open) return;
     const items = () =>
       Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
-    items()[0]?.focus();
+    requestAnimationFrame(() => items()[0]?.focus());
 
     const onPointerDown = (e: PointerEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -100,45 +117,66 @@ export function RepoMenu({
         <ChevronsUpDown size={13} className="repo-switcher-chevron" aria-hidden="true" />
       </button>
 
-      {open ? (
-        <div ref={menuRef} className="tree-context-menu repo-menu" role="menu" aria-label="知识库">
-          {others.length > 0 ? (
-            <>
-              <div className="repo-menu-label">最近打开</div>
-              {others.map((r) => (
-                <button
-                  key={r.path}
-                  type="button"
-                  role="menuitem"
-                  className="tree-context-item repo-menu-item"
-                  onClick={run(() => onOpenRecent(r.path))}
-                  title={r.path}
-                >
-                  <Folder size={13.5} aria-hidden="true" />
-                  <span className="repo-menu-item-text">
-                    <span className="repo-menu-item-name">{r.name}</span>
-                    <span className="repo-menu-item-path">{r.path}</span>
-                  </span>
-                </button>
-              ))}
+      {open
+        ? createPortal(
+            <div
+              ref={menuRef}
+              className="tree-context-menu repo-menu"
+              role="menu"
+              aria-label="知识库"
+              data-placement={pos?.placement ?? "bottom-start"}
+              style={
+                pos
+                  ? ({
+                      top: pos.top,
+                      left: pos.left,
+                      minWidth: minWidth ? Math.max(200, minWidth) : 200,
+                      maxWidth: "min(340px, calc(100vw - 32px))",
+                      maxHeight: pos.maxHeight,
+                      "--overlay-origin": pos.origin,
+                    } as React.CSSProperties)
+                  : { top: 0, left: 0, visibility: "hidden" }
+              }
+            >
+              {others.length > 0 ? (
+                <>
+                  <div className="repo-menu-label">最近打开</div>
+                  {others.map((r) => (
+                    <button
+                      key={r.path}
+                      type="button"
+                      role="menuitem"
+                      className="tree-context-item repo-menu-item"
+                      onClick={run(() => onOpenRecent(r.path))}
+                      title={r.path}
+                    >
+                      <Folder size={13.5} aria-hidden="true" />
+                      <span className="repo-menu-item-text">
+                        <span className="repo-menu-item-name">{r.name}</span>
+                        <span className="repo-menu-item-path">{r.path}</span>
+                      </span>
+                    </button>
+                  ))}
+                  <div className="tree-context-sep" role="separator" />
+                </>
+              ) : null}
+              <button type="button" role="menuitem" className="tree-context-item" onClick={run(onPickFolder)}>
+                <FolderOpen size={13.5} aria-hidden="true" />
+                <span>打开其他文件夹…</span>
+              </button>
+              <button type="button" role="menuitem" className="tree-context-item" onClick={run(onRevealInFinder)}>
+                <Folder size={13.5} aria-hidden="true" />
+                <span>在 Finder 中显示</span>
+              </button>
               <div className="tree-context-sep" role="separator" />
-            </>
-          ) : null}
-          <button type="button" role="menuitem" className="tree-context-item" onClick={run(onPickFolder)}>
-            <FolderOpen size={13.5} aria-hidden="true" />
-            <span>打开其他文件夹…</span>
-          </button>
-          <button type="button" role="menuitem" className="tree-context-item" onClick={run(onRevealInFinder)}>
-            <Folder size={13.5} aria-hidden="true" />
-            <span>在 Finder 中显示</span>
-          </button>
-          <div className="tree-context-sep" role="separator" />
-          <button type="button" role="menuitem" className="tree-context-item" onClick={run(onClose)}>
-            <LogOut size={13.5} aria-hidden="true" />
-            <span>关闭知识库</span>
-          </button>
-        </div>
-      ) : null}
+              <button type="button" role="menuitem" className="tree-context-item" onClick={run(onClose)}>
+                <LogOut size={13.5} aria-hidden="true" />
+                <span>关闭知识库</span>
+              </button>
+            </div>,
+            document.body
+          )
+        : null}
     </div>
   );
 }

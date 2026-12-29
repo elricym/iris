@@ -144,6 +144,25 @@ const EMPTY_PANE_SNAPSHOT: PaneSnapshot = {
 
 const REPO_SESSIONS_STORAGE_KEY = "iris:repo-sessions:v1";
 const SIDEBAR_WIDTH_STORAGE_KEY = "iris:sidebar-width:v1";
+const SIDEBAR_OPEN_STORAGE_KEY = "iris:sidebar-open:v1";
+
+function loadSavedSidebarOpen(): boolean {
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_OPEN_STORAGE_KEY);
+    if (raw === "false") return false;
+  } catch {
+    // ignore storage errors
+  }
+  return true;
+}
+
+function saveSidebarOpen(open: boolean): void {
+  try {
+    window.localStorage.setItem(SIDEBAR_OPEN_STORAGE_KEY, open ? "true" : "false");
+  } catch {
+    // ignore storage errors
+  }
+}
 const SIDEBAR_MIN_WIDTH = 200;
 const SIDEBAR_MAX_WIDTH = 520;
 const SIDEBAR_DEFAULT_WIDTH = 276;
@@ -404,7 +423,8 @@ export function App() {
     hoverSide: PaneSide | null;
   } | null>(null);
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => loadSavedSidebarOpen());
+  const autoFoldedSidebarRef = useRef(false);
   const [sidebarWidth, setSidebarWidth] = useState<number | null>(() => loadSavedSidebarWidth());
   const [resizingSidebar, setResizingSidebar] = useState(false);
   // The outline starts closed on narrow windows instead of squeezing the text.
@@ -949,7 +969,9 @@ export function App() {
         setInitGitOpen(true);
         return;
       }
+      autoFoldedSidebarRef.current = false;
       setSidebarOpen(true);
+      saveSidebarOpen(true);
       setInlineCreate({ kind, parentDir: cleanDir });
     },
     [repo]
@@ -960,12 +982,26 @@ export function App() {
     setInlineCreate(null);
   }, [activeRootDir]);
 
+  const toggleSidebarManual = useCallback(() => {
+    autoFoldedSidebarRef.current = false;
+    setSidebarOpen((prev) => {
+      const next = !prev;
+      saveSidebarOpen(next);
+      return next;
+    });
+  }, []);
+
   // Show a right-panel tab (never toggles). AI / merge are wide, so on narrow windows the
-  // sidebar collapses to keep the document readable; ⌘I and the topbar share this rule.
+  // sidebar auto-folds to keep the document readable, and restores when the panel closes.
   const revealRightTab = useCallback((tab: RightPanelTab) => {
     setRightPanelTab(tab);
     setRightPanelOpen(true);
-    if (window.innerWidth < ((tab === "outline" || tab === "notes") ? 940 : NARROW_SHELL_WIDTH)) setSidebarOpen(false);
+    if (window.innerWidth < ((tab === "outline" || tab === "notes") ? 940 : NARROW_SHELL_WIDTH)) {
+      setSidebarOpen((prev) => {
+        if (prev) autoFoldedSidebarRef.current = true;
+        return false;
+      });
+    }
   }, []);
 
   const handlePaneAISelection = useCallback(
@@ -1007,7 +1043,7 @@ export function App() {
         if (repo) void handleToggleSplit();
       } else if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key === "\\") {
         e.preventDefault();
-        setSidebarOpen((v) => !v);
+        toggleSidebarManual();
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "i") {
         e.preventDefault();
         if (repo) {
@@ -1024,7 +1060,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeCtx, overviewOpen, activeFile, flushSave, handleToggleSplit, repo, revealRightTab, startInlineCreate, switchContext]);
+  }, [activeCtx, overviewOpen, activeFile, flushSave, handleToggleSplit, repo, revealRightTab, startInlineCreate, switchContext, toggleSidebarManual]);
 
   const openRightTab = (tab: RightPanelTab) => {
     if (rightPanelOpen && rightPanelTab === tab) {
@@ -1034,11 +1070,26 @@ export function App() {
     }
   };
 
+  // Restore a sidebar that Iris auto-folded once the right panel closes.
+  useEffect(() => {
+    if (!rightPanelWanted && autoFoldedSidebarRef.current) {
+      autoFoldedSidebarRef.current = false;
+      setSidebarOpen(true);
+    }
+  }, [rightPanelWanted]);
+
   useEffect(() => {
     if (overviewOpen) return;
     const onResize = () => {
-      if (rightPanelOpen && window.innerWidth < ((rightPanelTab === "outline" || rightPanelTab === "notes") ? 940 : NARROW_SHELL_WIDTH)) {
-        setSidebarOpen(false);
+      const threshold = rightPanelTab === "outline" || rightPanelTab === "notes" ? 940 : NARROW_SHELL_WIDTH;
+      if (rightPanelOpen && window.innerWidth < threshold) {
+        setSidebarOpen((prev) => {
+          if (prev) autoFoldedSidebarRef.current = true;
+          return false;
+        });
+      } else if (autoFoldedSidebarRef.current && window.innerWidth >= threshold) {
+        autoFoldedSidebarRef.current = false;
+        setSidebarOpen(true);
       }
     };
     onResize();
@@ -3084,6 +3135,18 @@ export function App() {
           aria-label={openingTarget ? "正在打开知识库" : "正在后台同步云端"}
         />
       ) : null}
+      {/* Persistent Sidebar Fold Toggle (single element, never redrawn on collapse) */}
+      <button
+        type="button"
+        className="icon-btn sidebar-fold-btn no-drag"
+        onClick={toggleSidebarManual}
+        aria-label={sidebarOpen ? "收起侧边栏" : "展开侧边栏"}
+        aria-expanded={sidebarOpen}
+        title={sidebarOpen ? "收起侧边栏 (⌘\\)" : "展开侧边栏 (⌘\\)"}
+      >
+        <PanelLeft size={15} />
+      </button>
+
       {/* Left Sidebar */}
       <aside
         ref={sidebarRef}
@@ -3094,15 +3157,6 @@ export function App() {
         <div className="sidebar-inner">
           {/* Integrated macOS traffic-light strip */}
           <div className="sidebar-titlebar drag-region">
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setSidebarOpen(false)}
-              aria-label="收起侧边栏"
-              title="收起侧边栏 (⌘\)"
-            >
-              <PanelLeft size={15} />
-            </button>
             <div className="sidebar-actions">
               <SettingsMenu
                 settings={settings}
@@ -3398,18 +3452,6 @@ export function App() {
         {/* Top Bar (integrated draggable window titlebar strip) */}
         <header className="topbar drag-region">
           <div className="topbar-left">
-            {!sidebarOpen ? (
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setSidebarOpen(true)}
-                aria-label="展开侧边栏"
-                title="展开侧边栏 (⌘\)"
-              >
-                <PanelLeft size={16} />
-              </button>
-            ) : null}
-
             {overviewOpen ? (
               <>
                 <button type="button" className="icon-btn" onClick={() => setOverviewOpen(false)}
@@ -3446,13 +3488,23 @@ export function App() {
             {overviewOpen ? (
               <>
                 {!sidebarOpen ? (
-                  <UpdateButton
-                    compact
-                    state={updateState}
-                    relaunching={relaunchingUpdate}
-                    onDownload={() => void handleStartUpdateDownload()}
-                    onRelaunch={() => void handleRequestRelaunchUpdate()}
-                  />
+                  <>
+                    <SettingsMenu
+                      settings={settings}
+                      onChange={handleSettingsChange}
+                      defaultAppStatus={defaultAppStatus}
+                      togglingDefaultApp={togglingDefaultApp}
+                      onRefreshDefaultApp={refreshDefaultAppStatus}
+                      onToggleDefaultApp={(enable) => void handleToggleDefaultApp(enable)}
+                    />
+                    <UpdateButton
+                      compact
+                      state={updateState}
+                      relaunching={relaunchingUpdate}
+                      onDownload={() => void handleStartUpdateDownload()}
+                      onRelaunch={() => void handleRequestRelaunchUpdate()}
+                    />
+                  </>
                 ) : null}
                 <button
                   type="button"
@@ -3512,13 +3564,23 @@ export function App() {
                 ) : null}
 
                 {!sidebarOpen ? (
-                  <UpdateButton
-                    compact
-                    state={updateState}
-                    relaunching={relaunchingUpdate}
-                    onDownload={() => void handleStartUpdateDownload()}
-                    onRelaunch={() => void handleRequestRelaunchUpdate()}
-                  />
+                  <>
+                    <SettingsMenu
+                      settings={settings}
+                      onChange={handleSettingsChange}
+                      defaultAppStatus={defaultAppStatus}
+                      togglingDefaultApp={togglingDefaultApp}
+                      onRefreshDefaultApp={refreshDefaultAppStatus}
+                      onToggleDefaultApp={(enable) => void handleToggleDefaultApp(enable)}
+                    />
+                    <UpdateButton
+                      compact
+                      state={updateState}
+                      relaunching={relaunchingUpdate}
+                      onDownload={() => void handleStartUpdateDownload()}
+                      onRelaunch={() => void handleRequestRelaunchUpdate()}
+                    />
+                  </>
                 ) : null}
 
                 {/* Importing is occasional, so it lives in the file area; the topbar only shows it while it runs */}

@@ -1,8 +1,10 @@
 import React, { useLayoutEffect, useMemo, useRef } from "react";
 import { marked, Renderer } from "marked";
+import { stabilizeStreamingMarkdown } from "../lib/streamMarkdown";
 
 interface ChatMarkdownProps {
   content: string;
+  streaming?: boolean;
   onWikiLink?: (target: string) => void;
   onOpenExternalURL?: (url: string) => void;
   onRelativeLink?: (href: string) => void;
@@ -158,6 +160,7 @@ type SetHTMLCapableElement = HTMLElement & {
  */
 export const ChatMarkdown = React.memo(function ChatMarkdown({
   content,
+  streaming = false,
   onWikiLink,
   onOpenExternalURL,
   onRelativeLink,
@@ -167,7 +170,11 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
   const onAsyncRenderedRef = useRef(onAsyncRendered);
   onAsyncRenderedRef.current = onAsyncRendered;
 
-  const renderedHtml = useMemo(() => renderChatMarkdownHtml(content), [content]);
+  const effectiveContent = useMemo(
+    () => (streaming ? stabilizeStreamingMarkdown(content) : content),
+    [content, streaming]
+  );
+  const renderedHtml = useMemo(() => renderChatMarkdownHtml(effectiveContent), [effectiveContent]);
 
   useLayoutEffect(() => {
     const el = containerRef.current;
@@ -219,5 +226,12 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
     }
   };
 
-  return <div ref={containerRef} className="chat-msg-body chat-markdown" onClick={handleClick} />;
+  return (
+    <div
+      ref={containerRef}
+      className={`chat-msg-body chat-markdown${streaming ? " is-streaming" : ""}`}
+      aria-busy={streaming || undefined}
+      onClick={handleClick}
+    />
+  );
 });

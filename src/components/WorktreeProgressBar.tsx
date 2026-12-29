@@ -1,5 +1,6 @@
 import React from "react";
 import type { LifecycleStep } from "../mygo";
+import { AgentLoader } from "./AgentLoader";
 
 export type ProgressTone = "accent" | "success" | "warning" | "agent" | "danger";
 
@@ -45,7 +46,7 @@ export const WorktreeProgressBar = React.memo(function WorktreeProgressBar({
     <span className={`wt-progress tone-${tone}`} title={stepTooltip}>
       <span className="wt-progress-head">
         <span className="wt-progress-label">
-          {isAgentRunning ? <span className="pulse-dot" aria-hidden="true" /> : null}
+          {isAgentRunning ? <AgentLoader state="working" size={14} surfaceVar="--bg-elevated" /> : null}
           <span>{stageLabel}</span>
         </span>
       </span>

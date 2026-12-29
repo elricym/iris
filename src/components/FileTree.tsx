@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { computePointMenuPosition, type OverlayPositionResult } from "../lib/overlayPosition";
 import {
   ChevronRight,
   File,
@@ -256,7 +257,7 @@ export const FileTree = React.memo(function FileTree({
   const isLargeTree = useMemo(() => countTreeNodes(nodes, 81) > 80, [nodes]);
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
-  const [menuPos, setMenuPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
+  const [menuPos, setMenuPos] = useState<OverlayPositionResult | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   // Auto-expand ancestor folders when activePath or split open files change
@@ -299,15 +300,24 @@ export const FileTree = React.memo(function FileTree({
     });
   }, [inlineCreate]);
 
-  // Clamp context menu inside viewport bounds
+  // Position context menu inside viewport bounds (flips up/left around click point, caps height)
   useLayoutEffect(() => {
-    if (!menu) return;
+    if (!menu) {
+      setMenuPos(null);
+      return;
+    }
     const el = menuRef.current;
     const width = el?.offsetWidth ?? 180;
-    const height = el?.offsetHeight ?? 110;
-    const left = Math.max(8, Math.min(menu.x, window.innerWidth - width - 8));
-    const top = Math.max(8, Math.min(menu.y, window.innerHeight - height - 8));
-    setMenuPos({ left, top });
+    const height = Math.max(el?.scrollHeight ?? 0, el?.offsetHeight ?? 110);
+    setMenuPos(
+      computePointMenuPosition({
+        x: menu.x,
+        y: menu.y,
+        overlay: { width, height },
+        viewport: { width: window.innerWidth, height: window.innerHeight },
+        padding: 16,
+      })
+    );
   }, [menu]);
 
   // Dismiss context menu on outside click, Escape, scroll, blur, or resize
@@ -473,7 +483,17 @@ export const FileTree = React.memo(function FileTree({
               className="tree-context-menu"
               role="menu"
               aria-label="目录操作菜单"
-              style={{ left: `${menuPos.left}px`, top: `${menuPos.top}px` }}
+              data-placement={menuPos?.placement ?? "bottom-start"}
+              style={
+                menuPos
+                  ? ({
+                      left: `${menuPos.left}px`,
+                      top: `${menuPos.top}px`,
+                      maxHeight: `${menuPos.maxHeight}px`,
+                      "--overlay-origin": menuPos.origin,
+                    } as React.CSSProperties)
+                  : { left: 0, top: 0, visibility: "hidden" }
+              }
             >
               {menu.isFile && onOpenInSide ? (
                 <>

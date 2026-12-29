@@ -235,10 +235,139 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
+  /* Surface media & elevation tokens (light/dark adaptive via light-dark()) */
+  --surface-paper: #ffffff;
+  --surface-media: #000000;
+  --shadow-color-sm: rgba(20, 14, 38, 0.08);
+  --shadow-color-md: rgba(18, 12, 34, 0.16);
+  --shadow-color-lg: rgba(18, 12, 34, 0.22);
+  --surface-rim: rgba(255, 255, 255, 0.72);
+
+  /* Tactile 5-layer button tokens (light defaults) */
+  --btn-face-top: #ffffff;
+  --btn-face-bottom: #f4effa;
+  --btn-face-hover-top: #ffffff;
+  --btn-face-hover-bottom: #f9f6fd;
+  --btn-face-active-top: #ede6f6;
+  --btn-face-active-bottom: #f6f2fb;
+  --btn-hi: rgba(255, 255, 255, 0.92);
+  --btn-shade: rgba(30, 26, 40, 0.07);
+  --btn-press-shade: rgba(24, 16, 46, 0.14);
+  --btn-press-lip: rgba(255, 255, 255, 0.85);
+  --btn-drop-1: rgba(24, 16, 46, 0.07);
+  --btn-drop-2: rgba(24, 16, 46, 0.11);
+  --btn-drop-hover: rgba(24, 16, 46, 0.14);
+  --btn-ghost-press: rgba(24, 16, 46, 0.12);
+
+  --btn-pri-top: #8768c9;
+  --btn-pri-bottom: #6d4db2;
+  --btn-pri-hover-top: #9274d3;
+  --btn-pri-hover-bottom: #7555bb;
+  --btn-pri-active-top: #6445a6;
+  --btn-pri-active-bottom: #7758bc;
+  --btn-pri-edge: #593d99;
+  --btn-pri-hi: rgba(255, 255, 255, 0.24);
+  --btn-pri-shade: rgba(25, 14, 52, 0.24);
+  --btn-pri-press-shade: rgba(20, 10, 46, 0.38);
+  --btn-pri-drop-1: rgba(48, 28, 96, 0.2);
+  --btn-pri-drop-2: rgba(72, 44, 138, 0.34);
+  --btn-pri-drop-hover: rgba(72, 44, 138, 0.42);
+  --btn-pri-label-shadow: 0 -1px 0 rgba(25, 14, 52, 0.28);
+
+  @media (prefers-color-scheme: dark) {
+    --shadow-color-sm: rgba(0, 0, 0, 0.34);
+    --shadow-color-md: rgba(0, 0, 0, 0.48);
+    --shadow-color-lg: rgba(0, 0, 0, 0.58);
+    --surface-rim: rgba(255, 255, 255, 0.07);
+
+    --btn-face-top: #2c273a;
+    --btn-face-bottom: #221e2d;
+    --btn-face-hover-top: #342e45;
+    --btn-face-hover-bottom: #282336;
+    --btn-face-active-top: #1d1926;
+    --btn-face-active-bottom: #242030;
+    --btn-hi: rgba(255, 255, 255, 0.09);
+    --btn-shade: rgba(0, 0, 0, 0.36);
+    --btn-press-shade: rgba(0, 0, 0, 0.48);
+    --btn-press-lip: rgba(255, 255, 255, 0.05);
+    --btn-drop-1: rgba(0, 0, 0, 0.32);
+    --btn-drop-2: rgba(0, 0, 0, 0.4);
+    --btn-drop-hover: rgba(0, 0, 0, 0.48);
+    --btn-ghost-press: rgba(0, 0, 0, 0.34);
+
+    --btn-pri-top: #c6aff4;
+    --btn-pri-bottom: #a98be6;
+    --btn-pri-hover-top: #d1bdf8;
+    --btn-pri-hover-bottom: #b598ee;
+    --btn-pri-active-top: #9c7cd9;
+    --btn-pri-active-bottom: #b193ea;
+    --btn-pri-edge: #8c6dc9;
+    --btn-pri-hi: rgba(255, 255, 255, 0.42);
+    --btn-pri-shade: rgba(25, 18, 41, 0.2);
+    --btn-pri-press-shade: rgba(25, 18, 41, 0.32);
+    --btn-pri-drop-1: rgba(0, 0, 0, 0.35);
+    --btn-pri-drop-2: rgba(0, 0, 0, 0.44);
+    --btn-pri-drop-hover: rgba(0, 0, 0, 0.52);
+    --btn-pri-label-shadow: 0 1px 0 rgba(255, 255, 255, 0.24);
+  }
+
+  @supports (color: light-dark(white, black)) {
+    --shadow-color-sm: light-dark(rgba(20, 14, 38, 0.08), rgba(0, 0, 0, 0.34));
+    --shadow-color-md: light-dark(rgba(18, 12, 34, 0.16), rgba(0, 0, 0, 0.48));
+    --shadow-color-lg: light-dark(rgba(18, 12, 34, 0.22), rgba(0, 0, 0, 0.58));
+    --surface-rim: light-dark(rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.07));
+
+    --btn-face-top: light-dark(#ffffff, #2c273a);
+    --btn-face-bottom: light-dark(#f4effa, #221e2d);
+    --btn-face-hover-top: light-dark(#ffffff, #342e45);
+    --btn-face-hover-bottom: light-dark(#f9f6fd, #282336);
+    --btn-face-active-top: light-dark(#ede6f6, #1d1926);
+    --btn-face-active-bottom: light-dark(#f6f2fb, #242030);
+    --btn-hi: light-dark(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.09));
+    --btn-shade: light-dark(rgba(30, 26, 40, 0.07), rgba(0, 0, 0, 0.36));
+    --btn-press-shade: light-dark(rgba(24, 16, 46, 0.14), rgba(0, 0, 0, 0.48));
+    --btn-press-lip: light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.05));
+    --btn-drop-1: light-dark(rgba(24, 16, 46, 0.07), rgba(0, 0, 0, 0.32));
+    --btn-drop-2: light-dark(rgba(24, 16, 46, 0.11), rgba(0, 0, 0, 0.4));
+    --btn-drop-hover: light-dark(rgba(24, 16, 46, 0.14), rgba(0, 0, 0, 0.48));
+    --btn-ghost-press: light-dark(rgba(24, 16, 46, 0.12), rgba(0, 0, 0, 0.34));
+
+    --btn-pri-top: light-dark(#8768c9, #c6aff4);
+    --btn-pri-bottom: light-dark(#6d4db2, #a98be6);
+    --btn-pri-hover-top: light-dark(#9274d3, #d1bdf8);
+    --btn-pri-hover-bottom: light-dark(#7555bb, #b598ee);
+    --btn-pri-active-top: light-dark(#6445a6, #9c7cd9);
+    --btn-pri-active-bottom: light-dark(#7758bc, #b193ea);
+    --btn-pri-edge: light-dark(#593d99, #8c6dc9);
+    --btn-pri-hi: light-dark(rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.42));
+    --btn-pri-shade: light-dark(rgba(25, 14, 52, 0.24), rgba(25, 18, 41, 0.2));
+    --btn-pri-press-shade: light-dark(rgba(20, 10, 46, 0.38), rgba(25, 18, 41, 0.32));
+    --btn-pri-drop-1: light-dark(rgba(48, 28, 96, 0.2), rgba(0, 0, 0, 0.35));
+    --btn-pri-drop-2: light-dark(rgba(72, 44, 138, 0.34), rgba(0, 0, 0, 0.44));
+    --btn-pri-drop-hover: light-dark(rgba(72, 44, 138, 0.42), rgba(0, 0, 0, 0.52));
+  }
+
+  --shadow-control: 0 1px 2px var(--shadow-color-sm), inset 0 1px 0 var(--surface-rim);
+  --shadow-card: 0 6px 20px var(--shadow-color-sm), inset 0 1px 0 var(--surface-rim);
+  --shadow-popover: 0 12px 32px var(--shadow-color-md), 0 2px 6px var(--shadow-color-sm), inset 0 1px 0 var(--surface-rim);
+  --shadow-dialog: 0 22px 54px var(--shadow-color-lg), 0 4px 12px var(--shadow-color-sm), inset 0 1px 0 var(--surface-rim);
+
+  /* Concentric 4px radius scale (inner = outer - padding) */
+  --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
+  --radius-pill: 9999px;
+
+  /* Motion tokens */
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-spring-subtle: cubic-bezier(0.2, 1.22, 0.35, 1);
+  --ease-sidebar: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-fast: 120ms;
+  --dur-med: 200ms;
+  --dur-menu: 240ms;
 
   color-scheme: light dark;
   accent-color: var(--accent);
@@ -246,10 +375,33 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
+  --btn-pri-label-shadow: 0 -1px 0 rgba(25, 14, 52, 0.28);
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --btn-pri-label-shadow: 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+/* Progressive continuous corners (superellipse) on Chromium 139+; pills & circles stay circular */
+@supports (corner-shape: superellipse(1.25)) {
+  :where(*) {
+    corner-shape: superellipse(1.25);
+  }
+  :where(
+    .count-pill,
+    .env-pill,
+    .settings-switch,
+    .settings-switch-thumb,
+    .pulse-dot,
+    .status-dot,
+    .modified-dot,
+    .note-dot,
+    .chat-msg,
+    .top-loading-bar::after
+  ) {
+    corner-shape: round;
+  }
 }
 
 *, *::before, *::after {
@@ -357,6 +509,20 @@ a:focus-visible,
   }
 }
 
+@keyframes fr-popover-in {
+  0% {
+    opacity: 0;
+    transform: translateY(var(--enter-y, -6px)) scale(0.96, 0.88);
+  }
+  55% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1, 1);
+  }
+}
+
 @keyframes fr-fade-in {
   from {
     opacity: 0;
@@ -407,7 +573,7 @@ a:focus-visible,
   width: 45%;
   height: 100%;
   background: var(--accent);
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   animation: fr-indeterminate 1.1s ease-in-out infinite;
 }
 
@@ -454,7 +620,7 @@ a:focus-visible,
   }
   .scroller::-webkit-scrollbar-thumb {
     background: var(--scrollbar-thumb);
-    border-radius: 99px;
+    border-radius: var(--radius-pill);
   }
   .scroller::-webkit-scrollbar-track {
     background: var(--scrollbar-track);
@@ -468,7 +634,7 @@ dialog {
   border-radius: var(--radius-lg);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  box-shadow: 0 22px 54px rgba(18, 12, 34, 0.24);
+  box-shadow: var(--shadow-dialog);
   max-width: min(740px, calc(100vw - 32px));
   width: 100%;
   max-height: calc(100vh - 48px);
@@ -558,6 +724,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.015em;
+  text-wrap: balance;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -589,15 +756,24 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   flex-shrink: 0;
 }
 
-/* App Shell Layout with smooth sidebar transition & drag resize */
+/* App Shell Layout: Inset Sidebar (page sits as a rounded surface on the sidebar ground) */
 .app-shell {
   --sidebar-width: 276px;
   --sidebar-effective-width: clamp(200px, var(--sidebar-width), min(520px, 45vw));
+  position: relative;
   display: grid;
   grid-template-columns: var(--sidebar-effective-width) 1fr;
   height: 100%;
   width: 100%;
-  transition: grid-template-columns 220ms var(--ease-out);
+  background: var(--bg-sidebar);
+  transition: grid-template-columns 360ms var(--ease-sidebar);
+}
+
+.sidebar-fold-btn {
+  position: absolute;
+  top: 16px;
+  left: max(82px, var(--mygo-titlebar-left, 82px));
+  z-index: 30;
 }
 
 .app-shell.is-resizing-sidebar,
@@ -660,17 +836,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   -webkit-app-region: no-drag;
 }
 
-/* Sidebar */
+/* Sidebar (Inset ground: no dividing border against the lifted workspace card) */
 .sidebar {
   background: var(--bg-sidebar);
-  border-right: 1px solid var(--border-subtle);
   min-width: 0;
   overflow: hidden;
-  transition: border-color 180ms ease;
-}
-
-.app-shell.sidebar-collapsed .sidebar {
-  border-right-color: transparent;
 }
 
 .sidebar-inner {
@@ -679,7 +849,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: flex;
   flex-direction: column;
   opacity: 1;
-  transition: opacity 150ms ease;
+  transition: opacity 200ms var(--ease-sidebar);
 }
 
 .app-shell.sidebar-collapsed .sidebar-inner {
@@ -688,11 +858,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .sidebar-titlebar {
-  height: 44px;
-  padding: 0 10px 0 max(82px, var(--mygo-titlebar-left, 82px));
+  height: 52px;
+  padding: 8px 10px 0 max(116px, calc(var(--mygo-titlebar-left, 82px) + 34px));
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 6px;
   flex-shrink: 0;
 }
@@ -747,7 +917,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   justify-content: center;
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--accent-soft);
   color: var(--accent);
   flex-shrink: 0;
@@ -793,10 +963,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .tree-context-menu.repo-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
   min-width: 200px;
 }
 
@@ -998,7 +1164,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   padding: 1px 6px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: var(--bg-hover);
   color: var(--text-secondary);
   flex-shrink: 0;
@@ -1118,23 +1284,32 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--danger);
   font-size: 12px;
   line-height: 1.4;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
-/* VS Code-style Explorer Context Menu */
+/* VS Code-style Explorer Context Menu (concentric: 10px outer - 4px padding = 6px inner item) */
 .tree-context-menu {
   position: fixed;
   z-index: 120;
   min-width: 176px;
-  padding: 5px;
+  padding: 4px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
-  box-shadow: 0 12px 32px rgba(18, 12, 34, 0.22);
+  box-shadow: var(--shadow-popover);
   display: flex;
   flex-direction: column;
   gap: 2px;
-  animation: fr-fade-in 110ms var(--ease-out);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transform-origin: var(--overlay-origin, top left);
+  --enter-y: -6px;
+  animation: fr-popover-in var(--dur-menu) var(--ease-spring-subtle);
+}
+
+.tree-context-menu[data-placement^="top"],
+.settings-popover[data-placement^="top"] {
+  --enter-y: 6px;
 }
 
 .tree-context-item {
@@ -1284,14 +1459,28 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--danger);
 }
 
-/* Main Workspace Area */
+/* Main Workspace Area (Inset elevated card over sidebar ground) */
 .workspace-main {
   position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  margin: 8px 8px 8px 0;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  transition: margin 360ms var(--ease-sidebar);
+}
+
+.app-shell.sidebar-collapsed .workspace-main {
+  margin-left: 8px;
+}
+
+.app-shell.is-resizing-sidebar .workspace-main {
+  transition: none;
 }
 
 /* Resizable Left Sidebar Handle */
@@ -1299,8 +1488,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -3px;
-  width: 8px;
+  left: 0;
+  width: 6px;
   z-index: 20;
   cursor: col-resize;
   touch-action: none;
@@ -1339,11 +1528,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   justify-content: space-between;
   gap: 12px;
   flex-shrink: 0;
-  transition: padding-left 220ms var(--ease-out);
+  transition: padding-left 360ms var(--ease-sidebar);
 }
 
 .app-shell.sidebar-collapsed .topbar {
-  padding-left: calc(max(82px, var(--mygo-titlebar-left, 82px)) + 4px);
+  padding-left: calc(max(82px, var(--mygo-titlebar-left, 82px)) + 28px);
 }
 
 .topbar-left {
@@ -1512,7 +1701,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   flex-shrink: 0;
 }
 
-/* Buttons */
+/* Tactile 5-layer Buttons (001 Skeuomorphic buttons, adapted to Iris palette) */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -1521,21 +1710,42 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   padding: 6px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
-  background: var(--bg-elevated);
+  background: linear-gradient(180deg, var(--btn-face-top) 0%, var(--btn-face-bottom) 100%);
   color: var(--text-primary);
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 90ms ease;
+  box-shadow:
+    inset 0 1px 0 var(--btn-hi),
+    inset 0 -1px 0 var(--btn-shade),
+    0 1px 2px var(--btn-drop-1),
+    0 3px 8px -3px var(--btn-drop-2);
+  transition:
+    transform var(--dur-fast) var(--ease-enter),
+    box-shadow 140ms var(--ease-enter),
+    background-color 160ms var(--ease-enter),
+    border-color 160ms var(--ease-enter),
+    color 160ms var(--ease-enter);
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--bg-hover);
+  background: linear-gradient(180deg, var(--btn-face-hover-top) 0%, var(--btn-face-hover-bottom) 100%);
+  box-shadow:
+    inset 0 1px 0 var(--btn-hi),
+    inset 0 -1px 0 var(--btn-shade),
+    0 1px 2px var(--btn-drop-1),
+    0 6px 12px -4px var(--btn-drop-hover);
 }
 
 .btn:active:not(:disabled) {
-  transform: scale(0.985);
+  transform: translateY(1px);
+  background: linear-gradient(180deg, var(--btn-face-active-top) 0%, var(--btn-face-active-bottom) 100%);
+  box-shadow:
+    inset 0 1px 2px var(--btn-press-shade),
+    inset 0 0 0 transparent,
+    0 1px 0 var(--btn-press-lip),
+    0 1px 1px var(--btn-drop-1);
 }
 
 .btn:disabled {
@@ -1544,45 +1754,127 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: linear-gradient(180deg, var(--btn-pri-top) 0%, var(--btn-pri-bottom) 100%);
+  border-color: var(--btn-pri-edge);
   color: var(--accent-text);
+  font-weight: 600;
+  text-shadow: var(--btn-pri-label-shadow);
+  box-shadow:
+    inset 0 1px 0 var(--btn-pri-hi),
+    inset 0 -1px 0 var(--btn-pri-shade),
+    0 1px 2px var(--btn-pri-drop-1),
+    0 4px 10px -3px var(--btn-pri-drop-2);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: linear-gradient(180deg, var(--btn-pri-hover-top) 0%, var(--btn-pri-hover-bottom) 100%);
+  border-color: var(--btn-pri-edge);
+  box-shadow:
+    inset 0 1px 0 var(--btn-pri-hi),
+    inset 0 -1px 0 var(--btn-pri-shade),
+    0 1px 2px var(--btn-pri-drop-1),
+    0 7px 14px -4px var(--btn-pri-drop-hover);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: translateY(1px);
+  background: linear-gradient(180deg, var(--btn-pri-active-top) 0%, var(--btn-pri-active-bottom) 100%);
+  box-shadow:
+    inset 0 1px 2px var(--btn-pri-press-shade),
+    inset 0 0 0 transparent,
+    0 1px 1px var(--btn-pri-drop-1),
+    0 0 0 transparent;
 }
 
 .btn-soft-active {
   background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-ink);
+  box-shadow:
+    inset 0 1px 0 var(--btn-hi),
+    inset 0 -1px 0 transparent,
+    0 1px 1px var(--btn-drop-1),
+    0 0 0 transparent;
 }
 
 .btn-soft-active:hover:not(:disabled) {
   background: var(--bg-active);
+  box-shadow:
+    inset 0 1px 0 var(--btn-hi),
+    inset 0 -1px 0 transparent,
+    0 1px 2px var(--btn-drop-1),
+    0 0 0 transparent;
+}
+
+.btn-soft-active:active:not(:disabled) {
+  transform: translateY(1px);
+  background: var(--bg-active);
+  box-shadow:
+    inset 0 1px 2px var(--btn-press-shade),
+    inset 0 0 0 transparent,
+    0 0 0 transparent,
+    0 0 0 transparent;
 }
 
 .btn-ghost {
   border-color: transparent;
   background: transparent;
   color: var(--text-secondary);
+  box-shadow:
+    inset 0 0 0 transparent,
+    inset 0 0 0 transparent,
+    0 0 0 transparent,
+    0 0 0 transparent;
 }
 
 .btn-ghost:hover:not(:disabled) {
   background: var(--bg-hover);
   color: var(--text-primary);
+  box-shadow:
+    inset 0 0 0 transparent,
+    inset 0 0 0 transparent,
+    0 0 0 transparent,
+    0 0 0 transparent;
+}
+
+.btn-ghost:active:not(:disabled) {
+  transform: translateY(1px);
+  background: var(--bg-hover);
+  box-shadow:
+    inset 0 1px 2px var(--btn-ghost-press),
+    inset 0 0 0 transparent,
+    0 0 0 transparent,
+    0 0 0 transparent;
 }
 
 .btn-danger {
   border-color: transparent;
   background: transparent;
   color: var(--danger);
+  box-shadow:
+    inset 0 0 0 transparent,
+    inset 0 0 0 transparent,
+    0 0 0 transparent,
+    0 0 0 transparent;
 }
 
 .btn-danger:hover:not(:disabled) {
   background: var(--danger-soft);
+  box-shadow:
+    inset 0 0 0 transparent,
+    inset 0 0 0 transparent,
+    0 0 0 transparent,
+    0 0 0 transparent;
+}
+
+.btn-danger:active:not(:disabled) {
+  transform: translateY(1px);
+  background: var(--danger-soft);
+  box-shadow:
+    inset 0 1px 2px var(--btn-ghost-press),
+    inset 0 0 0 transparent,
+    0 0 0 transparent,
+    0 0 0 transparent;
 }
 
 .btn-sm {
@@ -1663,7 +1955,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .update-btn-compact {
   height: 24px;
   padding: 0 9px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   font-size: 12px;
   gap: 4px;
   flex-shrink: 0;
@@ -1726,7 +2018,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-size: 12px;
   font-weight: 500;
   padding: 2px 8px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   flex-shrink: 0;
   transition: background-color 180ms ease, color 180ms ease;
 }
@@ -1914,7 +2206,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .rp-tab.active {
   background: var(--bg-elevated);
   color: var(--text-primary);
-  box-shadow: 0 1px 2px rgba(24, 16, 46, 0.08);
+  box-shadow: var(--shadow-control);
 }
 
 .right-panel-body {
@@ -1971,7 +2263,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 5px;
   padding: 4px 9px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-strong);
   background: var(--bg-canvas);
   color: var(--text-secondary);
@@ -2005,7 +2297,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .quick-chip {
   padding: 4px 9px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-secondary);
@@ -2146,7 +2438,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: transparent;
   text-align: left;
   padding: 4px 7px;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   font-size: 12.5px;
   color: var(--text-secondary);
   cursor: pointer;
@@ -2280,6 +2572,18 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   caret-color: var(--accent);
 }
 
+:lang(zh) .markdown-prose,
+:lang(zh) .chat-markdown {
+  text-autospace: normal;
+  text-spacing-trim: trim-start;
+}
+
+:lang(zh) .markdown-prose :is(code, pre, kbd, samp),
+:lang(zh) .chat-markdown :is(code, pre, kbd, samp),
+.cm-editor {
+  text-autospace: no-autospace;
+}
+
 .markdown-prose h1 {
   font-size: 2rem;
   font-weight: 700;
@@ -2288,6 +2592,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   margin: 0 0 1rem;
   padding-bottom: 0.45rem;
   border-bottom: 1px solid var(--border-subtle);
+  text-wrap: balance;
 }
 
 .markdown-prose h2 {
@@ -2296,12 +2601,14 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   letter-spacing: -0.02em;
   line-height: 1.32;
   margin: 2rem 0 0.75rem;
+  text-wrap: balance;
 }
 
 .markdown-prose h3 {
   font-size: 1.16rem;
   font-weight: 600;
   margin: 1.5rem 0 0.55rem;
+  text-wrap: balance;
 }
 
 .markdown-prose h4 {
@@ -2309,10 +2616,16 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-weight: 600;
   margin: 1.2rem 0 0.45rem;
   color: var(--text-secondary);
+  text-wrap: balance;
 }
 
 .markdown-prose p {
   margin: 0 0 1.05rem;
+  text-wrap: pretty;
+}
+
+.markdown-prose li {
+  text-wrap: pretty;
 }
 
 .markdown-prose ul, .markdown-prose ol {
@@ -2486,7 +2799,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-size: 11px;
   font-weight: 500;
   padding: 1px 6px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: var(--bg-hover);
   color: var(--text-muted);
 }
@@ -2512,7 +2825,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
   border: 1px solid var(--border-subtle);
-  box-shadow: 0 2px 8px rgba(18, 12, 34, 0.08);
+  box-shadow: var(--shadow-control);
   transition: opacity 150ms ease;
 }
 
@@ -2541,7 +2854,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   min-inline-size: 26px;
   min-block-size: 26px;
   padding: 3px;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
@@ -2701,7 +3014,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .diff-nav-count {
   padding: 0 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--bg-hover);
   color: var(--text-muted);
   font-size: 11px;
@@ -2966,7 +3279,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--bg-canvas);
   border: 1px solid var(--border-subtle);
   gap: 2px;
@@ -2978,7 +3291,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 5px;
   padding: 2px 7px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--text-muted);
   font-family: var(--font-sans);
@@ -3307,7 +3620,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .diff-inline-mark {
   background: transparent;
   color: inherit;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding-inline: 1px;
 }
 
@@ -3839,7 +4152,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-family: var(--font-mono);
   font-size: 11px;
   padding: 1px 6px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: var(--bg-hover);
   color: var(--text-muted);
 }
@@ -3917,6 +4230,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-size: 28px;
   font-weight: 700;
   letter-spacing: -0.025em;
+  text-wrap: balance;
 }
 
 .welcome-sub {
@@ -3924,6 +4238,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--text-secondary);
   font-size: 15px;
   line-height: 1.65;
+  text-wrap: pretty;
 }
 
 .welcome-actions {
@@ -4162,7 +4477,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding: 0 1px;
 }
 
@@ -4307,7 +4622,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border: 1px solid var(--border-strong);
   font-size: 13px;
   line-height: 1.5;
-  box-shadow: 0 12px 32px rgba(18, 12, 34, 0.22);
+  box-shadow: var(--shadow-popover);
   animation: fr-toast-in 180ms var(--ease-out);
   pointer-events: auto;
 }
@@ -4377,7 +4692,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 5px;
   font-size: 12px;
   padding: 3px 8px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   background: var(--bg-sidebar);
@@ -4428,7 +4743,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--accent);
   background: var(--accent-soft);
   padding: 2px 8px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   white-space: nowrap;
 }
 
@@ -4460,7 +4775,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 4px;
   padding: 2px 7px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
@@ -4468,7 +4783,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease;
+  font-variant-numeric: tabular-nums;
+  transition: background-color var(--dur-fast) var(--ease-enter), color var(--dur-fast) var(--ease-enter), box-shadow var(--dur-fast) var(--ease-enter);
 }
 
 .seg-btn:hover {
@@ -4478,7 +4794,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .seg-btn.active {
   background: var(--bg-elevated);
   color: var(--text-primary);
-  box-shadow: 0 1px 2px rgba(20, 14, 38, 0.08);
+  box-shadow: var(--shadow-control);
 }
 
 .seg-btn.active:focus-visible {
@@ -4533,7 +4849,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .code-cm-host .cm-line.cm-line-flash {
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   animation: fr-heading-flash 750ms ease-out;
 }
 
@@ -4564,7 +4880,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   width: 100%;
   height: 100%;
   border: none;
-  background: #ffffff;
+  background: var(--surface-paper);
 }
 
 .pdf-frame {
@@ -4602,7 +4918,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   max-height: 100%;
   object-fit: contain;
   border-radius: var(--radius-sm);
-  box-shadow: 0 10px 30px rgba(18, 12, 34, 0.14);
+  box-shadow: var(--shadow-card);
   transition: transform 150ms var(--ease-out);
   transform-origin: center center;
 }
@@ -4611,8 +4927,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   max-width: min(920px, 100%);
   max-height: 100%;
   border-radius: var(--radius-md);
-  box-shadow: 0 12px 32px rgba(18, 12, 34, 0.22);
-  background: #000;
+  box-shadow: var(--shadow-popover);
+  background: var(--surface-media);
 }
 
 /* CSV / TSV Table Stage */
@@ -4678,7 +4994,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   text-align: center;
-  box-shadow: 0 12px 30px rgba(18, 12, 34, 0.08);
+  box-shadow: var(--shadow-card);
 }
 
 .file-tree-root {
@@ -4820,11 +5136,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .tree-context-menu.conv-menu {
-  position: absolute;
-  top: calc(100% - 2px);
-  left: 8px;
-  right: 8px;
-  min-width: 0;
+  min-width: 240px;
 }
 
 .conv-menu-list {
@@ -4881,6 +5193,55 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   flex-direction: column;
 }
 
+/* Agent Loader (031) & Streaming Text (030) & Tactile Chat Bubbles (012) */
+.agent-loader {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+  transform: translateY(0.5px);
+}
+
+@keyframes fr-status-shimmer {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
+}
+
+.agent-status-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--text-secondary) 0%,
+    var(--text-secondary) 38%,
+    var(--text-primary) 50%,
+    var(--text-secondary) 62%,
+    var(--text-secondary) 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: fr-status-shimmer 2.2s linear infinite;
+}
+
+.agent-elapsed {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  margin-left: 2px;
+}
+
+.session-thread-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .session-thread {
   flex: 1;
   min-height: 0;
@@ -4888,7 +5249,20 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  overflow-anchor: auto;
+}
+
+.jump-latest-btn {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  z-index: 5;
+  border-radius: var(--radius-pill);
+  padding: 4px 11px;
+  box-shadow: var(--shadow-popover);
+  animation: fr-toast-in 160ms var(--ease-enter);
 }
 
 .session-thread-empty {
@@ -4904,54 +5278,161 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   line-height: 1.55;
 }
 
+@keyframes fr-bubble-send {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fr-stream-tail-in {
+  from {
+    opacity: 0.72;
+    filter: blur(1.2px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0px);
+  }
+}
+
 .chat-msg {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 9px 11px;
-  border-radius: var(--radius-md);
-  font-size: 12.5px;
+  padding: 9px 12px;
+  border-radius: 16px;
+  font-size: 13px;
   line-height: 1.6;
   max-width: 100%;
   min-width: 0;
+  transition: border-radius 200ms var(--ease-enter);
+}
+
+/* Consecutive bubbles from the same sender sit tightly grouped */
+.chat-msg[data-group="middle"],
+.chat-msg[data-group="last"] {
+  margin-top: -8px;
+}
+
+.chat-msg[data-sent="true"] {
+  transform-origin: right bottom;
+  animation: fr-bubble-send 260ms var(--ease-enter);
 }
 
 .chat-msg.user {
-  background: var(--accent-soft);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 16%, var(--bg-elevated)) 0%,
+    color-mix(in srgb, var(--accent) 22%, var(--bg-elevated)) 100%
+  );
   color: var(--text-primary);
-  border: 1px solid transparent;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border-subtle));
+  box-shadow:
+    inset 0 1px 0 var(--btn-hi),
+    inset 0 -1px 0 var(--btn-shade),
+    0 1px 3px var(--shadow-color-sm);
   align-self: flex-end;
-  width: 92%;
+  width: fit-content;
+  max-width: 88%;
+}
+
+.chat-msg.user[data-group="first"] {
+  border-bottom-right-radius: 6px;
+}
+.chat-msg.user[data-group="middle"] {
+  border-top-right-radius: 6px;
+  border-bottom-right-radius: 6px;
+}
+.chat-msg.user[data-group="last"] {
+  border-top-right-radius: 6px;
 }
 
 .chat-msg.assistant {
-  background: var(--bg-elevated);
+  background: linear-gradient(180deg, var(--btn-face-top) 0%, var(--btn-face-bottom) 100%);
   color: var(--text-primary);
   border: 1px solid var(--border-subtle);
+  box-shadow:
+    inset 0 1px 0 var(--btn-hi),
+    inset 0 -1px 0 var(--btn-shade),
+    0 1px 3px var(--shadow-color-sm);
   align-self: flex-start;
-  width: 96%;
+  width: fit-content;
+  max-width: 96%;
+}
+
+.chat-msg.assistant[data-group="first"] {
+  border-bottom-left-radius: 6px;
+}
+.chat-msg.assistant[data-group="middle"] {
+  border-top-left-radius: 6px;
+  border-bottom-left-radius: 6px;
+}
+.chat-msg.assistant[data-group="last"] {
+  border-top-left-radius: 6px;
 }
 
 .chat-msg.streaming {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-subtle));
+}
+
+.chat-msg-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chat-msg-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-enter), background-color var(--dur-fast) var(--ease-enter), color var(--dur-fast) var(--ease-enter);
+}
+
+.chat-msg:hover .chat-msg-copy,
+.chat-msg:focus-within .chat-msg-copy {
+  opacity: 1;
+}
+
+.chat-msg-copy:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.chat-markdown.is-streaming > :last-child {
+  animation: fr-stream-tail-in 260ms var(--ease-enter);
 }
 
 .chat-msg-role {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   font-size: 12px;
   font-weight: 600;
   color: var(--text-muted);
 }
 
 .chat-msg.user .chat-msg-role {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .chat-msg-body {
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
   overflow-wrap: anywhere;
   min-width: 0;
 }
@@ -5265,7 +5746,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 5px;
   height: 28px;
   padding: 0 9px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
@@ -5312,7 +5793,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   flex: 1 1 156px;
   height: 30px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-muted);
@@ -5360,16 +5841,14 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   flex-shrink: 0;
 }
 
-.wt-sort-select select {
+.wt-seg {
   height: 28px;
-  padding: 0 8px;
-  border-radius: 7px;
-  border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
-  color: var(--text-primary);
-  font-size: 12px;
-  white-space: nowrap;
-  cursor: pointer;
+}
+
+.wt-seg .seg-btn {
+  height: 22px;
+  padding: 0 8px;
 }
 
 .wt-batch-btn {
@@ -5385,7 +5864,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 8px;
   padding: 7px 11px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   font-size: 12px;
@@ -5426,7 +5905,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   text-align: center;
   gap: 10px;
   padding: 40px 24px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   border: 1px dashed var(--border-strong);
   background: var(--bg-elevated);
 }
@@ -5438,7 +5917,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .wt-empty-icon {
   width: 42px;
   height: 42px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5451,6 +5930,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-size: 15px;
   font-weight: 600;
   color: var(--text-primary);
+  text-wrap: balance;
 }
 
 .wt-empty-card p {
@@ -5458,6 +5938,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   max-width: 440px;
   font-size: 12.5px;
   line-height: 1.6;
+  text-wrap: pretty;
   color: var(--text-secondary);
 }
 
@@ -5626,7 +6107,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .wt-step {
   height: 4px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--border-subtle);
 }
 
@@ -5650,7 +6131,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   position: relative;
   height: 5px;
   width: 100%;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--border-subtle);
   overflow: hidden;
 }
@@ -5658,7 +6139,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .wt-bar-fill {
   display: block;
   height: 100%;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--wt-tone);
   transition: width 240ms ease;
 }
@@ -5688,7 +6169,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 4px;
   padding: 2px 7px;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   background: var(--warning-soft);
   color: var(--warning-text);
   font-size: 12px;
@@ -5723,7 +6204,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: 10.5px;
   font-weight: 500;
   background: var(--bg-sidebar);
@@ -5821,7 +6302,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-weight: 700;
   width: 14px;
   height: 14px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -5905,7 +6386,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   margin-top: 6px;
   font-family: var(--font-mono);
   font-size: 11.5px;
-  word-break: break-all;
+  overflow-wrap: anywhere;
   color: var(--text-secondary);
 }
 
@@ -5944,7 +6425,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: flex-start;
   gap: 9px;
   padding: 9px 11px;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
   cursor: pointer;
@@ -5980,7 +6461,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-muted);
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 /* Narrow desktop window responsiveness (prevent center document squeeze) */
@@ -6006,6 +6487,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 /* Intentional Reduced Motion: remove spatial transforms while preserving subtle opacity/color feedback */
 @media (prefers-reduced-motion: reduce) {
   .app-shell,
+  .workspace-main,
+  .sidebar-inner,
   .document-body,
   .right-panel-resizer,
   .topbar,
@@ -6034,6 +6517,23 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   .code-cm-host .cm-line.cm-line-flash {
     animation-duration: 0.01ms;
     animation-iteration-count: 1;
+  }
+
+  .tree-context-menu,
+  .settings-popover {
+    animation: fr-fade-in 120ms linear;
+  }
+
+  .agent-status-shimmer {
+    animation: none;
+    background: none;
+    color: var(--text-secondary);
+  }
+
+  .chat-msg[data-sent="true"],
+  .chat-markdown.is-streaming > :last-child,
+  .jump-latest-btn {
+    animation: none;
   }
 
   .top-loading-bar::after {
@@ -6318,7 +6818,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .file-drop-card small {
   margin-top: 6px;
   padding: 3px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: 12px;
   color: var(--text-muted);
   background: var(--bg-hover);
@@ -6376,7 +6876,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .file-preview-badge {
   flex-shrink: 0;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--bg-hover);
   color: var(--text-muted);
   font-size: 11px;
@@ -6396,8 +6896,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
-  box-shadow: 0 12px 32px rgba(18, 12, 34, 0.22);
-  animation: fr-fade-in 110ms var(--ease-out);
+  box-shadow: var(--shadow-popover);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transform-origin: var(--overlay-origin, top left);
+  --enter-y: -6px;
+  animation: fr-popover-in var(--dur-menu) var(--ease-spring-subtle);
 }
 
 .settings-row {
@@ -6445,7 +6949,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   width: 34px;
   height: 20px;
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-strong);
   background: var(--bg-hover);
   cursor: pointer;
@@ -6472,7 +6976,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   left: 2px;
   width: 14px;
   height: 14px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   transition: transform 140ms var(--ease-out);
@@ -6503,7 +7007,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar-thumb {
   background: color-mix(in srgb, var(--scrollbar-thumb) 70%, transparent);
   border: 3px solid var(--code-bg);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 
 .markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar-track {
@@ -6708,7 +7212,7 @@ html.is-file-dragging * {
 
 .pane-header-pill {
   border: 1px solid var(--border-strong);
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   padding: 2px 6px;
   font-size: 11px;
   background: var(--bg-elevated);
@@ -6823,13 +7327,13 @@ html.is-file-dragging * {
   font-size: 12.5px;
   line-height: 1.55;
   color: var(--text-secondary);
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .split-drop-card small {
   margin-top: 4px;
   padding: 2px 9px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: 11.5px;
   color: var(--text-muted);
   background: var(--bg-hover);
@@ -6858,7 +7362,7 @@ html.is-file-dragging * {
   color: var(--text-primary);
   font-size: 12.5px;
   font-weight: 550;
-  box-shadow: 0 10px 26px rgba(18, 12, 34, 0.22);
+  box-shadow: var(--shadow-popover);
 }
 
 .drag-file-ghost svg {

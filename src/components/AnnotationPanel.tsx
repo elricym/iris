@@ -1,20 +1,29 @@
 import { useState } from "react";
 import { Sparkles, Trash2 } from "lucide-react";
 import type { NoteProps } from "./SelectionToolbar";
+import { SegmentedControl } from "./SegmentedControl";
+
+type NoteFilter = "all" | "highlights" | "comments";
 
 export function AnnotationPanel({ notes, onAI }: NoteProps) {
-  const [filter, setFilter] = useState(0);
+  const [filter, setFilter] = useState<NoteFilter>("all");
   const comments = notes.notes.filter((n) => n.comment);
+  const highlights = notes.notes.filter((n) => !n.comment);
   const linked = comments.filter((n) => n.from >= 0);
-  const groups = [notes.notes, notes.notes.filter((n) => !n.comment), comments];
+  const items = filter === "all" ? notes.notes : filter === "highlights" ? highlights : comments;
   return (
     <section className="annotation-panel scroller">
       <div className="note-filters">
-        {["全部", "高亮", "批注"].map((label, i) => (
-          <button key={label} aria-pressed={filter === i} onClick={() => setFilter(i)}>
-            {label} {groups[i]!.length}
-          </button>
-        ))}
+        <SegmentedControl<NoteFilter>
+          ariaLabel="筛选批注类型"
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { value: "all", label: `全部 ${notes.notes.length}` },
+            { value: "highlights", label: `高亮 ${highlights.length}` },
+            { value: "comments", label: `批注 ${comments.length}` },
+          ]}
+        />
       </div>
       <p>仅保存在本机，当前版本可见</p>
       {notes.pending && (
@@ -23,8 +32,8 @@ export function AnnotationPanel({ notes, onAI }: NoteProps) {
           <button onClick={() => notes.setPending(undefined)}>取消</button>
         </p>
       )}
-      {!groups[filter]!.length && <p>选中正文即可高亮或添加批注。</p>}
-      {groups[filter]!.map((n) => (
+      {!items.length && <p>选中正文即可高亮或添加批注。</p>}
+      {items.map((n) => (
         <div className="note-row" key={n.id}>
           <button
             className="note-jump"

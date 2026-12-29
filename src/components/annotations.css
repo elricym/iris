@@ -1,20 +1,38 @@
+@keyframes fr-toolbar-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--toolbar-y, 3px)) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .selection-box {
   position: fixed;
   z-index: 150;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  max-width: calc(100vw - 16px);
+  max-width: calc(100vw - 32px);
   padding: 4px;
   color: var(--text-primary);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  box-shadow: 0 4px 18px rgb(23 13 42 / 14%);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
   font-size: 13px;
+  transform-origin: center bottom;
+  --toolbar-y: 3px;
+  animation: fr-toolbar-in 160ms var(--ease-enter);
+}
+.selection-box[data-placement="bottom"] {
+  transform-origin: center top;
+  --toolbar-y: -3px;
 }
 .selection-box button,
-.annotation-panel button:not(.btn) {
+.annotation-panel button:not(.btn):not(.seg-btn) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -83,11 +101,24 @@
   padding: 4px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
-  box-shadow: 0 4px 18px rgb(23 13 42 / 14%);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
   max-height: calc(100vh - 32px);
   overflow-y: auto;
   gap: 2px;
+  transform-origin: top left;
+  --enter-y: -6px;
+  animation: fr-popover-in var(--dur-menu) var(--ease-spring-subtle);
+}
+.note-block-menu.opens-up .note-blocks {
+  transform-origin: bottom left;
+  --enter-y: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .selection-box,
+  .note-blocks {
+    animation: fr-fade-in 120ms linear;
+  }
 }
 .note-blocks button {
   flex-shrink: 0;

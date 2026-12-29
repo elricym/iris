@@ -3,6 +3,7 @@ import { AnnotationPanel } from "./AnnotationPanel";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowDown,
   Check,
   Copy,
   ExternalLink,
@@ -18,7 +19,6 @@ import {
   Search,
   Send,
   Square,
-  Terminal,
   Trash2,
   X,
 } from "lucide-react";
@@ -50,12 +50,15 @@ import { prStateLabel } from "../lib/labels";
 import { agentLabel, MAIN_EDIT_TASK_ID } from "../lib/drafts";
 import type { Notify } from "../lib/notify";
 import { ConversationSwitcher } from "./ConversationSwitcher";
+import { AgentLoader, type AgentLoaderState } from "./AgentLoader";
+import { useElapsedSeconds, useSmoothedStream } from "../hooks/useSmoothedStream";
 
 function AgentLogCodeBlock({
   title,
   runner,
   running,
   isError,
+  isStopped,
   logs,
   contentRef,
 }: {
@@ -63,12 +66,23 @@ function AgentLogCodeBlock({
   runner?: string | null;
   running: boolean;
   isError: boolean;
+  isStopped?: boolean;
   logs: string;
   contentRef: React.RefObject<HTMLPreElement | null>;
 }) {
   const displayLogs = logs || "等待输出…";
   const lines = useHighlightedCode(displayLogs, "ansi");
   const cleanCopy = useMemo(() => stripAnsi(logs), [logs]);
+  const elapsed = useElapsedSeconds(running);
+  const loaderState: AgentLoaderState = running
+    ? logs.trim()
+      ? "working"
+      : "thinking"
+    : isError
+    ? "error"
+    : isStopped
+    ? "waiting"
+    : "done";
 
   return (
     <CodeBlock
@@ -78,12 +92,9 @@ function AgentLogCodeBlock({
     >
       <CodeBlockHeader>
         <CodeBlockTitle>
-          {running ? (
-            <span className="pulse-dot" />
-          ) : (
-            <Terminal size={13} aria-hidden="true" />
-          )}
-          <span className="cb-title-text">{title}</span>
+          <AgentLoader state={loaderState} size={16} surfaceVar="--console-bar" />
+          <span className={`cb-title-text${running ? " agent-status-shimmer" : ""}`}>{title}</span>
+          {running && elapsed > 0 ? <span className="agent-elapsed">{elapsed}s</span> : null}
           {runner ? <span className="cb-lang-badge">{runner}</span> : null}
         </CodeBlockTitle>
         <CodeBlockActions>
@@ -436,20 +447,47 @@ export const RightPanel = React.memo(function RightPanel({
     };
   }, [activeSession?.key]);
 
-  // Auto-scroll session thread when messages or streamed chunks arrive
-  const scrollSessionToBottom = useCallback(() => {
-    if (sessionThreadRef.current) {
-      sessionThreadRef.current.scrollTop = sessionThreadRef.current.scrollHeight;
-    }
+  // Smart bottom-lock scroll: follow streaming text only while reader stays near bottom (Tip 030).
+  const isNearBottomRef = useRef(true);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const liveSentIdsRef = useRef<Set<string>>(new Set());
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+
+  const handleSessionThreadScroll = useCallback(() => {
+    const el = sessionThreadRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom <= 36;
+    isNearBottomRef.current = nearBottom;
+    setShowJumpToLatest(!nearBottom && el.scrollHeight > el.clientHeight + 48);
+  }, []);
+
+  const scrollSessionToBottom = useCallback((force = false) => {
+    const el = sessionThreadRef.current;
+    if (!el) return;
+    if (!force && !isNearBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
+    isNearBottomRef.current = true;
+    setShowJumpToLatest(false);
   }, []);
 
   const handleOpenExternalURL = useCallback((url: string) => {
     void AppService.openExternalURL(url);
   }, []);
 
+  // Reset sticky scroll when switching conversations
   useEffect(() => {
-    scrollSessionToBottom();
-  }, [curSessionMsgs.length, curSessionRun?.logs, loadingSessionKey, scrollSessionToBottom]);
+    isNearBottomRef.current = true;
+    setShowJumpToLatest(false);
+    requestAnimationFrame(() => scrollSessionToBottom(true));
+  }, [activeSession?.key, scrollSessionToBottom]);
+
+  const smoothedSessionLogs = useSmoothedStream(curSessionRun?.logs ?? "", sessionRunning);
+  const sessionElapsed = useElapsedSeconds(sessionRunning);
+
+  useEffect(() => {
+    scrollSessionToBottom(false);
+  }, [curSessionMsgs.length, smoothedSessionLogs, loadingSessionKey, scrollSessionToBottom]);
 
   // Sync Submit tab form when switching activeTask
   useEffect(() => {
@@ -792,12 +830,16 @@ export const RightPanel = React.memo(function RightPanel({
 
     setSessionInput("");
     sessionStreamAccumRef.current[skey] = "";
+    const msgId = `user-${Date.now()}`;
+    liveSentIdsRef.current.add(msgId);
+    isNearBottomRef.current = true;
+    setShowJumpToLatest(false);
     setSessionMessages((prev) => ({
       ...prev,
       [skey]: [
         ...(prev[skey] ?? []),
         {
-          id: `user-${Date.now()}`,
+          id: msgId,
           role: "user",
           content: text,
           timestamp: new Date().toISOString(),
@@ -1044,10 +1086,11 @@ export const RightPanel = React.memo(function RightPanel({
               }
             />
 
-            <div ref={sessionThreadRef} className="session-thread scroller">
+            <div className="session-thread-wrap">
+            <div ref={sessionThreadRef} className="session-thread scroller" onScroll={handleSessionThreadScroll}>
               {loadingSessionKey === activeSession.key && curSessionMsgs.length === 0 ? (
                 <div className="session-thread-empty">
-                  <RefreshCw size={14} className="icon-spin" />
+                  <AgentLoader state="thinking" size={20} surfaceVar="--bg-canvas" />
                   <span>正在读取历史对话…</span>
                 </div>
               ) : curSessionMsgs.length === 0 && !sessionRunning ? (
@@ -1057,50 +1100,130 @@ export const RightPanel = React.memo(function RightPanel({
                 </div>
               ) : (
                 <>
-                  {curSessionMsgs.map((m) => (
-                    <div key={m.id} className={`chat-msg ${m.role === "user" ? "user" : "assistant"}`}>
-                      <div className="chat-msg-role">
-                        {m.role === "user" ? "我" : agentLabel(activeSession.agent)}
+                  {curSessionMsgs.map((m, idx) => {
+                    const roleKey = m.role === "user" ? "user" : "assistant";
+                    const prevRole = idx > 0 ? (curSessionMsgs[idx - 1]!.role === "user" ? "user" : "assistant") : null;
+                    const nextRole =
+                      idx < curSessionMsgs.length - 1
+                        ? curSessionMsgs[idx + 1]!.role === "user"
+                          ? "user"
+                          : "assistant"
+                        : sessionRunning && roleKey === "assistant"
+                        ? "assistant"
+                        : null;
+                    const samePrev = prevRole === roleKey;
+                    const sameNext = nextRole === roleKey;
+                    const groupPos =
+                      samePrev && sameNext
+                        ? "middle"
+                        : samePrev
+                        ? "last"
+                        : sameNext
+                        ? "first"
+                        : "single";
+                    const isLiveSent = liveSentIdsRef.current.has(m.id);
+                    return (
+                      <div
+                        key={m.id}
+                        className={`chat-msg ${roleKey}`}
+                        data-group={groupPos}
+                        data-sent={isLiveSent ? "true" : undefined}
+                      >
+                        {!samePrev ? (
+                          <div className="chat-msg-header">
+                            <span className="chat-msg-role">
+                              {roleKey === "user" ? "我" : agentLabel(activeSession.agent)}
+                            </span>
+                            {roleKey === "assistant" ? (
+                              <button
+                                type="button"
+                                className="chat-msg-copy"
+                                aria-label="复制这条回复"
+                                title="复制这条回复"
+                                onClick={() => {
+                                  void AppService.copyText(m.content);
+                                  setCopiedMsgId(m.id);
+                                  window.setTimeout(() => {
+                                    setCopiedMsgId((cur) => (cur === m.id ? null : cur));
+                                  }, 1600);
+                                }}
+                              >
+                                {copiedMsgId === m.id ? <Check size={11.5} /> : <Copy size={11.5} />}
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        <ChatMarkdown
+                          content={m.content}
+                          onWikiLink={onWikiLink}
+                          onOpenExternalURL={handleOpenExternalURL}
+                          onRelativeLink={onRelativeLink}
+                          onAsyncRendered={() => scrollSessionToBottom(false)}
+                        />
                       </div>
-                      <ChatMarkdown
-                        content={m.content}
-                        onWikiLink={onWikiLink}
-                        onOpenExternalURL={handleOpenExternalURL}
-                        onRelativeLink={onRelativeLink}
-                        onAsyncRendered={scrollSessionToBottom}
-                      />
-                    </div>
-                  ))}
+                    );
+                  })}
                 </>
               )}
 
               {sessionRunning ? (
-                <div className="chat-msg assistant streaming">
+                <div
+                  className="chat-msg assistant streaming"
+                  data-group={
+                    curSessionMsgs.length > 0 && curSessionMsgs[curSessionMsgs.length - 1]!.role !== "user"
+                      ? "last"
+                      : "single"
+                  }
+                  role="status"
+                  aria-live="polite"
+                >
                   <div className="chat-msg-role">
-                    <span className="pulse-dot" />
-                    <span>{agentLabel(activeSession.agent)} 正在回复…</span>
+                    <AgentLoader
+                      state={smoothedSessionLogs.trim() ? "working" : "thinking"}
+                      size={16}
+                      surfaceVar="--bg-elevated"
+                    />
+                    <span className="agent-status-shimmer">
+                      {smoothedSessionLogs.trim()
+                        ? `${agentLabel(activeSession.agent)} 正在回复…`
+                        : `${agentLabel(activeSession.agent)} 正在思考…`}
+                    </span>
+                    {sessionElapsed > 0 ? <span className="agent-elapsed">{sessionElapsed}s</span> : null}
                   </div>
-                  {curSessionRun?.logs?.trim() ? (
+                  {smoothedSessionLogs.trim() ? (
                     <ChatMarkdown
-                      content={curSessionRun.logs}
+                      content={smoothedSessionLogs}
+                      streaming
                       onWikiLink={onWikiLink}
                       onOpenExternalURL={handleOpenExternalURL}
                       onRelativeLink={onRelativeLink}
-                      onAsyncRendered={scrollSessionToBottom}
+                      onAsyncRendered={() => scrollSessionToBottom(false)}
                     />
-                  ) : (
-                    <div className="chat-msg-body chat-msg-placeholder">正在思考…</div>
-                  )}
+                  ) : null}
                 </div>
               ) : curSessionRun?.status === "error" ? (
                 <div className="notice-banner warn" style={{ margin: "4px 0 0" }}>
-                  {curSessionRun.logs || "继续会话失败"}
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <AgentLoader state="error" size={16} surfaceVar="--bg-elevated" />
+                    <span>{curSessionRun.logs || "继续会话失败"}</span>
+                  </span>
                 </div>
               ) : curSessionRun?.status === "stopped" ? (
                 <div className="notice-banner" style={{ margin: "4px 0 0" }}>
                   已停止本轮回复，可以继续发送新消息。
                 </div>
               ) : null}
+            </div>
+            {showJumpToLatest ? (
+              <button
+                type="button"
+                className="btn btn-sm jump-latest-btn"
+                onClick={() => scrollSessionToBottom(true)}
+              >
+                <ArrowDown size={12} aria-hidden="true" />
+                回到底部
+              </button>
+            ) : null}
             </div>
 
             <div className="session-composer">
@@ -1127,18 +1250,19 @@ export const RightPanel = React.memo(function RightPanel({
                   {sessionRunning ? (
                     <button type="button" className="btn btn-danger btn-sm" onClick={handleStopSession}>
                       <Square size={11} />
-                      停止
+                      停止回复
                     </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    disabled={sessionRunning || !sessionInput.trim()}
-                    onClick={() => void handleSendSessionMessage()}
-                  >
-                    <Send size={12} />
-                    继续发送
-                  </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={!sessionInput.trim()}
+                      onClick={() => void handleSendSessionMessage()}
+                    >
+                      <Send size={12} />
+                      继续发送
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1320,6 +1444,7 @@ export const RightPanel = React.memo(function RightPanel({
                     runner={curEditRun?.runner || selectedRunner}
                     running={editRunning}
                     isError={curEditRun?.status === "error"}
+                    isStopped={curEditRun?.status === "stopped"}
                     logs={curEditRun?.logs ?? ""}
                     contentRef={editLogRef}
                   />
@@ -1696,6 +1821,7 @@ export const RightPanel = React.memo(function RightPanel({
                     runner={curMergeRun?.runner}
                     running={mergeRunning}
                     isError={curMergeRun?.status === "error"}
+                    isStopped={curMergeRun?.status === "stopped"}
                     logs={curMergeRun?.logs ?? ""}
                     contentRef={mergeLogRef}
                   />
