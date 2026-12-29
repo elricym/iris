@@ -1,7 +1,9 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import React, { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Window } from "happy-dom";
+import { marked } from "marked";
+import { cacheMarkdown, getCachedMarkdown } from "../src/lib/markdownCache";
 import type { FileStat } from "../src/mygo";
 import { mediaKindOf, resolveLocalMediaPath } from "../src/lib/localMedia";
 import { MarkdownArticle, renderMarkdownSegments } from "../src/components/MarkdownReader";
@@ -50,6 +52,66 @@ async function mount(node: React.ReactElement) {
 }
 
 const noop = () => {};
+
+describe("MarkdownArticle cache", () => {
+  const rootDir = "/reader-cache";
+  const article = (content: string, filePath?: string, idPrefix = "") => renderToStaticMarkup(
+    <MarkdownArticle content={content} idPrefix={idPrefix}
+      localMedia={filePath ? { rootDir, filePath } : undefined}
+      onWikiLink={noop} onOpenExternalURL={noop} onAnchor={noop} onImage={noop} />
+  );
+
+  test("A/B/A reuses the parse across mounts; edits, moves, prefixes and external views stay correct", () => {
+    const source = "Lead.\n\n# Alpha\n\n![Demo](clip.mp4)\n";
+    const lexer = spyOn(marked, "lexer");
+    try {
+      const first = article(source, "a/a.md");
+      article("Bravo", "b.md");
+      expect(article(source, "a/a.md")).toBe(first);
+      expect(lexer).toHaveBeenCalledTimes(2);
+      expect(article(source.replace("Alpha", "Delta"), "a/a.md")).toContain("Delta");
+      article(source, "b/a.md");
+      expect(getCachedMarkdown(source, "", "b/a.md", rootDir)).toContainEqual(
+        { kind: "media", path: "b/clip.mp4", media: "video", title: "Demo" }
+      );
+      expect(article(source, "b/a.md", "doc-2-")).toContain('id="doc-2-h-0"');
+      expect(article(source)).toContain('src="clip.mp4"');
+      article(source);
+      expect(lexer).toHaveBeenCalledTimes(7);
+    } finally {
+      lexer.mockRestore();
+    }
+  });
+
+  test("a nested list with unlabelled code and a media paragraph hits on remount", () => {
+    const source = "- [ ] Item\n\n  > ~~~\n  > sample\n  > ~~~\n\n![Demo](demo.mp4)\n";
+    const path = "notes/nested.md";
+    const first = article(source, path);
+    const read = () => getCachedMarkdown<ReturnType<typeof renderMarkdownSegments>>(source, "", path, rootDir);
+    const segments = read();
+    const list = segments?.[0];
+    if (list?.kind !== "list") throw new Error("Missing cached list");
+    expect(list.items[0]?.children).toContainEqual(
+      { kind: "blockquote", children: [{ kind: "code", code: "sample", info: "" }] }
+    );
+    expect(segments?.[1]).toEqual({ kind: "media", path: "notes/demo.mp4", media: "video", title: "Demo" });
+    expect(article(source, path)).toBe(first);
+    expect(read()).toBe(segments);
+  });
+
+  test("a partial first paint is never stored as a complete parse", () => {
+    const source = "Lead.\n\n" + "x".repeat(300_000);
+    const key = [source, "", "large.md", rootDir] as const;
+    article(source, "large.md");
+    expect(getCachedMarkdown(...key)).toBeUndefined();
+  });
+
+  test("DOM nodes inside segment data are never retained", () => {
+    const key = ["Lead", "", "dom.md", rootDir] as const;
+    cacheMarkdown(...key, [{ children: [document.createElement("div")] }]);
+    expect(getCachedMarkdown(...key)).toBeUndefined();
+  });
+});
 
 describe("local media references", () => {
   test("media kinds by extension", () => {

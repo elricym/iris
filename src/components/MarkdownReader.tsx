@@ -1,5 +1,6 @@
 import { afterReaderLayout } from "../lib/readerProgress";
 import { timings } from "../lib/performance";
+import { cacheMarkdown, getCachedMarkdown } from "../lib/markdownCache";
 import { readerLineTarget, readerPositionTop, readerScrollAnchor } from "../lib/readerNotes";
 import { tr } from "../i18n";
 import { frontmatterPreview, parseFrontmatter, type Frontmatter } from "../lib/frontmatter";
@@ -401,7 +402,7 @@ export interface MarkdownArticleProps {
 const EAGER_LENGTH = 16 * 1024;
 
 interface ReaderProgress {
-  source: Iterator<RenderedSegment>;
+  job: { source?: Iterator<RenderedSegment>; cacheOnFinish: boolean };
   batches: RenderedSegment[][];
   done: boolean;
 }
@@ -409,15 +410,21 @@ interface ReaderProgress {
 // Yield only between complete segments. Bound both parser time and the number
 // of React children in the next commit (code blocks are cheap to parse).
 function appendBatch(progress: ReaderProgress, limit: number, budget: number): ReaderProgress {
-  const { source, batches } = progress;
+  const { job, batches } = progress;
+  const source = job.source!;
   const end = performance.now() + budget;
   const batch: RenderedSegment[] = [];
   do {
     const next = source.next();
-    if (next.done) return { source, batches: batch.length ? [...batches, batch] : batches, done: true };
+    if (next.done) {
+      // Release the lexer/token buffers (or cached array iterator) even while
+      // the memoized initial snapshot lives for the rest of this mount.
+      job.source = undefined;
+      return { job, batches: batch.length ? [...batches, batch] : batches, done: true };
+    }
     batch.push(next.value);
   } while (batch.length < limit && performance.now() < end);
-  return { source, batches: [...batches, batch], done: false };
+  return { job, batches: [...batches, batch], done: false };
 }
 
 function scheduleBatch(run: (budget: number) => void) {
@@ -445,25 +452,38 @@ const SegmentBatch = React.memo(function SegmentBatch({ batch, rootDir }: { batc
   return renderSegments(batch, "seg", rootDir);
 });
 
-function useReaderProgress(content: string, idPrefix: string, mediaFrom?: string) {
-  const initial = useMemo(() => {
+function useReaderProgress(content: string, idPrefix: string, mediaFrom?: string, rootDir?: string) {
+  const initial = useMemo<ReaderProgress>(() => {
     const start = timings && performance.now();
-    const source = markdownSegments(content, idPrefix, mediaFrom, content.length > EAGER_LENGTH);
-    const first = content.length <= EAGER_LENGTH
-      ? { source, batches: [Array.from(source)], done: true }
-      : appendBatch({ source, batches: [], done: false }, 12, 3);
+    const cached = getCachedMarkdown<RenderedSegment[]>(content, idPrefix, mediaFrom, rootDir);
+    if (content.length <= EAGER_LENGTH) {
+      const segments = cached ?? renderMarkdownSegments(content, idPrefix, mediaFrom);
+      if (!cached) cacheMarkdown(content, idPrefix, mediaFrom, rootDir, segments);
+      timings?.end("markdown.segments", start);
+      return { job: { cacheOnFinish: false }, batches: [segments], done: true };
+    }
+    const job = {
+      source: cached?.values() ?? markdownSegments(content, idPrefix, mediaFrom, true),
+      cacheOnFinish: !cached && !!rootDir && !!mediaFrom,
+    };
+    const first = appendBatch({ job, batches: [], done: false }, 12, 3);
     timings?.end("markdown.segments", start);
     return first;
-  }, [content, idPrefix, mediaFrom]);
+  }, [content, idPrefix, mediaFrom, rootDir]);
   const [progress, setProgress] = useState(initial);
-  if (progress.source !== initial.source) setProgress(initial);
+  if (progress.job !== initial.job) setProgress(initial);
 
   // Schedule from the latest commit, so a slow mount never queues up more
   // batches. Clear the pending callback synchronously on switch or unmount.
   useLayoutEffect(() => {
-    if (progress.done) return;
-    return scheduleBatch((budget) => setProgress(appendBatch(progress, 80, budget)));
-  }, [progress]);
+    if (!progress.done) {
+      return scheduleBatch((budget) => setProgress(appendBatch(progress, 80, budget)));
+    }
+    if (progress.job.cacheOnFinish) {
+      cacheMarkdown(content, idPrefix, mediaFrom, rootDir, progress.batches.flat());
+      progress.job.cacheOnFinish = false;
+    }
+  }, [progress, content, idPrefix, mediaFrom, rootDir]);
   return progress;
 }
 
@@ -475,7 +495,7 @@ function useReaderProgress(content: string, idPrefix: string, mediaFrom?: string
 export function MarkdownArticle({ content, localMedia, idPrefix = "", onWikiLink, onOpenExternalURL, onRelativeLink, onAnchor, onImage }: MarkdownArticleProps) {
   const frontmatter = useMemo(() => parseFrontmatter(content), [content]);
   const mediaFrom = localMedia?.rootDir ? localMedia.filePath : undefined;
-  const { batches, done } = useReaderProgress(content, idPrefix, mediaFrom);
+  const { batches, done } = useReaderProgress(content, idPrefix, mediaFrom, localMedia?.rootDir);
 
   const handleClick = (e: React.MouseEvent<HTMLElement>) => {
     const targetEl = e.target as HTMLElement;
