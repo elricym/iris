@@ -409,7 +409,7 @@ interface ReaderProgress {
 
 // Yield only between complete segments. Bound both parser time and the number
 // of React children in the next commit (code blocks are cheap to parse).
-function appendBatch(progress: ReaderProgress, limit: number, budget: number): ReaderProgress {
+function appendBatch(progress: ReaderProgress, limit: number, budget: number, minimum = 1): ReaderProgress {
   const { job, batches } = progress;
   const source = job.source!;
   const end = performance.now() + budget;
@@ -423,7 +423,7 @@ function appendBatch(progress: ReaderProgress, limit: number, budget: number): R
       return { job, batches: batch.length ? [...batches, batch] : batches, done: true };
     }
     batch.push(next.value);
-  } while (batch.length < limit && performance.now() < end);
+  } while (batch.length < minimum || (batch.length < limit && performance.now() < end));
   return { job, batches: [...batches, batch], done: false };
 }
 
@@ -439,13 +439,13 @@ function scheduleBatch(run: (budget: number) => void) {
     };
   }
   const { port1, port2 } = new MessageChannel();
-  port1.onmessage = () => { if (!cancelled) run(6); };
-  port2.postMessage(null);
-  return () => {
-    cancelled = true;
-    port1.close();
-    port2.close();
+  const close = () => { port1.close(); port2.close(); };
+  port1.onmessage = () => {
+    close();
+    if (!cancelled) run(6);
   };
+  port2.postMessage(null);
+  return () => { cancelled = true; close(); };
 }
 
 const SegmentBatch = React.memo(function SegmentBatch({ batch, rootDir }: { batch: RenderedSegment[]; rootDir: string }) {
@@ -466,7 +466,9 @@ function useReaderProgress(content: string, idPrefix: string, mediaFrom?: string
       source: cached?.values() ?? markdownSegments(content, idPrefix, mediaFrom, true),
       cacheOnFinish: !cached && !!rootDir && !!mediaFrom,
     };
-    const first = appendBatch({ job, batches: [], done: false }, 12, 3);
+    // A cold lexer can consume the whole time budget before the first HTML
+    // chunk. Eight regular segments cover the initial 900×820 mixed reader.
+    const first = appendBatch({ job, batches: [], done: false }, 12, 3, 8);
     timings?.end("markdown.segments", start);
     return first;
   }, [content, idPrefix, mediaFrom, rootDir]);
@@ -477,7 +479,21 @@ function useReaderProgress(content: string, idPrefix: string, mediaFrom?: string
   // batches. Clear the pending callback synchronously on switch or unmount.
   useLayoutEffect(() => {
     if (!progress.done) {
-      return scheduleBatch((budget) => setProgress(appendBatch(progress, 80, budget)));
+      // Each commit makes WebKit revisit a growing document. On very large
+      // inputs coalesce up to three slices, still yielding between them.
+      let slices = content.length > 512 * 1024 ? 3 : 1;
+      let next = progress;
+      let cancel: () => void;
+      const step = (budget: number) => {
+        next = appendBatch(next, 80, budget);
+        if (!next.done && budget >= 3 && --slices > 0) {
+          cancel = scheduleBatch(step);
+          return;
+        }
+        React.startTransition(() => setProgress((current) => current.job === next.job ? next : current));
+      };
+      cancel = scheduleBatch(step);
+      return () => cancel();
     }
     if (progress.job.cacheOnFinish) {
       cacheMarkdown(content, idPrefix, mediaFrom, rootDir, progress.batches.flat());

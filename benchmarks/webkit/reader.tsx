@@ -35,12 +35,12 @@ async function run(data: Record<string, string>, count: number) {
       // Give every cold mount a distinct cache key, including after warm-up.
       const rootDir = `/fixtures/${i}`;
       const mountStart = performance.now();
-      measure("wk.mountLayout", () => {
-        flushSync(() => root.render(<MarkdownArticle content={content}
-          localMedia={{ rootDir, filePath: fixture }}
-          onAnchor={noop} onWikiLink={noop} onOpenExternalURL={noop} onImage={noop} />));
-        if (!host.querySelector("article")?.offsetHeight) throw Error("Empty layout");
-      });
+      flushSync(() => root.render(<MarkdownArticle content={content}
+        localMedia={{ rootDir, filePath: fixture }}
+        onAnchor={noop} onWikiLink={noop} onOpenExternalURL={noop} onImage={noop} />));
+      const height = host.querySelector("article")?.offsetHeight;
+      if (!height) throw Error("Empty layout");
+      if (i >= 0) send({ app: "iris", scenario: "wk.mountLayout", fixture, ms: performance.now() - mountStart, height });
       const pending = host.querySelector("#root > article > .md-reader-continuation");
       if (pending) {
         await new Promise<void>((resolve) => {

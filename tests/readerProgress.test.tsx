@@ -88,6 +88,7 @@ test("first batch resolves later references, yields on an exhausted budget and p
   const selection = window.getSelection()!;
   selection.selectAllChildren(first);
   const count = host.querySelectorAll(".md-html-chunk").length;
+  expect(count).toBeGreaterThanOrEqual(8);
   const matches = () => collectDomMatchRanges(host, "unique needle", { caseSensitive: false }).ranges.length;
   expect(matches()).toBe(0);
   await advance(0);
@@ -163,6 +164,19 @@ test("only completed local documents enter the cache and a hit mounts progressiv
   } finally {
     lexer.mockRestore();
   }
+});
+
+test("large jobs yield between slices and can be cancelled before a grouped commit", async () => {
+  const localMedia = { rootDir: "/fixtures", filePath: "docs/huge.md" };
+  const text = content.repeat(8);
+  await act(async () => root.render(<MarkdownArticle {...props} localMedia={localMedia} content={text} />));
+  const initial = host.innerHTML;
+  await advance();
+  expect(host.innerHTML === initial).toBe(true);
+  expect(idle.size).toBe(1);
+  await act(async () => root.render(<MarkdownArticle {...props} content="other" />));
+  expect(idle.size).toBe(0);
+  expect(getCachedMarkdown(text, "", localMedia.filePath, localMedia.rootDir)).toBeUndefined();
 });
 
 test("late notes and heading jumps work after the last commit, superseding a ratio restore", async () => {

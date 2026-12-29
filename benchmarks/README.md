@@ -16,7 +16,7 @@ bun run bench:iris 20
 | go.stat_read | StatFile 和 ReadFile，热文件缓存 |
 | go.search | SearchFiles 搜索文件名，包含正常的内容匹配流程，核对第一条结果 |
 | wk.segments | Markdown 分段、解析与 HTML 清洗 |
-| wk.mountLayout | 从原文挂载实际 MarkdownArticle，React 首批同步提交后读取文章高度触发布局。每轮使用独立缓存键，包含首批分段 |
+| wk.mountLayout | 从原文挂载实际 MarkdownArticle，React 首批同步提交后读取文章高度触发布局。每轮使用独立缓存键，包含首批分段。原始 JSONL 的 height 是首批文章高度（CSS px） |
 | wk.completeLayout | 从同一起点到最后一批提交并读取文章高度，包含首批和批次间等待。不能与前两项相加 |
 | cm.decorations | 用真实 EditorState 和指定的 40 行可见范围执行 Live Preview 装饰计算。顶部、中部、底部各自独立，未模拟整个滚动事件 |
 
