@@ -18,6 +18,9 @@ export class DocumentBuffer {
     this.newline = hasCR ? (initial.match(/\r\n?|\n/)?.[0] ?? "\n") : "\n";
     this.current = this.saved = hasCR ? initial.replace(/\r\n?/g, "\n") : initial;
   }
+  get revision() {
+    return this.version;
+  }
   get text() {
     return this.current;
   }

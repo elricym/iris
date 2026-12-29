@@ -53,7 +53,8 @@ export async function verifyWorkspace(app: App) {
   await press("split");
   await press("file:README.md");
   await app.waitUntil(() => has("IRIS-NATIVE-EDIT"));
-  await app.press("text:Product roadmap");
+  // The selectable row also exposes the link text. Press the inline span.
+  await app.press("id:reader-block-0 >> text:Product roadmap >> nth=1");
   await app.waitUntil(() => !has("IRIS-NATIVE-EDIT"));
   await app.keyboard.press("mod+k");
   await wait("query");

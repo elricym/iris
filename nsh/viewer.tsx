@@ -3,7 +3,7 @@ import { DataTable } from "nsh/base";
 import { parseDelimited } from "../src/lib/delimited";
 import { mediaKindOf } from "../src/lib/localMedia";
 import { t } from "./preferences";
-import { call } from "./service";
+import { call, cancelable } from "./service";
 import { Action, Field, Hint, Modal } from "./ui";
 import { repo, type Page } from "./workbench";
 
@@ -84,18 +84,35 @@ function Player(p: { url: string; name: string; inline?: boolean }) {
     </View>
   );
 }
-export function InlineAsset(p: { page: Page; url: string; alt: string }) {
+export function EditorImage(p: { page: Page; src: string; alt: string; onPress: () => void }) {
+  return <InlineAsset page={p.page} url={p.src} alt={p.alt} edit={p.onPress} />;
+}
+export function InlineAsset(p: { page: Page; url: string; alt: string; edit?: () => void }) {
   const url = signal("");
+  const loading = signal(false);
+  let pending: AbortController | undefined;
+  async function loadPicture() {
+    if (loading() || p.page.source || !/^https?:\/\//i.test(p.url)) return;
+    const active = (pending = new AbortController());
+    loading.set(true);
+    try {
+      const data = await cancelable(active.signal, "loadRemotePicture", p.url);
+      if (!active.signal.aborted) url.set(data);
+    } finally {
+      if (pending === active) loading.set(false);
+    }
+  }
   effect(() => {
     const page = p.page,
       src = p.url;
     let live = true;
     url.set("");
+    loading.set(false);
     // Markdown from a remote source cannot acquire local file permissions.
     // Never request arbitrary network images while rendering a document.
     if (page.source === "gdrive" && /^http:\/\/127\.0\.0\.1:\d+\/v\//.test(src)) url.set(src);
     else if (/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(src)) url.set(src);
-    else if (page.dir && !page.source && !/^(?:[a-z][\w+.-]*:|\/\/)/i.test(src)) {
+    else if (page.dir && !page.source && (/^file:\/\//i.test(src) || !/^(?:[a-z][\w+.-]*:|\/\/)/i.test(src))) {
       call("resolveLocalLink", page.dir, repo()?.path ?? page.dir, page.path, src)
         .then((link) => call("getFileURL", page.dir, link.path))
         .then((value) => {
@@ -105,11 +122,46 @@ export function InlineAsset(p: { page: Page; url: string; alt: string }) {
     }
     return () => {
       live = false;
+      pending?.abort();
+      pending = undefined;
     };
   });
   return (
-    <If when={url()} else={<Hint text={p.alt || t("图片不可用", "Image unavailable")} />}>
-      <If when={mediaKindOf(p.url)} else={<Picture url={url()} inline alt={p.alt} />}>
+    <If
+      when={url()}
+      else={
+        <If
+          when={!p.page.source && /^https?:\/\//i.test(p.url)}
+          else={<Hint text={p.alt || t("图片不可用", "Image unavailable")} />}
+        >
+          <Action
+            id="load-external-image"
+            small
+            icon="FileImage"
+            disabled={loading()}
+            title={loading() ? t("正在加载图片…", "Loading image…") : t("加载外部图片", "Load external image")}
+            onPress={loadPicture}
+          />
+        </If>
+      }
+    >
+      <If
+        when={mediaKindOf(p.url)}
+        else={
+          <If when={p.edit} else={<Picture url={url()} inline alt={p.alt} />}>
+            <View
+              testID="inline-image"
+              class="flex-1 items-center"
+              role="button"
+              focusable
+              accessibilityLabel={p.alt || t("编辑图片", "Edit image")}
+              onPress={() => p.edit?.()}
+            >
+              <Image src={url()} class="w-full" style={{ height: 200, objectFit: "contain" }} />
+            </View>
+          </If>
+        }
+      >
         <Player url={url()} name={p.url} inline />
       </If>
     </If>

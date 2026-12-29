@@ -73,6 +73,23 @@ const names = [
   "ChevronsUp",
   "ChevronUp",
   "MessageSquare",
+  "Bold",
+  "Italic",
+  "Strikethrough",
+  "Highlighter",
+  "Pilcrow",
+  "ListOrdered",
+  "ListTodo",
+  "Quote",
+  "CaseSensitive",
+  "TextWrap",
+  "Undo2",
+  "Redo2",
+  "Heading1",
+  "Heading2",
+  "Heading3",
+  "Heading4",
+  "ArrowUpDown",
 ] as const;
 const icons: Record<string, string> = {};
 for (const name of names) {

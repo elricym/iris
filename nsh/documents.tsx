@@ -7,6 +7,7 @@ import { Action, Hint, Icon, Spacer } from "./ui";
 import { t } from "./preferences";
 import { call } from "./service";
 import { Reader, Article, measure } from "./reader";
+import { SelectionTools } from "./selectionTools";
 import { SourceEditor, FindBar } from "./editor";
 import { Preview } from "./viewer";
 import {
@@ -45,7 +46,11 @@ import {
 
 export function toggleFind() {
   const page = current();
-  if (page) page.find.set(true);
+  if (page) {
+    const value = page.selection()?.visible ?? page.selection()?.text ?? "";
+    if (value.trim() && !value.includes("\n") && value.length <= 120) page.query.set(value);
+    page.find.set(true);
+  }
 }
 function Toolbar() {
   const small = () => windowSize().width - (sidebar().open ? 246 : 0) - (tab() ? 336 : 0) < 650;
@@ -251,6 +256,11 @@ function Pane(p: { page: Page; index: number }) {
       </If>
       <If when={page.error()}>
         <Conflict page={page} />
+      </If>
+      <If when={page.mode() === "read" && !page.source && !!page.selection()?.text && current() === page}>
+        <View class="h-9 flex-row items-center border-b border-border px-2">
+          <SelectionTools page={page} reader />
+        </View>
       </If>
       <If when={page.find()}>
         <FindBar page={page} />

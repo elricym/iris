@@ -19,7 +19,7 @@
 
 ---
 
-**NSH 实验分支**　用 `bun run build:app` 在本机生成 `build/nsh/Iris NSH.app`。原生界面、兼容范围和指标见[迁移报告](docs/nsh-experiment.md)。下面的发布下载和原有演示仍指向 MyGo 正式版。
+**NSH 实验分支**　[原生 Markdown 编辑器](docs/native-editor.md)支持行内预览与选区工具。用 `bun run build:app` 在本机生成 `build/nsh/Iris NSH.app`。原生界面、兼容范围和指标见[迁移报告](docs/nsh-experiment.md)。下面的发布下载和原有演示仍指向 MyGo 正式版。
 
 > 在 **应用设置 → 语言** 中选择「跟随系统」「简体中文」或「English」。默认跟随系统，中文环境使用简体中文，其他环境使用英文。设置保存在本机，切换后新生成的 Agent 指令也会使用所选语言。已有文档和历史对话保持原样。
 

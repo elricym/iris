@@ -48,6 +48,7 @@ func (s *AppService) nshMethods() map[string]any {
 	return map[string]any{
 		"setLocale":                   i18n.SetLocale,
 		"revealInFinder":              reveal,
+		"loadRemotePicture":           loadRemotePicture,
 		"readDocument":                s.readDocument,
 		"saveDocument":                s.saveDocument,
 		"browseGDrive":                s.BrowseGDrive,

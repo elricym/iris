@@ -1,8 +1,9 @@
-import { effect, keymap } from "nsh";
+import { computed, effect, keymap } from "nsh";
 import { Menu, type MenuItem } from "nsh/desktop";
 import { t } from "./preferences";
 import { enlarged } from "./viewer";
 import { pickFile } from "./welcome";
+import { formatPage } from "./selectionTools";
 import { toggleFind } from "./documents";
 import { call } from "./service";
 import {
@@ -29,18 +30,35 @@ import {
 } from "./workbench";
 
 export function commands() {
+  const hasSelection = computed(() => !!current()?.selection()?.text);
   const closeLayer = () => {
     if (sheet() || prompt()) return;
     if (current()?.find()) {
       current()!.find.set(false);
       current()!.query.set("");
+      current()!.focus?.();
     } else if (overview()) overview.set(false);
     else if (stream()) run(() => openFile(current()!.path));
+    else if (current()?.mode() === "edit") current()?.dismissSelection?.();
+    else if (current()?.selection()?.text) current()?.selection.set(null);
     else setTab(null);
   };
   // A modal owns Escape (including its native dismiss/cancel behaviour).
   effect(() => {
     if (!sheet() && !prompt() && !enlarged()) return keymap.bind("escape", closeLayer, { when: "always" });
+  });
+  effect(() => {
+    const file = current();
+    if (!file?.find() || sheet() || prompt()) return;
+    return keymap.bind(
+      {
+        f3: () => file.findNext?.(false),
+        "shift+f3": () => file.findNext?.(true),
+        "mod+g": () => file.findNext?.(false),
+        "mod+shift+g": () => file.findNext?.(true),
+      },
+      { when: "always", overFocused: true }
+    );
   });
   effect(() => {
     const blocked = !ready() || !!sheet() || !!prompt();
@@ -55,6 +73,9 @@ export function commands() {
       setTab(name);
     };
     const git = !repo()?.isGitRepo;
+    const file = current();
+    const selected = hasSelection() && file?.editable && file.mode() === "edit";
+    const findStep = (back: boolean) => () => (file?.find() ? file.findNext?.(back) : toggleFind());
     Menu.setApplicationMenu([
       {
         label: "Iris NSH",
@@ -108,7 +129,13 @@ export function commands() {
           { type: "separator" },
           app(t("搜索…", "Search…"), "mod+k", () => sheet.set("search")),
           app(t("文内查找", "Find"), "mod+f", toggleFind, !current()),
-          app(t("AI 编辑", "AI Edit"), "mod+i", panel("ai"), git),
+          app(t("下一处", "Find next"), "mod+g", findStep(false), !file),
+          app(t("上一处", "Find previous"), "mod+shift+g", findStep(true), !file),
+          app(t("加粗", "Bold"), "mod+b", () => file && formatPage(file, "bold"), !selected),
+          app(t("插入链接", "Insert link"), "mod+shift+k", () => file && formatPage(file, "link"), !selected),
+          selected
+            ? app(t("斜体", "Italic"), "mod+i", () => file && formatPage(file, "italic"))
+            : app(t("AI 编辑", "AI Edit"), "mod+i", panel("ai"), git),
         ],
       },
       {

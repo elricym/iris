@@ -4,13 +4,14 @@ import { anchor, locate } from "../src/lib/annotationAnchor";
 import { clampRightPanelWidth } from "../src/lib/rightPanel";
 import type { Annotation } from "../src/mygo";
 import { panelWidth, saveWidth, t } from "./preferences";
-import { call } from "./service";
+import { swatches } from "./livePreview";
 import { Action, Field, Hint, Row, Spacer } from "./ui";
 import { outline } from "./markdown";
 import { AgentPanel } from "./agents";
 import { History, initGit, Review } from "./revisions";
 import {
   choosePage,
+  writeNotes,
   current,
   pages,
   prompt,
@@ -82,10 +83,6 @@ function Outline() {
   );
 }
 
-async function writeNotes(page: Page, notes: Annotation[]) {
-  await call("saveAnnotations", page.dir, page.path, notes);
-  page.notes.set(notes);
-}
 function Notes(p: { page: Page }) {
   const page = p.page;
   const comment = signal("");
@@ -94,26 +91,27 @@ function Notes(p: { page: Page }) {
   const selection = () => page.selection();
   async function add() {
     const range = selection();
-    if (!range?.text || pending()) return;
+    if (!range?.text || pending() || !page.notesReady()) return;
     const doc = page.buffer.text;
     if (doc.slice(range.start, range.start + range.text.length) !== range.text)
       throw new Error(t("请在源码中重新选择该段文字", "Select the passage again in Source"));
+    const previous = page.notes().find((n) => n.from === range.start && n.to === range.start + range.text.length);
     const note: Annotation = {
-      id: "nsh-" + Date.now(),
-      createdAt: new Date().toISOString(),
-      comment: comment().trim(),
-      color: color(),
+      id: previous?.id ?? "nsh-" + Date.now(),
+      createdAt: previous?.createdAt ?? new Date().toISOString(),
+      comment: comment().trim() || previous?.comment || "",
+      color: previous?.color ?? color(),
       ...anchor(doc, { from: range.start, to: range.start + range.text.length }),
     };
     pending.set(true);
     try {
-      await writeNotes(page, [note, ...page.notes()]);
+      await writeNotes(page, [note, ...page.notes().filter((n) => n.id !== note.id)]);
       comment.set("");
     } finally {
       pending.set(false);
     }
   }
-  const swatches = { yellow: "#d7a83b", green: "#58ab82", blue: "#639ee0", purple: "#9e7bde", red: "#df6b73" };
+
   return (
     <Scroll class="flex-1" contentClass="gap-3 p-3">
       <If
@@ -144,7 +142,14 @@ function Notes(p: { page: Page }) {
               )}
             </Each>
             <Spacer />
-            <Action id="add-note" primary small title={t("保存批注", "Save note")} disabled={pending()} onPress={add} />
+            <Action
+              id="add-note"
+              primary
+              small
+              title={t("保存批注", "Save note")}
+              disabled={pending() || !page.notesReady()}
+              onPress={add}
+            />
           </View>
         </If>
         <Each of={page.notes()} key={(note) => note.id}>
@@ -156,7 +161,8 @@ function Notes(p: { page: Page }) {
                 focusable
                 onPress={() => {
                   const resolved = locate(page.buffer.text, note());
-                  if (resolved.from >= 0)
+                  if (resolved.from >= 0 && page.jumpSelection) page.jumpSelection(resolved);
+                  else if (resolved.from >= 0)
                     page.goTo?.(page.buffer.text.slice(0, resolved.from).split("\n").length, resolved.quote);
                 }}
               >
@@ -165,6 +171,9 @@ function Notes(p: { page: Page }) {
                   style={{ backgroundColor: swatches[note().color as keyof typeof swatches] }}
                 />
                 <View class="flex-1">
+                  <If when={note().from < 0}>
+                    <Hint text={t("原文已更改，无法定位", "Passage no longer found")} />
+                  </If>
                   <Hint text={note().quote} />
                 </View>
               </View>

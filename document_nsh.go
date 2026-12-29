@@ -4,15 +4,19 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"unicode/utf8"
 
 	"iris/internal/i18n"
+	"iris/internal/notionimport"
 	"iris/internal/workspace"
 )
 
@@ -168,4 +172,24 @@ func (s *AppService) saveDocument(dir, path, version string, change documentChan
 		return "", err
 	}
 	return revision(data), nil
+}
+
+// External pictures are loaded only on an explicit press. Reuse the public
+// address checks and bounded redirect/download policy of the importer.
+// Never give an arbitrary site the preview server URL or user credentials.
+func loadRemotePicture(ctx context.Context, raw string) (string, error) {
+	data, _, err := notionimport.NewImageFetcher().Fetch(ctx, raw)
+	if err != nil {
+		return "", errors.New(i18n.T("无法读取图片"))
+	}
+	return rasterImage(data)
+}
+
+func rasterImage(data []byte) (string, error) {
+	kind := http.DetectContentType(data)
+	switch kind {
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp":
+		return "data:" + kind + ";base64," + base64.StdEncoding.EncodeToString(data), nil
+	}
+	return "", errors.New(i18n.T("不支持的图片格式"))
 }

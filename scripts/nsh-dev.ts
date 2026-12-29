@@ -30,7 +30,9 @@ esac
     `#!/bin/sh
 set -eu
 dir=$(cd "$(dirname "$0")" && pwd)
-case "$HOME" in "$dir"/home.*) ;; *) exit 2 ;; esac
+[ "$HOME" = "$(cat "$dir/test-home")" ]
+export GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file GIT_CEILING_DIRECTORIES="$HOME"
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GH_TOKEN GITHUB_TOKEN
 export PATH="$dir/tools:/usr/bin:/bin:/usr/sbin:/sbin"
 export GIT_CONFIG_GLOBAL=/dev/null
 export IRIS_CREDENTIAL_STORE=file
@@ -40,6 +42,17 @@ exec "$dir/../../iris-service"
 `
   );
   chmodSync(program, 0o755);
+  await Bun.write(
+    resolve(out, "editor.test.ts"),
+    `import { open, test } from "nsh/test";
+import { verifyEditor } from "../../editorSmoke";
+
+test("Native Markdown editing and disk round trip", async () => {
+  const app = await open(${JSON.stringify(resolve(out, "App.tsx"))});
+  await verifyEditor(app);
+}, 120000);
+`
+  );
   // CLI stdin steps impose a 30-second timeout on the entire workflow.
   // Keep short waits per assertion but budget for a slower hosted Mac.
   await Bun.write(

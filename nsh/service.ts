@@ -25,6 +25,7 @@ type Shared = Omit<
   | "writeFile"
 >;
 type Methods = Shared & {
+  loadRemotePicture(url: string): Promise<string>;
   readDocument(root: string, path: string): Promise<DocumentData>;
   saveDocument(root: string, path: string, version: string, change: DocumentChange): Promise<string>;
 };

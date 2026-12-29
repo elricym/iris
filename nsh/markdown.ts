@@ -1,3 +1,4 @@
+import { findTextMatches } from "../src/lib/inFileFind";
 import { parseFrontmatter } from "../src/lib/frontmatter";
 import { extractCodeOutlineFallback, type OutlineHeading } from "../src/lib/codeOutline";
 
@@ -67,17 +68,6 @@ export function partForLine(parts: Part[], line: number) {
     parts.findLastIndex((part) => part.line <= line)
   );
 }
-export function textMatches(text: string, query: string) {
-  const found: { start: number; end: number }[] = [];
-  if (!query) return found;
-  const target = text.toLowerCase();
-  const term = query.toLowerCase();
-  for (
-    let start = target.indexOf(term);
-    start >= 0 && found.length < 5000;
-    start = target.indexOf(term, start + term.length)
-  ) {
-    found.push({ start, end: start + term.length });
-  }
-  return found;
+export function textMatches(text: string, query: string, caseSensitive = false) {
+  return findTextMatches(text, query, { caseSensitive }).spans;
 }

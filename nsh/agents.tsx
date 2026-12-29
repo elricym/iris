@@ -22,6 +22,7 @@ import {
   switchDraft,
 } from "./workbench";
 
+export const quotedPassage = signal<{ pageID: number; text: string; instruction: string } | null>(null);
 export const provider = signal<ProviderId | null>(null);
 const tools = signal<ProviderStatus | null>(null);
 export const runner = () =>
@@ -152,6 +153,23 @@ export function AgentPanel() {
       })),
     ]);
   }
+  effect(() => {
+    const quote = quotedPassage();
+    if (!quote) return;
+    quotedPassage.set(null);
+    if (current()?.id !== quote.pageID) return;
+    const existing = untracked(input);
+    input.set(
+      (existing ? existing + "\n\n" : "") +
+        quote.instruction +
+        "\n" +
+        quote.text
+          .split("\n")
+          .map((s) => "> " + s)
+          .join("\n") +
+        "\n\n"
+    );
+  });
   function send() {
     const info = repo(),
       text = input().trim(),

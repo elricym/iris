@@ -132,3 +132,24 @@ func TestNSHDocumentChangeByteRanges(t *testing.T) {
 		}
 	}
 }
+
+func TestNativePicturePolicy(t *testing.T) {
+	for _, raw := range []string{"http://127.0.0.1:1/secret.png", "https://[::1]/x", "http://user@localhost/example", "file:///tmp/x"} {
+		if _, err := loadRemotePicture(context.Background(), raw); err == nil {
+			t.Errorf("unexpected picture access %s", raw)
+		}
+	}
+	for _, body := range []string{"<html>text</html>", "<svg/>", "not an image"} {
+		if _, err := rasterImage([]byte(body)); err == nil {
+			t.Error("accepted non-raster content")
+		}
+	}
+	bytes, err := os.ReadFile("public/favicon.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri, err := rasterImage(bytes)
+	if err != nil || !strings.HasPrefix(uri, "data:image/png;base64,") {
+		t.Fatal("image type", err)
+	}
+}

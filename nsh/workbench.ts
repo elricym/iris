@@ -28,6 +28,8 @@ import {
   type TreeClickModifiers,
 } from "../src/lib/fileSelection";
 import { initialSidebarShell, sidebarShellReducer } from "../src/lib/shellLayout";
+import { moveNotes, type Format, type Step, type Transaction } from "./editorModel";
+import { locate, type Span } from "../src/lib/annotationAnchor";
 import { DocumentBuffer, documentChange } from "./buffer";
 import {
   bookmarksChanged,
@@ -46,7 +48,7 @@ export type Source = "notion" | "gdrive";
 export type Tab = "ai" | "review" | "history" | "outline" | "notes";
 export type Sheet = "search" | "settings" | "inbox" | "sources" | "import" | "diff" | "projects";
 export type Mode = "read" | "edit" | "source";
-export type Selection = { text: string; start: number; fromLine: number; toLine: number };
+export type Selection = { text: string; visible?: string; start: number; fromLine: number; toLine: number };
 export type Page = {
   id: number;
   dir: string;
@@ -68,6 +70,18 @@ export type Page = {
   query: Signal<string>;
   index: Signal<number>;
   count: Signal<number>;
+  notesReady: Signal<boolean>;
+  pendingNotes?: Annotation[];
+  caseSensitive: Signal<boolean>;
+  topLine: number;
+  scrollRatio?: number;
+  readerHit?: number;
+  pendingSelection?: Span;
+  pendingFormat?: Transaction;
+  format?: (kind: Format, href?: string) => void;
+  jumpSelection?: (range: Span) => void;
+  dismissSelection?: () => void;
+  capturePosition?: () => Promise<void>;
   goTo?: (line: number, quote?: string) => void;
   findNext?: (reverse: boolean) => void;
   focus?: () => void;
@@ -208,19 +222,49 @@ function makePage(dir: string, path: string, data: DocumentData, write: boolean,
     change: signal(0),
     selection: signal<Selection | null>(null),
     notes: signal<Annotation[]>([]),
+    notesReady: signal(false),
+    caseSensitive: signal(false),
+    topLine: 0,
     query: signal(""),
     find: signal(false),
     index: signal(0),
     count: signal(0),
   };
   if (!source && dir && data.version && data.stat.kind === "markdown") {
-    run(async () => page.notes.set(await call("readAnnotations", dir, path)));
+    const original = buffer.text;
+    run(async () => {
+      await noteQueue;
+      const saved = await call("readAnnotations", dir, path);
+      const notes = (saved ?? []).map((n) => locate(original, n));
+      const mapped = moveNotes(original, buffer.text, notes);
+      page.notes.set(mapped);
+      page.notesReady.set(true);
+      if (mapped !== notes && pages().includes(page)) await writeNotes(page, mapped);
+    });
   }
   return page;
 }
 const timers = new Map<Page, ReturnType<typeof setTimeout>>();
-export function edit(page: Page, text: string) {
-  if (!page.editable) return;
+// Mutate the local snapshot immediately and serialize saves across reloads.
+let noteQueue = Promise.resolve();
+export function writeNotes(page: Page, notes: Annotation[]) {
+  if (!page.notesReady()) throw Error(t("批注尚未加载", "Notes are not loaded"));
+  page.notes.set(notes);
+  page.pendingNotes = notes;
+  const write = noteQueue.then(async () => {
+    await call("saveAnnotations", page.dir, page.path, notes);
+    if (page.pendingNotes === notes) page.pendingNotes = undefined;
+  });
+  noteQueue = write.catch(() => {});
+  return write;
+}
+export function edit(page: Page, text: string, steps?: Step[]) {
+  if (!page.editable || text === page.buffer.text) return;
+  if (page.notes().length) {
+    const next = moveNotes(page.buffer.text, text, page.notes(), steps);
+    page.notes.set(next);
+    page.pendingNotes = next;
+  }
   page.buffer.edit(text);
   page.change.update((n) => n + 1);
   page.selection.set(null);
@@ -233,10 +277,16 @@ export function edit(page: Page, text: string) {
 export async function save(page: Page) {
   clearTimeout(timers.get(page));
   timers.delete(page);
-  if (!page.buffer.dirty && !page.saving()) return;
+  if (!page.buffer.dirty && !page.saving() && !page.pendingNotes) return;
   page.saving.set(true);
   try {
-    await page.buffer.flush();
+    // A keystroke can arrive while the annotation sidecar is being
+    // committed. Do not let a pane close or a file switch miss that edit.
+    do {
+      await page.buffer.flush();
+      page.data.version = page.buffer.revision;
+      if (page.pendingNotes) await writeNotes(page, page.pendingNotes);
+    } while (page.buffer.dirty || page.pendingNotes);
     page.error.set("");
     if (repo()?.isGitRepo && page.dir === repo()?.path) run(refreshMain);
     else if (page.dir === root() && tab() === "review") run(refreshStatus);
@@ -250,11 +300,24 @@ export async function save(page: Page) {
 export async function flush() {
   await Promise.all(pages().map(save));
 }
-export async function changeMode(page: Page, mode: Mode) {
+export async function changeMode(page: Page, mode: Mode, selection?: Span, transaction?: Transaction) {
+  if (mode === "edit" && !page.editable) return;
+  if (page.mode() === mode) {
+    page.focus?.();
+    return;
+  }
+  const old = page.mode(),
+    text = page.buffer.text;
+  await page.capturePosition?.();
   await save(page);
-  page.mode.set(mode);
+  if (!pages().includes(page) || page.mode() !== old || page.buffer.dirty) return;
+  if (transaction && text !== page.buffer.text) return;
+  page.readerHit = undefined;
+  page.pendingSelection = selection;
+  page.pendingFormat = transaction;
   page.selection.set(null);
-  if (mode === "edit") requestAnimationFrame(() => page.focus?.());
+  page.mode.set(mode);
+  if (mode !== "read") requestAnimationFrame(() => page.focus?.());
 }
 export function choosePage(index: number) {
   if (index >= 0 && index < pages().length) focused.set(index);
@@ -632,6 +695,8 @@ export async function reloadChanges() {
       )
         return;
       const next = makePage(page.dir, page.path, data, writable() && page.dir === root());
+      next.topLine = page.topLine;
+      next.scrollRatio = page.scrollRatio;
       next.mode.set(page.mode());
       pages.update((list) => list.map((old) => (old === page ? next : old)));
     })

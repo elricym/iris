@@ -91,9 +91,12 @@ case "$command" in
       exec "$NSH_BIN" run "$dev" --target macos "$@"
     fi
     export NSH_HOME="${NSH_HOME:-$HOME/.nsh}"
-    export HOME="$(mktemp -d "$dev/home.XXXXXXXX")"
-    echo "NSH test profile: $HOME" >&2
-    exec "$NSH_BIN" test "$dev/workspace.test.ts" --target macos "$@"
+    for suite in editor workspace; do
+      export HOME="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/iris-nsh-test.XXXXXXXX")" && pwd -P)"
+      printf '%s\n' "$HOME" > "$dev/test-home"
+      echo "NSH $suite test profile: $HOME" >&2
+      "$NSH_BIN" test "$dev/$suite.test.ts" --target macos "$@"
+    done
     ;;
   *) echo "Expected build, arm64, lto, launch, check, bench, run or test" >&2; exit 2 ;;
 esac

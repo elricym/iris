@@ -19,7 +19,7 @@
 
 ---
 
-**NSH experiment**   Run `bun run build:app` to create `build/nsh/Iris NSH.app`. See the [migration report](docs/nsh-experiment.md) for coverage and measurements. Published downloads and earlier demos below still refer to the MyGo release.
+**NSH experiment**   The [native Markdown editor](docs/native-editor.md) supports inline preview and selection actions. Run `bun run build:app` to create `build/nsh/Iris NSH.app`. See the [migration report](docs/nsh-experiment.md) for coverage and measurements. Published downloads and earlier demos below still refer to the MyGo release.
 
 ## Overview
 
