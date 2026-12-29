@@ -440,7 +440,7 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
           <span className="diff-dialog-title-text">{tr("变更对比 ·")} {task.title}</span>
         </>
       }
-      subtitle={tr("正式版 → 草稿「{0}」", task.title)}
+      subtitle={tr("主分支 → 草稿「{0}」", task.title)}
       footer={
         <div className="diff-dialog-footer">
           <div className="diff-footer-meta">
@@ -659,7 +659,7 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
                 {effectiveMode === "split" ? (
                   <div className="diff-col-headers" aria-hidden="true">
                     <div className="diff-col-header diff-col-header--left">
-                      <span className="diff-col-label">{tr("正式版")}</span>
+                      <span className="diff-col-label">{tr("主分支")}</span>
                       <span className="diff-col-branch">{baseLabel}</span>
                     </div>
                     <div className="diff-col-header diff-col-header--right">

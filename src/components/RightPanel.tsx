@@ -10,6 +10,7 @@ import {
   Copy,
   ExternalLink,
   FileDiff,
+  FileText,
   GitBranch,
   GitCommitHorizontal,
   GitMerge,
@@ -19,8 +20,6 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
-  ArrowUp,
-  Send,
   Square,
   Terminal,
   Trash2,
@@ -63,7 +62,8 @@ import {
   type ContinuousOutlineDoc,
   type ContinuousPosition,
 } from "../lib/fileSelection";
-import { IconButton } from "./IconButton";
+import { Composer, ComposerMenu } from "./Composer";
+import { useStickToBottom } from "../hooks/useStickToBottom";
 
 function AgentLogCodeBlock({
   title,
@@ -78,7 +78,7 @@ function AgentLogCodeBlock({
   running: boolean;
   isError: boolean;
   logs: string;
-  contentRef: React.RefObject<HTMLPreElement | null>;
+  contentRef: React.Ref<HTMLPreElement>;
 }) {
   const displayLogs = logs || tr("正在等待输出…");
   const lines = useHighlightedCode(displayLogs, "ansi");
@@ -404,7 +404,6 @@ export const RightPanel = React.memo(function RightPanel({
   const [loadingSessionKey, setLoadingSessionKey] = useState<string | null>(null);
   const [sessionInput, setSessionInput] = useState("");
   const sessionInputRef = useRef<HTMLTextAreaElement>(null);
-  const sessionThreadRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!aiSelection) return;
@@ -421,9 +420,6 @@ export const RightPanel = React.memo(function RightPanel({
   const [submitResults, setSubmitResults] = useState<Record<string, SubmitResult>>({});
   const [prompts, setPrompts] = useState<Record<string, string>>({});
   const [copied, setCopied] = useState(false);
-
-  const editLogRef = useRef<HTMLPreElement>(null);
-  const mergeLogRef = useRef<HTMLPreElement>(null);
 
   const isEditableTask = Boolean(activeTask && activeTask.owner === "user");
   const mainBranchName = mainBranchStatus?.branch || "main";
@@ -445,6 +441,13 @@ export const RightPanel = React.memo(function RightPanel({
   const curSessionRun = curSessionKey ? sessionRuns[curSessionKey] : undefined;
   const curSessionMsgs = curSessionKey ? (sessionMessages[curSessionKey] ?? []) : [];
   const sessionRunning = Boolean(curSessionRun?.runner);
+  // Follow what streams in, but never pull a reader who scrolled up back down.
+  const thread = useStickToBottom<HTMLDivElement>(
+    `${curSessionMsgs.length}:${curSessionRun?.status ?? ""}:${curSessionRun?.logs.length ?? 0}:${loadingSessionKey ?? ""}`,
+    curSessionKey
+  );
+  const editLog = useStickToBottom<HTMLPreElement>(curEditRun?.logs, currentTaskId);
+  const mergeLog = useStickToBottom<HTMLPreElement>(curMergeRun?.logs, currentTaskId);
   const isSessionReplying = useCallback(
     (s: AgentSession) => sessionRuns[s.key]?.status === "running" || s.status === "running",
     [sessionRuns]
@@ -527,20 +530,9 @@ export const RightPanel = React.memo(function RightPanel({
     };
   }, [activeSession?.key]);
 
-  // Auto-scroll session thread when messages or streamed chunks arrive
-  const scrollSessionToBottom = useCallback(() => {
-    if (sessionThreadRef.current) {
-      sessionThreadRef.current.scrollTop = sessionThreadRef.current.scrollHeight;
-    }
-  }, []);
-
   const handleOpenExternalURL = useCallback((url: string) => {
     void AppService.openExternalURL(url);
   }, []);
-
-  useEffect(() => {
-    scrollSessionToBottom();
-  }, [curSessionMsgs.length, curSessionRun?.logs, loadingSessionKey, scrollSessionToBottom]);
 
   // Sync Submit tab form when switching activeTask
   useEffect(() => {
@@ -743,18 +735,6 @@ export const RightPanel = React.memo(function RightPanel({
     };
   }, []);
 
-  useEffect(() => {
-    if (editLogRef.current) {
-      editLogRef.current.scrollTop = editLogRef.current.scrollHeight;
-    }
-  }, [curEditRun?.logs]);
-
-  useEffect(() => {
-    if (mergeLogRef.current) {
-      mergeLogRef.current.scrollTop = mergeLogRef.current.scrollHeight;
-    }
-  }, [curMergeRun?.logs]);
-
   const runnerOptions = useMemo(
     () => providers.map(id => ({ id, label: providerNames[id], available: Boolean(env?.[id].available), path: env?.[id].path })),
     [env, providers]
@@ -762,6 +742,9 @@ export const RightPanel = React.memo(function RightPanel({
   const canRun = runnerOptions.some(r => r.id === selectedRunner && r.available);
   const selectedRunnerLabel =
     runnerOptions.find((r) => r.id === selectedRunner)?.label ?? selectedRunner;
+
+  const SelectedRunnerIcon = getRunnerIcon(selectedRunner);
+  const presets = focus ? CONTINUOUS_PRESETS() : QUICK_EDIT_PRESETS();
 
   // --- AI Edit Handlers ---
   const handleStartAIEdit = async () => {
@@ -885,6 +868,7 @@ export const RightPanel = React.memo(function RightPanel({
     if (!(await onFlushSave())) return;
 
     setSessionInput("");
+    thread.jump();
     sessionStreamAccumRef.current[skey] = "";
     setSessionMessages((prev) => ({
       ...prev,
@@ -1132,7 +1116,7 @@ export const RightPanel = React.memo(function RightPanel({
               }
             />
 
-            <div ref={sessionThreadRef} className="session-thread scroller">
+            <div ref={thread.ref} className="session-thread scroller">
               {loadingSessionKey === activeSession.key && curSessionMsgs.length === 0 ? (
                 <div className="session-thread-empty">
                   <RefreshCw size={14} className="icon-spin" />
@@ -1155,7 +1139,7 @@ export const RightPanel = React.memo(function RightPanel({
                         onWikiLink={onWikiLink}
                         onOpenExternalURL={handleOpenExternalURL}
                         onRelativeLink={onRelativeLink}
-                        onAsyncRendered={scrollSessionToBottom}
+                        onAsyncRendered={thread.follow}
                       />
                     </div>
                   ))}
@@ -1174,7 +1158,7 @@ export const RightPanel = React.memo(function RightPanel({
                       onWikiLink={onWikiLink}
                       onOpenExternalURL={handleOpenExternalURL}
                       onRelativeLink={onRelativeLink}
-                      onAsyncRendered={scrollSessionToBottom}
+                      onAsyncRendered={thread.follow}
                     />
                   ) : (
                     <div className="chat-msg-body chat-msg-placeholder">{tr("正在思考…")}</div>
@@ -1191,247 +1175,209 @@ export const RightPanel = React.memo(function RightPanel({
               ) : null}
             </div>
 
-            <div className="session-composer">
-              {focus ? <FocusFilesHint files={focus} /> : null}
-              <textarea
-                ref={sessionInputRef}
-                id="session-followup-input"
-                className="textarea session-composer-input"
-                value={sessionInput}
-                onChange={(e) => setSessionInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !sessionRunning) {
-                    e.preventDefault();
-                    void handleSendSessionMessage();
-                  }
-                }}
-                placeholder={tr("向 {0} 发送消息（⌘↩ 发送）", agentLabel(activeSession.agent))}
-                disabled={sessionRunning}
-              />
-              <div className="session-composer-actions">
-                <span className="session-composer-hint" title={activeSession.sessionId}>
+            <Composer
+              ref={sessionInputRef}
+              id="session-followup-input"
+              label={tr("向 {0} 发送消息（⌘↩ 发送）", agentLabel(activeSession.agent))}
+              value={sessionInput}
+              onChange={setSessionInput}
+              placeholder={tr("向 {0} 发送消息（⌘↩ 发送）", agentLabel(activeSession.agent))}
+              sendLabel={tr("发送")}
+              canSend
+              onSend={() => void handleSendSessionMessage()}
+              running={sessionRunning}
+              onStop={() => void handleStopSession()}
+              onJumpToLatest={thread.away ? thread.jump : undefined}
+              tools={
+                <span className="composer-hint" title={activeSession.sessionId}>
                   --resume {activeSession.sessionId.slice(0, 8)}
                 </span>
-                {sessionRunning ? (
-                  <IconButton danger label={tr("停止")} onClick={handleStopSession}>
-                    <Square size={12} fill="currentColor" aria-hidden="true" />
-                  </IconButton>
-                ) : (
-                  <IconButton primary label={tr("发送")} tip={tr("发送 (⌘↩)")} disabled={!sessionInput.trim()} onClick={() => void handleSendSessionMessage()}>
-                    <ArrowUp size={15} aria-hidden="true" />
-                  </IconButton>
-                )}
+              }
+            >
+              {focus ? <FocusFilesHint files={focus} /> : null}
+            </Composer>
+          </div>
+        ) : tab === "ai" && !isGitRepo ? (
+          <div className="right-panel-body scroller panel-fade">
+            <div className="rp-empty">
+              <div className="notice-banner">
+                {tr("当前文件夹尚未初始化 Git。请先初始化 Git，以便 AI 在独立草稿中编辑，保留原始文件。")}
               </div>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ width: "100%" }}
+                onClick={onRequestInitGit}
+              >
+                <GitBranch size={14} />
+                {tr("初始化 Git")}
+              </button>
             </div>
           </div>
         ) : tab === "ai" ? (
-          <>
-          {isGitRepo && contextSessions.length > 0 ? (
-            <ConversationSwitcher
-              sessions={contextSessions}
-              active={null}
-              isReplying={isSessionReplying}
-              onSelect={onSelectSession}
-              onNew={onClearSession}
-            />
-          ) : null}
-          <div className="right-panel-body scroller panel-fade">
-            {!isGitRepo ? (
-              <div className="rp-empty">
-                <div className="notice-banner">
-                  {tr("当前文件夹尚未初始化 Git。请先初始化 Git，以便 AI 在独立草稿中编辑，保留原始文件。")}
+          <div className="session-chat-pane panel-fade">
+            {contextSessions.length > 0 ? (
+              <ConversationSwitcher
+                sessions={contextSessions}
+                active={null}
+                isReplying={isSessionReplying}
+                onSelect={onSelectSession}
+                onNew={onClearSession}
+              />
+            ) : null}
+            <div className="session-thread scroller">
+              {!curEditRun ? (
+                <div className="session-thread-empty">
+                  <MessageSquareCode size={16} style={{ opacity: 0.6 }} aria-hidden="true" />
+                  <span>{tr("描述想修改的内容，或从「常用指令」中选择一条。")}</span>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  style={{ width: "100%" }}
-                  onClick={onRequestInitGit}
-                >
-                  <GitBranch size={14} />
-                  {tr("初始化 Git")}
-                </button>
-              </div>
-            ) : (
-              <>
-                <div className="rp-section">
-                  <div className="rp-label-row">
-                    <span className="rp-label">{tr("AI 助手")}</span>
-                    <span className="rp-meta" title={focus ? focus.join("\n") : activeFile || tr("整个知识库")}>
-                      {focus ? tr("{0} 篇文档", focus.length) : activeFile ? activeFile.split("/").pop() : tr("整个知识库")}
-                    </span>
-                  </div>
-                  <div className="runner-pills">
-                    {runnerOptions.map((r) => {
-                      const RunnerIcon = getRunnerIcon(r.id);
-                      return (
-                        <button
-                          key={r.id}
-                          type="button"
-                          className={`runner-pill ${selectedRunner === r.id ? "active" : ""} ${!r.available ? "unavail" : ""}`}
-                          disabled={!r.available}
-                          onClick={() => setSelectedRunner(r.id)}
-                          title={r.available ? `${r.label} (${r.path})` : runnerMissingHint(r.id, r.label)}
-                        >
-                          <RunnerIcon size={12.5} strokeWidth={1.9} aria-hidden="true" />
-                          {r.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+              ) : null}
+              {curEditRun?.logs || editRunning ? (
+                <AgentLogCodeBlock
+                  title={
+                    curEditRun?.status === "running"
+                      ? tr("正在编辑…")
+                      : curEditRun?.status === "done"
+                      ? tr("编辑已完成")
+                      : curEditRun?.status === "stopped"
+                      ? tr("已停止")
+                      : tr("编辑失败")
+                  }
+                  runner={curEditRun?.runner || selectedRunner}
+                  running={editRunning}
+                  isError={curEditRun?.status === "error"}
+                  logs={curEditRun?.logs ?? ""}
+                  contentRef={editLog.ref}
+                />
+              ) : null}
 
-                {isMainContext ? (
-                  <div className={`notice-banner ${allowDirectMainAI ? "warn" : ""}`} style={{ marginBottom: 12 }}>
-                    {allowDirectMainAI ? (
+              {curEditRun?.status === "done" && (isEditableTask || isMainContext) ? (
+                <div className="rp-next-actions">
+                  <button type="button" className="btn btn-sm" onClick={onOpenDiff}>
+                    <FileDiff size={13} />
+                    {tr("查看变更")}
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={() => onTabChange("submit")}>
+                    {isMainContext ? (
                       <>
-                        <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, marginBottom: 4 }}>
-                          <AlertTriangle size={13} aria-hidden="true" />
-                          {tr("AI 将直接编辑主分支（{0}）", mainBranchName)}
-                        </div>
-                        {tr("AI 将直接编辑本地文件，不会创建草稿或自动提交、推送。编辑完成后，可检查变更并选择提交、转为草稿或丢弃。")}
+                        <GitCommitHorizontal size={13} aria-hidden="true" />
+                        {tr("提交选项")}
                       </>
                     ) : (
                       <>
-                        {tr("默认情况下，AI 在")}<strong>{tr("独立草稿")}</strong>{tr("中编辑。草稿不包含主分支上未提交的变更。")}
-                      </>
-                    )}
-                    <label className="main-ai-checkbox">
-                      <input
-                        type="checkbox"
-                        checked={allowDirectMainAI}
-                        disabled={editRunning}
-                        onChange={(e) => setAllowDirectMainAI(e.target.checked)}
-                      />
-                      <span>{tr("允许 {0} 直接编辑 {1}", selectedRunnerLabel, mainBranchName)}</span>
-                    </label>
-                  </div>
-                ) : !isEditableTask ? (
-                  <div className="notice-banner" style={{ marginBottom: 12 }}>
-                    {activeTask?.owner === "external"
-                      ? tr("此草稿由外部 Agent 创建，在 Iris 中仅支持查看。")
-                      : tr("当前文件夹仅支持查看。")}
-                    {tr("发送指令后，{0} 将在新建的独立草稿中编辑，不影响正式版。", selectedRunnerLabel)}
-                  </div>
-                ) : null}
-
-                <div className="rp-section">
-                  <span className="rp-label">{tr("常用指令（选择后可编辑）")}</span>
-                  <div className="quick-chips">
-                    {(focus ? CONTINUOUS_PRESETS() : QUICK_EDIT_PRESETS()).map((p) => (
-                      <button
-                        key={p.label}
-                        type="button"
-                        className="quick-chip"
-                        disabled={editRunning}
-                        onClick={() => {
-                          setInstruction(p.text);
-                          instructionRef.current?.focus();
-                        }}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {focus ? <FocusFilesHint files={focus} /> : null}
-                <div className="field" style={{ marginBottom: 10 }}>
-                  <label htmlFor="ai-edit-instruction">
-                    {tr("编辑要求")} <span className="rp-label-hint">{tr("⌘↩ 发送")}</span>
-                  </label>
-                  <textarea
-                    ref={instructionRef}
-                    id="ai-edit-instruction"
-                    className="textarea"
-                    style={{ minHeight: 96 }}
-                    value={instruction}
-                    onChange={(e) => setInstruction(e.target.value)}
-                    onKeyDown={(e) => {
-                      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !editRunning) {
-                        e.preventDefault();
-                        void handleStartAIEdit();
-                      }
-                    }}
-                    placeholder={tr("例如：优化第二章的表述，并以表格对比核心要点。")}
-                    disabled={editRunning}
-                  />
-                </div>
-
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    style={{ flex: 1 }}
-                    disabled={!canRun || editRunning || !instruction.trim()}
-                    onClick={() => void handleStartAIEdit()}
-                  >
-                    {editRunning ? (
-                      <>
-                        <RefreshCw size={13} className="icon-spin" />
-                        {runnerOptions.find((r) => r.id === curEditRun?.runner)?.label ?? curEditRun?.runner} {tr("正在编辑…")}
-                      </>
-                    ) : (
-                      <>
-                        <Send size={13} />
-                        {isMainContext && allowDirectMainAI
-                          ? tr("使用 {0} 编辑主分支", selectedRunnerLabel)
-                          : tr("使用 {0} 编辑", selectedRunnerLabel)}
+                        <GitMerge size={13} aria-hidden="true" />
+                        {tr("合并选项")}
                       </>
                     )}
                   </button>
-
-                  {editRunning ? (
-                    <button type="button" className="btn btn-danger" onClick={handleStopAIEdit}>
-                      <Square size={12} />
-                      {tr("停止")}
-                    </button>
-                  ) : null}
                 </div>
+              ) : null}
+            </div>
 
-                {curEditRun?.logs || editRunning ? (
-                  <AgentLogCodeBlock
-                    title={
-                      curEditRun?.status === "running"
-                        ? tr("正在编辑…")
-                        : curEditRun?.status === "done"
-                        ? tr("编辑已完成")
-                        : curEditRun?.status === "stopped"
-                        ? tr("已停止")
-                        : tr("编辑失败")
+            <Composer
+              ref={instructionRef}
+              id="ai-edit-instruction"
+              label={tr("编辑要求")}
+              value={instruction}
+              onChange={setInstruction}
+              placeholder={tr("例如：优化第二章的表述，并以表格对比核心要点。")}
+              sendLabel={
+                isMainContext && allowDirectMainAI
+                  ? tr("使用 {0} 编辑主分支", selectedRunnerLabel)
+                  : tr("使用 {0} 编辑", selectedRunnerLabel)
+              }
+              canSend={canRun}
+              onSend={() => void handleStartAIEdit()}
+              running={editRunning}
+              onStop={() => void handleStopAIEdit()}
+              tools={
+                <>
+                  <ComposerMenu
+                    label={tr("AI 助手")}
+                    value={selectedRunner}
+                    disabled={editRunning}
+                    trigger={
+                      <>
+                        <SelectedRunnerIcon size={12.5} strokeWidth={1.9} aria-hidden="true" />
+                        <span>{selectedRunnerLabel}</span>
+                      </>
                     }
-                    runner={curEditRun?.runner || selectedRunner}
-                    running={editRunning}
-                    isError={curEditRun?.status === "error"}
-                    logs={curEditRun?.logs ?? ""}
-                    contentRef={editLogRef}
+                    options={runnerOptions.map((r) => {
+                      const RunnerIcon = getRunnerIcon(r.id);
+                      return {
+                        id: r.id,
+                        label: r.label,
+                        icon: <RunnerIcon size={13} strokeWidth={1.9} aria-hidden="true" />,
+                        note: r.available ? undefined : tr("未检测到"),
+                        title: r.available ? r.path : runnerMissingHint(r.id, r.label),
+                        disabled: !r.available,
+                      };
+                    })}
+                    onPick={(id) => setSelectedRunner(id as RunnerName)}
                   />
-                ) : null}
-
-                {curEditRun?.status === "done" && (isEditableTask || isMainContext) ? (
-                  <div className="rp-next-actions">
-                    <button type="button" className="btn btn-sm" onClick={onOpenDiff}>
-                      <FileDiff size={13} />
-                      {tr("查看变更")}
-                    </button>
-                    <button type="button" className="btn btn-sm" onClick={() => onTabChange("submit")}>
-                      {isMainContext ? (
-                        <>
-                          <GitCommitHorizontal size={13} aria-hidden="true" />
-                          {tr("提交选项")}
-                        </>
-                      ) : (
-                        <>
-                          <GitMerge size={13} aria-hidden="true" />
-                          {tr("合并选项")}
-                        </>
-                      )}
-                    </button>
-                  </div>
-                ) : null}
-              </>
-            )}
+                  <ComposerMenu
+                    label={tr("常用指令")}
+                    disabled={editRunning}
+                    trigger={<span>{tr("常用指令")}</span>}
+                    options={presets.map((p) => ({ id: p.label, label: p.label, title: p.text }))}
+                    onPick={(id) => {
+                      const text = presets.find((p) => p.label === id)!.text;
+                      // Trying another command replaces the last one; the user's own words stay.
+                      setInstruction((prev) =>
+                        prev.trim() && !presets.some((p) => p.text === prev) ? `${prev.trimEnd()}\n\n${text}` : text
+                      );
+                      instructionRef.current?.focus();
+                    }}
+                  />
+                </>
+              }
+            >
+              {env && !canRun ? (
+                <div className="notice-banner warn">{runnerMissingHint(selectedRunner, selectedRunnerLabel)}</div>
+              ) : null}
+              {isMainContext ? (
+                <div className={`notice-banner ${allowDirectMainAI ? "warn" : ""}`}>
+                  {allowDirectMainAI ? (
+                    <>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, fontWeight: 600, marginBottom: 4 }}>
+                        <AlertTriangle size={13} aria-hidden="true" />
+                        {tr("AI 将直接编辑主分支（{0}）", mainBranchName)}
+                      </div>
+                      {tr("AI 将直接编辑本地文件，不会创建草稿或自动提交、推送。编辑完成后，可检查变更并选择提交、转为草稿或丢弃。")}
+                    </>
+                  ) : (
+                    <>
+                      {tr("默认情况下，AI 在")}<strong>{tr("独立草稿")}</strong>{tr("中编辑。草稿不包含主分支上未提交的变更。")}
+                    </>
+                  )}
+                  <label className="main-ai-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={allowDirectMainAI}
+                      disabled={editRunning}
+                      onChange={(e) => setAllowDirectMainAI(e.target.checked)}
+                    />
+                    <span>{tr("允许 {0} 直接编辑 {1}", selectedRunnerLabel, mainBranchName)}</span>
+                  </label>
+                </div>
+              ) : !isEditableTask ? (
+                <div className="notice-banner">
+                  {activeTask?.owner === "external"
+                    ? tr("此草稿由外部 Agent 创建，在 Iris 中仅支持查看。")
+                    : tr("当前文件夹仅支持查看。")}
+                  {tr("发送指令后，{0} 将在新建的独立草稿中编辑，不影响主分支。", selectedRunnerLabel)}
+                </div>
+              ) : null}
+              {focus ? (
+                <FocusFilesHint files={focus} />
+              ) : (
+                <div className="composer-target" title={activeFile || undefined}>
+                  <FileText size={12} aria-hidden="true" />
+                  <span>{activeFile ? activeFile.split("/").pop() : tr("整个知识库")}</span>
+                </div>
+              )}
+            </Composer>
           </div>
-          </>
         ) : null}
 
         {open && tab === "history" ? (
@@ -1473,7 +1419,7 @@ export const RightPanel = React.memo(function RightPanel({
               <div className="rp-empty">
                 <p className="rp-copy">
                   {tr("此草稿由 {0} 在外部工作区创建。Iris 仅支持查看，无法合并此草稿。", creatorName)}
-                  {tr("请在 {0} 中将变更合并至正式版。", creatorName)}
+                  {tr("请在 {0} 中将变更合并至主分支。", creatorName)}
                 </p>
                 {activeTask.changedFiles.length > 0 ? (
                   <button type="button" className="btn" style={{ width: "100%" }} onClick={onOpenDiff}>
@@ -1659,7 +1605,7 @@ export const RightPanel = React.memo(function RightPanel({
                   {hasRemote ? tr("提交会推送草稿分支并尝试创建 PR，请在审核后手动合并。") : tr("变更会提交到本地草稿分支，请在审核后手动合并。")}
                 </div>}
                 {mergeRunner && <div className="notice-banner">
-                  {tr("选择「合并到正式版」后，AI 将执行合并。遇到需要人工确认的冲突时，AI 将暂停并说明差异。")}
+                  {tr("选择「合并到主分支」后，AI 将执行合并。遇到需要人工确认的冲突时，AI 将暂停并说明差异。")}
                 </div>}
 
                 <div className="field">
@@ -1753,7 +1699,7 @@ export const RightPanel = React.memo(function RightPanel({
                   ) : (
                     <>
                       <GitMerge size={14} aria-hidden="true" />
-                      {mergeRunner ? tr("合并到正式版") : tr("仅提交，稍后合并")}
+                      {mergeRunner ? tr("合并到主分支") : tr("仅提交，稍后合并")}
                     </>
                   )}
                 </button>
@@ -1789,7 +1735,7 @@ export const RightPanel = React.memo(function RightPanel({
                       curMergeRun?.status === "running"
                         ? tr("正在合并…")
                         : curMergeRun?.status === "done"
-                        ? tr("已合并到正式版")
+                        ? tr("已合并到主分支")
                         : curMergeRun?.status === "stopped"
                         ? tr("合并已停止")
                         : tr("合并未完成")
@@ -1798,7 +1744,7 @@ export const RightPanel = React.memo(function RightPanel({
                     running={mergeRunning}
                     isError={curMergeRun?.status === "error"}
                     logs={curMergeRun?.logs ?? ""}
-                    contentRef={mergeLogRef}
+                    contentRef={mergeLog.ref}
                   />
                 ) : null}
 
@@ -1816,7 +1762,7 @@ export const RightPanel = React.memo(function RightPanel({
                       onClick={() => onRequestCleanup(activeTask)}
                     >
                       <Trash2 size={13} />
-                      {tr("已合并到正式版 · 清理草稿")}
+                      {tr("已合并到主分支 · 清理草稿")}
                     </button>
                   ) : (
                     <>

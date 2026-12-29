@@ -2900,7 +2900,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           setSplitState((prev) => selectFileInActivePane(prev, target.relPath!));
         }
         if (activeCtxKindRef.current === "task") {
-          notify(tr("已切换至正式版并打开「{0}」", target.name));
+          notify(tr("已切换至主分支并打开「{0}」", target.name));
         }
         return;
       }
@@ -3045,7 +3045,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         setSplitState((prev) => selectFileInActivePane(prev, target.rel));
       }
       if (target.kind === "main" && activeCtx.kind === "task") {
-        notify(tr("已切换至正式版并打开「{0}」", splitPath(first).name));
+        notify(tr("已切换至主分支并打开「{0}」", splitPath(first).name));
       }
     },
     [activeCtx.kind, activeRootDir, notify, repo, settingsOpen, switchContext, switchFile]
@@ -3218,7 +3218,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
   const handleMergeFinished = useCallback(
     async (_taskId: string) => {
       if (!repo) return;
-      notify(tr("已合并到正式版"), "success");
+      notify(tr("已合并到主分支"), "success");
       await refreshTasks(repo.path);
       void refreshWorktreeStatuses(repo.path, false);
       void runBackgroundSync(repo.path, true);
@@ -3238,7 +3238,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       void refreshWorktreeStatuses(repo.path, false);
       await refreshTree(info.path);
       await reloadOpenPanes();
-      notify(tr("草稿已清理，正式版已同步"));
+      notify(tr("草稿已清理，主分支已同步"));
     } catch (err) {
       notify(tr("清理草稿失败：{0}", err instanceof Error ? err.message : String(err)), "error");
     }
@@ -3839,7 +3839,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       ? tr("草稿「{0}」", activeTask.title)
       : tr("并行 Agent「{0}」", activeTask.title)
     : isGitRepo
-    ? tr("知识库正式版")
+    ? tr("知识库主分支")
     : tr("当前文件夹");
 
   const searchModal = (
@@ -5374,7 +5374,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
       >
         <form id="new-task-form" onSubmit={handleCreateNamedTask}>
           <div className="notice-banner">
-            {tr("草稿基于正式版的最新提交创建。草稿中的编辑不会影响正式版或其他草稿，审核后可合并至正式版。")}
+            {tr("草稿基于主分支的最新提交创建。草稿中的编辑不会影响主分支或其他草稿，审核后可合并至主分支。")}
           </div>
           <div className="field" style={{ marginBottom: 0 }}>
             <label htmlFor="new-task-title">{tr("草稿名称")}</label>
@@ -5425,7 +5425,7 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
           </div>
         ) : null}
         <p style={{ margin: 0, lineHeight: 1.65 }}>
-          {tr("将删除草稿「{0}」及其本地分支，并同步正式版。", cleanupTarget?.title)}<strong>{tr("此操作无法撤销。")}</strong>
+          {tr("将删除草稿「{0}」及其本地分支，并同步主分支。", cleanupTarget?.title)}<strong>{tr("此操作无法撤销。")}</strong>
         </p>
       </NativeDialog>
 

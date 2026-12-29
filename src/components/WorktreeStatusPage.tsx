@@ -300,7 +300,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
       if (res.failedCount > 0) {
         await onCleanupDone(tr("已清理 {0} 份草稿，另有 {1} 份已跳过或清理失败", res.cleanedCount, res.failedCount));
       } else {
-        await onCleanupDone(tr("已清理 {0} 份草稿并同步正式版", res.cleanedCount));
+        await onCleanupDone(tr("已清理 {0} 份草稿并同步主分支", res.cleanedCount));
       }
     } catch (err) {
       onNotify(tr("批量清理失败：{0}", err instanceof Error ? err.message : String(err)), "error");
