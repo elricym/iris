@@ -4,21 +4,25 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "mygo dev",
-    "dev:ios": "mygo dev -platform ios",
-    "dev:android": "mygo dev -platform android",
-    "build": "mygo build",
-    "build:app": "mygo build -skip-dmg",
-    "generate": "mygo generate",
+    "dev": "bash scripts/desktop.sh dev",
+    "build": "bash scripts/desktop.sh dmg",
+    "build:app": "bash scripts/desktop.sh build",
+    "build:arm64": "bash scripts/desktop.sh arm64",
+    "start": "bash scripts/desktop.sh start",
+    "generate": "cargo check --locked",
+    "test:backend": "cargo test --locked",
+    "test:desktop": "bash scripts/desktop.sh test",
+    "bench:nsh": "bash scripts/desktop.sh bench",
     "dev:web": "vite",
     "build:web": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "bench:generate": "bun benchmarks/generate.ts",
-    "bench:iris": "bun benchmarks/iris.ts",
+    "bench:iris": "bun scripts/reference.ts bench:iris",
     "bench:desktop": "mkdir -p benchmarks/out && swiftc -O -parse-as-library benchmarks/desktop/Measure.swift -o benchmarks/out/measure && benchmarks/out/measure",
     "bench:zed": "bun run bench:desktop --app zed",
-    "bench:compare": "bun benchmarks/report.ts"
+    "bench:compare": "bun benchmarks/report.ts",
+    "build:reference": "bun scripts/reference.ts build:app"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -46,7 +50,6 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "happy-dom": "^21.0.4",
-    "mygo-cli": "^0.10.0",
     "typescript": "^7",
     "vite": "^8"
   }

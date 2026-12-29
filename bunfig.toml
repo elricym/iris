@@ -1,0 +1,2 @@
+[test]
+pathIgnorePatterns = ["**/benchmarks/out/**", "**/target/**"]

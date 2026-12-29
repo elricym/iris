@@ -7,3 +7,4 @@ mygo_windows_*.syso
 *.p8
 
 /benchmarks/out/
+/target/

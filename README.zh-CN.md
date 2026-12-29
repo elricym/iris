@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  macOS（Apple Silicon）· 纯 Go 零 CGO + 系统原生 WebView · React 19 · CodeMirror 6 · MIT
+  macOS（Apple Silicon）· Rust + NSH + WKWebView · React 19 · CodeMirror 6 · MIT
 </p>
 
 <p align="center">
@@ -18,6 +18,8 @@
 </p>
 
 ---
+
+> **实验分支**保留原版 React 和 CodeMirror 界面，改用 Rust 后端和 NSH 桌面宿主。使用独立配置目录，不会自动导入旧版凭据。打开已有仓库后，保存和 Git 操作仍会作用于真实文件。详见[迁移与性能实测](docs/nsh-experiment.md)。
 
 > 在 **应用设置 → 语言** 中选择「跟随系统」「简体中文」或「English」。默认跟随系统，中文环境使用简体中文，其他环境使用英文。设置保存在本机，切换后新生成的 Agent 指令也会使用所选语言。已有文档和历史对话保持原样。
 
@@ -49,7 +51,7 @@ flowchart LR
 
 **正式版**对应仓库主目录。配置远程仓库后，Iris 在后台获取更新，仅在工作区无未提交变更时尝试快进合并。
 
-**独立草稿**使用单独的 Git 工作树和分支（`task/<时间>-<标题>`），保存在 `~/.iris/worktrees/<repo-hash>/`。每份草稿的文件和对话可单独查看。
+**独立草稿**使用单独的 Git 工作树和分支（`task/<时间>-<标题>`），保存在 `~/.iris-rust/worktrees/<repo-hash>/`。每份草稿的文件和对话可单独查看。
 
 **审核与合并**取决于仓库配置。配置 GitHub 远程仓库后，Iris 可推送草稿分支并创建 PR。仅使用本地仓库时，变更提交至本地草稿分支。
 
@@ -64,7 +66,7 @@ flowchart LR
 - 在「大纲」中按文档标题或代码符号定位内容。可按名称筛选函数、类和类型。
 - 支持 HTML（隔离的 iframe）、PDF、图片、音视频及 CSV / TSV 表格预览，并通过 Shiki 提供代码高亮。
 - 按 `⌘K` 搜索文件名、路径或正文。输入 `文件名:42` 可定位至第 42 行。
-- 在欢迎页选择「打开示例知识库」可查看示例文档（`~/.iris/demo-vault`）。
+- 在欢迎页选择「打开示例知识库」可查看示例文档（`~/.iris-rust/demo-vault`）。
 
 ### 编辑与保存
 
@@ -100,7 +102,7 @@ flowchart LR
 
 ### 安装
 
-从 [GitHub Releases](https://github.com/elricym/iris/releases) 下载最新的 `iris-<version>-arm64.dmg`，拖入「应用程序」即可（目前仅提供 macOS Apple Silicon 版本）。
+本分支请执行 `bun run build` 生成 Apple Silicon DMG。GitHub Releases 中的稳定版由主分支提供。
 
 ### 依赖
 
@@ -138,9 +140,9 @@ flowchart LR
 
 | 路径 | 内容 |
 | --- | --- |
-| `~/.iris/state.json` | 最近打开的仓库、草稿元数据（标题、分支、PR 状态） |
-| `~/.iris/worktrees/<repo-hash>/` | 每个草稿的 Git Worktree |
-| `~/.iris/demo-vault/` | 示例知识库（首次打开时创建） |
+| `~/.iris-rust/state.json` | 最近打开的仓库、草稿元数据（标题、分支、PR 状态） |
+| `~/.iris-rust/worktrees/<repo-hash>/` | 每个草稿的 Git Worktree |
+| `~/.iris-rust/demo-vault/` | 示例知识库（首次打开时创建） |
 
 **同步和数据处理**
 
@@ -159,7 +161,7 @@ flowchart LR
 
 ### 环境要求
 
-- Go 1.27+
+- macOS 14+, Xcode Command Line Tools, Rust 1.97+, Python 3.9+
 - [Bun](https://bun.sh/)
 - 系统 `git`
 
@@ -169,24 +171,26 @@ flowchart LR
 # 安装前端依赖
 bun install
 
-# 完整桌面端热重载开发（MyGo + Vite）
+# 构建并启动 Rust 桌面版。前端热更新使用下一条命令
 bun run dev
 
 # 仅启动前端（http://localhost:5173），自动注入开发态 Mock：
 # 示例知识库、草稿、外部 Agent 与流式日志，用于浏览器界面调试
 bun run dev:web
 
-# 修改 Go 绑定后重新生成强类型 TS 客户端 src/mygo.ts
+# 检查 Rust 处理器和既有 src/mygo.ts 契约
 bun run generate
 
 # 测试与类型检查（与 CI 一致）
-go vet ./...
-go test -v ./...
+cargo fmt --all --check
+bun run test:backend
+bun run test:desktop
 bun run test
 bun run typecheck
 
 # 打包 macOS .app（跳过 DMG）
 bun run build:app
+# build/darwin-arm64/Iris Rust.app
 ```
 
 macOS 加载、渲染和 Zed 对比测试见[性能基准指南](./benchmarks/README.md)。

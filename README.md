@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  macOS (Apple Silicon) · Pure Go, zero CGO + native system WebView · React 19 · CodeMirror 6 · MIT
+  macOS (Apple Silicon) · Rust + NSH + WKWebView · React 19 · CodeMirror 6 · MIT
 </p>
 
 <p align="center">
@@ -18,6 +18,8 @@
 </p>
 
 ---
+
+> **Experimental branch** with the original React and CodeMirror UI, a Rust backend and an NSH desktop host. The app uses a separate profile and does not import existing credentials. Edits and Git actions in a selected checkout affect real files. See the [migration and measurements](docs/nsh-experiment.md).
 
 ## Overview
 
@@ -47,7 +49,7 @@ flowchart LR
 
 The **main version** is the repository’s primary working directory. Iris fetches remote updates in the background and only attempts a fast-forward merge when the working directory has no uncommitted changes.
 
-Each **draft** has a separate branch (`task/<time>-<title>`) and Git worktree under `~/.iris/worktrees/<repo-hash>/`. Each draft has its own files and conversation history.
+Each **draft** has a separate branch (`task/<time>-<title>`) and Git worktree under `~/.iris-rust/worktrees/<repo-hash>/`. Each draft has its own files and conversation history.
 
 **Review and merge** options depend on the repository configuration. With a GitHub remote, Iris can push the draft branch and open a pull request. Local repositories use commits on the draft branch.
 
@@ -64,7 +66,7 @@ Each **draft** has a separate branch (`task/<time>-<title>`) and Git worktree un
 - A clickable outline in the right panel: headings for docs, and functions / classes / types and other symbols for code (parsed with Lezer), with a filter.
 - Previews for many formats: Markdown, HTML (in a sandboxed iframe), PDF, images, audio and video, CSV / TSV tables, and Shiki syntax highlighting for dozens of languages.
 - `⌘K` searches the whole repo: VS Code-style fuzzy matching on file names and paths, followed by full-text hits. `filename:42` jumps straight to a line.
-- Select **Open sample workspace** on the welcome screen to explore sample documents (`~/.iris/demo-vault`).
+- Select **Open sample workspace** on the welcome screen to explore sample documents (`~/.iris-rust/demo-vault`).
 
 ### Editing and saving
 
@@ -100,7 +102,7 @@ Each **draft** has a separate branch (`task/<time>-<title>`) and Git worktree un
 
 ### Install
 
-Download the latest `iris-<version>-arm64.dmg` from [GitHub Releases](https://github.com/elricym/iris/releases) and drag it into Applications. Only macOS on Apple Silicon is available for now.
+Run `bun run build` for an Apple Silicon DMG of this experiment. GitHub Releases distributes the stable version.
 
 ### Requirements
 
@@ -138,9 +140,9 @@ Download the latest `iris-<version>-arm64.dmg` from [GitHub Releases](https://gi
 
 | Path | Contents |
 | --- | --- |
-| `~/.iris/state.json` | Recently opened repos and draft metadata (title, branch, PR status) |
-| `~/.iris/worktrees/<repo-hash>/` | One Git worktree per draft |
-| `~/.iris/demo-vault/` | The sample knowledge base (only created if you open it) |
+| `~/.iris-rust/state.json` | Recently opened repos and draft metadata (title, branch, PR status) |
+| `~/.iris-rust/worktrees/<repo-hash>/` | One Git worktree per draft |
+| `~/.iris-rust/demo-vault/` | The sample knowledge base (only created if you open it) |
 
 **Sync and data handling**
 
@@ -159,7 +161,7 @@ Download the latest `iris-<version>-arm64.dmg` from [GitHub Releases](https://gi
 
 ### Requirements
 
-- Go 1.27+
+- macOS 14+, Xcode Command Line Tools, Rust 1.97+, Python 3.9+
 - [Bun](https://bun.sh/)
 - System `git`
 
@@ -169,24 +171,26 @@ Download the latest `iris-<version>-arm64.dmg` from [GitHub Releases](https://gi
 # Install frontend dependencies
 bun install
 
-# Full desktop dev mode with hot reload (MyGo + Vite)
+# Build and start the Rust desktop host. Use dev:web for Vite hot reload.
 bun run dev
 
 # Frontend only (http://localhost:5173), with a dev-only mock that injects
 # a sample knowledge base, drafts, outside agents and streaming logs for UI work in the browser
 bun run dev:web
 
-# Regenerate the typed TS client src/mygo.ts after changing Go bindings
+# Check Rust handlers against the frozen src/mygo.ts contract
 bun run generate
 
 # Tests and type checks (same as CI)
-go vet ./...
-go test -v ./...
+cargo fmt --all --check
+bun run test:backend
+bun run test:desktop
 bun run test
 bun run typecheck
 
 # Build the macOS .app (skips the DMG, fast)
 bun run build:app
+# build/darwin-arm64/Iris Rust.app
 ```
 
 For macOS loading, rendering and Zed measurements, see the [benchmark guide](./benchmarks/README.md).

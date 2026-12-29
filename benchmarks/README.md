@@ -2,7 +2,13 @@
 
 从仓库根目录运行。需要 macOS、Swift 工具链、Go 和 Bun。先执行 `bun install --frozen-lockfile`。所有生成物都放在 Git 忽略的 `benchmarks/out/`。
 
-## 本地基线
+## Rust 与 Go 对比
+
+执行 `bun run bench:nsh 5 isolated`，详见[同一界面的 A/B 实验](nsh/README.md)。当前应用的常规构建只需要 Rust、Bun 和 macOS 工具链。Go 仅用于在临时目录构建历史参照版。
+
+## 历史 MyGo 基线
+
+下列命令从 `6aeabb5` 导出原项目，结果位于输出中打印的参照目录下。
 
 ```sh
 bun run bench:iris 20
@@ -25,9 +31,8 @@ WebKit 使用 900 × 820 离屏视图、生产 React 和项目 CSS。每轮卸�
 
 ```sh
 bun run bench:generate medium
-go run ./benchmarks/backend benchmarks/out/fixtures/medium 20 > benchmarks/out/medium.jsonl
 bun benchmarks/webkit/run.ts 20 benchmarks/out/fixtures/medium/table-1m.md > benchmarks/out/table.jsonl
-bun run bench:compare benchmarks/out/medium.jsonl benchmarks/out/table.jsonl
+bun run bench:compare benchmarks/out/table.jsonl
 ```
 
 ## 桌面比较

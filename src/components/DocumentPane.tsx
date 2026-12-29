@@ -108,6 +108,27 @@ export interface DocumentPaneProps {
   onHeaderPointerDown?: (side: PaneSide, e: React.PointerEvent<HTMLDivElement>) => void;
 }
 
+// Keep the last committed viewer (including its scroll position) mounted
+// while the next file is being read. Only the same pane and checkout can
+// reuse it. React receives the new viewer and its file identity together.
+type BodyProps = { state: "ready" | "switching" | "empty"; children: React.ReactNode };
+const DocumentBody = React.memo(
+  function DocumentBody({ children }: BodyProps) {
+    return <>{children}</>;
+  },
+  (previous, next) => previous.state === "ready" && next.state === "switching"
+);
+
+// First open has no previous content. Avoid a one-frame loading message.
+function InitialLoad() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), 180);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return slow ? <div className="document-scroll" role="status">{tr("正在读取文件…")}</div> : null;
+}
+
 function fileDisplayName(relPath: string): string {
   return relPath.split("/").pop() ?? relPath;
 }
@@ -316,7 +337,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     [onFileMissing, saves, side]
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     void loadFileContent(rootDir, filePath);
     return () => {
       loadSeqRef.current++;
@@ -354,7 +375,12 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
 
   const handleEditorChange = useCallback(
     (next: string) => {
-      if (!editRoot || !filePath) return;
+      // A retained editor can still receive a queued change during teardown.
+      const current = currentRef.current;
+      if (
+        !editRoot || !filePath || current.rootDir !== rootDir || current.filePath !== filePath ||
+        current.loadedKey !== `${rootDir}::${filePath}`
+      ) return;
       setContent(next);
       loadSeqRef.current++;
       saves.enqueue(() => AppService.writeFile(editRoot, filePath, next));
@@ -365,7 +391,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
         void flushSave();
       }, 450);
     },
-    [editRoot, filePath, flushSave, onContentEdited, saves, side]
+    [editRoot, filePath, flushSave, onContentEdited, rootDir, saves, side]
   );
 
   const markdownPath =
@@ -450,11 +476,6 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     [activeCodeLine, codeOutline, isMarkdownFile]
   );
 
-  // Switching between reading and editing the same file swaps views in place:
-  // the reader that comes back after editing does not fade in again.
-  const editedKeyRef = useRef("");
-  if (markdownMode.active) editedKeyRef.current = loadedKey;
-
   const markdownEditing = Boolean(markdownMode.active);
   const canEditMarkdown = Boolean(markdownMode.start);
 
@@ -493,6 +514,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
   ]);
 
   const documentLoaded = Boolean(filePath && fileStat && loadedKey === `${rootDir}::${filePath}`);
+  const switching = Boolean(filePath && fileStat && loadedKey && !documentLoaded);
   const find = useDocumentFind({
     containerRef: contentRef,
     getFindTarget: () => docScrollRef.current?.find,
@@ -628,8 +650,14 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
         </div>
       ) : null}
 
-      <div ref={contentRef} className="document-pane-content">
+      <div
+        ref={contentRef}
+        className="document-pane-content"
+        inert={switching}
+        aria-busy={Boolean(filePath && !documentLoaded)}
+      >
         <DocumentFindBar find={find} />
+        <DocumentBody key={rootDir} state={documentLoaded ? "ready" : switching ? "switching" : "empty"}>
         {!filePath ? (
           <div className="document-scroll scroller document-pane-empty">
             {showHeader ? (
@@ -660,10 +688,8 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
               </div>
             )}
           </div>
-        ) : !fileStat || loadedKey !== `${rootDir}::${filePath}` ? (
-          <div className="document-scroll" role="status">
-            {tr("正在读取文件…")}
-          </div>
+        ) : !fileStat || !documentLoaded ? (
+          <InitialLoad />
         ) : !fileStat.isBinary && fileStat.size > MAX_TEXT_BYTES && fileStat.kind !== "html" ? (
           <div className="document-scroll">{tr("文件大小超过 3 MB。请使用外部编辑器打开。")}</div>
         ) : fileStat.kind === "markdown" ? (
@@ -687,7 +713,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
               annotationProps={{ ...annotationProps, onEdit: markdownMode.start }}
               ref={docScrollRef}
               content={content}
-              animateEnter={editedKeyRef.current !== loadedKey}
+              animateEnter={false}
               localMedia={localMediaSource}
               onWikiLink={handlePaneWikiLink}
               onOpenExternalURL={onOpenExternalURL}
@@ -738,6 +764,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
             }}
           />
         )}
+        </DocumentBody>
       </div>
     </section>
   );

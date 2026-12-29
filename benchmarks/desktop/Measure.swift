@@ -143,7 +143,7 @@ private func events(_ action: String, _ point: CGPoint?) throws -> [CGEvent] {
 
 @MainActor
 private func target(_ opts: Options, _ point: CGPoint?) throws -> pid_t {
-    let bundle = opts.app == "iris" ? "com.iris.app" : "dev.zed.Zed"
+    let bundle = opts.app == "iris" ? "com.iris.nsh.rust" : "dev.zed.Zed"
     guard let app = NSWorkspace.shared.frontmostApplication, app.bundleIdentifier == bundle,
           let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
               as? [[String: Any]] else { throw Failure("Expected foreground app \(bundle)") }
