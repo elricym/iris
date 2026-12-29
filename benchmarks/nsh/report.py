@@ -51,7 +51,7 @@ def rows(directory):
             raise ValueError(f"Unpaired samples {scenario} {fixture}")
         yield {
             "scenario": scenario, "fixture": fixture, "unit": unit, "n": len(left),
-            **{app + "_" + key: round(percentile(values, quantile), 3)
+            **{app + "_" + key: round(percentile(values, quantile), 1)
                for app, values in group.items() for key, quantile in [("p50", .5), ("p95", .95), ("max", 1)]},
         }
 
@@ -64,7 +64,7 @@ def report(directory):
     if len([r for r in results if r["scenario"] == "switch.layout" and r["n"] == expected]) != 5:
         raise ValueError("Incomplete switching measurements")
     with (directory / "summary.csv").open("w") as output:
-        writer = csv.DictWriter(output, fieldnames=results[0].keys())
+        writer = csv.DictWriter(output, fieldnames=results[0].keys(),lineterminator="\n")
         writer.writeheader()
         writer.writerows(results)
     body = []
@@ -76,10 +76,10 @@ def report(directory):
         for row in group:
             n = row["n"]
             l, r = row["mygo_p50"], row["nsh_p50"]
-            change = f"{(r/l - 1)*100:+.1f}%" if l else "–"
+            change = f"{(r/l - 1)*100:+.1f}%" if min(l, r) >= 2 else "–"
             def pair(app):
-                p95 = f'{row[app + "_p95"]:.2f}' if n >= 20 else "–"
-                return f'{row[app + "_p50"]:.2f} <small> / {p95}</small>'
+                p95 = f'{row[app + "_p95"]:.1f}' if n >= 20 else "–"
+                return f'{row[app + "_p50"]:.1f} <small> / {p95}</small>'
             top = max(l, r, .001)
             body.append(f"""<tr><td>{html.escape(FIXTURES.get(row["fixture"],row["fixture"]))}</td>
 <td>{n}</td><td>{pair('mygo')}</td><td>{pair('nsh')}</td>
@@ -96,19 +96,19 @@ td,th{{padding:8px 12px;text-align:right;border-bottom:1px solid #eeeaf5}}th{{te
 td:first-child{{text-align:left}}.bars{{width:19%}}.bars i,.bars b{{display:block;background:#a99fbf;height:6px;margin:3px 0;border-radius:2px}}.bars b{{background:#7651b4}}
 .saving{{color:#206850}}.cost{{color:#a44928}}.meta{{display:flex;gap:24px;flex-wrap:wrap;margin:16px 0 28px}}
 </style><main><h1>Iris 桌面性能实验</h1>
-<p>MyGo 0.10.0 与 Native Shell 0.11.1 · {html.escape(machine['cpu'])} · macOS {machine['os']} · {mode}</p>
+<p>MyGo / Go 与 NSH / Rust · 同一 React + CodeMirror 前端 · {html.escape(machine['cpu'])} · macOS {machine['os']} · {mode}</p>
 <div class="meta"><span>MyGo 基线 <strong>{config['baseline'][:7]}</strong></span>
 <span>MyGo 测试包 {machine['mygo']/1048576:.1f} MiB</span><em>NSH 测试包 {machine['nsh']/1048576:.1f} MiB</em>
 <span>每个文档场景 {expected} 次 / 版本</span></div>
 <p>数值为 P50 / P95，按最近秩计算。每行条形分别为 MyGo 和 NSH 的 P50。负值代表 NSH 降低了该项成本。
-样本不足 20 个时只显示 P50。原始样本含各进程内存和 CPU 明细。</p>
+样本不足 20 个时只显示 P50。网页计时分辨率为 1 ms，0 表示未跨过计时刻度。原始样本含各进程内存和 CPU 明细。</p>
 <div><table><thead><tr><td>场景</td><td>样本 / 版</td><td>MyGo</td><td><em>NSH</em></td><td>组内对比</td><td>P50 变化</td></tr></thead>
 <tbody>{''.join(body)}</tbody></table></div>
-<p>切换从调用真实文件切换函数起算。MyGo 检查目标 DOM 的首行高度，NSH 等待目标原生控件报告非零高度。
-两者的布局通知阶段不同。此处无法推断物理上屏、整篇排版完成或真实键盘延迟。大文档首屏使用各自的分段策略。</p>
+<p>切换从调用真实文件切换函数起算。两版均在 WKWebView 中检查同一首行 DOM 的内容和非零高度。
+此处无法推断物理上屏、整篇排版完成或真实键盘延迟。大文档首屏分段策略一致。</p>
 <p>启动包括创建新进程、初始化和写入小型就绪标记。每次使用全新配置目录，系统文件缓存未清空。
 编辑使用编辑器命令插入一个字符，保存后另行读回。CPU 取一组操作前后的消耗差除以操作次数，含后台工作。
-内存是场景后快照，包含 MyGo 与 WebKit 的三个新服务进程，或 NSH 与其 Go 子进程。RSS 相加可能重复计算共享页。</p>
+内存是场景后快照，两边均含主进程和 WebKit 的三个新服务进程。RSS 相加可能重复计算共享页。</p>
 <p><a href="summary.csv">下载汇总 CSV</a> · <a href="results.jsonl">原始 JSONL</a></p></main></html>"""
     (directory / "report.html").write_text(markup)
     print(directory / "report.html")

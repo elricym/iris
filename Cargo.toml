@@ -1,0 +1,10 @@
+[workspace]
+resolver = "3"
+members = ["backend"]
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = "symbols"
+opt-level = 3

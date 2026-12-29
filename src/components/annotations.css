@@ -186,18 +186,9 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-/* Use the same compact note color marker as the native inspector. */
-.note-quote::before {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-right: 6px;
-  vertical-align: 0.08em;
-  border-radius: 50%;
-  background: var(--ink);
-  content: "";
-}
 .note-quote {
+  border-left: 3px solid var(--ink);
+  padding-left: 7px;
   color: var(--text-primary);
   display: -webkit-box;
   -webkit-line-clamp: 3;

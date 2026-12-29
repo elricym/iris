@@ -1,8 +1,8 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { generate } from "../generate";
 
-const baseline = "6aeabb51a14065025997399a0c43942fab23dbba";
+import {baseline, command, reference} from "../../scripts/reference";
 const count = Number(Bun.argv[2] ?? "5");
 const mode = Bun.argv[3] ?? "isolated";
 if (!["isolated", "stress"].includes(mode)) throw Error("Expected isolated or stress");
@@ -16,21 +16,6 @@ console.log(dir);
 const files = ["text-10k.txt", "text-1m.txt", "mixed-10k.md", "mixed-100k.md", "mixed-1m.md"];
 const config = { count, out, small, large, files, baseline, mode, passes: count === 1 ? 1 : 4 };
 const source = (name: string) => readFileSync(name, "utf8");
-function command(cwd: string, ...cmd: string[]) {
-  const proc = Bun.spawnSync(cmd, {
-    cwd,
-    stdout: "inherit",
-    stderr: "inherit",
-    env: {
-      ...process.env,
-      GOFLAGS: "-buildvcs=false",
-      IRIS_UPDATE_PUBLIC_KEY: "",
-      MACOS_SIGNING_IDENTITY: "",
-      NOTARY_KEYCHAIN: "",
-    },
-  });
-  if (proc.exitCode !== 0) throw Error(cmd[0] + " failed");
-}
 function patch(path: string, needle: string, insert: string) {
   const text = source(path);
   if (text.split(needle).length !== 2) throw Error("Expected exactly one insertion point in " + path + ": " + needle);
@@ -74,19 +59,12 @@ command(
   "Fixtures"
 );
 writeFileSync(join(dir, "experiment.json"), JSON.stringify(config));
-function driver(root: string) {
-  writeFileSync(join(root, "experiment.json"), JSON.stringify(config));
-  writeFileSync(
-    join(root, "driver.ts"),
-    source("benchmarks/nsh/driver.ts").replace("../../src/mygo", root.endsWith("/src") ? "./mygo" : "../src/mygo")
-  );
-}
-const mygo = join(dir, "mygo");
-mkdirSync(mygo);
-command(".", "git", "archive", "-o", join(dir, "base.tar"), baseline);
-command(mygo, "tar", "xf", join(dir, "base.tar"));
-symlinkSync(resolve("node_modules"), join(mygo, "node_modules"));
-driver(join(mygo, "src"));
+const mygo = reference(dir);
+// Both builds use the exact same tree, including the layout and editor probes.
+command(".", "git", "diff", "--exit-code", baseline, "--", "src", "index.html", "public");
+const src = join(mygo,"src");
+writeFileSync(join(src,"experiment.json"),JSON.stringify(config));
+writeFileSync(join(src,"driver.ts"),source("benchmarks/nsh/driver.ts").replace("../../src/mygo","./mygo"));
 const stamp = dir.split("-").at(-1)!;
 patch(join(mygo, "mygo.config.ts"), '"com.iris.app"', JSON.stringify("com.iris.test.mygo." + stamp));
 patch(join(mygo, "src/App.tsx"), "import { timings }", 'import { bench } from "./driver";\nimport { timings }');
@@ -139,49 +117,9 @@ patch(
             editorChanged(update.state.doc.length);`
 );
 command(mygo, "bun", "run", "build:app");
-const nsh = join(dir, "nsh");
-mkdirSync(nsh);
-cpSync("nsh", nsh, { recursive: true, filter: (path) => !path.includes("/.nsh") && !path.includes("/target") });
-mkdirSync(join(nsh, ".nsh"));
-cpSync("nsh/.nsh/icons.ts", join(nsh, ".nsh/icons.ts"));
-cpSync("resources", join(dir, "resources"), { recursive: true });
-cpSync("src", join(dir, "src"), { recursive: true });
-symlinkSync(resolve("node_modules"), join(dir, "node_modules"));
-driver(nsh);
-patch(join(nsh, "nsh.json"), '"com.iris.nsh.experiment"', JSON.stringify("com.iris.test.nsh." + stamp));
-const main = join(nsh, "main.tsx");
-writeFileSync(
-  main,
-  'import { bench } from "./driver";\nimport { openExternal as openFixture, openFile, flush as flushBuffers } from "./workbench";\n' +
-    source(main)
-);
-patch(
-  main,
-  "      await initialize();",
-  `      await initialize();
-      bench({
-        open:dir=>openFixture(dir+"/00-alpha.md"), change:async path=>openFile(path), flush:flushBuffers,
-        tree:dir=>call("listFiles",dir), read:(dir,path)=>call("readFile",dir,path),
-        search:(dir,q)=>call("searchAll",dir,q),write:(dir,name,data)=>call("createFile",dir,name,data),
-        frame:()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))),
-      });`
-);
-for (const [file, needle, prop] of [
-  ["reader.tsx", "markdown={p.part.text}", "p.page"],
-  ["editor.tsx", 'testID="editor"', "page"],
-]) {
-  const path = join(nsh, file);
-  writeFileSync(path, 'import { laidOut } from "./driver";\n' + source(path));
-  patch(
-    path,
-    needle,
-    needle + ` onLayout={e=>laidOut(${prop}.path,${prop}.buffer.text.slice(0,40),e.bounds.size.height)}`
-  );
-}
-const editor = join(nsh, "editor.tsx");
-writeFileSync(editor, 'import { editorReady,editorChanged } from "./driver";\n' + source(editor));
-patch(editor, "editor = node;", 'editor = node;editorReady(()=>node.insert("X"));');
-patch(editor, "onChange={(e) => edit(page, e.value)}", "onChange={e=>{edit(page,e.value);editorChanged(e.value.length);}}");
-command(dir, process.env.NSH_BIN!, "package", "nsh", "--target", "macos", "--sign", "-", "-o", join(dir, "bundle"));
-command(".", "python3", "benchmarks/nsh/measure.py", dir);
-command(".", "python3", "benchmarks/nsh/report.py", dir);
+// The baseline embeds its Vite output. Rebuild the *same* instrumented
+// source with only the asset prefix switched to the NSH resource scheme.
+command(mygo,"bun","run","build:web","--base","iris://app/");
+command(".","python3","scripts/bundle.py",process.env.IRIS_NATIVE_EXE!,join(mygo,"dist"),join(dir,"bundle","Iris Rust.app"));
+command(".","python3","benchmarks/nsh/measure.py",dir);
+command(".","python3","benchmarks/nsh/report.py",dir);

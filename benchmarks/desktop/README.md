@@ -5,8 +5,8 @@
 ## 自动对比系统打开文件到正文可见
 
 ```bash
-bun run build:mygo:app
-bash benchmarks/desktop/reopen.sh "$PWD/build/darwin-arm64/Iris.app" /Applications/Zed.app
+bun run build:app
+bash benchmarks/desktop/reopen.sh "$PWD/build/darwin-arm64/Iris Rust.app" /Applications/Zed.app
 # 使用上一步最后打印的 JSONL 路径
 bun run bench:compare benchmarks/out/reopen.XXXXXXXX/open.jsonl
 ```

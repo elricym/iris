@@ -1,0 +1,182 @@
+{
+  "CFBundleDevelopmentRegion": "en",
+  "CFBundleLocalizations": [
+    "en",
+    "zh-Hans"
+  ],
+  "CFBundleDocumentTypes": [
+    {
+      "CFBundleTypeName": "Markdown Document",
+      "CFBundleTypeRole": "Editor",
+      "LSHandlerRank": "Owner",
+      "LSItemContentTypes": [
+        "net.daringfireball.markdown",
+        "public.markdown"
+      ],
+      "CFBundleTypeExtensions": [
+        "md",
+        "markdown",
+        "mdx",
+        "mdown",
+        "mkd",
+        "mkdn",
+        "mdwn",
+        "mdtext",
+        "mdtxt",
+        "mdoc"
+      ],
+      "CFBundleTypeMIMETypes": [
+        "text/markdown"
+      ]
+    },
+    {
+      "CFBundleTypeName": "Data & Configuration Document",
+      "CFBundleTypeRole": "Editor",
+      "LSHandlerRank": "Owner",
+      "LSItemContentTypes": [
+        "public.json",
+        "public.yaml",
+        "public.toml",
+        "public.xml",
+        "com.apple.property-list"
+      ],
+      "CFBundleTypeExtensions": [
+        "json",
+        "jsonc",
+        "yaml",
+        "yml",
+        "toml",
+        "xml",
+        "plist",
+        "ini",
+        "cfg",
+        "conf",
+        "env",
+        "properties",
+        "gitignore",
+        "gitattributes",
+        "editorconfig"
+      ]
+    },
+    {
+      "CFBundleTypeName": "Plain Text Document",
+      "CFBundleTypeRole": "Editor",
+      "LSHandlerRank": "Owner",
+      "LSItemContentTypes": [
+        "public.plain-text",
+        "com.apple.log",
+        "public.patch-file"
+      ],
+      "CFBundleTypeExtensions": [
+        "txt",
+        "log",
+        "diff",
+        "patch",
+        "rst"
+      ]
+    },
+    {
+      "CFBundleTypeName": "Tabular Data Document",
+      "CFBundleTypeRole": "Editor",
+      "LSHandlerRank": "Owner",
+      "LSItemContentTypes": [
+        "public.comma-separated-values-text",
+        "public.tab-separated-values-text"
+      ],
+      "CFBundleTypeExtensions": [
+        "csv",
+        "tsv"
+      ]
+    },
+    {
+      "CFBundleTypeName": "Source Code Document",
+      "CFBundleTypeRole": "Editor",
+      "LSHandlerRank": "Owner",
+      "LSItemContentTypes": [
+        "public.source-code",
+        "public.shell-script",
+        "public.css"
+      ],
+      "CFBundleTypeExtensions": [
+        "go",
+        "ts",
+        "tsx",
+        "js",
+        "jsx",
+        "mjs",
+        "cjs",
+        "py",
+        "pyi",
+        "rs",
+        "java",
+        "kt",
+        "kts",
+        "swift",
+        "c",
+        "h",
+        "cpp",
+        "hpp",
+        "cc",
+        "cxx",
+        "m",
+        "mm",
+        "cs",
+        "rb",
+        "php",
+        "lua",
+        "pl",
+        "r",
+        "dart",
+        "zig",
+        "sh",
+        "bash",
+        "zsh",
+        "fish",
+        "ps1",
+        "sql",
+        "graphql",
+        "gql",
+        "proto",
+        "css",
+        "scss",
+        "sass",
+        "less",
+        "vue",
+        "svelte",
+        "astro",
+        "dockerfile",
+        "makefile",
+        "cmake",
+        "nix",
+        "tf",
+        "hcl"
+      ]
+    }
+  ],
+  "UTImportedTypeDeclarations": [
+    {
+      "UTTypeIdentifier": "net.daringfireball.markdown",
+      "UTTypeDescription": "Markdown Document",
+      "UTTypeConformsTo": [
+        "public.plain-text"
+      ],
+      "UTTypeTagSpecification": {
+        "public.filename-extension": [
+          "md",
+          "markdown",
+          "mdx",
+          "mdown",
+          "mkd",
+          "mkdn",
+          "mdwn",
+          "mdtext",
+          "mdtxt",
+          "mdoc"
+        ],
+        "public.mime-type": [
+          "text/markdown"
+        ]
+      }
+    }
+  ]
+}

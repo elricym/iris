@@ -13,7 +13,7 @@ CONFIG = json.loads((ROOT / "experiment.json").read_text())
 STAGING = ROOT / "staging"
 APPS = {
     "mygo": ROOT / "mygo/build/darwin-arm64/Iris.app",
-    "nsh": ROOT / "bundle/Iris NSH.app",
+    "nsh": ROOT / "bundle/Iris Rust.app",
 }
 LIBPROC = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
 OUT = ROOT / "results.jsonl"
@@ -38,18 +38,14 @@ def memory(pid):
 def sample_processes(app, pid, before):
     now = processes()
     group = {"app": pid}
-    if app == "mygo":
-        for role in ["WebContent", "Networking", "GPU"]:
-            ids = [p for p, (_, path) in now.items()
-                   if p not in before and path.endswith("/com.apple.WebKit." + role)]
-            if len(ids) != 1:
-                raise ValueError(f"Ambiguous WebKit {role} process count: {len(ids)}")
-            group[role] = ids[0]
-    else:
-        children = [p for p, (parent, path) in now.items() if parent == pid and path.endswith("/iris-service")]
-        if len(children) != 1:
-            raise ValueError("Missing NSH service")
-        group["Go"] = children[0]
+    for role in ["WebContent", "Networking", "GPU"]:
+        ids = [p for p, (_, path) in now.items()
+               if p not in before and path.endswith("/com.apple.WebKit." + role)]
+        if len(ids) != 1:
+            raise ValueError(f"Ambiguous WebKit {role} process count: {len(ids)}")
+        group[role] = ids[0]
+    if any(parent == pid and path.endswith("/iris-service") for parent, path in now.values()):
+        raise ValueError("Unexpected service process")
     return {name: memory(i) for name, i in group.items()}
 
 
@@ -58,14 +54,22 @@ def launch(app, index, fixtures, rpc):
     run.mkdir()
     profile = run / "home"
     profile.mkdir()
-    env = dict(os.environ, HOME=str(profile), CFFIXED_USER_HOME=str(profile), IRIS_CREDENTIAL_STORE="file", GH_CONFIG_DIR=str(profile / "gh"), GIT_CONFIG_GLOBAL="/dev/null")
-    exe = APPS[app] / "Contents/MacOS" / ("Iris" if app == "mygo" else "IrisNSH")
+    tools = profile / "bin"
+    tools.mkdir()
+    gh = tools / "gh"
+    gh.write_text("#!/bin/sh\nexit 1\n")
+    gh.chmod(0o700)
+    env = dict(PATH=str(tools)+":/usr/bin:/bin:/usr/sbin:/sbin", TMPDIR=str(profile), HOME=str(profile), CFFIXED_USER_HOME=str(profile), IRIS_CREDENTIAL_STORE="file", GH_CONFIG_DIR=str(profile / "gh"), GIT_CONFIG_GLOBAL="/dev/null")
+    exe = APPS[app] / "Contents/MacOS" / "Iris"
     (STAGING / "plan.json").write_text(json.dumps({"fixtures":fixtures,"rpc":rpc}))
     if fixtures:
         small = ROOT / "small"
         for fixture in CONFIG["files"]:
             if fixture.endswith(".txt"):
                 (small / ("a-edit-" + fixture)).write_bytes((small / ("a-" + fixture)).read_bytes())
+    for name in ["GH_TOKEN","GITHUB_TOKEN","IRIS_GDRIVE_CLIENT_ID","IRIS_GDRIVE_CLIENT_SECRET","IRIS_PROBE"]:
+        env.pop(name, None)
+    env.update(GIT_CEILING_DIRECTORIES=str(ROOT),GIT_ALLOW_PROTOCOL="file",GIT_CONFIG_NOSYSTEM="1")
     before = processes()
     rows = []
 

@@ -7,7 +7,4 @@ mygo_windows_*.syso
 *.p8
 
 /benchmarks/out/
-/nsh/.nsh/
-/nsh/iris-service
-/nsh/target/
-/nsh/notices/
+/target/
