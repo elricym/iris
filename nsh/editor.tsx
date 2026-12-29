@@ -111,7 +111,48 @@ export function SourceEditor(p: { page: Page }) {
       });
     return keymap.bind(bindings, { when: "always", overFocused: true });
   });
+  let scrollX = 0,
+    scrollY = 0;
   let readGeneration = 0;
+  // The editor reports UTF-16 line/column positions, not screen boxes.
+  // Measure after the drag settles. Cap work to the visible rows for Cmd+A.
+  effect(() => {
+    const selected = page.selection();
+    const ref = editor;
+    page.selectionBox.set(null);
+    if (!ref || !selected?.text.trim() || page.data.stat.kind !== "markdown" || page.find() || current() !== page)
+      return;
+    const doc = source();
+    const from = selected.start,
+      to = from + selected.text.length;
+    let stale = false;
+    const timer = setTimeout(
+      () =>
+        run(async () => {
+          const visible = await ref.visibleRange();
+          if (stale) return;
+          const a = Math.max(from, doc.offset(visible.start)),
+            b = Math.min(to, doc.offset(visible.end));
+          if (a >= b) return;
+          const rows = await ref.rangeBounds(doc.range(a, b));
+          if (stale || !rows.length || page.selection() !== selected) return;
+          const top = rows[0]!.pageBounds;
+          const last = rows[rows.length - 1]!.pageBounds;
+          page.selectionBox.set({
+            origin: top.origin,
+            size: {
+              width: top.size.width,
+              height: Math.max(top.size.height, last.origin.y + last.size.height - top.origin.y),
+            },
+          });
+        }),
+      65
+    );
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  });
   let scheduled = false;
   let closed = false;
   let lastFold = -1;
@@ -294,6 +335,7 @@ export function SourceEditor(p: { page: Page }) {
   });
   cleanup(() => {
     closed = true;
+    page.selectionBox.set(null);
     page.goTo = undefined;
     page.focus = undefined;
     page.capturePosition = undefined;
@@ -324,6 +366,7 @@ export function SourceEditor(p: { page: Page }) {
       <If when={writing()}>
         <View class="flex-row items-center gap-1 border-b border-border px-2 py-1">
           <SelectionTools page={page} />
+          <Spacer />
           <If when={!split() && windowSize().width >= 940}>
             <Action
               id="preview-side"
@@ -378,6 +421,11 @@ export function SourceEditor(p: { page: Page }) {
           }}
           onTextPress={press}
           onScroll={(e) => {
+            // NSH also reports a scroll when only the viewport size
+            // changed (e.g. a toast closed), even at an unchanged offset.
+            if (scrollX !== e.offset.x || scrollY !== e.offset.y) page.selectionBox.set(null);
+            scrollX = e.offset.x;
+            scrollY = e.offset.y;
             const total = e.contentSize.height - e.size.height;
             page.scrollRatio = total > 0 ? Math.max(0, Math.min(1, e.offset.y / total)) : 0;
             scheduleWindow();

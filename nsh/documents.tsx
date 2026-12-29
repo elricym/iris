@@ -7,7 +7,7 @@ import { Action, Hint, Icon, Spacer } from "./ui";
 import { t } from "./preferences";
 import { call } from "./service";
 import { Reader, Article, measure } from "./reader";
-import { SelectionTools } from "./selectionTools";
+import { SelectionPopup } from "./selectionTools";
 import { SourceEditor, FindBar } from "./editor";
 import { Preview } from "./viewer";
 import {
@@ -257,11 +257,6 @@ function Pane(p: { page: Page; index: number }) {
       <If when={page.error()}>
         <Conflict page={page} />
       </If>
-      <If when={page.mode() === "read" && !page.source && !!page.selection()?.text && current() === page}>
-        <View class="h-9 flex-row items-center border-b border-border px-2">
-          <SelectionTools page={page} reader />
-        </View>
-      </If>
       <If when={page.find()}>
         <FindBar page={page} />
       </If>
@@ -310,6 +305,7 @@ function Continuous() {
     <List
       class="flex-1"
       each={sections}
+      onScroll={() => current()?.selectionBox.set(null)}
       estimatedItemSize={560}
       keyExtractor={(s) => s.page.id + "-" + s.part.offset}
       ref={(ref) => {
@@ -369,6 +365,7 @@ export function Documents() {
   return (
     <View class="flex-1">
       <Toolbar />
+      <SelectionPopup />
       <If
         when={pages().length}
         else={

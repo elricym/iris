@@ -1,4 +1,16 @@
-import { cleanup, computed, effect, List, signal, Scroll, Text, View, type ViewRef, type ListRef } from "nsh";
+import {
+  cleanup,
+  computed,
+  effect,
+  List,
+  signal,
+  Scroll,
+  Text,
+  View,
+  type ViewRef,
+  type ListRef,
+  type Bounds,
+} from "nsh";
 import { TextView, type TextViewRef, type TextViewRange, type MarkdownExtension } from "nsh/base";
 import type { Span } from "../src/lib/annotationAnchor";
 import { listSpan, renderedSpan, sourcePositions, visibleNote } from "./readerSelection";
@@ -75,7 +87,11 @@ function Wiki(p: { page: Page; text: string }) {
   );
 }
 
-function selectSource(page: Page, span: Span | null, visible: string) {
+function selectSource(page: Page, span: Span | null, visible: string, box?: Bounds | null) {
+  // On AppKit, pressing an overlay button clears TextView's selection
+  // before its onPress fires. Keep the source snapshot until dismissal.
+  if (!visible && page.selectionBox()) return;
+  page.selectionBox.set(null);
   if (!span || !visible.trim()) {
     page.selection.set(null);
     return;
@@ -91,6 +107,7 @@ function selectSource(page: Page, span: Span | null, visible: string) {
     toLine: fromLine + text.replace(/\n$/, "").split("\n").length - 1,
   });
   choosePage(pages().indexOf(page));
+  page.selectionBox.set(box ?? null);
 }
 
 export function Article(p: {
@@ -146,6 +163,7 @@ export function Article(p: {
         if (p.page.mode() !== "read") return;
         const part = p.part;
         if (event.dragging) {
+          p.page.selectionBox.set(null);
           if (event.text && event.text.length < 120 && p.page.editable && !stream()) {
             const pos = renderedSpan(part.text, plainText(), event.text, event.start);
             if (pos) p.page.readerHit = part.offset + pos.from;
@@ -153,7 +171,12 @@ export function Article(p: {
           return;
         }
         const span = event.text ? renderedSpan(part.text, plainText(), event.text, event.start) : null;
-        selectSource(p.page, span ? { from: span.from + part.offset, to: span.to + part.offset } : null, event.text);
+        selectSource(
+          p.page,
+          span ? { from: span.from + part.offset, to: span.to + part.offset } : null,
+          event.text,
+          event.pageBounds
+        );
       }}
     />
   );
@@ -170,6 +193,11 @@ export function Reader(p: { page: Page }) {
   const key = page.dir + "\n" + page.path;
   let content: ViewRef | undefined;
   let viewport = 0;
+  let scrollY = 0;
+  function scrolled(y: number) {
+    if (y !== scrollY) page.selectionBox.set(null);
+    scrollY = y;
+  }
   let last: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   function remember(position: number) {
@@ -179,6 +207,7 @@ export function Reader(p: { page: Page }) {
   }
   cleanup(() => {
     clearTimeout(timer);
+    page.selectionBox.set(null);
     if (last !== undefined) reading.remember(key, last);
   });
   let shortDocument: TextViewRef | undefined;
@@ -335,6 +364,7 @@ export function Reader(p: { page: Page }) {
           viewport = e.bounds.size.height;
         }}
         onScroll={(e) => {
+          scrolled(e.offset.y);
           const h = e.contentSize.height - e.size.height;
           if (h > 0) {
             const ratio = Math.max(0, Math.min(1, e.offset.y / h));
@@ -359,14 +389,19 @@ export function Reader(p: { page: Page }) {
       class="flex-1"
       selectable
       onSelectionChange={(event) => {
-        if (event.dragging || page.mode() !== "read") return;
+        if (page.mode() !== "read") return;
+        if (event.dragging) {
+          page.selectionBox.set(null);
+          return;
+        }
         const span = event.anchor && event.focus ? listSpan(parts, plainText, event.anchor, event.focus) : null;
-        selectSource(page, span, event.text);
+        selectSource(page, span, event.text, event.pageBounds);
       }}
     >
       <List
         class="flex-1"
         each={parts}
+        onScroll={(e) => scrolled(e.offset.y)}
         ref={(node) => {
           list = node;
         }}

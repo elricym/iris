@@ -1,11 +1,23 @@
-import { Clipboard, computed, Scroll, signal, View } from "nsh";
+import { Clipboard, computed, effect, Overlay, signal, View, windowSize } from "nsh";
 import { Menu } from "nsh/desktop";
 import { anchor } from "../src/lib/annotationAnchor";
 import { blocks, blockAt, format, Lines, marked, type Format } from "./editorModel";
 import { swatches } from "./livePreview";
 import { t } from "./preferences";
 import { Action, type Glyph } from "./ui";
-import { changeMode, current, notify, prompt, repo, run, setTab, stream, writeNotes, type Page } from "./workbench";
+import {
+  changeMode,
+  current,
+  notify,
+  prompt,
+  repo,
+  run,
+  setTab,
+  sheet,
+  stream,
+  writeNotes,
+  type Page,
+} from "./workbench";
 import { quotedPassage } from "./agents";
 import { historyScope } from "./revisions";
 
@@ -47,10 +59,59 @@ export function formatPage(page: Page, kind: Format, href = "") {
   if (tx) run(() => changeMode(page, "edit", span, tx));
 }
 
-export function SelectionTools(p: { page: Page; reader?: boolean }) {
+/** Use the same tools in both native text surfaces. Anchors are always
+ * root coordinates, independent of split pane offsets and scroll position. */
+export function SelectionPopup() {
+  const active = computed(() => {
+    const page = current();
+    if (!page || page.source || page.data.stat.kind !== "markdown" || page.find() || sheet() || prompt()) return null;
+    return page.selection()?.text.trim() && page.selectionBox() ? page : null;
+  });
+  return (
+    <Each of={active() ? [active()!] : []} key={(page) => page.id}>
+      {(item) => <FloatingTools page={item()} />}
+    </Each>
+  );
+}
+
+function FloatingTools(p: { page: Page }) {
+  const page = p.page;
+  const close = () => page.selectionBox.set(null);
+  const reader = () => page.mode() === "read";
+  // A resize invalidates the measured text coordinates. Wait for a fresh
+  // selection rather than leaving controls on top of an unrelated line.
+  const size = windowSize();
+  effect(() => {
+    const next = windowSize();
+    if (next.width !== size.width || next.height !== size.height || page !== current()) close();
+  });
+  return (
+    <Overlay
+      anchor={page.selectionBox()}
+      placement="top"
+      align="center"
+      offset={8}
+      margin={10}
+      onPressOutside={close}
+      onCancel={close}
+    >
+      <View
+        testID="selection-toolbar"
+        class="flex-row items-center gap-0.5 rounded-xl border border-border bg-popover p-1"
+        style={{ boxShadow: "0 4px 16px #23173c26" }}
+      >
+        <SelectionTools page={page} reader={reader()} floating />
+      </View>
+    </Overlay>
+  );
+}
+
+export function SelectionTools(p: { page: Page; reader?: boolean; floating?: boolean }) {
   const page = p.page;
   const selection = () => page.selection();
-  const chosen = () => !!selection()?.text;
+  const chosen = () => p.floating && !!selection()?.text;
+  const canFormat = () => page.editable && !stream() && page.mode() !== "source";
+  const id = (kind: string) => (p.floating ? "" : "dock-") + "format-" + kind;
   const quote = () => selection()?.visible ?? selection()?.text ?? "";
   const span = () => selectionSpan(page);
   const exact = computed(() => {
@@ -148,10 +209,10 @@ export function SelectionTools(p: { page: Page; reader?: boolean }) {
     return !!s && key !== "link" && marked(page.buffer.text, s, key);
   };
   return (
-    <Scroll horizontal class="flex-1" style={{ height: 29 }} contentClass="flex-row items-center gap-0.5">
-      <If when={page.editable && !stream()}>
+    <View class="flex-row items-center gap-0.5">
+      <If when={canFormat()}>
         <Action
-          id="format-block"
+          id={id("block")}
           small
           compact
           icon={classes[kind()]}
@@ -163,7 +224,7 @@ export function SelectionTools(p: { page: Page; reader?: boolean }) {
             <Action
               small
               compact
-              id={"format-" + item()[0]}
+              id={id(item()[0])}
               icon={item()[1]}
               title={item()[2]}
               disabled={!!selection()?.text.includes("\n")}
@@ -174,7 +235,9 @@ export function SelectionTools(p: { page: Page; reader?: boolean }) {
         </Each>
       </If>
       <If when={chosen()}>
-        <View class="h-4 w-px bg-border mx-1" />
+        <If when={canFormat()}>
+          <View class="h-4 w-px bg-border mx-1" />
+        </If>
         <Action
           small
           compact
@@ -210,7 +273,10 @@ export function SelectionTools(p: { page: Page; reader?: boolean }) {
             id="selection-note"
             icon="MessageSquare"
             title={t("批注", "Annotate")}
-            onPress={() => setTab("notes")}
+            onPress={() => {
+              page.selectionBox.set(null);
+              setTab("notes");
+            }}
           />
         </If>
         <If when={repo()?.isGitRepo && page.dir && !page.source}>
@@ -221,13 +287,14 @@ export function SelectionTools(p: { page: Page; reader?: boolean }) {
             icon="History"
             title={t("选中行历史", "Line history")}
             onPress={() => {
+              page.selectionBox.set(null);
               historyScope.set("line");
               setTab("history");
             }}
           />
           <Action
             small
-            compact
+            active
             id="selection-ai"
             icon="Bot"
             title={p.reader ? t("询问 AI", "Ask AI") : t("AI 编辑", "AI edit")}
@@ -235,6 +302,7 @@ export function SelectionTools(p: { page: Page; reader?: boolean }) {
               const instruction = p.reader
                 ? t("请解释选中的内容，保持文件不变。", "Explain this passage without modifying the file.")
                 : t("请修订选中的内容。", "Please revise this passage.");
+              page.selectionBox.set(null);
               quotedPassage.set({ pageID: page.id, text: quote(), instruction });
               setTab("ai");
             }}
@@ -250,6 +318,6 @@ export function SelectionTools(p: { page: Page; reader?: boolean }) {
           />
         </If>
       </If>
-    </Scroll>
+    </View>
   );
 }

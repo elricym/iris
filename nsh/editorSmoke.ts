@@ -23,6 +23,41 @@ export async function verifyEditor(app: App) {
   const roadmap = "file:Planning/Product roadmap.md";
   const readme = "file:README.md";
   await app.waitFor("id:reader-block-0");
+  const sampleLine =
+    "text:Use this sample workspace to explore direct editing, isolated drafts and AI-assisted review.";
+  const beforeDrag = app.layout(sampleLine)!;
+  await app.drag(sampleLine, { x: 95 });
+  await wait("selection-toolbar");
+  const bubble = app.layout("id:selection-toolbar")!;
+  check(app.layout(sampleLine)?.y === beforeDrag.y, "Reader selection must not move the document");
+  check(
+    bubble.y + bubble.height <= beforeDrag.y && bubble.x >= 0 && bubble.x + bubble.width <= 1280,
+    "Place actions above the selection"
+  );
+  await press("selection-copy");
+  const copied = app.clipboard()?.trim();
+  check(!!copied && sampleLine.includes(copied), "Reader selection survived pressing Copy");
+  await press("format-bold");
+  await wait("editor");
+  await app.waitUntil(() => has("**" + copied + "**"));
+  await key("mod+z");
+  await app.waitFor(sampleLine);
+  await app.drag(sampleLine, { x: 95 });
+  await wait("selection-toolbar");
+  await press("format-italic");
+  await app.waitUntil(() => app.texts().some((x) => x.startsWith("Use this") && x.includes("*")));
+  await key("mod+z");
+  await app.waitFor(sampleLine);
+  await key("right");
+  await gone("selection-toolbar");
+  await key("mod+up");
+  await key("mod+shift+right");
+  await wait("selection-toolbar");
+  await key("escape");
+  await gone("selection-toolbar");
+  check(app.shows("id:editor"), "Dismissing the selection keeps the editor open");
+  await press("read");
+  await app.waitFor("id:reader-block-0");
   for (let i = 0; i < 2; i++) await app.press("id:reader-block-0", { position: { x: 61, y: 51 } });
   await wait("editor");
   await key("escape");
@@ -86,6 +121,12 @@ export async function verifyEditor(app: App) {
   await app.waitUntil(() => !!app.value("id:instruction")?.includes("最后一行😀"));
   check(!app.enabled("id:send"), "Quoting text must not start an agent");
   await press("close-panel");
+  // A click outside the popup dismisses it, selecting again brings it back.
+  await gone("selection-toolbar");
+  await key("mod+up");
+  await key("mod+down");
+  await key("mod+shift+left");
+  await wait("selection-toolbar");
   await press("selection-history");
   await wait("history-line");
   await press("close-panel");

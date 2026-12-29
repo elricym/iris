@@ -1,4 +1,4 @@
-import { batch, computed, effect, signal, windowSize, type Signal } from "nsh";
+import { batch, computed, effect, signal, windowSize, type Bounds, type Signal } from "nsh";
 import { FileDialog } from "nsh/desktop";
 import type {
   AgentSession,
@@ -65,6 +65,7 @@ export type Page = {
   error: Signal<string>;
   change: Signal<number>;
   selection: Signal<Selection | null>;
+  selectionBox: Signal<Bounds | null>;
   notes: Signal<Annotation[]>;
   find: Signal<boolean>;
   query: Signal<string>;
@@ -221,6 +222,7 @@ function makePage(dir: string, path: string, data: DocumentData, write: boolean,
     error: signal(""),
     change: signal(0),
     selection: signal<Selection | null>(null),
+    selectionBox: signal<Bounds | null>(null),
     notes: signal<Annotation[]>([]),
     notesReady: signal(false),
     caseSensitive: signal(false),
@@ -267,6 +269,7 @@ export function edit(page: Page, text: string, steps?: Step[]) {
   }
   page.buffer.edit(text);
   page.change.update((n) => n + 1);
+  page.selectionBox.set(null);
   page.selection.set(null);
   clearTimeout(timers.get(page));
   timers.set(
@@ -315,6 +318,7 @@ export async function changeMode(page: Page, mode: Mode, selection?: Span, trans
   page.readerHit = undefined;
   page.pendingSelection = selection;
   page.pendingFormat = transaction;
+  page.selectionBox.set(null);
   page.selection.set(null);
   page.mode.set(mode);
   if (mode !== "read") requestAnimationFrame(() => page.focus?.());

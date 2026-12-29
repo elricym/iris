@@ -269,7 +269,10 @@ export function Inspector() {
             compact
             icon="X"
             title={t("关闭面板", "Close panel")}
-            onPress={() => setTab(null)}
+            onPress={() => {
+              setTab(null);
+              current()?.focus?.();
+            }}
           />
         </TitleBar>
         <If when={tab() === "ai"}>
