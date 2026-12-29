@@ -1,9 +1,11 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
 import React, { act } from "react";
 import type { Root } from "react-dom/client";
 import { Window } from "happy-dom";
+import { Lexer } from "marked";
+import { getCachedMarkdown } from "../src/lib/markdownCache";
 import { MarkdownArticle, MarkdownReader, markdownSegments, renderMarkdownSegments, type DocumentScrollHandle } from "../src/components/MarkdownReader";
-import { collectDomMatchRanges } from "../src/lib/inFileFind";
+import { collectDomMatchRanges, createDomFindController } from "../src/lib/inFileFind";
 import { afterReaderLayout } from "../src/lib/readerProgress";
 import type { Notes } from "../src/hooks/useAnnotations";
 
@@ -21,7 +23,7 @@ const content = "# Start\n\n" + body + "## Last heading\n\nunique needle\n";
 beforeAll(() => {
   for (const key of [
     "window", "document", "localStorage", "Node", "Text", "Element", "HTMLElement", "DOMParser", "NodeFilter",
-    "DocumentFragment", "HTMLTemplateElement", "Event", "MutationObserver", "CSS", "IS_REACT_ACT_ENVIRONMENT",
+    "DocumentFragment", "HTMLTemplateElement", "Event", "MutationObserver", "Range", "CSS", "IS_REACT_ACT_ENVIRONMENT",
   ]) {
     saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
     const value = key === "IS_REACT_ACT_ENVIRONMENT" ? true : key === "window" ? win : (win as any)[key];
@@ -98,6 +100,29 @@ test("first batch resolves later references, yields on an exhausted budget and p
   expect(host.querySelector(".md-reader-continuation")).toBeNull();
 });
 
+test("a query opened before the first hit scrolls to it once as batches arrive", async () => {
+  await act(async () => root.render(<MarkdownArticle {...props} content={content} />));
+  const find = createDomFindController("progress", () => host, () => host);
+  const search = (refresh: boolean) => find.search("unique needle", { caseSensitive: false }, refresh);
+  expect(search(false).total).toBe(0);
+  await finish();
+  const rect = spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      return new win.DOMRect(0, this === host ? 0 : 950, 640, this === host ? 500 : 20) as DOMRect;
+    });
+  const scroll = spyOn(host, "scrollTo").mockImplementation(noop);
+  try {
+    expect(search(true).total).toBe(1);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(search(true).total).toBe(1);
+    expect(scroll).toHaveBeenCalledTimes(1);
+  } finally {
+    scroll.mockRestore();
+    rect.mockRestore();
+    find.clear();
+  }
+});
+
 test("switch and unmount cancel stale callbacks, including a callback already dequeued", async () => {
   await act(async () => root.render(<MarkdownArticle {...props} content={content} />));
   const old = [...idle.values()][0]!;
@@ -107,6 +132,37 @@ test("switch and unmount cancel stale callbacks, including a callback already de
   expect(host.querySelector("article")?.textContent?.trim()).toBe("New");
   await act(async () => root.render(<MarkdownArticle {...props} content={content} />));
   expect(idle.size).toBe(1);
+});
+
+test("only completed local documents enter the cache and a hit mounts progressively without lexing", async () => {
+  const localMedia = { rootDir: "/fixtures", filePath: "docs/large.md" };
+  const text = content.repeat(4);
+  const read = () => getCachedMarkdown(text, "doc-2-", localMedia.filePath, localMedia.rootDir);
+  const article = <MarkdownArticle {...props} localMedia={localMedia} content={text} idPrefix="doc-2-" />;
+  await act(async () => root.render(article));
+  await advance();
+  expect(read()).toBeUndefined();
+  await act(async () => root.render(null));
+  expect(read()).toBeUndefined();
+
+  await act(async () => root.render(article));
+  await finish();
+  const parsed = read();
+  const full = host.innerHTML;
+  expect(parsed).toEqual(renderMarkdownSegments(text, "doc-2-", localMedia.filePath));
+  await act(async () => root.render(null));
+  const lexer = spyOn(Lexer.prototype, "blockTokens");
+  try {
+    await act(async () => root.render(article));
+    expect(host.querySelector("article")?.getAttribute("aria-busy")).toBe("true");
+    expect(host.innerHTML.length).toBeLessThan(full.length);
+    await finish();
+    expect(host.innerHTML === full).toBe(true);
+    expect(lexer).not.toHaveBeenCalled();
+    expect(read()).toBe(parsed);
+  } finally {
+    lexer.mockRestore();
+  }
 });
 
 test("late notes and heading jumps work after the last commit, superseding a ratio restore", async () => {

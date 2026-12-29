@@ -32,14 +32,16 @@ async function run(data: Record<string, string>, count: number) {
       measure("wk.segments", () => {
         if (!renderMarkdownSegments(content, "", fixture).length) throw Error("No segments");
       });
+      // Give every cold mount a distinct cache key, including after warm-up.
+      const rootDir = `/fixtures/${i}`;
       const mountStart = performance.now();
       measure("wk.mountLayout", () => {
         flushSync(() => root.render(<MarkdownArticle content={content}
-          localMedia={{ rootDir: "/fixtures", filePath: fixture }}
+          localMedia={{ rootDir, filePath: fixture }}
           onAnchor={noop} onWikiLink={noop} onOpenExternalURL={noop} onImage={noop} />));
         if (!host.querySelector("article")?.offsetHeight) throw Error("Empty layout");
       });
-      const pending = host.querySelector(".md-reader-continuation");
+      const pending = host.querySelector("#root > article > .md-reader-continuation");
       if (pending) {
         await new Promise<void>((resolve) => {
           const observer = new MutationObserver(() => {

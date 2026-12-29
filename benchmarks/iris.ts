@@ -24,6 +24,6 @@ for (const size of ["small", "large"]) {
   await collect("go-" + size, ["go", "run", "./benchmarks/backend", root, runs], 6);
 }
 const files = ["00-alpha.md", "mixed-100k.md", "mixed-500k.md", "mixed-1m.md", "plain-1m.md"];
-await collect("webkit", ["bun", "benchmarks/webkit/run.ts", runs, ...files.map(f => dir + "/small/" + f)], files.length * 5);
+await collect("webkit", ["bun", "benchmarks/webkit/run.ts", runs, ...files.map(f => dir + "/small/" + f)], files.length * 6);
 await Bun.write(dir + "/report.html", render(samples));
 console.log("Report", dir + "/report.html");
