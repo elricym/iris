@@ -1,5 +1,7 @@
 # Iris 性能基准
 
+此分支默认构建原生 NSH 应用。两版 A/B 测量见 [NSH 基准](nsh/README.md)。以下命令测原有 WebKit 界面和共享 Go 服务。
+
 从仓库根目录运行。需要 macOS、Swift 工具链、Go 和 Bun。先执行 `bun install --frozen-lockfile`。所有生成物都放在 Git 忽略的 `benchmarks/out/`。
 
 ## 本地基线
@@ -50,7 +52,7 @@ bun run bench:compare --out benchmarks/out/report.html benchmarks/out/open.jsonl
 ## 在 Iris 内定位
 
 ```sh
-VITE_IRIS_BENCH=1 bun run build:app
+VITE_IRIS_BENCH=1 bun run build:mygo:app
 ```
 
 打开新构建的应用，复现单一场景，按 Ctrl + Option + Shift + B 将本次 JSONL 复制到剪贴板，再执行 `pbpaste > benchmarks/out/internal.jsonl`。此快捷键会替换剪贴板。也可在调试环境中用 `window.irisBench.jsonl()` 导出、`window.irisBench.clear()` 重置。每个场景重启或清空一次，保留最近约一万条记录。采样不导出路径、文档内容或输入字符。普通构建关闭此功能。

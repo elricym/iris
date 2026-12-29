@@ -52,3 +52,32 @@ jobs:
 
       - name: Typecheck & build frontend
         run: bun run build:web
+
+  nsh:
+    name: NSH desktop experiment
+    # Exercise AppKit on the Intel pool and cross-package the Apple Silicon
+    # app separately. Both the runner and its Go service must match the CPU.
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Verify native service and shared business logic
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go vet -tags nsh ./...
+          go test -tags nsh -count=1 ./...
+          if go list -deps -tags nsh . | grep -q '^github.com/egoist/mygo'; then
+            echo 'Unexpected MyGo dependency in the NSH service'
+            exit 1
+          fi
+      - run: bun run check:nsh
+      - run: bun run build:nsh
+      - run: bun run test:nsh
+      - name: Package and verify both arm64 executables
+        run: bun run build:nsh:arm64

@@ -728,38 +728,41 @@ func mapStatusCode(code string) string {
 
 // WorktreeDiff returns a unified diff for the worktree against baseRef (including uncommitted edits).
 func WorktreeDiff(ctx context.Context, worktreePath, baseRef, relPath string) (string, error) {
-	args := []string{"diff"}
-	if baseRef != "" {
-		args = append(args, baseRef)
+	if strings.HasPrefix(baseRef, "-") || relPath != "" && !filepath.IsLocal(filepath.FromSlash(relPath)) {
+		return "", errors.New(i18n.T("文件路径无效"))
 	}
-	if relPath != "" {
-		args = append(args, "--", relPath)
-	}
-	out, err := RunGit(ctx, worktreePath, args...)
-	if err != nil {
-		// Fallback to diff against HEAD
-		fallback := []string{"diff", "HEAD"}
-		if relPath != "" {
-			fallback = append(fallback, "--", relPath)
+	// Trimming whitespace from a patch loses a final empty context line
+	// (" ") and makes its hunk lengths invalid for strict consumers.
+	diff := func(ref string) (string, error) {
+		args := append([]string{"diff"}, patchArgs...)
+		if ref != "" {
+			args = append(args, ref)
 		}
-		out, err = RunGit(ctx, worktreePath, fallback...)
+		args = append(args, "--")
+		if relPath != "" {
+			args = append(args, relPath)
+		}
+		return historyGit(ctx, worktreePath, args...)
 	}
-	if err != nil {
+	out, err := diff(baseRef)
+	if err != nil && baseRef != "HEAD" {
+		out, err = diff("HEAD")
+	}
+	if err != nil || out != "" || relPath == "" {
+		return out, err
+	}
+	// --no-index lets Git produce the right hunk counts, binary marker and
+	// missing-final-newline marker. Its exit code 1 means differences.
+	untracked, err := historyGit(ctx, worktreePath, "ls-files", "--others", "--exclude-standard", "--", relPath)
+	if err != nil || untracked == "" {
 		return "", err
 	}
-	// If file is untracked, show its content as added lines
-	if out == "" && relPath != "" {
-		full := filepath.Join(worktreePath, filepath.FromSlash(relPath))
-		if data, readErr := os.ReadFile(full); readErr == nil {
-			var b strings.Builder
-			fmt.Fprintf(&b, "--- /dev/null\n+++ b/%s\n", relPath)
-			for _, l := range strings.Split(string(data), "\n") {
-				b.WriteString("+" + l + "\n")
-			}
-			return b.String(), nil
-		}
+	args := append([]string{"diff", "--no-index"}, patchArgs...)
+	out, err = historyGit(ctx, worktreePath, append(args, "--", os.DevNull, relPath)...)
+	if strings.HasPrefix(out, "diff --git ") {
+		return out, nil
 	}
-	return out, nil
+	return out, err
 }
 
 // CommitAll stages all changes in worktreePath and creates a commit if dirty.

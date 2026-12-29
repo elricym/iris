@@ -293,3 +293,22 @@ func TestMapLinesToHead(t *testing.T) {
 		}
 	}
 }
+
+func TestWorktreeDiffPreservesHunksForNativeView(t *testing.T) {
+	ctx := context.Background()
+	dir := setupGitRepo(t)
+	commitFile(t, dir, "note.md", "first\n\nparagraph\n\nlast\n", "Note")
+	writeFile(t, filepath.Join(dir, "note.md"), "changed\n\nparagraph\n\nlast\n")
+	patch, err := WorktreeDiff(ctx, dir, "HEAD", "note.md")
+	if err != nil || !strings.HasSuffix(patch, " paragraph\n ") {
+		t.Fatalf("empty context line lost: %q %v", patch, err)
+	}
+	writeFile(t, filepath.Join(dir, "new.md"), "new text")
+	patch, err = WorktreeDiff(ctx, dir, "HEAD", "new.md")
+	if err != nil || !strings.Contains(patch, "@@ -0,0 +1 @@\n+new text") {
+		t.Fatalf("bad new-file hunk: %q %v", patch, err)
+	}
+	if patch, err = WorktreeDiff(ctx, dir, "HEAD", "README.md"); err != nil || patch != "" {
+		t.Fatalf("unchanged file: %q %v", patch, err)
+	}
+}
