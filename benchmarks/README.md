@@ -16,10 +16,11 @@ bun run bench:iris 20
 | go.stat_read | StatFile 和 ReadFile，热文件缓存 |
 | go.search | SearchFiles 搜索文件名，包含正常的内容匹配流程，核对第一条结果 |
 | wk.segments | Markdown 分段、解析与 HTML 清洗 |
-| wk.mountLayout | 从原文挂载实际 MarkdownArticle，React 同步提交后读取文章高度触发布局。包含分段，不能与上一项相加 |
+| wk.mountLayout | 从原文挂载实际 MarkdownArticle，React 首批同步提交后读取文章高度触发布局。每轮使用独立缓存键，包含首批分段。原始 JSONL 的 height 是首批文章高度（CSS px） |
+| wk.completeLayout | 从同一起点到最后一批提交并读取文章高度，包含首批和批次间等待。不能与前两项相加 |
 | cm.decorations | 用真实 EditorState 和指定的 40 行可见范围执行 Live Preview 装饰计算。顶部、中部、底部各自独立，未模拟整个滚动事件 |
 
-WebKit 使用 900 × 820 离屏视图、生产 React 和项目 CSS。每轮卸载后重新挂载。此处跳过外壳、异步语法高亮完成、媒体加载和屏幕合成。装饰计时用连续 10 次的均值，起始行小于 1000 时改为 200 次以减小计时器取整影响。视口内容不同也会影响结果。编辑器围栏状态使用每 256 行检查点缓存。阅读器将普通 Markdown token 分成 24 项一组，并让 WebKit 对视口外 HTML chunk 跳过布局。超过 256 KiB 的文档首帧只解析前 64 KiB，完整内容在 requestIdleCallback 中补齐。首屏计时因此只代表首屏可见内容，不代表全文已经加载。
+WebKit 使用 900 × 820 离屏视图、生产 React 和项目 CSS。每轮卸载后重新挂载。此处跳过外壳、异步语法高亮完成、媒体加载和屏幕合成。装饰计时用连续 10 次的均值，起始行小于 1000 时改为 200 次以减小计时器取整影响。视口内容不同也会影响结果。编辑器围栏状态使用每 256 行检查点缓存。阅读器将普通 Markdown token 分成 24 项一组，并让 WebKit 对视口外 HTML chunk 跳过布局。超过 16,384 个 UTF-16 码元时按完整块渐进挂载。含潜在引用定义的文档先做全量分词。两项布局耗时均不等于屏幕实际呈现耗时，批次间可能发生异步高亮。
 
 可单独生成数据或测某个文件。目录必须为空，规模支持 small、medium、large、xl，分别含 100、1,000、10,000、100,000 个文件，计入 SVG。生成器只写样本，不初始化 Git。
 

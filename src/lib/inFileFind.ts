@@ -657,7 +657,10 @@ export function createDomFindController(
         return { total: 0, current: -1, capped: false };
       }
 
-      if (preserveCurrent && current >= 0) {
+      // A later reader batch can supply the first hit for an open query.
+      // Reveal it once, then leave the viewport alone as more hits arrive.
+      const keepMatch = preserveCurrent && current >= 0;
+      if (keepMatch) {
         current = Math.min(current, ranges.length - 1);
       } else {
         const scroller = getScroller();
@@ -678,7 +681,7 @@ export function createDomFindController(
         }
       }
 
-      applyHighlights(!preserveCurrent);
+      applyHighlights(!keepMatch);
       return { total: ranges.length, current, capped };
     },
 
