@@ -1,5 +1,5 @@
 import { useEditorLanguage } from "../i18n/editor";
-import { useTypographyRemeasure } from "../lib/typography";
+import { useTypographyRemeasure } from "../hooks/useTypographyRemeasure";
 import { tr } from "../i18n";
 import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Compartment, EditorState, Transaction, StateEffect, StateField } from "@codemirror/state";

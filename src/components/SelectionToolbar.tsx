@@ -1,9 +1,9 @@
 import { tr } from "../i18n";
-import { EditorState, Text } from "@codemirror/state";
+import { createUseOnDemand } from "../hooks/useOnDemand";
 import type { StartEditing } from "../hooks/useMarkdownMode";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { EditorView } from "@codemirror/view";
+import type { EditorView } from "@codemirror/view";
 import {
   Bold,
   ChevronDown,
@@ -21,18 +21,14 @@ import {
 import { AppService, type Annotation } from "../mygo";
 import type { Notes } from "../hooks/useAnnotations";
 import { colors, exactNote, type Span } from "../lib/annotations";
-import { captureAnnotationScroll, collapseAnnotatedSelection } from "../lib/annotationMarks";
 import { indexReader } from "../lib/readerNotes";
 import { lineRangeOf, type LineRange } from "../lib/history";
-import {
-  blocks,
-  blockIndex,
-  formatBlock,
-  activeFormat,
-  formatInline,
-  type Inline,
-} from "../lib/markdownFormat";
+import type { Inline } from "../lib/markdownFormat";
 import "./annotations.css";
+
+// Index notes and handle double-clicks immediately. Only a selection needs
+// CodeMirror's text model. The editor already has it for synchronous shortcuts.
+const useSelectionTools = createUseOnDemand(() => import("../lib/selectionTools"));
 
 export interface NoteProps {
   onEdit?: StartEditing;
@@ -66,10 +62,15 @@ export function SelectionToolbar({
   onEdit,
   host,
   editor,
+  editorTools,
   scrollRoot,
 }: NoteProps & {
   host: RefObject<HTMLDivElement | null>;
   editor?: RefObject<EditorView | null>;
+  editorTools?: {
+    selection: typeof import("../lib/selectionTools");
+    scrollIntoView: typeof EditorView.scrollIntoView;
+  };
   /**
    * The scroller around `host` when it is not `host` itself (several documents
    * in one reading stream): scrolling it closes the popup too.
@@ -77,6 +78,8 @@ export function SelectionToolbar({
   scrollRoot?: RefObject<HTMLElement | null>;
 }) {
   const [popup, setPopup] = useState<Popup>();
+  const { module, error } = useSelectionTools(!!popup && !editorTools);
+  const tools = editorTools?.selection ?? module;
   const [color, setColor] = useState(() => localStorage.getItem("iris.highlight") || "yellow");
   const box = useRef<HTMLDivElement>(null);
   const blockMenu = useRef<HTMLDivElement>(null);
@@ -122,8 +125,8 @@ export function SelectionToolbar({
     const note = latest.current.notes.find((n) => n.id === notes.jump?.id);
     if (!note || note.from < 0) return;
     const v = editor?.current;
-    if (v) {
-      v.dispatch({ effects: EditorView.scrollIntoView(note.from, { y: "center" }) });
+    if (v && editorTools) {
+      v.dispatch({ effects: editorTools.scrollIntoView(note.from, { y: "center" }) });
     }
     const timer = setTimeout(() => {
       const mark = Array.from(host.current?.querySelectorAll<HTMLElement>(".iris-note") ?? []).find(
@@ -139,7 +142,7 @@ export function SelectionToolbar({
       });
     }, 80);
     return () => clearTimeout(timer);
-  }, [notes.jump, host, editor]);
+  }, [notes.jump, host, editor, editorTools]);
 
   useEffect(() => {
     const root = host.current!;
@@ -228,7 +231,8 @@ export function SelectionToolbar({
     function keys(e: KeyboardEvent) {
       if (e.key === "Escape") {
         clearTimeout(timer);
-        if (box.current) {
+        if (!box.current) close(); // A selection may still be loading its tools.
+        else {
           e.preventDefault();
           e.stopPropagation();
           if (blockMenu.current?.querySelector(".note-blocks")) {
@@ -249,7 +253,7 @@ export function SelectionToolbar({
         return;
       }
       const v = editor?.current;
-      if (!v || !v.hasFocus || v.state.selection.main.empty || !(e.metaKey || e.ctrlKey) || e.altKey)
+      if (!v || !editorTools || !v.hasFocus || v.state.selection.main.empty || !(e.metaKey || e.ctrlKey) || e.altKey)
         return;
       const key = e.key.toLowerCase();
       if (e.shiftKey ? key !== "k" : key !== "i" && key !== "b") return;
@@ -257,7 +261,7 @@ export function SelectionToolbar({
       e.stopImmediatePropagation();
       if (key === "k") show("link");
       else {
-        const transaction = formatInline(v.state, key === "i" ? "italic" : "bold");
+        const transaction = editorTools.selection.formatInline(v.state, key === "i" ? "italic" : "bold");
         if (transaction) v.dispatch(transaction);
         queue();
       }
@@ -295,7 +299,7 @@ export function SelectionToolbar({
       window.removeEventListener("keydown", keys, true);
       window.removeEventListener("resize", dismiss);
     };
-  }, [host, editor, scrollRoot]);
+  }, [host, editor, editorTools, scrollRoot]);
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -316,7 +320,7 @@ export function SelectionToolbar({
       trigger.classList.toggle("opens-up", up);
       list.style.maxHeight = Math.max(0, up ? above : below) + "px";
     }
-  }, [popup]);
+  }, [popup, tools]);
 
   const canFormatSelection = Boolean(onEdit && !popup?.note && !editor);
   const readerState = useMemo(() => {
@@ -330,10 +334,18 @@ export function SelectionToolbar({
       to > notes.doc.length
     )
       return;
-    return EditorState.create({ doc: notes.doc, selection: { anchor: from, head: to } });
-  }, [canFormatSelection, popup?.from, popup?.to, notes.doc]);
+    return tools?.EditorState.create({ doc: notes.doc, selection: { anchor: from, head: to } });
+  }, [canFormatSelection, popup?.from, popup?.to, notes.doc, tools]);
 
-  if (!popup) return null;
+  useEffect(() => {
+    if (error) latest.current.error(tr("无法打开：{0}", error.message));
+  }, [error]);
+
+  if (!popup || !tools) return null;
+  const {
+    blocks, blockIndex, formatBlock, activeFormat, formatInline, Text,
+    captureAnnotationScroll, collapseAnnotatedSelection,
+  } = tools;
   const { menu, text, from, to } = popup;
   const note = popup.note ?? exactNote(notes.notes, popup);
   function open(menu: Menu) {

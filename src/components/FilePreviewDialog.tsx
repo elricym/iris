@@ -4,7 +4,7 @@ import { ExternalLink, Eye, FolderOpen, Inbox, RefreshCw } from "lucide-react";
 import { AppService, type DefaultAppStatus, type FileStat } from "../mygo";
 import { NativeDialog } from "./NativeDialog";
 import { MarkdownReader, type DocumentScrollHandle } from "./MarkdownReader";
-import { CodeViewer } from "./CodeViewer";
+import { CodeViewer } from "./OnDemand";
 import { RichFileViewer } from "./RichFileViewer";
 import { DocumentFindBar, useDocumentFind } from "./DocumentFindBar";
 import { splitPath } from "../lib/inbox";

@@ -7,7 +7,8 @@ import { SettingsPage } from "../src/components/SettingsPage";
 import { setLocale } from "../src/i18n";
 import { parsePlugins } from "../src/lib/plugins";
 import { DEFAULT_SETTINGS, type Settings } from "../src/lib/settings";
-import { applyTypography, useTypographyRemeasure } from "../src/lib/typography";
+import { useTypographyRemeasure } from "../src/hooks/useTypographyRemeasure";
+import { applyTypography } from "../src/lib/typography";
 
 const DOM_GLOBALS = [
   "window", "document", "navigator", "localStorage", "Node", "Element", "HTMLElement", "HTMLButtonElement", "HTMLDialogElement",

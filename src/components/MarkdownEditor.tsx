@@ -1,8 +1,9 @@
 import { timings } from "../lib/performance";
 import { useEditorLanguage } from "../i18n/editor";
-import { useTypographyRemeasure } from "../lib/typography";
+import { useTypographyRemeasure } from "../hooks/useTypographyRemeasure";
 import { tr, getLocale } from "../i18n";
 import type { MarkdownEditStart } from "../hooks/useMarkdownMode";
+import * as selection from "../lib/selectionTools";
 import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
 import { annotationLayer, syncAnnotations } from "../lib/annotationMarks";
 import React, { useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
@@ -53,6 +54,7 @@ const editorialHighlight = HighlightStyle.define([
 
 interface MarkdownEditorProps extends NoteProps {
   start: MarkdownEditStart;
+  focusOnMount?: boolean;
   onFinish: () => void;
   value: string;
   fileKey: string;
@@ -822,9 +824,11 @@ function editorScrollAnchor(view: EditorView, host: HTMLElement): ScrollAnchor {
   return { pos, delta: top - edge, atTop: false, ratio };
 }
 
+const editorTools = { selection, scrollIntoView: EditorView.scrollIntoView };
+
 export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEditorProps>(
   function MarkdownEditor(
-    { notes, onAI, onHistory, start, onFinish, value, fileKey, onChange, onSaveNow, onWikiLink, onOpenExternalURL, onRelativeLink },
+    { notes, onAI, onHistory, start, focusOnMount = true, onFinish, value, fileKey, onChange, onSaveNow, onWikiLink, onOpenExternalURL, onRelativeLink },
     ref
   ) {
     const finishRef = useRef(onFinish);
@@ -1031,7 +1035,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
       } else {
         parent.scrollTop = 0;
       }
-      focusWithoutScroll(view, parent);
+      if (focusOnMount) focusWithoutScroll(view, parent);
 
       return () => {
         if (timings) view.contentDOM.removeEventListener("input", onInput, true);
@@ -1060,7 +1064,7 @@ export const MarkdownEditor = React.forwardRef<DocumentScrollHandle, MarkdownEdi
     return (
       <>
         <div ref={hostRef} className="cm-editor-host scroller" />
-        <SelectionToolbar key={fileKey} host={hostRef} editor={viewRef} notes={notes} onAI={onAI} onHistory={onHistory} />
+        <SelectionToolbar key={fileKey} host={hostRef} editor={viewRef} editorTools={editorTools} notes={notes} onAI={onAI} onHistory={onHistory} />
       </>
     );
   }
