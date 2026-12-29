@@ -71,7 +71,7 @@ beforeEach(() => {
   bodyWidth = 1000;
   listings = [];
   handlers = {
-    CheckEnv: () => ({ git: { available: true, path: "git" }, ghAuth: false }),
+    CheckEnv: () => ({ git: { available: true, path: "git" }, gh: { available: false }, ghAuth: false }),
     GetRecentRepos: () => [{ path: "/a", name: "a" }, { path: "/b", name: "b" }],
     TakePendingOpenFiles: () => [],
     OpenRepo: (path: string) => repoInfo(path),
@@ -290,4 +290,164 @@ test("drafts share the section header: the chevron folds them, the title opens t
   await settle();
   expect(header.className).toContain("is-active");
   expect(drafts.hidden).toBe(true);
+});
+
+const draft = {
+  id: "t1", title: "路线图草稿", owner: "user", status: "draft", branch: "task/1",
+  baseBranch: "main", worktreePath: "/w/1", changedFiles: [], createdAt: "2026-01-01",
+};
+const savedSplit = { activeFile: "a.md", split: true, rightFile: "b.md", activePane: "right" };
+const savedA = () => JSON.parse(localStorage.getItem("iris:repo-sessions:v1")!)["/a"];
+
+function delayTasks() {
+  const pending = Promise.withResolvers<(typeof draft)[]>();
+  const requests: string[] = [];
+  const reads: string[] = [];
+  handlers.ListTasks = (root: string) => {
+    requests.push(root);
+    return pending.promise;
+  };
+  handlers.ReadFile = (root: string, path: string) => {
+    reads.push(root + "/" + path);
+    return "# Title";
+  };
+  return { ...pending, requests, reads };
+}
+
+test("main restores both documents before listing drafts and ignores an older list after creation", async () => {
+  localStorage.setItem("iris:repo-sessions:v1", JSON.stringify({ "/a": savedSplit }));
+  const startup = delayTasks();
+  await start();
+  expect(startup.requests).toEqual(["/a"]);
+  await list("/a", [file("a.md"), file("b.md")]);
+  expect(startup.reads).toContain("/a/a.md");
+  expect(startup.reads).toContain("/a/b.md");
+  expect([...document.querySelectorAll(".markdown-prose")].map((el) => el.textContent?.trim())).toEqual(["Title", "Title"]);
+  expect(savedA()).toEqual({ ...savedSplit, taskId: null });
+
+  handlers.CreateTask = () => draft;
+  handlers.ListTasks = () => [draft];
+  await click(named(".topbar button", "新建草稿"));
+  await settle();
+  await list("/w/1", [file("a.md"), file("b.md")]);
+  await act(async () => startup.resolve([]));
+  expect($("#recent-drafts")!.textContent).toContain(draft.title);
+  expect(savedA()).toEqual({ ...savedSplit, taskId: draft.id });
+  expect(listings).toHaveLength(0); // the active root never jumped back to main
+});
+
+test("an explicit file bypasses the saved draft and late tasks only fill the sidebar", async () => {
+  localStorage.setItem("iris:repo-sessions:v1", JSON.stringify({ "/a": { ...savedSplit, taskId: draft.id } }));
+  handlers.TakePendingOpenFiles = () => ["/a/open.md"];
+  handlers.ResolveExternalOpenTarget = () => ({ kind: "repo", repoPath: "/a", relPath: "open.md" });
+  const startup = delayTasks();
+  await start();
+  await list("/a", [file("open.md"), file("next.md")]);
+  expect(startup.reads).toEqual(["/a/open.md"]);
+  expect($(".markdown-prose")?.textContent).toContain("Title");
+  expect(document.querySelectorAll(".document-pane")).toHaveLength(1);
+  await click(named(".tree-row", "next.md"));
+  await act(async () => startup.resolve([draft]));
+  expect($("#recent-drafts")!.textContent).toContain(draft.title);
+  expect(savedA()).toEqual({ activeFile: "next.md", taskId: null });
+});
+
+test("a saved draft waits for a verified worktree without reading or persisting main", async () => {
+  const session = { ...savedSplit, taskId: draft.id };
+  localStorage.setItem("iris:repo-sessions:v1", JSON.stringify({ "/a": session }));
+  const startup = delayTasks();
+  await start();
+  expect(listings).toHaveLength(0);
+  expect(startup.reads).toHaveLength(0);
+  expect(savedA()).toEqual(session);
+  await act(async () => startup.resolve([draft]));
+  await list("/w/1", [file("a.md"), file("b.md")]);
+  expect(startup.requests).toEqual(["/a"]);
+  expect(startup.reads.sort()).toEqual(["/w/1/a.md", "/w/1/b.md"]);
+  expect(savedA()).toEqual(session);
+});
+
+test.each(["timeout", "invalid path"])("failed draft verification (%s) preserves the session for retry", async (reason) => {
+  const session = { ...savedSplit, taskId: draft.id };
+  localStorage.setItem("iris:repo-sessions:v1", JSON.stringify({ "/a": session }));
+  const startup = delayTasks();
+  await start();
+  await act(async () => {
+    if (reason === "timeout") startup.reject(new Error("timeout"));
+    else startup.resolve([{ ...draft, worktreePath: "" }]);
+  });
+  expect(listings).toHaveLength(0);
+  expect(startup.reads).toHaveLength(0);
+  expect(savedA()).toEqual(session);
+  expect($(".toast-error")?.textContent).toContain("无法打开文件夹");
+
+  handlers.ListTasks = () => [draft];
+  await click(named(".recent-row", "/a"));
+  await list("/w/1", [file("a.md"), file("b.md")]);
+  expect(startup.reads.sort()).toEqual(["/w/1/a.md", "/w/1/b.md"]);
+  expect(savedA()).toEqual(session);
+});
+
+test("a confirmed missing draft falls back to main with the same split", async () => {
+  localStorage.setItem("iris:repo-sessions:v1", JSON.stringify({ "/a": { ...savedSplit, taskId: draft.id } }));
+  const startup = delayTasks();
+  await start();
+  await act(async () => startup.resolve([]));
+  await list("/a", [file("a.md"), file("b.md")]);
+  expect(savedA()).toEqual({ ...savedSplit, taskId: null });
+});
+
+test("a failed initial task list leaves the main document usable", async () => {
+  const startup = delayTasks();
+  await start();
+  await list("/a", [file("a.md"), file("b.md")]);
+  await act(async () => startup.reject(new Error("timeout")));
+  await click(named(".tree-row", "b.md"));
+  expect(savedA()).toEqual({ activeFile: "b.md", taskId: null });
+});
+
+test("a late list from the previous repository cannot populate the current sidebar", async () => {
+  const startup = delayTasks();
+  await start();
+  handlers.ListTasks = () => [];
+  await switchToB();
+  await list("/b", [file("b.md")]);
+  await act(async () => startup.resolve([draft]));
+  expect($(".sidebar")!.textContent).not.toContain(draft.title);
+});
+
+test("closing and reopening the same path invalidates even a late reconciliation", async () => {
+  const sync = Promise.withResolvers<(typeof draft)[]>();
+  let started = false;
+  handlers.OpenRepo = (path: string) => ({ ...repoInfo(path), hasRemote: true });
+  handlers.ReconcileTasks = () => { started = true; return sync.promise; };
+  await start();
+  expect(started).toBe(true);
+  await click($(".repo-switcher"));
+  await click(named('.repo-menu [role="menuitem"]', "关闭知识库"));
+  handlers.OpenRepo = repoInfo;
+  await click(named(".recent-row", "/a"));
+  await act(async () => sync.resolve([draft]));
+  expect($(".repo-switcher")).toBeTruthy();
+  expect($(".sidebar")!.textContent).not.toContain(draft.title);
+});
+
+test("remote reconciliation wins over an older startup list", async () => {
+  const startup = delayTasks();
+  handlers.OpenRepo = (path: string) => ({ ...repoInfo(path), hasRemote: true });
+  handlers.ReconcileTasks = () => [draft];
+  await start();
+  expect($("#recent-drafts")!.textContent).toContain(draft.title);
+  await act(async () => startup.resolve([]));
+  expect($("#recent-drafts")!.textContent).toContain(draft.title);
+});
+
+test("plain folders do not request worktrees, even with a saved draft", async () => {
+  localStorage.setItem("iris:repo-sessions:v1", JSON.stringify({ "/a": { activeFile: "a.md", taskId: draft.id } }));
+  handlers.OpenRepo = (path: string) => ({ ...repoInfo(path), isGitRepo: false });
+  const startup = delayTasks();
+  await start();
+  expect(startup.requests).toHaveLength(0);
+  expect(startup.reads).toEqual(["/a/a.md"]);
+  expect(savedA()).toEqual({ activeFile: "a.md", taskId: null });
 });
