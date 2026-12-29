@@ -95,6 +95,16 @@ export function bench(port: Port) {
       }
       await write("after-" + fixture, {});
       await delay(950);
+      // A rapid switch may cancel background parsing. Measure navigation
+      // away from an already expanded large document separately.
+      if (fixture === "mixed-1m.md") {
+        for (let i = 0; i < 500 && document.querySelector(".md-reader-continuation"); i++) await delay(20);
+        if (document.querySelector(".md-reader-continuation")) throw Error("Full article not ready");
+        await delay(500);
+        const start = performance.now();
+        const end = await openBody(port, (count % 2 === 0 ? "a-" : "b-") + fixture);
+        samples.push({ scenario: "switch.expanded", fixture, ms: end - start });
+      }
       if (fixture.endsWith(".txt")) {
         const path = "a-edit-" + fixture;
         await openBody(port, path);

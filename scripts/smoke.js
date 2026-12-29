@@ -39,10 +39,56 @@
     await wait(()=>query(".tree-file-row.active")?.textContent.includes("Product roadmap"), "Failed to switch away");
     row("README.md").click();
     await wait(()=>query("article.markdown-prose")?.textContent.includes("IRIS-DISK-OK"),"Edit missing on reopen");
+    const status='.document-pane-content > .document-scroll[role="status"]';
+    const pane = query(".document-pane-content");
+    const originalWindow = performance.timeOrigin;
+    let blank = false, interactive = false, loadingCount=0;
+    const guard = new MutationObserver(() => {
+      if (query(status)) loadingCount++;
+      if (!pane.querySelector("article.markdown-prose")) blank = true;
+      if (pane.getAttribute("aria-busy") === "true" && !pane.inert) interactive=true;
+    });
+    guard.observe(pane, {subtree:true,childList:true,attributes:true,attributeFilter:["aria-busy"]});
+    const waitForChange = (heading, file) => new Promise((resolve,reject)=>{
+      const timer = setTimeout(()=>reject(Error("Timeout switching to "+file)),5000);
+      const start=performance.now();
+      let loading=0;
+      const observer=new MutationObserver(()=>{
+        if(query(status) && !loading) loading=performance.now();
+        const first=query("article.markdown-prose");
+        if(first && first.textContent!==heading && first.getBoundingClientRect().height){
+           observer.disconnect();
+           clearTimeout(timer);
+           const doc=first.closest(".document-scroll");
+           resolve({layout:performance.now()-start,loading:loading?performance.now()-loading:0,fade:getComputedStyle(doc).animationName});
+        }
+      });
+      observer.observe(pane,{subtree:true,childList:true,characterData:true});
+      row(file).click();
+    });
+    await sleep(300);
+    const measurements=[];
+    for(let i=0;i<20;i++){
+       measurements.push(await waitForChange(query("article.markdown-prose").textContent, i%2?"README.md":"Product roadmap.md"));
+       await sleep(35);
+    }
+    guard.disconnect();
+    assert(performance.timeOrigin===originalWindow && pane.isConnected, "Document window was reloaded");
+    assert(!blank && !interactive && !loadingCount, "Missing or interactive stale body during file switch");
+    assert(measurements.every(m=>m.loading===0 && m.fade==="none"), "Loading or fade on a document switch");
     window.dispatchEvent(new KeyboardEvent("keydown",{key:"k",metaKey:true,bubbles:true,cancelable:true}));
     const search=await until('[role="combobox"]');
-    await wait(()=>document.activeElement===search,"Search focus");
-    search.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+    const hasFrames = await Promise.race([new Promise(ok => requestAnimationFrame(() => ok(true))),sleep(1200).then(()=>false)]);
+    const focus = hasFrames ? document.activeElement === search : "no animation frames";
+    if(hasFrames) {
+      await wait(()=>document.activeElement===search,"Search focus");
+      search.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+    } else {
+      // A locked Mac pauses WebKit frame callbacks, including dialog
+      // autofocus. This path requires an explicit local test opt-in.
+      assert(__ALLOW_SUSPENDED_FRAMES__, "No WebKit frames for the autofocus check");
+      search.closest("dialog").close();
+    }
     await rpc("SaveAnnotations",dir,"README.md",[{id:"a",quote:"Iris",from:0,to:4,color:"yellow",comment:"sample"}]);
     assert((await rpc("ReadAnnotations",dir,"README.md"))[0].comment==="sample","Notes");
     assert((await rpc("SearchAll",dir,"roadmap"))[0].path==="Planning/Product roadmap.md","Search");
@@ -80,8 +126,47 @@
     assert((await rpc("ReadFile",batch.task.worktreePath,"inbox/pasted-1.md"))==="inbox sample","Inbox fallback");
     const disabled=await rpc("GetNotionSidebarState").then(()=>false,()=>true);
     assert(disabled,"Source was not gated");
+    const fixture=root+"/source";
+    const info2=await rpc("OpenRepo",fixture);
+    assert(info2.path===fixture && info2.remoteUrl===root+"/remote.git" && info2.hasRemote,"Local-only remote");
+    const sync=await rpc("SyncRepo",fixture);
+    assert(sync.lastSync.fetched && !sync.lastSync.failed,"Fetch");
+    await rpc("WriteFile",fixture,"README.md","Committed");
+    const commit=await rpc("CommitMain",fixture,"local test",true);
+    assert(commit.committed && commit.pushed && !commit.status.dirty,"Main commit "+JSON.stringify(commit));
+    const t=await rpc("CreateTask",fixture,"QA PR");
+    await rpc("CreateFile",t.worktreePath,"check.md","approved");
+    const res=await rpc("SubmitTask",fixture,t.id,"test","local");
+    assert(res.committed && res.pushed && res.hasRemotePr && res.pr.number===987,"PR integration "+JSON.stringify(res));
+    const tasks=await rpc("ReconcileTasks",fixture);
+    assert(tasks[0].status==="submitted" && tasks[0].pr.state==="OPEN","Reconcile");
+    const check=await rpc("GetWorktreeStatuses",fixture,true);
+    assert(check.items[0].stage==="pr_open" && check.remoteSynced,"PR status");
+    const image = new Image();
+    image.src=await rpc("GetFileURL",fixture,"sample.svg");
+    await wait(()=>image.naturalWidth===27,"SVG preview");
+    const frame=document.createElement("iframe");
+    frame.setAttribute("sandbox","allow-scripts allow-forms allow-popups");
+    let ok=false;
+    window.addEventListener("message",ev=>{if(ev.data==="rendered"&&ev.source===frame.contentWindow)ok=true;});
+    frame.src=await rpc("GetFileURL",fixture,"example.html");
+    document.body.appendChild(frame);
+    await wait(()=>ok,"HTML preview or frame isolation");
+    frame.remove();
+    await rpc("ConfigurePlugins",true,true,[]);
+    for(const provider of ["notion","gdrive"]) {
+       const auth=await rpc("GetSourceAuthStatus",provider);
+       assert(auth.state==="disconnected","Initial authentication");
+    }
+    const auth=await rpc("ConfigureGDriveOAuthClient","","test.apps.googleusercontent.com","test-only");
+    assert(auth.configured && auth.source==="custom","Drive configure");
+    assert((await rpc("ClearGDriveOAuthClient")).source!=="custom","Drive clear");
+    const controller=new AbortController();
+    const pending=mygo.callWith("AppService.ListFiles",[fixture],{signal:controller.signal});
+    controller.abort();
+    assert(await pending.then(()=>false,e=>e.name==="AbortError"),"Abort");
     assert(!errors.length,errors.join(" | "));
-    await mygo.call("Test.Report",{ok:true, ui:"React / CodeMirror",events:logs.length,head:history.commits[0].shortSha,large:long.length});
+    await mygo.call("Test.Report",{ok:true, ui:"React / CodeMirror",focus,switches:measurements.length,loading:loadingCount,events:logs.length,head:history.commits[0].shortSha,large:long.length,remote:"local git + mock gh",preview:"SVG and sandboxed HTML",providers:"isolated config",abort:true});
   }catch(error){
     await mygo.call("Test.Report",{ok:false,message:String(error),errors,screen:visible().slice(-440)});
   }

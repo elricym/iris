@@ -381,18 +381,26 @@ export function MarkdownArticle({ content, localMedia, idPrefix = "", onWikiLink
   useEffect(() => {
     if (!isLarge) return;
     setExpandedContent(null);
+    // Single-file navigation can replace the document before the user
+    // has even stopped clicking. Keep the existing first segment visible
+    // and cancel obsolete full-document work before it can block WebKit.
     const complete = () => setExpandedContent(content);
-    const idle = (globalThis as typeof globalThis & {
-      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    }).requestIdleCallback;
-    if (idle) {
-      const id = idle(complete, { timeout: 250 });
-      return () => (globalThis as typeof globalThis & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(id);
-    }
-    const id = window.setTimeout(complete, 50);
-    return () => window.clearTimeout(id);
-  }, [content, isLarge]);
+    let idleId: number | undefined;
+    let timer: number | undefined;
+    const schedule = () => {
+      if (typeof window.requestIdleCallback === "function") {
+        idleId = window.requestIdleCallback(complete, { timeout: 250 });
+      } else {
+        timer = window.setTimeout(complete, 50);
+      }
+    };
+    if (mediaFrom && !idPrefix) timer = window.setTimeout(schedule, 350);
+    else schedule();
+    return () => {
+      window.clearTimeout(timer);
+      if (idleId !== undefined) window.cancelIdleCallback?.(idleId);
+    };
+  }, [content, idPrefix, isLarge, mediaFrom]);
   const renderContent = isExpanded ? content : initialMarkdownContent(content);
   const segments = useMemo(() => {
     const start = timings && performance.now();

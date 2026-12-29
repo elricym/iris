@@ -35,6 +35,10 @@ def memory(pid):
             "cpu_ms": (data[2] + data[3]) * TIMEBASE[0] / TIMEBASE[1] / 1e6}
 
 
+class AmbiguousProcesses(ValueError):
+    """A new, unrelated WebKit process made attribution uncertain."""
+
+
 def sample_processes(app, pid, before):
     now = processes()
     group = {"app": pid}
@@ -42,7 +46,7 @@ def sample_processes(app, pid, before):
         ids = [p for p, (_, path) in now.items()
                if p not in before and path.endswith("/com.apple.WebKit." + role)]
         if len(ids) != 1:
-            raise ValueError(f"Ambiguous WebKit {role} process count: {len(ids)}")
+            raise AmbiguousProcesses(f"Ambiguous WebKit {role} process count: {len(ids)}")
         group[role] = ids[0]
     if any(parent == pid and path.endswith("/iris-service") for parent, path in now.values()):
         raise ValueError("Unexpected service process")
@@ -118,7 +122,7 @@ def launch(app, index, fixtures, rpc):
                     wait_for("after-" + fixture, 60 + CONFIG["count"] * 8)
                     last = sample_processes(app, proc.pid, before)
                     if {p["pid"] for p in first.values()} != {p["pid"] for p in last.values()}:
-                        raise ValueError("Process changed during measurement")
+                        raise AmbiguousProcesses("Process changed during measurement")
                     cpu = {k: (v["cpu_ms"] - first[k]["cpu_ms"]) / CONFIG["count"] for k,v in last.items()}
                     record("cpu.switch", fixture, sum(cpu.values()), processes=cpu)
                     sample(fixture)
@@ -157,7 +161,25 @@ def main():
         order = ["mygo", "nsh"] if n % 2 == 0 else ["nsh", "mygo"]
         for j, (fixtures,rpc) in enumerate(groups):
             for app in (order if j % 2 == 0 else reversed(order)):
-                launch(app, n * len(groups) + j, fixtures, rpc)
+                index = n * len(groups) + j
+                # A concurrent WebKit launch must never be counted as Iris.
+                # Discard the full attempt, including all timing rows, and
+                # relaunch in a clean profile. Other errors remain fatal.
+                for attempt in range(3):
+                    try:
+                        launch(app, index, fixtures, rpc)
+                        break
+                    except AmbiguousProcesses as exc:
+                        if attempt == 2:
+                            raise
+                        run = ROOT / f"{index:02d}-{app}"
+                        rejected = ROOT / f"excluded-{index:02d}-{app}-{attempt}"
+                        run.rename(rejected)
+                        for marker in STAGING.glob("*.json"):
+                            marker.rename(rejected / ("staging-" + marker.name))
+                        (rejected / "reason.txt").write_text(str(exc))
+                        print(f"Excluded {run.name} ({exc}), repeating this launch", flush=True)
+                        time.sleep(2)
     (STAGING / "plan.json").unlink()
     print(OUT)
 

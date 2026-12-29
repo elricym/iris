@@ -408,8 +408,11 @@ impl App {
         dir = dir.canonicalize()?;
         ensure!(dir.is_dir(), "Invalid folder");
         let g = Git::new(&dir, cancel);
-        if op == InitRepo && g.root().is_err() {
-            g.git(&["init", "-b", "main"])?;
+        if op == InitRepo {
+            if g.root().is_err() {
+                g.git(&["init", "-b", "main"])?;
+            }
+            g.assert_root()?;
             g.initial()?;
         }
         let root = g.root().ok();
@@ -426,12 +429,20 @@ impl App {
         let branch = if is_git { g.main() } else { String::new() };
         let remote = if is_git { g.remote() } else { String::new() };
         let dirty = is_git && g.dirty()?;
-        let mut sync = json!({"syncedAt":now(),"message":self.tr("本地文件夹","Local folder"),"updated":false,"fetched":false,"failed":false,"mainDirty":dirty});
+        let message = if !is_git {
+            self.tr("本地文件夹", "Local folder")
+        } else if remote.is_empty() {
+            self.tr("本地知识库已打开", "Local workspace opened")
+        } else {
+            self.tr("正在后台同步远程仓库…", "Syncing remote in the background…")
+        };
+        let mut sync = json!({"syncedAt":now(),"message":message,"updated":false,"fetched":false,"failed":false,"mainDirty":dirty});
         if op == SyncRepo && !remote.is_empty() {
             let result = (|| -> Result<&str> {
                 g.git(&["fetch", "--prune", "origin"])?;
                 sync["fetched"] = json!(true);
-                if dirty || g.branch() != branch {
+                let _files = self.files.lock();
+                if dirty || g.dirty()? || g.branch() != branch {
                     return Ok(self.tr(
                         "已获取远端更新，保留本地更改",
                         "Fetched updates, kept local changes",
@@ -462,7 +473,7 @@ impl App {
                 list(&state["recentRepos"])
                     .iter()
                     .filter(|p| p["path"] != info["path"])
-                    .take(19)
+                    .take(7)
                     .cloned(),
             );
             state["recentRepos"] = Value::Array(recent)

@@ -10,6 +10,7 @@ from pathlib import Path
 LABELS = {
     "launch.ready": "启动至前后端就绪",
     "switch.layout": "切换至目标正文首次布局",
+    "switch.expanded": "从已展开的大文档切换至新正文首次布局",
     "switch.twoFrames": "切换至两次帧回调",
     "editor.change": "插入一个字符至内容变更回调",
     "editor.flush": "保存至写入返回",
@@ -105,7 +106,7 @@ td:first-child{{text-align:left}}.bars{{width:19%}}.bars i,.bars b{{display:bloc
 <div><table><thead><tr><td>场景</td><td>样本 / 版</td><td>MyGo</td><td><em>NSH</em></td><td>组内对比</td><td>P50 变化</td></tr></thead>
 <tbody>{''.join(body)}</tbody></table></div>
 <p>切换从调用真实文件切换函数起算。两版均在 WKWebView 中检查同一首行 DOM 的内容和非零高度。
-此处无法推断物理上屏、整篇排版完成或真实键盘延迟。大文档首屏分段策略一致。</p>
+此处无法推断物理上屏、整篇排版完成或真实键盘延迟。两版均对大文档分段。连续切换可能取消后续排版，另测等待全文展开后再切换的情况。</p>
 <p>启动包括创建新进程、初始化和写入小型就绪标记。每次使用全新配置目录，系统文件缓存未清空。
 编辑使用编辑器命令插入一个字符，保存后另行读回。CPU 取一组操作前后的消耗差除以操作次数，含后台工作。
 内存是场景后快照，两边均含主进程和 WebKit 的三个新服务进程。RSS 相加可能重复计算共享页。</p>

@@ -365,7 +365,9 @@ impl App {
             }
             CreateFile | CreateDir | WriteFile => {
                 let _lock = self.files.lock();
-                let mut path = relative(if op == WriteFile { s(1) } else { s(1).trim() })?;
+                let raw = if op == WriteFile { s(1) } else { s(1).trim() };
+                ensure!(op == CreateDir || !raw.ends_with('/'), "Missing file name");
+                let mut path = relative(raw)?;
                 if op == CreateFile && !name(&path).contains('.') {
                     path.set_extension("md");
                 }

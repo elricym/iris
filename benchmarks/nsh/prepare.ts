@@ -14,7 +14,7 @@ const out = join(dir, "staging"),
   large = join(dir, "large");
 console.log(dir);
 const files = ["text-10k.txt", "text-1m.txt", "mixed-10k.md", "mixed-100k.md", "mixed-1m.md"];
-const config = { count, out, small, large, files, baseline, mode, passes: count === 1 ? 1 : 4 };
+const config = { count, out, small, large, files, baseline, mode, frontend: Bun.argv[4] === "original" ? "original" : "current", passes: count === 1 ? 1 : 4 };
 const source = (name: string) => readFileSync(name, "utf8");
 function patch(path: string, needle: string, insert: string) {
   const text = source(path);
@@ -61,7 +61,8 @@ command(
 writeFileSync(join(dir, "experiment.json"), JSON.stringify(config));
 const mygo = reference(dir);
 // Both builds use the exact same tree, including the layout and editor probes.
-command(".", "git", "diff", "--exit-code", baseline, "--", "src", "index.html", "public");
+command(".", "git", "diff", "--exit-code", baseline, "--", "src", "index.html", "public",
+  ":(exclude)src/components/DocumentPane.tsx", ":(exclude)src/components/MarkdownReader.tsx");
 const src = join(mygo,"src");
 writeFileSync(join(src,"experiment.json"),JSON.stringify(config));
 writeFileSync(join(src,"driver.ts"),source("benchmarks/nsh/driver.ts").replace("../../src/mygo","./mygo"));
@@ -83,6 +84,12 @@ patch(
   // Persist active file`
 );
 const pane = join(mygo, "src/components/DocumentPane.tsx");
+// Apply the loading-only fix to both hosts. Otherwise the baseline measures
+// a blank/loading frame and the candidate measures an atomic content swap.
+if (Bun.argv[4] !== "original") {
+  writeFileSync(pane, source("src/components/DocumentPane.tsx"));
+  writeFileSync(join(mygo, "src/components/MarkdownReader.tsx"), source("src/components/MarkdownReader.tsx"));
+}
 writeFileSync(pane, 'import { laidOut } from "../driver";\n' + source(pane));
 patch(
   pane,

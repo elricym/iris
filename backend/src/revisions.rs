@@ -457,7 +457,13 @@ impl App {
         let ahead = item["commitsAhead"].as_u64().unwrap_or(0) > 0;
         let merged =
             flag(&item["isMergedLocally"]) || state == "MERGED" || item["status"] == "merged";
-        let clean = (flag(&item["isPrunable"]) || merged || state == "CLOSED") && !locked && !dirty;
+        let unpublished = remote
+            && !flag(&item["isMergedLocally"])
+            && item["unpushedCommits"].as_u64().unwrap_or(0) > 0;
+        let clean = (flag(&item["isPrunable"]) || merged || state == "CLOSED")
+            && !locked
+            && !dirty
+            && !unpublished;
         let (stage, percent, label, index) = if clean {
             (
                 "cleanable",
@@ -535,6 +541,9 @@ impl App {
         if dirty {
             warnings.push(self.tr("未提交的更改", "Uncommitted changes"))
         }
+        if unpublished {
+            warnings.push(self.tr("有尚未推送的提交", "There are unpushed commits"))
+        }
         if locked {
             warnings.push(self.tr("已锁定", "Locked"))
         }
@@ -594,11 +603,11 @@ impl App {
                 "Uncommitted files would be lost"
             );
         }
-        if wt.prunable {
-            g.git(&["worktree", "prune"])?;
-        } else {
+        // Target this registration only. A global prune also removes other
+        // missing worktrees which the caller never selected.
+        {
             let mut args = vec!["worktree", "remove"];
-            if force {
+            if force || wt.prunable {
                 args.push("--force")
             }
             args.extend(["--", pathstr(&canonical)]);

@@ -144,7 +144,7 @@ impl App {
                 return;
             }
             let field = |key: &str| draft.map(|t| string(&t[key])).unwrap_or_default();
-            found.insert(key.clone(), path);
+            found.insert(key.clone(), (cwd.clone(), path));
             rows.push(json!({"agent":agent,"key":key,"sessionId":id,"title":if title.is_empty(){id.to_string()}else{title.chars().take(100).collect()},
           "preview":preview.chars().take(200).collect::<String>(),"cwd":cwd,"taskId":field("id"),"branch":field("branch"),"worktreePath":field("worktreePath"),
           "hasWorktree":draft.is_some(),"updatedAt":updated,"status":if running{"running"}else{"idle"}}));
@@ -304,7 +304,11 @@ impl App {
                 _ => {}
             }
         }
-        rows.sort_by(|a, b| string(&b["updatedAt"]).cmp(string(&a["updatedAt"])));
+        rows.sort_by(|a, b| {
+            flag(&b["hasWorktree"])
+                .cmp(&flag(&a["hasWorktree"]))
+                .then_with(|| string(&b["updatedAt"]).cmp(string(&a["updatedAt"])))
+        });
         self.agents.sessions.lock().extend(found);
         Ok(Value::Array(rows))
     }

@@ -258,9 +258,6 @@ impl App {
                     id: String::new(),
                     content: searchable.then(|| f.into_path()),
                 });
-                if tokens.is_empty() && local.len() == 50 {
-                    break;
-                }
             }
         }
         let (external, scopes) = if all {
@@ -269,6 +266,9 @@ impl App {
             Default::default()
         };
         if tokens.is_empty() {
+            // The empty palette is ordered by increasing depth, so root files
+            // remain visible even if the first subdirectory contains 50 files.
+            local.sort_by_cached_key(|e| (e.path.matches('/').count(), e.path.to_lowercase()));
             local.truncate(50 - external.len().min(15));
             local.extend(
                 external

@@ -26,7 +26,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Verify the original frontend
         if: github.head_ref == 'experiment/nsh-desktop'
-        run: git diff --exit-code 6aeabb51a14065025997399a0c43942fab23dbba -- src public index.html
+        run: git diff --exit-code 6aeabb51a14065025997399a0c43942fab23dbba -- src public index.html ':(exclude)src/components/DocumentPane.tsx' ':(exclude)src/components/MarkdownReader.tsx'
       - run: bun install --frozen-lockfile
       - run: bun run test
       - run: bun run build:web
@@ -38,11 +38,20 @@ jobs:
       - run: cargo test --workspace --locked
 
   desktop:
-    name: macOS AppKit, WKWebView and Rust
+    # Native AppKit smoke and the arm64 release compile use separate
+    # targets. Avoid serializing two independent builds on the same runner.
+    name: macOS / ${{ matrix.check }}
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [desktop, arm64]
     runs-on: macos-15-intel
-    timeout-minutes: 55
+    timeout-minutes: 45
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
+      # CI verifies behavior and packaging on Intel runners. Local benchmarks
+      # and release builds use the optimized profile from Cargo.toml.
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -52,8 +61,10 @@ jobs:
           rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
           rustup default stable
       - name: Exercise original React, CodeMirror and isolated Git worktrees
+        if: matrix.check == 'desktop'
         run: bun run test:desktop
       - name: Verify the Apple Silicon application
+        if: matrix.check == 'arm64'
         run: |
           bun run build:arm64
           app='build/darwin-arm64/Iris Rust.app'

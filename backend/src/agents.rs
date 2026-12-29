@@ -31,7 +31,7 @@ struct Running {
 #[derive(Default)]
 pub struct Agents {
     running: Mutex<HashMap<(String, String), Running>>,
-    sessions: Mutex<HashMap<String, PathBuf>>,
+    sessions: Mutex<HashMap<String, (PathBuf, PathBuf)>>,
     stopping: AtomicBool,
 }
 impl Agents {
@@ -234,6 +234,7 @@ impl App {
                         cmd.args([
                             "--allowed-tools",
                             "run_shell_command(git)",
+                            "--allowed-tools",
                             "run_shell_command(gh)",
                         ]);
                     } else if web {
@@ -327,13 +328,14 @@ impl App {
             ListAgentSessions => return self.discover(Path::new(s(0)), cancel),
             GetSessionMessages => {
                 self.allowed(s(0))?;
-                let path = self
+                let (cwd, path) = self
                     .agents
                     .sessions
                     .lock()
                     .get(&format!("{}:{}", s(0), s(1)))
                     .cloned()
                     .context("Session not found")?;
+                ensure!(cwd == Path::new(s(2)), "Session workspace changed");
                 return sessions::messages(
                     &path,
                     s(0),

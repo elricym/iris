@@ -374,3 +374,72 @@ fn plugin_gates_and_inactive_updater() -> Result<()> {
     assert!(f.call("StartUpdateDownload", json!([])).is_err());
     Ok(())
 }
+
+#[test]
+fn profile_parse_errors_never_destroy_user_metadata() -> Result<()> {
+    let f = Fixture::new()?;
+    let file = f.app.config.join("state.json");
+    atomic(&file, b"{bad json")?;
+    let app = Arc::new(App::new(
+        f.app.config.clone(),
+        futures_channel::mpsc::unbounded().0,
+    ));
+    assert!(
+        app.dispatch("InitRepo", &[json!(f.root)], &f.cancel)
+            .is_err()
+    );
+    assert!(
+        app.dispatch("OpenRepo", &[json!(f.root)], &f.cancel)
+            .is_err()
+    );
+    assert!(!f.root.join(".git").exists());
+    assert_eq!(fs::read(file)?, b"{bad json");
+    Ok(())
+}
+#[test]
+fn initialization_of_an_unborn_branch_and_file_names() -> Result<()> {
+    let f = Fixture::new()?;
+    let dir = f.root.join("notes");
+    fs::create_dir(&dir)?;
+    let git = Git::new(&dir, &f.cancel);
+    git.git(&["init", "-b", "main"])?;
+    assert!(f.call("CreateFile", json!([dir, "folder/", ""])).is_err());
+    f.call("CreateFile", json!([dir, "text", "hello"]))?;
+    f.call("InitRepo", json!([dir]))?;
+    assert!(!git.head("HEAD").is_empty());
+    assert!(!git.dirty()?);
+    Ok(())
+}
+#[test]
+fn empty_search_does_not_bury_root_files() -> Result<()> {
+    let f = Fixture::new()?;
+    fs::create_dir(f.root.join("a"))?;
+    for i in 0..75 {
+        fs::write(f.root.join(format!("a/{i}.txt")), "test")?;
+    }
+    fs::write(f.root.join("z.txt"), "root")?;
+    let results = f.call("SearchFiles", json!([f.root, ""]))?;
+    assert_eq!(list(&results).len(), 50);
+    assert_eq!(results[0]["path"], "z.txt");
+    Ok(())
+}
+#[test]
+fn removing_a_missing_draft_does_not_prune_other_worktrees() -> Result<()> {
+    let f = Fixture::new()?;
+    let root = f.call("CreateDemoRepo", json!([]))?["path"].clone();
+    let a = f.call("CreateTask", json!([root, "a"]))?;
+    let b = f.call("CreateTask", json!([root, "b"]))?;
+    for task in [&a, &b] {
+        let dir = Path::new(string(&task["worktreePath"]));
+        assert!(dir.starts_with(&f.root));
+        fs::remove_dir_all(dir)?;
+    }
+    f.call(
+        "CleanupWorktree",
+        json!([root, a["worktreePath"], a["branch"], false, false, false]),
+    )?;
+    let trees = Git::new(Path::new(string(&root)), &f.cancel).worktrees()?;
+    assert_eq!(trees.len(), 2);
+    assert_eq!(trees[1].branch, b["branch"]);
+    Ok(())
+}

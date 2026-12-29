@@ -97,8 +97,22 @@ pub struct App {
 }
 impl App {
     pub fn new(config: PathBuf, events: UnboundedSender<Value>) -> Self {
-        let state = read_json(&config.join("state.json"))
-            .unwrap_or_else(|_| json!({"recentRepos":[],"tasks":{},"cachedPrs":{}}));
+        let file = config.join("state.json");
+        // Keep a damaged profile available for recovery. Never overwrite an
+        // unreadable or malformed draft registry with an empty object.
+        let empty = || json!({"recentRepos":[],"tasks":{},"cachedPrs":{}});
+        let state = match fs::read(&file) {
+            Ok(data) => serde_json::from_slice::<Value>(&data)
+                .ok()
+                .filter(|s| {
+                    s["recentRepos"].is_array()
+                        && s["tasks"].is_object()
+                        && s["cachedPrs"].is_object()
+                })
+                .unwrap_or(Value::Null),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => empty(),
+            Err(_) => Value::Null,
+        };
         Self {
             config,
             events,
@@ -137,6 +151,11 @@ impl App {
     }
     pub fn update_state(&self, edit: impl FnOnce(&mut Value)) -> Result<()> {
         let mut state = self.state.lock();
+        ensure!(
+            state.is_object(),
+            "Cannot update the workspace registry. Check {}",
+            self.config.join("state.json").display()
+        );
         let mut changed = state.clone();
         edit(&mut changed);
         write_json(&self.config.join("state.json"), &changed)?;
@@ -147,6 +166,26 @@ impl App {
         use Method::*;
         check(cancel)?;
         let op = Method::parse(method, a)?;
+        if matches!(
+            op,
+            InitRepo
+                | CreateDemoRepo
+                | SyncRepo
+                | CreateTask
+                | MoveMainChangesToDraft
+                | IngestToProject
+                | CommitMain
+                | SubmitTask
+                | DiscardMainChanges
+                | DiscardTask
+                | CleanupWorktree
+                | CleanupWorktreesBatch
+        ) {
+            ensure!(
+                !self.state.lock().is_null(),
+                "Cannot modify workspaces with an unreadable registry"
+            );
+        }
         let s = |i: usize| string(&a[i]);
         let b = |i: usize| flag(&a[i]);
         match op {
