@@ -21,6 +21,7 @@ import {
 import { AppService, type Annotation } from "../mygo";
 import type { Notes } from "../hooks/useAnnotations";
 import { colors, exactNote, type Span } from "../lib/annotations";
+import { afterReaderLayout } from "../lib/readerProgress";
 import { indexReader } from "../lib/readerNotes";
 import { lineRangeOf, type LineRange } from "../lib/history";
 import type { Inline } from "../lib/markdownFormat";
@@ -103,10 +104,25 @@ export function SelectionToolbar({
 
   useLayoutEffect(() => {
     reader.current = null;
-    if (editor || !host.current || !notes.notes.length) return;
-    const index = indexReader(host.current, notes.doc, notes.notes);
-    reader.current = index;
-    return () => index.clear();
+    if (editor || !host.current) return;
+    if (notes.notes.length) reader.current = indexReader(host.current, notes.doc, notes.notes);
+    // The index can also be created lazily by a selection or double click.
+    const article = host.current.querySelector("article.markdown-prose");
+    let observer: MutationObserver | undefined;
+    if (article?.getAttribute("aria-busy") === "true") {
+      observer = new MutationObserver((changes) => {
+        if (reader.current) {
+          for (const change of changes) for (const node of change.addedNodes) reader.current.append(node);
+        }
+        if (!article.hasAttribute("aria-busy")) observer?.disconnect();
+      });
+      observer.observe(article, { childList: true });
+    }
+    return () => {
+      observer?.disconnect();
+      reader.current?.clear();
+      reader.current = null;
+    };
   }, [editor, host, notes.doc, notes.notes]);
 
   const restoreScroll = useRef<(() => void) | null>(null);
@@ -128,7 +144,7 @@ export function SelectionToolbar({
     if (v && editorTools) {
       v.dispatch({ effects: editorTools.scrollIntoView(note.from, { y: "center" }) });
     }
-    const timer = setTimeout(() => {
+    const showMark = () => {
       const mark = Array.from(host.current?.querySelectorAll<HTMLElement>(".iris-note") ?? []).find(
         (el) => el.dataset.noteId?.split(" ").includes(note.id),
       );
@@ -140,9 +156,15 @@ export function SelectionToolbar({
       mark.animate([{ backgroundColor: "var(--accent)" }, { backgroundColor: "transparent" }], {
         duration: 850,
       });
-    }, 80);
-    return () => clearTimeout(timer);
-  }, [notes.jump, host, editor, editorTools]);
+    };
+    let timer: number | undefined;
+    const schedule = () => { timer = window.setTimeout(showMark, 80); };
+    const cancel = host.current ? afterReaderLayout(host.current, schedule) : undefined;
+    return () => {
+      cancel?.();
+      window.clearTimeout(timer);
+    };
+  }, [notes.jump, host, editor, editorTools, notes.doc]);
 
   useEffect(() => {
     const root = host.current!;

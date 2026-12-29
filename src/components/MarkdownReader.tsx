@@ -1,11 +1,12 @@
+import { afterReaderLayout } from "../lib/readerProgress";
 import { timings } from "../lib/performance";
 import { readerLineTarget, readerPositionTop, readerScrollAnchor } from "../lib/readerNotes";
 import { tr } from "../i18n";
 import { frontmatterPreview, parseFrontmatter, type Frontmatter } from "../lib/frontmatter";
 import { scrollTopFor, type ScrollAnchor } from "../lib/scrollAnchor";
 import { SelectionToolbar, type NoteProps } from "./SelectionToolbar";
-import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
-import { marked, Renderer, type Token, type Tokens, type TokensList } from "marked";
+import React, { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Lexer, marked, Renderer, type Token, type Tokens, type TokensList } from "marked";
 import DOMPurify from "dompurify";
 import { MarkdownCodeBlock } from "./CodeBlock";
 import { ImageLightbox } from "./ImageLightbox";
@@ -77,7 +78,7 @@ export function extractOutline(md: string): OutlineHeading[] {
   return headings;
 }
 
-type RenderedSegment =
+export type RenderedSegment =
   | { kind: "html"; html: string }
   | { kind: "code"; code: string; info: string }
   | { kind: "blockquote"; children: RenderedSegment[] }
@@ -138,79 +139,77 @@ function sanitizeHtml(raw: string): string {
   });
 }
 
-function parseTokensToSegments(
-  tokens: Token[],
+function* parseTokensToSegments(
+  tokens: Iterable<Token>,
   links: TokensList["links"],
   renderer: Renderer,
   resolveMedia?: MediaResolver
-): RenderedSegment[] {
-  const segments: RenderedSegment[] = [];
+): Generator<RenderedSegment> {
   let htmlBatch: Token[] = [];
 
-  const flushBatch = () => {
+  function* flushBatch(): Generator<RenderedSegment> {
     if (htmlBatch.length === 0) return;
     const chunk = htmlBatch as unknown as TokensList;
     chunk.links = links;
     const raw = marked.parser(chunk, { gfm: true, breaks: false, renderer });
     const clean = sanitizeHtml(raw);
     if (clean.trim()) {
-      segments.push({ kind: "html", html: clean });
+      yield { kind: "html", html: clean };
     }
     htmlBatch = [];
-  };
+  }
 
   for (const token of tokens) {
     const media = paragraphMedia(token, resolveMedia);
     if (media) {
-      flushBatch();
-      segments.push({ kind: "media", path: media.path, media: media.kind, title: media.title });
+      yield* flushBatch();
+      yield { kind: "media", path: media.path, media: media.kind, title: media.title };
       continue;
     }
     if (token.type === "code") {
-      flushBatch();
+      yield* flushBatch();
       const codeTok = token as Tokens.Code;
-      segments.push({
+      yield {
         kind: "code",
         code: codeTok.text,
         info: codeTok.lang ?? "",
-      });
+      };
       continue;
     }
 
     if (token.type === "blockquote" && tokenHasCodeBlock(token, resolveMedia)) {
-      flushBatch();
+      yield* flushBatch();
       const bq = token as Tokens.Blockquote;
-      segments.push({
+      yield {
         kind: "blockquote",
-        children: parseTokensToSegments(bq.tokens ?? [], links, renderer, resolveMedia),
-      });
+        children: Array.from(parseTokensToSegments(bq.tokens ?? [], links, renderer, resolveMedia)),
+      };
       continue;
     }
 
     if (token.type === "list" && tokenHasCodeBlock(token, resolveMedia)) {
-      flushBatch();
+      yield* flushBatch();
       const list = token as Tokens.List;
-      segments.push({
+      yield {
         kind: "list",
         ordered: list.ordered,
         start: typeof list.start === "number" ? list.start : 1,
         items: list.items.map((item) => ({
           task: Boolean(item.task),
           checked: Boolean(item.checked),
-          children: parseTokensToSegments(item.tokens ?? [], links, renderer, resolveMedia),
+          children: Array.from(parseTokensToSegments(item.tokens ?? [], links, renderer, resolveMedia)),
         })),
-      });
+      };
       continue;
     }
 
     htmlBatch.push(token);
     // Keep large documents in browser-sized chunks. This lets CSS content
     // visibility skip layout below the viewport while preserving token order.
-    if (htmlBatch.length >= 24) flushBatch();
+    if (htmlBatch.length >= 24) yield* flushBatch();
   }
 
-  flushBatch();
-  return segments;
+  yield* flushBatch();
 }
 
 /** YAML frontmatter as one compact bar, collapsed by default. */
@@ -271,11 +270,54 @@ function renderSegments(segments: RenderedSegment[], keyPrefix = "seg", rootDir 
  * (the outline's ids), behind `idPrefix` when several documents share one page.
  */
 export function renderMarkdownSegments(content: string, idPrefix = "", mediaFrom?: string): RenderedSegment[] {
+  return Array.from(markdownSegments(content, idPrefix, mediaFrom));
+}
+
+// Pause Marked only *between* top-level blocks. A block extension receives
+// the untouched suffix; consume it as a sentinel, then resume the same lexer
+// on that suffix when the renderer asks for more. Never split a paragraph
+// (indented continuations), list, HTML block, table, quote or fence.
+function* progressiveTokens(body: string, links: TokensList["links"]): Generator<Token> {
+  let remaining = body.replace(/\r\n?/g, "\n");
+  const lexer = new Lexer({
+    gfm: true, breaks: false,
+    extensions: {
+      renderers: {}, childTokens: {},
+      block: [function (suffix, tokens) {
+        if (tokens !== this.lexer.tokens || tokens.length < 128) return;
+        const last = tokens.at(-1)?.type;
+        if (last === "paragraph" || last === "text" || /^[ \t]*\n/.test(suffix)) return;
+        remaining = suffix;
+        return { type: "reader-pause", raw: suffix };
+      }],
+    },
+  });
+  lexer.tokens.links = links;
+  while (remaining) {
+    const input = remaining;
+    remaining = "";
+    // Marked 18's lex() normalizes all line endings on every call. Do that
+    // once above, then drain each block's inline queue exactly as lex() does.
+    const tokens = lexer.tokens;
+    lexer.blockTokens(input, tokens);
+    for (const item of lexer.inlineQueue) {
+      lexer.state.inRawBlock = false;
+      lexer.inlineTokens(item.src, item.tokens);
+    }
+    lexer.inlineQueue.length = 0;
+    if (remaining) tokens.pop(); // discard the sentinel, never parse it as HTML
+    yield* tokens;
+    tokens.length = 0;
+  }
+}
+
+// A single renderer (including the heading counter) spans the whole document.
+export function markdownSegments(content: string, idPrefix: string, mediaFrom?: string, progressive = false): Generator<RenderedSegment> {
   const frontmatter = parseFrontmatter(content);
   // Protect fenced code blocks and inline backtick code spans before converting [[WikiLink]]
   const body = frontmatter ? content.slice(frontmatter.end) : content;
-  const parts = body.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g);
-  const transformed = parts
+  const parts = body.includes("[[") ? body.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g) : null;
+  const transformed = !parts ? body : parts
     .map((part, idx) => {
       if (idx % 2 === 1) return part;
       return part.replace(/\[\[([^[\]]+)\]\]/g, (_m, inner: string) => {
@@ -325,6 +367,12 @@ export function renderMarkdownSegments(content: string, idPrefix = "", mediaFrom
     };
   }
 
+  // A reference definition anywhere (including inside a quote) can change
+  // the very first link. Keep Marked's full link-discovery pass in that case.
+  if (progressive && !transformed.includes("]:")) {
+    const links = Object.create(null) as TokensList["links"];
+    return parseTokensToSegments(progressiveTokens(transformed, links), links, renderer, resolveMedia);
+  }
   const tokens = marked.lexer(transformed, { gfm: true, breaks: false });
   return parseTokensToSegments(tokens, tokens.links, renderer, resolveMedia);
 }
@@ -350,21 +398,73 @@ export interface MarkdownArticleProps {
   onImage: (image: ReaderImage) => void;
 }
 
-const LARGE_READER_BYTES = 256 * 1024;
-const INITIAL_READER_BYTES = 64 * 1024;
+const EAGER_LENGTH = 16 * 1024;
 
-function initialMarkdownContent(content: string): string {
-  if (content.length <= LARGE_READER_BYTES) return content;
-  const end = content.lastIndexOf("\n", INITIAL_READER_BYTES);
-  const prefix = content.slice(0, end > 0 ? end : INITIAL_READER_BYTES);
-  let fences = 0;
-  for (const line of prefix.split("\n")) {
-    const trimmed = line.trimStart();
-    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) fences++;
+interface ReaderProgress {
+  source: Iterator<RenderedSegment>;
+  batches: RenderedSegment[][];
+  done: boolean;
+}
+
+// Yield only between complete segments. Bound both parser time and the number
+// of React children in the next commit (code blocks are cheap to parse).
+function appendBatch(progress: ReaderProgress, limit: number, budget: number): ReaderProgress {
+  const { source, batches } = progress;
+  const end = performance.now() + budget;
+  const batch: RenderedSegment[] = [];
+  do {
+    const next = source.next();
+    if (next.done) return { source, batches: batch.length ? [...batches, batch] : batches, done: true };
+    batch.push(next.value);
+  } while (batch.length < limit && performance.now() < end);
+  return { source, batches: [...batches, batch], done: false };
+}
+
+function scheduleBatch(run: (budget: number) => void) {
+  let cancelled = false;
+  if (typeof window.requestIdleCallback === "function") {
+    const id = window.requestIdleCallback((deadline) => {
+      if (!cancelled) run(deadline.didTimeout ? 4 : Math.min(6, deadline.timeRemaining()));
+    }, { timeout: 32 });
+    return () => {
+      cancelled = true;
+      window.cancelIdleCallback?.(id);
+    };
   }
-  // Keep an unfinished code block valid in the first paint. The full document
-  // replaces it during idle time, so this marker never enters the saved text.
-  return prefix + (fences % 2 ? "\n```\n" : "\n");
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => { if (!cancelled) run(6); };
+  port2.postMessage(null);
+  return () => {
+    cancelled = true;
+    port1.close();
+    port2.close();
+  };
+}
+
+const SegmentBatch = React.memo(function SegmentBatch({ batch, rootDir }: { batch: RenderedSegment[]; rootDir: string }) {
+  return renderSegments(batch, "seg", rootDir);
+});
+
+function useReaderProgress(content: string, idPrefix: string, mediaFrom?: string) {
+  const initial = useMemo(() => {
+    const start = timings && performance.now();
+    const source = markdownSegments(content, idPrefix, mediaFrom, content.length > EAGER_LENGTH);
+    const first = content.length <= EAGER_LENGTH
+      ? { source, batches: [Array.from(source)], done: true }
+      : appendBatch({ source, batches: [], done: false }, 12, 3);
+    timings?.end("markdown.segments", start);
+    return first;
+  }, [content, idPrefix, mediaFrom]);
+  const [progress, setProgress] = useState(initial);
+  if (progress.source !== initial.source) setProgress(initial);
+
+  // Schedule from the latest commit, so a slow mount never queues up more
+  // batches. Clear the pending callback synchronously on switch or unmount.
+  useLayoutEffect(() => {
+    if (progress.done) return;
+    return scheduleBatch((budget) => setProgress(appendBatch(progress, 80, budget)));
+  }, [progress]);
+  return progress;
 }
 
 /**
@@ -375,31 +475,7 @@ function initialMarkdownContent(content: string): string {
 export function MarkdownArticle({ content, localMedia, idPrefix = "", onWikiLink, onOpenExternalURL, onRelativeLink, onAnchor, onImage }: MarkdownArticleProps) {
   const frontmatter = useMemo(() => parseFrontmatter(content), [content]);
   const mediaFrom = localMedia?.rootDir ? localMedia.filePath : undefined;
-  const [expandedContent, setExpandedContent] = useState<string | null>(null);
-  const isLarge = content.length > LARGE_READER_BYTES;
-  const isExpanded = !isLarge || expandedContent === content;
-  useEffect(() => {
-    if (!isLarge) return;
-    setExpandedContent(null);
-    const complete = () => setExpandedContent(content);
-    const idle = (globalThis as typeof globalThis & {
-      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
-      cancelIdleCallback?: (id: number) => void;
-    }).requestIdleCallback;
-    if (idle) {
-      const id = idle(complete, { timeout: 250 });
-      return () => (globalThis as typeof globalThis & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(id);
-    }
-    const id = window.setTimeout(complete, 50);
-    return () => window.clearTimeout(id);
-  }, [content, isLarge]);
-  const renderContent = isExpanded ? content : initialMarkdownContent(content);
-  const segments = useMemo(() => {
-    const start = timings && performance.now();
-    const result = renderMarkdownSegments(renderContent, idPrefix, mediaFrom);
-    timings?.end("markdown.segments", start);
-    return result;
-  }, [renderContent, idPrefix, mediaFrom]);
+  const { batches, done } = useReaderProgress(content, idPrefix, mediaFrom);
 
   const handleClick = (e: React.MouseEvent<HTMLElement>) => {
     const targetEl = e.target as HTMLElement;
@@ -453,12 +529,35 @@ export function MarkdownArticle({ content, localMedia, idPrefix = "", onWikiLink
   };
 
   return (
-    <article className="markdown-prose" onClick={handleClick} onKeyDown={handleKeyDown}>
+    <article className="markdown-prose" aria-busy={!done || undefined} onClick={handleClick} onKeyDown={handleKeyDown}>
       {frontmatter ? <FrontmatterBar frontmatter={frontmatter} /> : null}
-      {renderSegments(segments, "seg", localMedia?.rootDir ?? "")}
-      {!isExpanded ? <div className="md-reader-continuation" role="status">继续加载文档…</div> : null}
+      {batches.map((batch, i) => <SegmentBatch key={i} batch={batch} rootDir={localMedia?.rootDir ?? ""} />)}
+      {!done ? <div className="md-reader-continuation" role="status" data-find-ignore>继续加载文档…</div> : null}
     </article>
   );
+}
+
+// Only the latest jump should run, and never after switching documents or
+// after the user has taken over scrolling.
+export function useReaderNavigation(ref: React.RefObject<HTMLElement | null>, identity: string) {
+  const cancel = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => {
+    const root = ref.current;
+    const stop = () => { cancel.current?.(); cancel.current = undefined; };
+    const events = ["wheel", "pointerdown", "keydown", "touchstart"];
+    for (const type of events) root?.addEventListener(type, stop, { passive: true });
+    return () => {
+      stop();
+      for (const type of events) root?.removeEventListener(type, stop);
+    };
+  }, [ref, identity]);
+
+  return React.useCallback((run: () => void, through?: number) => {
+    cancel.current?.();
+    const root = ref.current;
+    cancel.current = root ? afterReaderLayout(root, run, through) : undefined;
+    return !!cancel.current;
+  }, [ref]);
 }
 
 /** Scrolls a heading (or any target) into view and flashes it. */
@@ -508,7 +607,8 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
     // Decided once per mount, so typing-driven re-renders never restart it.
     const [enterClass] = useState(animateEnter ? " doc-enter" : "");
     const stopReanchor = useRef<(() => void) | null>(null);
-    useEffect(() => () => stopReanchor.current?.(), []);
+    useLayoutEffect(() => () => stopReanchor.current?.(), [content]);
+    const navigate = useReaderNavigation(scrollRef, content);
 
     // Puts the anchor's text back where it was; returns false if it isn't rendered.
     const applyAnchor = (anchor: ScrollAnchor) => {
@@ -526,13 +626,13 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
 
     const scrollToElement = scrollToReaderElement;
 
-    const scrollToLine = (line: number) => {
+    const scrollToLine = (line: number) => navigate(() => {
       if (!scrollRef.current) return;
       const target = readerLineTarget(scrollRef.current, content, line);
       if (target) scrollToElement(target);
-    };
+    });
 
-    const scrollToAnchorFragment = (rawFragment: string) => {
+    const scrollToAnchorFragment = (rawFragment: string) => navigate(() => {
       const root = scrollRef.current;
       if (!root) return;
       let frag = rawFragment.replace(/^#/, "");
@@ -551,16 +651,21 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
       if (headingEl) {
         scrollToElement(headingEl);
       }
+    });
+
+    const setRatio = (ratio: number) => {
+      const el = scrollRef.current;
+      if (!el || el.scrollHeight <= el.clientHeight) return;
+      el.scrollTop = Math.max(0, Math.min(1, ratio)) * (el.scrollHeight - el.clientHeight);
     };
 
     useImperativeHandle(ref, () => ({
       scrollToLine,
       scrollToHeading(heading: OutlineHeading) {
-        const root = scrollRef.current;
-        if (!root) return;
-        const el = root.querySelector<HTMLElement>(`#${CSS.escape(heading.id)}`);
-        if (!el) return;
-        scrollToElement(el);
+        navigate(() => {
+          const el = scrollRef.current?.querySelector<HTMLElement>(`#${CSS.escape(heading.id)}`);
+          if (el) scrollToElement(el);
+        });
       },
       scrollToAnchor(fragment: string) {
         scrollToAnchorFragment(fragment);
@@ -571,9 +676,7 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
         return el.scrollTop / (el.scrollHeight - el.clientHeight);
       },
       setScrollRatio(ratio: number) {
-        const el = scrollRef.current;
-        if (!el || el.scrollHeight <= el.clientHeight) return;
-        el.scrollTop = Math.max(0, Math.min(1, ratio)) * (el.scrollHeight - el.clientHeight);
+        navigate(() => setRatio(ratio));
       },
       getScrollAnchor() {
         const el = scrollRef.current;
@@ -583,23 +686,30 @@ export const MarkdownReader = React.forwardRef<DocumentScrollHandle, MarkdownRea
         return found ? { ...found, ratio } : null;
       },
       setScrollAnchor(anchor: ScrollAnchor) {
-        const el = scrollRef.current;
-        if (!el || !applyAnchor(anchor)) return false;
-        // Images above the anchor may still be loading: keep the text in place
-        // as they size themselves, until the reader is scrolled or touched.
-        stopReanchor.current?.();
-        const onLoad = () => applyAnchor(anchor);
-        const stop = () => {
-          window.clearTimeout(timer);
-          el.removeEventListener("load", onLoad, true);
-          for (const type of ["wheel", "pointerdown", "keydown", "touchstart"]) el.removeEventListener(type, stop);
-          stopReanchor.current = null;
-        };
-        const timer = window.setTimeout(stop, 1500);
-        el.addEventListener("load", onLoad, true);
-        for (const type of ["wheel", "pointerdown", "keydown", "touchstart"]) el.addEventListener(type, stop, { passive: true });
-        stopReanchor.current = stop;
-        return true;
+        let applied = false;
+        const pending = navigate(() => {
+          const el = scrollRef.current;
+          if (!el || !applyAnchor(anchor)) {
+            setRatio(anchor.ratio);
+            return;
+          }
+          applied = true;
+          // Images above the anchor may still be loading: keep the text in place
+          // as they size themselves, until the reader is scrolled or touched.
+          stopReanchor.current?.();
+          const onLoad = () => applyAnchor(anchor);
+          const stop = () => {
+            window.clearTimeout(timer);
+            el.removeEventListener("load", onLoad, true);
+            for (const type of ["wheel", "pointerdown", "keydown", "touchstart"]) el.removeEventListener(type, stop);
+            stopReanchor.current = null;
+          };
+          const timer = window.setTimeout(stop, 1500);
+          el.addEventListener("load", onLoad, true);
+          for (const type of ["wheel", "pointerdown", "keydown", "touchstart"]) el.addEventListener(type, stop, { passive: true });
+          stopReanchor.current = stop;
+        });
+        return pending || applied;
       },
     }));
 

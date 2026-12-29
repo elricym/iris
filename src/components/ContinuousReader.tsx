@@ -24,6 +24,7 @@ import {
   extractOutline,
   findFragmentHeading,
   scrollToReaderElement,
+  useReaderNavigation,
   type OutlineHeading,
 } from "./MarkdownReader";
 import type { LineRange } from "../lib/history";
@@ -225,6 +226,7 @@ interface SectionProps {
   onLineHistory?: (path: string, range: LineRange) => void;
   onNotify: Notify;
   onImage: (image: ReaderImage) => void;
+  navigate?: ReturnType<typeof useReaderNavigation>;
 }
 
 /** The section head: number, file name (opens it on its own), folder, remove. */
@@ -263,7 +265,7 @@ function SectionHead({ index, path, onOpenFile, onRemove }: Pick<SectionProps, "
  * One Markdown document in the stream. It owns its annotations, so a highlight
  * or comment made here is written to this file's notes and to no other.
  */
-function MarkdownSection({ index, path, content, rootDir, scrollRoot, onWikiLink, onRelativeLink, onOpenExternalURL, onAISelection, onLineHistory, onNotify, onImage }: Omit<SectionProps, "doc" | "onOpenFile" | "onRemove"> & { content: string }) {
+function MarkdownSection({ index, path, content, rootDir, scrollRoot, onWikiLink, onRelativeLink, onOpenExternalURL, onAISelection, onLineHistory, onNotify, onImage, navigate }: Omit<SectionProps, "doc" | "onOpenFile" | "onRemove"> & { content: string }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const handleError = useCallback((msg: string) => onNotify(msg, "error"), [onNotify]);
   const notes = useAnnotations(rootDir, path, content, handleError);
@@ -279,11 +281,15 @@ function MarkdownSection({ index, path, content, rootDir, scrollRoot, onWikiLink
   );
   const handleAnchor = useCallback(
     (fragment: string) => {
-      const host = hostRef.current;
-      const target = host ? findFragmentHeading(host, fragment, prefix) : null;
-      if (target) scrollToReaderElement(target);
+      const jump = () => {
+        const host = hostRef.current;
+        const target = host ? findFragmentHeading(host, fragment, prefix) : null;
+        if (target) scrollToReaderElement(target);
+      };
+      if (navigate) navigate(jump, index);
+      else jump();
     },
-    [prefix]
+    [prefix, navigate, index]
   );
   return (
     <>
@@ -300,7 +306,7 @@ function MarkdownSection({ index, path, content, rootDir, scrollRoot, onWikiLink
         />
       </div>
       {/* Read-only: no onEdit, so the toolbar offers highlight / comment / copy / history / AI only. */}
-      <SelectionToolbar host={hostRef} scrollRoot={scrollRoot} notes={notes} onAI={handleAI} onHistory={handleHistory} />
+      <SelectionToolbar key={prefix} host={hostRef} scrollRoot={scrollRoot} notes={notes} onAI={handleAI} onHistory={handleHistory} />
     </>
   );
 }
@@ -424,6 +430,8 @@ export const ContinuousReader = React.forwardRef<ContinuousReaderHandle, Continu
     [docs, files]
   );
 
+  const scope = JSON.stringify([rootDir, reloadToken, files]);
+  const navigate = useReaderNavigation(scrollRef, scope);
   const find = useDocumentFind({
     containerRef: shellRef,
     getScroller: () => scrollRef.current,
@@ -591,20 +599,25 @@ export const ContinuousReader = React.forwardRef<ContinuousReaderHandle, Continu
         if (!scroller || index < 0) return false;
         const section = scroller.querySelector<HTMLElement>(`#${docSectionId(index)}`);
         if (!section) return false;
-        const heading = fragment ? findFragmentHeading(section, fragment, docHeadingPrefix(index)) : null;
-        scrollToReaderElement(heading ?? section);
+        navigate(() => {
+          const heading = fragment ? findFragmentHeading(section, fragment, docHeadingPrefix(index)) : null;
+          scrollToReaderElement(heading ?? section);
+        }, fragment ? index : index - 1);
         return true;
       },
       scrollToHeading(headingId) {
-        const el = scrollRef.current?.querySelector<HTMLElement>(`#${CSS.escape(headingId)}`);
-        if (el) scrollToReaderElement(el);
+        const index = /^doc-(\d+)-/.exec(headingId)?.[1];
+        navigate(() => {
+          const el = scrollRef.current?.querySelector<HTMLElement>(`#${CSS.escape(headingId)}`);
+          if (el) scrollToReaderElement(el);
+        }, index ? Number(index) : undefined);
       },
       openFind: find.openFind,
       findStep: find.step,
       closeFind: find.closeFind,
       isFindOpen: find.isOpen,
     }),
-    [files, find.closeFind, find.isOpen, find.openFind, find.step]
+    [files, navigate, find.closeFind, find.isOpen, find.openFind, find.step]
   );
 
   return (
@@ -629,6 +642,7 @@ export const ContinuousReader = React.forwardRef<ContinuousReaderHandle, Continu
               onLineHistory={onLineHistory}
               onNotify={onNotify}
               onImage={setLightbox}
+              navigate={navigate}
             />
           ))}
           <div className="cr-end" aria-hidden="true">{tr("— 共 {0} 篇 · 已读完 —", files.length)}</div>

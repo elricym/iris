@@ -32,12 +32,26 @@ async function run(data: Record<string, string>, count: number) {
       measure("wk.segments", () => {
         if (!renderMarkdownSegments(content, "", fixture).length) throw Error("No segments");
       });
+      const mountStart = performance.now();
       measure("wk.mountLayout", () => {
         flushSync(() => root.render(<MarkdownArticle content={content}
           localMedia={{ rootDir: "/fixtures", filePath: fixture }}
           onAnchor={noop} onWikiLink={noop} onOpenExternalURL={noop} onImage={noop} />));
         if (!host.querySelector("article")?.offsetHeight) throw Error("Empty layout");
       });
+      const pending = host.querySelector(".md-reader-continuation");
+      if (pending) {
+        await new Promise<void>((resolve) => {
+          const observer = new MutationObserver(() => {
+            if (pending.isConnected) return;
+            observer.disconnect();
+            resolve();
+          });
+          observer.observe(pending.parentElement!, { childList: true });
+        });
+        if (!host.querySelector("article")?.offsetHeight) throw Error("Empty final layout");
+      }
+      if (i >= 0) send({ app: "iris", scenario: "wk.completeLayout", fixture, ms: performance.now() - mountStart });
       flushSync(() => root.render(null));
       await new Promise(resolve => setTimeout(resolve, 10));
     }

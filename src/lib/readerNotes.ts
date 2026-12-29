@@ -22,12 +22,18 @@ export function indexReader(root: HTMLElement, source: string, notes: Annotation
   const positions = new WeakMap<Node, { offset: number; start: number }[]>();
   const marks: HTMLElement[] = [];
   const pinned = new Set<string>();
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   let cursor = 0;
-  const nodes: Text[] = [];
-  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
-  for (const node of nodes) {
-    if (!node.data.trim() || !node.parentElement?.closest(".md-html-chunk")) continue;
+  // Progressive commits only append complete blocks. Keep the source cursor
+  // and existing marks/selection intact instead of rescanning the prefix.
+  function append(block: Node) {
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+    for (const node of nodes) indexNode(node);
+  }
+  append(root);
+  function indexNode(node: Text) {
+    if (!node.data.trim() || !node.parentElement?.closest(".md-html-chunk")) return;
     // Marked strips continuation indentation. Record offsets without splitting
     // the reader's text nodes until an actual highlight intersects the text.
     const lines = node.parentElement.closest("li") ? node.data.split(/(?<=\n)/) : [node.data];
@@ -90,6 +96,7 @@ export function indexReader(root: HTMLElement, source: string, notes: Annotation
     }
   }
   return {
+    append,
     sourceOffset,
     span(range: Range) {
       const from = sourceOffset(range.startContainer, range.startOffset);
