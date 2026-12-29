@@ -1,4 +1,5 @@
 import { timings } from "../lib/performance";
+import { cacheMarkdown, getCachedMarkdown } from "../lib/markdownCache";
 import { readerLineTarget, readerPositionTop, readerScrollAnchor } from "../lib/readerNotes";
 import { tr } from "../i18n";
 import { frontmatterPreview, parseFrontmatter, type Frontmatter } from "../lib/frontmatter";
@@ -394,12 +395,15 @@ export function MarkdownArticle({ content, localMedia, idPrefix = "", onWikiLink
     return () => window.clearTimeout(id);
   }, [content, isLarge]);
   const renderContent = isExpanded ? content : initialMarkdownContent(content);
+  const rootDir = localMedia?.rootDir;
   const segments = useMemo(() => {
     const start = timings && performance.now();
-    const result = renderMarkdownSegments(renderContent, idPrefix, mediaFrom);
+    const cached = isExpanded ? getCachedMarkdown<RenderedSegment[]>(renderContent, idPrefix, mediaFrom, rootDir) : undefined;
+    const result = cached ?? renderMarkdownSegments(renderContent, idPrefix, mediaFrom);
+    if (isExpanded && !cached) cacheMarkdown(renderContent, idPrefix, mediaFrom, rootDir, result);
     timings?.end("markdown.segments", start);
     return result;
-  }, [renderContent, idPrefix, mediaFrom]);
+  }, [renderContent, idPrefix, mediaFrom, rootDir, isExpanded]);
 
   const handleClick = (e: React.MouseEvent<HTMLElement>) => {
     const targetEl = e.target as HTMLElement;
