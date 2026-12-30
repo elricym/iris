@@ -1,6 +1,7 @@
 import React from "react";
 import { FileDiff, FolderOpen, GitBranch, GitCommitHorizontal } from "lucide-react";
 import { tr, useLocale } from "../i18n";
+import { FadeText } from "./FadeText";
 
 export interface StatusContext {
   kind: "main" | "draft" | "external" | "folder";
@@ -96,7 +97,7 @@ export function StatusBar({
       ) : null}
       <span className="status-spacer" />
       {/* One live region that stays mounted, so changes are announced. */}
-      <span className="status-save" role="status">{saveLabel}</span>
+      <span className="status-save" role="status"><FadeText text={saveLabel ?? ""} /></span>
       {importing ? (
         <button type="button" className="status-item" data-tip={tr("查看资料导入进度")} onClick={onOpenImport}>
           <span className="pulse-dot" aria-hidden="true" />

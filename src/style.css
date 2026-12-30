@@ -1416,8 +1416,28 @@ button.status-item:is(:hover, :focus-visible):not(:disabled) { background: var(-
 .status-context.is-external > svg { color: var(--agent); }
 .status-spacer { flex: 1; }
 .status-selection { color: var(--accent-ink); }
-.status-save { flex-shrink: 0; color: var(--text-muted); }
-.status-save:not(:empty) { padding: 0 5px; }
+.status-save { color: var(--text-muted); }
+/* Labels that change on their own fade into each other (FadeText.tsx). */
+.status-save, .status-stats { display: inline-flex; flex-shrink: 0; }
+.fade-text {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  justify-content: flex-end;
+  height: 20px;
+  overflow: hidden;
+  isolation: isolate;
+}
+.fade-text-layer {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  padding: 0 7px;
+  white-space: nowrap;
+  mix-blend-mode: plus-lighter;
+}
+.fade-text-layer:empty { padding: 0; }
+.fade-text-layer.is-leaving { position: absolute; inset-block: 0; right: 0; pointer-events: none; }
 .status-bar .pulse-dot { width: 6px; height: 6px; }
 .status-bar .update-btn { height: 18px; padding: 0 8px; font-size: var(--text-xs); }
 

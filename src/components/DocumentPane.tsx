@@ -62,7 +62,8 @@ export interface PaneSnapshot {
   filePath: string;
   fileStat: FileStat | null;
   /** "Markdown", "Go", "PNG 图片"; empty until the file is on screen. */
-  fileType: string;
+  /** Null while the file loads. */
+  fileType: string | null;
   loadedKey: string;
   markdownPath: string;
   saveState: PaneSaveState;
@@ -286,7 +287,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     };
   }, [readingKey]);
 
-  const fileType = readingKey && fileStat
+  const fileType = pending ? null : readingKey && fileStat
     ? fileTypeLabel(fileStat, needsCode ? code?.detectLanguageLabel(filePath) : undefined)
     : "";
 

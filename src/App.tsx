@@ -5203,12 +5203,13 @@ export function App({ initialPlugins }: { initialPlugins: Plugins }) {
         onOpenRunning={openRunning}
         importing={runningIngestCount > 0}
         onOpenImport={() => inboxRef.current?.open()}
-        stats={documentsCovered || continuousActive ? null : (
-          <>
-            <DocumentStats side={activePaneSide} />
-            {activeSnapshot.fileType ? <span className="status-item">{activeSnapshot.fileType}</span> : null}
-          </>
-        )}
+        stats={
+          <DocumentStats
+            side={activePaneSide}
+            fileType={!activeFile ? "" : snapshot.filePath === activeFile ? snapshot.fileType : null}
+            hidden={documentsCovered || continuousActive}
+          />
+        }
         trailing={
           <UpdateButton
             compact
