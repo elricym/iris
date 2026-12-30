@@ -69,6 +69,67 @@ func TestNormalizeIDPreservesCaseAndParsesURLs(t *testing.T) {
 	}
 }
 
+func TestCleanDocsMarkdownUsesLeadingHeading(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"# **Report**\n\n# **Part one**", "# **Report**\n\n# **Part one**\n"},
+		{"\uFEFF\r\n# Other name\r\n", "# Other name\n"},
+		{"#\tReport", "#\tReport\n"},
+		{"# File\n\n# Section", "# File\n\n# Section\n"},
+		{"## Section", "# File\n\n## Section\n"},
+		{"#tag", "# File\n\n#tag\n"},
+		{"", "# File\n"},
+	} {
+		if got := CleanDocsMarkdown("File", tc.raw, nil); got != tc.want {
+			t.Errorf("clean %q = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+}
+
+func TestCachedDocsTitleInPreviewAndSearch(t *testing.T) {
+	const id = "1DocFileID_AAAA"
+	const body = "# **Report**\n\n# **Intro**\n\nText.\n"
+	const cached = "# File\n\n" + body
+	lib := &Library{
+		cache: &diskCache{root: filepath.Join(realTempDir(t), "cache")},
+		scope: strings.Repeat("a", 32), idx: newCacheIndex(), resolved: true,
+	}
+	lib.idx.RootIDs = []string{id}
+	path, err := lib.cache.writePage(lib.scope, id, cached)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		kind, title string
+		normalized  bool
+		want        string
+	}{
+		{KindDoc, "File", false, body},
+		{KindDoc, "File", true, cached}, // Both headings are the author's.
+		{KindDoc, "Other", false, cached},
+		{KindFile, "File", false, cached},
+	} {
+		n := &cacheNode{
+			GDriveNode: datasource.GDriveNode{ID: id, Title: tc.title, Kind: tc.kind, Cached: true},
+			RenderMode: "markdown", DocsTitleNormalized: tc.normalized,
+		}
+		lib.idx.Nodes[id] = n
+		file, ok := lib.buildCachedFile(lib.scope, n, true)
+		if !ok || file.Content != tc.want {
+			t.Fatalf("preview for %+v = %q", tc, file.Content)
+		}
+		docs, _ := lib.SearchDocs(context.Background())
+		if len(docs) != 1 || docs[0].Load == nil {
+			t.Fatal("missing cached search document")
+		}
+		if text, ok := docs[0].Load(); !ok || text != file.Content {
+			t.Fatalf("search for %+v = %q", tc, text)
+		}
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != cached {
+		t.Fatalf("original cached page changed: %q, %v", data, err)
+	}
+}
+
 func TestCleanDocsMarkdownExtractsBase64AndUnwrapsRedirect(t *testing.T) {
 	pngBytes := []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a}
 	b64 := base64.StdEncoding.EncodeToString(pngBytes)

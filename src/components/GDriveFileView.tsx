@@ -235,7 +235,7 @@ export const GDriveFileView = React.forwardRef<DocumentFindHandle, GDriveFileVie
         </div>
       ) : null}
 
-      <div ref={bodyRef} className="notion-view-body">
+      <div ref={bodyRef} className="notion-view-body" data-source-document={kind === "doc" || undefined}>
         <DocumentFindBar find={find} />
         {file ? (
           file.renderMode === "markdown" ? (

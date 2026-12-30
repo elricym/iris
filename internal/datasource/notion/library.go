@@ -429,16 +429,28 @@ func (l *Library) setChildren(parent *cacheNode, items []datasource.RemoteItem) 
 	parent.ChildIDs, parent.ChildrenLoaded, parent.HasChildren = ids, true, len(ids) > 0
 }
 
+func pageTitleLine(title string) string {
+	return strings.ReplaceAll(strings.TrimSpace(title), "\n", " ")
+}
+
+// A Notion page title is separate from its blocks. The first H1 can be
+// a real section (e.g. "Overview"), so only fold a matching title.
+func startsWithBoldTitle(body, title string) bool {
+	first, _, _ := strings.Cut(body, "\n")
+	first = strings.TrimSpace(first)
+	return first == "# **"+title+"**" || first == "# __"+title+"__"
+}
+
 // pageMarkdown is the cached document: the title as a heading, then the
 // body, normalized to clean GFM whichever driver produced it.
 func pageMarkdown(title, body string) string {
 	body = normalizeMCPMarkdown(body)
-	title = strings.TrimSpace(title)
+	title = pageTitleLine(title)
 	if title == "" {
 		return body + "\n"
 	}
-	head := "# " + strings.ReplaceAll(title, "\n", " ")
-	if first, _, _ := strings.Cut(body, "\n"); strings.TrimSpace(first) == head {
+	head := "# " + title
+	if first, _, _ := strings.Cut(body, "\n"); strings.TrimSpace(first) == head || startsWithBoldTitle(body, title) {
 		return body + "\n"
 	}
 	if body == "" {
@@ -632,7 +644,7 @@ func (l *Library) Read(ctx context.Context, rawID string, forceRefresh bool) (da
 	}
 	l.mu.Unlock()
 	if cached != nil {
-		if md, path, err := l.cache.readPage(scope, id); err == nil {
+		if md, path, err := l.cache.readPage(scope, id, cached.Title); err == nil {
 			// Pages cached by older versions may still hold Notion tags.
 			return pageOf(&cached.NotionNode, normalizeMCPMarkdown(md)+"\n", path, true), nil
 		}

@@ -219,7 +219,7 @@ export const NotionPageView = React.forwardRef<DocumentFindHandle, NotionPageVie
         </div>
       ) : null}
 
-      <div ref={bodyRef} className="notion-view-body">
+      <div ref={bodyRef} className="notion-view-body" data-source-document>
         <DocumentFindBar find={find} />
         {page ? (
           <MarkdownReader ref={readerRef} key={page.id} content={page.markdown} onWikiLink={() => {}} onOpenExternalURL={handleLink} onRelativeLink={() => {}} />

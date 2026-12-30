@@ -72,7 +72,7 @@ func (l *Library) SearchDocs(ctx context.Context) (docs []SearchDoc, current fun
 		if n.Kind != kindDatabase {
 			doc := SearchDoc{ID: id, Title: title, Path: path}
 			if n.Cached {
-				doc.Load = l.searchLoader(gen, scope, id)
+				doc.Load = l.searchLoader(gen, scope, id, n.Title)
 			}
 			docs = append(docs, doc)
 		}
@@ -95,7 +95,7 @@ func (l *Library) SearchDocs(ctx context.Context) (docs []SearchDoc, current fun
 
 // searchLoader reads a cached page for search, only while the connection it
 // was listed under is still active.
-func (l *Library) searchLoader(gen uint64, scope, id string) func() (string, bool) {
+func (l *Library) searchLoader(gen uint64, scope, id, title string) func() (string, bool) {
 	return func() (string, bool) {
 		l.mu.Lock()
 		ok := gen == l.gen && scope == l.scope
@@ -103,7 +103,7 @@ func (l *Library) searchLoader(gen uint64, scope, id string) func() (string, boo
 		if !ok {
 			return "", false
 		}
-		md, _, err := l.cache.readPage(scope, id)
+		md, _, err := l.cache.readPage(scope, id, title)
 		if err != nil {
 			return "", false
 		}

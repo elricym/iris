@@ -16,6 +16,38 @@ func docsByID(docs []SearchDoc) map[string]SearchDoc {
 	return out
 }
 
+func TestCachedPageTitleInPreviewAndSearch(t *testing.T) {
+	ctx := context.Background()
+	w := newWorkspaceFake(t)
+	id := nid(1)
+	const body = "# **Report**\n\n# Overview\n\nText.\n"
+	w.set(id, "Report", body, t1)
+	store := newMemStore()
+	lib, _, _ := newTestLibrary(t, w.f.provider(t, store))
+	w.f.connectedMCP(t, store)
+	if _, err := lib.SetMounts(ctx, []datasource.NotionMount{{ID: id, Kind: "page", Title: "Report"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lib.Read(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate the plain title prepended by an older Iris build.
+	if _, err := lib.cache.writePage(lib.scope, id, "# Report\n\n"+body); err != nil {
+		t.Fatal(err)
+	}
+	page, err := lib.Read(ctx, id, false)
+	if err != nil || !page.FromCache || page.Markdown != body {
+		t.Fatalf("cached preview = %q, %v", page.Markdown, err)
+	}
+	docs, _ := lib.SearchDocs(ctx)
+	if len(docs) != 1 || docs[0].Load == nil {
+		t.Fatal("missing cached page")
+	}
+	if md, ok := docs[0].Load(); !ok || md != page.Markdown {
+		t.Fatalf("search = %q, want preview text", md)
+	}
+}
+
 func TestLibrarySearchDocsListsMountedAccessiblePages(t *testing.T) {
 	w := newWorkspaceFake(t)
 	product, specs, tasks, rowA, rowB, handbook, secret := nid(1), nid(2), nid(3), nid(4), nid(5), nid(6), nid(7)
