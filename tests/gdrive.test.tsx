@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
+import { Window } from "happy-dom";
+import { GDriveFileView } from "../src/components/GDriveFileView";
+import { NotionPageView } from "../src/components/NotionPageView";
 import type { GDriveNode, GDriveSidebarState } from "../src/mygo";
 import { BookmarkSection, openBookmark } from "../src/components/BookmarkSection";
 import { SettingsPage } from "../src/components/SettingsPage";
@@ -87,6 +91,44 @@ function makeSidebar(overrides?: Partial<GDriveSidebarState>): GDriveSidebarStat
     ...overrides,
   };
 }
+
+test("Notion and Docs distinguish section H1s across reader chunks, uploaded Markdown keeps its styling", async () => {
+  const win = new Window();
+  try {
+    const { document } = win;
+    const style = document.createElement("style");
+    style.textContent = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
+    document.head.append(style);
+    document.documentElement.style.setProperty("--border-subtle", "#ccc");
+    document.documentElement.style.setProperty("--prose-rem", "14px");
+    const noop = () => {};
+    const props = { onNotify: noop, onOpenExternalURL: noop };
+    const drive = (kind: "doc" | "file") => {
+      const sidebar = makeSidebar();
+      sidebar.nodes[DOC_ID]!.kind = kind;
+      return <GDriveFileView {...props} fileId={DOC_ID} sidebar={sidebar} onOpenFile={noop} />;
+    };
+    const notion = <NotionPageView {...props} pageId="page" sidebar={null} onOpenPage={noop} />;
+    const uploaded = drive("file");
+    for (const view of [notion, drive("doc"), uploaded]) {
+      document.body.innerHTML = renderToStaticMarkup(view);
+      const pane = document.querySelector(".notion-view-body")!;
+      pane.innerHTML = '<article class="markdown-prose"><div><h1 id="h-0">Title</h1></div><div><h1 id="h-1">Section</h1></div></article>';
+      const title = win.getComputedStyle(document.getElementById("h-0")!);
+      const section = win.getComputedStyle(document.getElementById("h-1")!);
+      expect(title.borderBottomWidth).toBe("1px");
+      if (view === uploaded) {
+        expect(section.fontSize).toBe(title.fontSize);
+        expect(section.borderBottomWidth).toBe("1px");
+      } else {
+        expect(section.fontSize).not.toBe(title.fontSize);
+        expect(section.borderBottomWidth).toBe("0px");
+      }
+    }
+  } finally {
+    await win.happyDOM.close();
+  }
+});
 
 describe("gdriveTree", () => {
   test("expandability and click actions distinguish folders from files", () => {

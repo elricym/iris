@@ -2646,16 +2646,16 @@ button.status-item:is(:hover, :focus-visible):not(:disabled) { background: var(-
   margin: calc(2 * var(--prose-rem)) 0 calc(0.75 * var(--prose-rem));
 }
 
-/* Docs often exports every section as a bold H1. The reader's heading
+/* Notion and Google Docs often export sections as H1s. The reader's heading
    counter spans all lazy chunks, so only the document title gets a rule. */
-[data-drive-kind="doc"] .markdown-prose h1:not([id="h-0"]) {
+[data-source-document] .markdown-prose h1:not([id="h-0"]) {
   font-size: calc(1.58 * var(--prose-rem));
   margin: calc(2 * var(--prose-rem)) 0 calc(0.75 * var(--prose-rem));
   padding-bottom: 0;
   border-bottom: 0;
 }
 
-[data-drive-kind="doc"] .markdown-prose :is(h1, h2, h3, h4) > strong:only-child {
+[data-source-document] .markdown-prose :is(h1, h2, h3, h4) > strong:only-child {
   font-weight: inherit;
 }
 

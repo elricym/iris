@@ -623,6 +623,10 @@ func TestPageMarkdown(t *testing.T) {
 	cases := [][3]string{
 		{"Title", "Body", "# Title\n\nBody\n"},
 		{"Title", "# Title\n\nBody", "# Title\n\nBody\n"},
+		{"Title", "# **Title**\n\nBody", "# **Title**\n\nBody\n"},
+		{"Title", "# __Title__\n\nBody", "# __Title__\n\nBody\n"},
+		{"Title", "# **Overview**", "# Title\n\n# **Overview**\n"},
+		{"Title", "## Title", "# Title\n\n## Title\n"},
 		{"Title", "", "# Title\n"},
 		{"", "Body", "Body\n"},
 	}

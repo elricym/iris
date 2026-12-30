@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"iris/internal/datasource"
@@ -190,7 +191,7 @@ func (c *diskCache) pagePath(scope, id string) (string, error) {
 	return filepath.Join(dir, "pages", id+".md"), nil
 }
 
-func (c *diskCache) readPage(scope, id string) (string, string, error) {
+func (c *diskCache) readPage(scope, id, title string) (string, string, error) {
 	path, err := c.pagePath(scope, id)
 	if err != nil {
 		return "", "", err
@@ -199,7 +200,14 @@ func (c *diskCache) readPage(scope, id string) (string, string, error) {
 	if err != nil {
 		return "", path, err
 	}
-	return string(data), path, nil
+	// Older versions added a plain title before a matching bold H1. Drop
+	// just that prefix for both search and preview, without rewriting disk.
+	md := string(data)
+	title = pageTitleLine(title)
+	if body, ok := strings.CutPrefix(md, "# "+title+"\n\n"); ok && title != "" && startsWithBoldTitle(body, title) {
+		md = body
+	}
+	return md, path, nil
 }
 
 // writePage stores a page, skipping the write when nothing changed.
