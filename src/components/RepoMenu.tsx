@@ -1,6 +1,6 @@
 import { tr } from "../i18n";
 import React, { useEffect, useRef, useState } from "react";
-import { BookOpen, ChevronsUpDown, Folder, FolderOpen, LogOut } from "lucide-react";
+import { ChevronsUpDown, Folder, FolderOpen, LogOut, RefreshCw } from "lucide-react";
 import type { RecentRepo, RepoInfo } from "../mygo";
 
 interface RepoMenuProps {
@@ -17,7 +17,7 @@ const MAX_RECENT = 5;
 
 /**
  * Single entry point for everything library-related: shows the current library
- * (name + branch) and folds "switch / open folder / reveal / close" into one menu,
+ * (the branch is in the status bar) and folds "switch / open folder / reveal / close" into one menu,
  * replacing the old split between a title switcher and a footer "切换库" button.
  */
 export function RepoMenu({
@@ -35,7 +35,6 @@ export function RepoMenu({
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const others = recentRepos.filter((r) => r.path !== repo.path).slice(0, MAX_RECENT);
-  const subtitle = repo.isGitRepo ? repo.defaultBranch || tr("Git 仓库") : tr("本地文件夹");
 
   useEffect(() => {
     if (!open) return;
@@ -91,14 +90,12 @@ export function RepoMenu({
         aria-expanded={open}
         title={repo.path}
       >
-        <span className="repo-switcher-icon" aria-hidden="true">
-          <BookOpen size={14} />
-        </span>
-        <span className="repo-switcher-text">
-          <span className="repo-name">{repo.name}</span>
-          <span className={`repo-sub ${repo.isGitRepo ? "is-branch" : ""}`}>{subtitle}</span>
-        </span>
-        <ChevronsUpDown size={13} className="repo-switcher-chevron" aria-hidden="true" />
+        <span className="repo-name">{repo.name}</span>
+        {busy ? (
+          <RefreshCw size={13} className="icon-spin" role="status" aria-label={tr("正在打开知识库")} />
+        ) : (
+          <ChevronsUpDown size={13} className="repo-switcher-chevron" aria-hidden="true" />
+        )}
       </button>
 
       {open ? (

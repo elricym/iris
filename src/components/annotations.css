@@ -11,7 +11,7 @@
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
   box-shadow: 0 4px 18px rgb(23 13 42 / 14%);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .selection-box button,
 .annotation-panel button:not(.btn) {
@@ -159,7 +159,7 @@
   min-height: 0;
   overflow-y: auto;
   padding: 12px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--text-secondary);
 }
 .note-filters,
@@ -170,7 +170,7 @@
 .annotation-panel p,
 .note-row small {
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .note-row {
   padding: 9px 0;

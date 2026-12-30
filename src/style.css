@@ -41,7 +41,6 @@
   --syn-func-light: #6941b8;
   --syn-prop-light: #8f3d7a;
   --scrollbar-thumb-light: #9384b0;
-  --scrollbar-track-light: transparent;
   --diff-add-bg-light: rgba(37, 115, 89, 0.09);
   --diff-add-emph-light: rgba(37, 115, 89, 0.24);
   --diff-del-bg-light: rgba(190, 59, 82, 0.09);
@@ -92,7 +91,6 @@
   --syn-func-dark: #d9b8ff;
   --syn-prop-dark: #f09bc6;
   --scrollbar-thumb-dark: #665d7d;
-  --scrollbar-track-dark: transparent;
   --diff-add-bg-dark: rgba(94, 196, 158, 0.12);
   --diff-add-emph-dark: rgba(94, 196, 158, 0.3);
   --diff-del-bg-dark: rgba(239, 118, 138, 0.12);
@@ -140,7 +138,6 @@
   --syn-func: var(--syn-func-light);
   --syn-prop: var(--syn-prop-light);
   --scrollbar-thumb: var(--scrollbar-thumb-light);
-  --scrollbar-track: var(--scrollbar-track-light);
   --diff-add-bg: var(--diff-add-bg-light);
   --diff-add-emph: var(--diff-add-emph-light);
   --diff-del-bg: var(--diff-del-bg-light);
@@ -189,7 +186,6 @@
     --syn-func: var(--syn-func-dark);
     --syn-prop: var(--syn-prop-dark);
     --scrollbar-thumb: var(--scrollbar-thumb-dark);
-    --scrollbar-track: var(--scrollbar-track-dark);
     --diff-add-bg: var(--diff-add-bg-dark);
     --diff-add-emph: var(--diff-add-emph-dark);
     --diff-del-bg: var(--diff-del-bg-dark);
@@ -239,7 +235,6 @@
     --syn-func: light-dark(var(--syn-func-light), var(--syn-func-dark));
     --syn-prop: light-dark(var(--syn-prop-light), var(--syn-prop-dark));
     --scrollbar-thumb: light-dark(var(--scrollbar-thumb-light), var(--scrollbar-thumb-dark));
-    --scrollbar-track: light-dark(var(--scrollbar-track-light), var(--scrollbar-track-dark));
     --diff-add-bg: light-dark(var(--diff-add-bg-light), var(--diff-add-bg-dark));
     --diff-add-emph: light-dark(var(--diff-add-emph-light), var(--diff-add-emph-dark));
     --diff-del-bg: light-dark(var(--diff-del-bg-light), var(--diff-del-bg-dark));
@@ -254,10 +249,23 @@
 
   /* Text sizes from 显示设置, set by src/lib/typography.ts. --prose-rem is the
      unit for everything that grows with body text: 14px at the default size. */
-  --prose-size: 15.5px;
+  --prose-size: 14.5px;
   --prose-scale: 1;
-  --prose-rem: calc(14px * var(--prose-scale));
-  --code-size: 13px;
+  --prose-rem: calc(13.1px * var(--prose-scale));
+  --code-size: 12px;
+
+  /* Interface text. Everything outside documents uses one of these: names,
+     buttons and sentences are sm; counts, times and paths are xs; 2xs is only
+     for badges. Dialog and page titles are md and up. */
+  --text-2xs: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-lg: 14px;
+
+  /* The window's top row (its buttons are placed to match in main.go), and one row of any list. */
+  --bar-height: 36px;
+  --row-height: 24px;
 
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -325,7 +333,6 @@
   --syn-func: light-dark(#4c4c4c, #dedede);
   --syn-prop: light-dark(#6a485c, #d1a9bd);
   --scrollbar-thumb: light-dark(#a2a2a2, #606060);
-  --scrollbar-track: transparent;
   --diff-add-bg: light-dark(rgba(53, 102, 90, 0.08), rgba(130, 194, 172, 0.11));
   --diff-add-emph: light-dark(rgba(53, 102, 90, 0.22), rgba(130, 194, 172, 0.26));
   --diff-del-bg: light-dark(rgba(139, 63, 76, 0.08), rgba(224, 154, 165, 0.11));
@@ -359,7 +366,7 @@ html, body, #root {
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
@@ -472,40 +479,6 @@ a:focus-visible,
   }
 }
 
-@keyframes fr-indeterminate {
-  0% {
-    transform: translateX(-100%) scaleX(0.35);
-  }
-  50% {
-    transform: translateX(40%) scaleX(0.6);
-  }
-  100% {
-    transform: translateX(220%) scaleX(0.35);
-  }
-}
-
-.top-loading-bar {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: var(--accent-soft);
-  overflow: hidden;
-  z-index: 60;
-  pointer-events: none;
-}
-
-.top-loading-bar::after {
-  content: "";
-  display: block;
-  width: 45%;
-  height: 100%;
-  background: var(--accent);
-  border-radius: 99px;
-  animation: fr-indeterminate 1.1s ease-in-out infinite;
-}
-
 .icon-spin {
   animation: fr-spin 880ms linear infinite;
 }
@@ -533,27 +506,31 @@ a:focus-visible,
   animation: fr-heading-flash 700ms ease-out;
 }
 
-/* Custom scrollbars per modern-web-guidance */
-.scroller {
-  scrollbar-width: thin;
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+/*
+ * Scroll bars are invisible at rest. `src/lib/scrollbars.ts` sets data-scroll while an
+ * element scrolls: the bar appears at once and fades after it. The colour is a registered
+ * property so that it can fade, and set on every element since scrollbar-color inherits
+ * and a scrolling document must not light up the code blocks in it.
+ */
+@property --scroll-thumb {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
 }
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+[data-scroll] { transition: --scroll-thumb 320ms ease-out; }
+[data-scroll="on"] { --scroll-thumb: var(--scrollbar-thumb); transition-duration: 0s; }
 
+/* WebKit before scrollbar-color: the same, without the fade. */
 @supports not (scrollbar-color: auto) {
-  .scroller {
-    scrollbar-width: auto;
-  }
-  .scroller::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-  .scroller::-webkit-scrollbar-thumb {
-    background: var(--scrollbar-thumb);
-    border-radius: 99px;
-  }
-  .scroller::-webkit-scrollbar-track {
-    background: var(--scrollbar-track);
-  }
+  * { scrollbar-width: auto; }
+  .scroller::-webkit-scrollbar { width: 8px; height: 8px; }
+  .scroller::-webkit-scrollbar-track { background: transparent; }
+  .scroller::-webkit-scrollbar-thumb { background: transparent; border-radius: 99px; }
+  .scroller[data-scroll="on"]::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); }
 }
 
 /* Native <dialog> top-layer entry & exit animation per modern-web-guidance */
@@ -650,7 +627,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .dialog-title {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--text-lg);
   font-weight: 600;
   letter-spacing: -0.015em;
   display: flex;
@@ -660,7 +637,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .dialog-subtitle {
   margin-top: 3px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-muted);
 }
 
@@ -686,10 +663,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 /* App Shell Layout with smooth sidebar transition & drag resize */
 .app-shell {
-  --sidebar-width: 276px;
+  --status-bar-height: 24px;
+  --sidebar-width: 248px;
   --sidebar-effective-width: clamp(200px, var(--sidebar-width), min(520px, 45vw));
   display: grid;
   grid-template-columns: var(--sidebar-effective-width) 1fr;
+  grid-template-rows: minmax(0, 1fr) var(--status-bar-height);
   height: 100%;
   width: 100%;
   transition: grid-template-columns 220ms var(--ease-out);
@@ -786,34 +765,33 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .sidebar-titlebar {
-  height: 44px;
+  position: relative;
+  height: var(--bar-height);
   padding: 0 10px 0 max(82px, var(--mygo-titlebar-left, 82px));
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  justify-content: flex-end;
   flex-shrink: 0;
 }
 
 .sidebar-top {
-  padding: 2px 12px 10px;
+  padding: 0 8px 8px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
 
 /* Library switcher: one entry point for switch / open / reveal / close */
-.repo-menu-root {
-  position: relative;
-}
+.repo-menu-root { position: relative; min-width: 0; }
 
 .repo-switcher {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 4px;
   width: 100%;
-  padding: 5px 8px 5px 5px;
+  height: 26px;
+  padding: 0 8px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
@@ -839,44 +817,14 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   opacity: 0.7;
 }
 
-.repo-switcher-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  flex-shrink: 0;
-}
-
-.repo-switcher-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
-  line-height: 1.25;
-}
-
 .repo-name {
-  font-size: 13.5px;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-md);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.repo-sub {
-  font-size: 11px;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.repo-sub.is-branch {
-  font-family: var(--font-mono);
 }
 
 .repo-switcher-chevron {
@@ -892,15 +840,14 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .tree-context-menu.repo-menu {
   position: absolute;
-  top: calc(100% + 4px);
+  top: calc(100% + 2px);
   left: 0;
   right: 0;
-  min-width: 200px;
 }
 
 .repo-menu-label {
   padding: 4px 9px 2px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 500;
   color: var(--text-muted);
 }
@@ -929,7 +876,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .repo-menu-item-path {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
 }
 
@@ -938,18 +885,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: color-mix(in srgb, var(--accent) 70%, var(--text-muted));
 }
 
-.sidebar-actions {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-
 .sidebar-search-row { display: flex; align-items: stretch; gap: 6px; }
 .sidebar-search-row .search-trigger { flex: 1; min-width: 0; }
 .search-trigger-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .sidebar-search-row .sidebar-inbox-btn {
   flex-shrink: 0;
-  width: 32px;
+  width: 28px;
   height: auto;
   border: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
@@ -961,12 +902,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  padding: 6px 10px;
+  padding: 3px 8px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   cursor: pointer;
   transition: border-color 120ms ease, color 120ms ease;
 }
@@ -978,7 +919,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .kbd-hint {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--bg-sidebar);
@@ -990,10 +931,10 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px 8px 16px;
+  padding: 6px 6px 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
 }
 
 .nav-section {
@@ -1007,14 +948,14 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   justify-content: space-between;
   padding: 2px 8px 4px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--text-muted);
   letter-spacing: 0.02em;
 }
 
 /*
- * One grid for everything that scrolls in the sidebar: 28px rows, chevrons at
+ * One grid for everything that scrolls in the sidebar: 24px rows, chevrons at
  * 8px, icons and section titles at 26px, and 14px more per level (--depth, see
  * rowDepth). Paddings are 1px short of it for the transparent focus border.
  */
@@ -1024,11 +965,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
-  height: 28px;
+  height: var(--row-height);
   padding-right: 4px;
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-xs);
   transition: background-color 120ms ease, color 120ms ease;
 }
 .side-section-header.is-active { background: var(--bg-active); color: var(--text-primary); }
@@ -1057,11 +998,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .side-section-header button { cursor: pointer; }
 .side-section-header > button:hover { color: var(--text-primary); }
 .side-section-detail { font-weight: 400; color: var(--text-muted); }
-.side-section-count { flex-shrink: 0; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.side-section-count { flex-shrink: 0; font-size: var(--text-xs); font-weight: 400; font-variant-numeric: tabular-nums; color: var(--text-muted); }
 .side-section-header > :is(.side-section-count, .source-status) { margin-right: 4px; }
 .side-section-actions { display: flex; flex-shrink: 0; gap: 2px; }
 .side-section-actions .icon-btn,
-.bookmark-row .icon-btn { flex-shrink: 0; width: 22px; height: 22px; border-radius: var(--radius-sm); }
+.bookmark-row .icon-btn { flex-shrink: 0; width: 20px; height: 20px; border-radius: var(--radius-sm); }
 .side-section-actions .icon-btn:disabled { opacity: 0.4; pointer-events: none; }
 /* Actions take no room until they show, so counts and marks line up at the right edge. */
 .side-section-header,
@@ -1074,12 +1015,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .side-section-body { display: flex; flex-direction: column; min-width: 0; }
 .side-section-empty {
   padding: 5px 8px 5px calc(26px + var(--depth) * 14px);
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 1.5;
   color: var(--text-muted);
 }
 
-.sidebar-scroll :is(.nav-item, .tree-row, .tree-inline-row, .notion-row) { gap: 6px; height: 28px; padding-block: 0; }
+.sidebar-scroll :is(.nav-item, .tree-row, .tree-inline-row, .notion-row) { gap: 6px; height: var(--row-height); padding-block: 0; }
 .sidebar-scroll :is(.nav-item, .tree-row, .notion-row-main) > svg:not(.tree-chevron, .notion-row-bookmark) { flex-shrink: 0; width: 14px; height: 14px; }
 .side-section .nav-item,
 .sidebar-scroll .tree-file-row { padding-left: calc(25px + var(--depth) * 14px); }
@@ -1095,14 +1036,14 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
-  height: 28px;
+  height: var(--row-height);
   padding: 0 7px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-sm);
   text-align: left;
   cursor: pointer;
   transition: color 120ms ease;
@@ -1132,7 +1073,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .bookmark-menu { max-width: 280px; max-height: min(360px, calc(100vh - 16px)); overflow-y: auto; }
 .bookmark-menu .tree-context-item { flex-shrink: 0; }
 .bookmark-menu svg { flex-shrink: 0; }
-.bookmark-row small { margin-left: 6px; font-size: 11.5px; color: var(--text-muted); }
+.bookmark-row small { margin-left: 6px; font-size: var(--text-xs); color: var(--text-muted); }
 
 .bookmark-toggle.is-active:is(:hover, :focus-visible) > svg:first-child,
 .bookmark-toggle.is-active:not(:hover, :focus-visible) > svg:last-child { display: none; }
@@ -1147,7 +1088,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--text-sm);
   cursor: pointer;
   text-align: left;
   min-width: 0;
@@ -1179,19 +1120,18 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   flex-shrink: 0;
 }
 
-.status-dot.main { background: var(--success); }
 .status-dot.plain { background: var(--text-muted); }
-.status-dot.draft { background: var(--accent); }
-.status-dot.submitted { background: var(--warning); }
-.status-dot.merged { background: var(--success); }
-.status-dot.external { background: var(--agent); }
+.status-dot.tone-accent { background: var(--accent); }
+.status-dot.tone-warning { background: var(--warning); }
+.status-dot.tone-success { background: var(--success); }
+.status-dot.tone-agent { background: var(--agent); }
 .status-dot.is-pulsing {
   animation: fr-pulse 1.6s ease-in-out infinite;
 }
 
 .count-pill {
   /* Holds Chinese labels (只读 / 可清理 / AI 中), so never below 12px */
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   padding: 1px 6px;
   border-radius: 99px;
@@ -1239,7 +1179,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--text-sm);
   cursor: pointer;
   text-align: left;
   transition: background-color 120ms ease, color 120ms ease;
@@ -1299,7 +1239,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.3;
   outline: none;
 }
@@ -1315,10 +1255,34 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border: 1px solid var(--danger);
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.4;
   word-break: break-word;
 }
+
+/* Labels for icon-only controls (src/components/Tooltip.tsx) */
+.app-tooltip {
+  position: fixed;
+  inset: auto;
+  z-index: 200;
+  width: max-content;
+  max-width: 280px;
+  margin: 0;
+  padding: 3px 7px;
+  overflow: visible;
+  border: none;
+  border-radius: 5px;
+  background: var(--text-primary);
+  color: var(--bg-canvas);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 60ms ease;
+}
+.app-tooltip[data-open] { opacity: 1; transition-duration: 140ms; }
 
 /* VS Code-style Explorer Context Menu */
 .tree-context-menu {
@@ -1341,13 +1305,13 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 5px 8px;
+  padding: 3px 8px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   text-align: left;
   cursor: pointer;
   transition: background-color 90ms ease, color 90ms ease;
@@ -1359,6 +1323,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--accent);
   outline: none;
 }
+
+.menu-shortcut { margin-left: auto; padding-left: 16px; font-size: var(--text-xs); color: var(--text-muted); }
+
+.tree-context-item.is-current { background: var(--bg-active); }
+.tree-context-item.is-current:is(:hover, :focus-visible) { background: var(--accent-soft); }
 
 .tree-context-item:disabled {
   color: var(--text-muted);
@@ -1403,70 +1372,74 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   flex-shrink: 0;
 }
 
-.sidebar-footer {
-  min-height: 36px;
-  padding: 4px 8px;
-  border-top: 1px solid var(--border-subtle);
+/* Bottom bar: where you are and what is going on */
+.status-bar {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
-/* Single sync control: status readout + click to sync */
-.sync-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+  gap: 2px;
   min-width: 0;
-  flex: 1 1 auto;
-  height: 26px;
-  padding: 0 7px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-muted);
-  font-family: var(--font-sans);
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-
-.sync-status > svg:first-child {
-  flex-shrink: 0;
-}
-
-.sync-status-label {
-  min-width: 0;
+  padding: 0 8px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.sync-status-action {
-  flex-shrink: 0;
-  margin-left: auto;
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-
-.sync-status:hover:not(:disabled) {
-  background: var(--bg-hover);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
   color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
-.sync-status:hover:not(:disabled) .sync-status-action,
-.sync-status:focus-visible .sync-status-action {
-  opacity: 1;
+.status-item {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
 }
-
-.sync-status:disabled {
-  cursor: progress;
+.status-item > svg { flex-shrink: 0; width: 13px; height: 13px; }
+button.status-item { cursor: pointer; transition: background-color 120ms ease, color 120ms ease; }
+button.status-item:disabled { cursor: progress; }
+button.status-item:is(:hover, :focus-visible):not(:disabled) { background: var(--bg-active); color: var(--text-primary); }
+/* The draft's name is the one item that gives way in a narrow window. */
+.status-context { flex-shrink: 1; min-width: 48px; max-width: 360px; }
+.status-context > .status-label { overflow: hidden; text-overflow: ellipsis; }
+.status-context.is-main > svg { color: var(--success); }
+.status-context.is-draft > svg { color: var(--accent); }
+.status-context.is-external > svg { color: var(--agent); }
+.status-spacer { flex: 1; }
+.status-selection { color: var(--accent-ink); }
+.status-save { color: var(--text-muted); }
+/* Labels that change on their own fade into each other (FadeText.tsx). */
+.status-save, .status-stats { display: inline-flex; flex-shrink: 0; }
+.fade-text {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  justify-content: flex-end;
+  height: 20px;
+  overflow: hidden;
+  isolation: isolate;
 }
+.fade-text-layer {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  padding: 0 7px;
+  white-space: nowrap;
+  mix-blend-mode: plus-lighter;
+}
+.fade-text-layer:empty { padding: 0; }
+.fade-text-layer.is-leaving { position: absolute; inset-block: 0; right: 0; pointer-events: none; }
+.status-bar .pulse-dot { width: 6px; height: 6px; }
+.status-bar .update-btn { height: 18px; padding: 0 8px; font-size: var(--text-xs); }
 
 .sync-status.tone-ok > svg:first-child {
   color: var(--success);
@@ -1484,7 +1457,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--danger);
 }
 
-.sync-status.tone-danger:hover:not(:disabled) {
+.status-item.sync-status.tone-danger:hover:not(:disabled) {
   background: var(--danger-soft);
   color: var(--danger);
 }
@@ -1536,8 +1509,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .topbar {
-  height: 44px;
-  padding: 0 16px;
+  height: var(--bar-height);
+  padding: 0 10px 0 16px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
@@ -1559,7 +1532,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .breadcrumb {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1568,29 +1541,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .breadcrumb-folder {
   margin-left: 8px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
 }
-
-.draft-breadcrumb {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 6px;
-  margin-left: -6px;
-  max-width: 100%;
-  background: transparent;
-  border: none;
-  border-radius: var(--radius-sm);
-  color: inherit;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.draft-breadcrumb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.draft-breadcrumb svg { flex-shrink: 0; }
-.draft-breadcrumb:hover, .draft-breadcrumb:focus-visible { background: var(--bg-active); }
 
 .breadcrumb strong {
   color: var(--text-primary);
@@ -1600,7 +1553,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .topbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
@@ -1622,22 +1575,11 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .context-banner {
   padding: 7px 16px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   border-bottom: 1px solid var(--border-subtle);
-}
-
-.context-banner.task {
-  background: var(--accent-soft);
-  color: var(--text-primary);
-}
-
-.context-banner.external {
-  background: var(--agent-soft);
-  color: var(--text-primary);
 }
 
 .context-banner.main-warn {
@@ -1646,29 +1588,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border-bottom-color: color-mix(in srgb, var(--warning) 28%, var(--border-subtle));
 }
 
-.context-banner.main-summary {
-  color: var(--text-secondary);
-  background: var(--bg-canvas);
-}
-
-.branch-name {
-  max-width: min(18vw, 220px);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-family: var(--font-mono);
-}
-
-.save-label {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
 @media (max-width: 940px) {
   .topbar-right { gap: 4px; }
   .topbar-right .btn { padding-inline: 8px; }
-  .context-banner { padding-inline: 10px; gap: 6px; }
-  .context-banner-info { column-gap: 6px; row-gap: 2px; }
 }
 
 .main-ai-checkbox {
@@ -1678,7 +1600,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid color-mix(in srgb, var(--border-subtle) 85%, transparent);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.45;
   color: var(--text-primary);
   cursor: pointer;
@@ -1692,17 +1614,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   flex-shrink: 0;
 }
 
-.context-banner-info {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
 .context-branch {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   padding: 2px 6px;
   border-radius: 4px;
   background: var(--bg-canvas);
@@ -1710,25 +1624,21 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border: 1px solid var(--border-subtle);
 }
 
-.context-banner-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
 /* Buttons */
+.topbar .btn { padding-block: 2px; }
+
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 6px 12px;
+  padding: 3px 10px;
+  line-height: 18px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -1791,8 +1701,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .btn-sm {
-  padding: 4px 9px;
-  font-size: 12px;
+  padding: 2px 8px;
+  font-size: var(--text-sm);
 }
 
 /* Auto-update pill button (restrained secondary accent, never competes with solid btn-primary) */
@@ -1800,7 +1710,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   position: relative;
   overflow: hidden;
   padding: 5px 10px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   gap: 5px;
 }
 
@@ -1869,7 +1779,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   height: 24px;
   padding: 0 9px;
   border-radius: 99px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   gap: 4px;
   flex-shrink: 0;
 }
@@ -1898,8 +1808,8 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
@@ -1919,31 +1829,28 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   color: var(--text-primary);
 }
 
+.icon-btn:disabled { opacity: 0.48; cursor: not-allowed; }
+
 .icon-btn.is-active {
   background: var(--accent-soft);
   color: var(--accent);
 }
 
+.icon-btn.is-primary { background: var(--accent); color: var(--accent-text); }
+.icon-btn.is-primary:hover:not(:disabled) { background: var(--accent-hover); }
+.icon-btn.is-danger { color: var(--danger); }
+.icon-btn.is-danger:hover:not(:disabled) { background: var(--danger-soft); }
+
 .mode-badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 500;
   padding: 2px 8px;
   border-radius: 99px;
   flex-shrink: 0;
   transition: background-color 180ms ease, color 180ms ease;
-}
-
-.mode-badge.main {
-  background: var(--success-soft);
-  color: var(--success);
-}
-
-.mode-badge.plain {
-  background: var(--bg-hover);
-  color: var(--text-secondary);
 }
 
 .sidebar-init-card {
@@ -1959,19 +1866,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .sidebar-init-card p {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.45;
   color: var(--text-secondary);
-}
-
-.mode-badge.task {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.mode-badge.external {
-  background: var(--agent-soft);
-  color: var(--agent);
 }
 
 /* Editor / Reader Body + Smooth Non-Blocking Right Side Panel */
@@ -2069,7 +1966,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .right-panel-header {
   container: rp-header / inline-size;
-  height: 44px;
+  height: var(--bar-height);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2099,7 +1996,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -2143,7 +2040,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .right-panel-body {
   flex: 1;
   overflow-y: auto;
-  padding: 14px 14px 24px;
+  padding: 12px 12px 20px;
 }
 
 .rp-section {
@@ -2161,26 +2058,16 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .rp-label {
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--text-secondary);
 }
 
 .rp-label-hint {
   margin-left: 6px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 400;
   color: var(--text-muted);
-}
-
-.rp-meta {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 170px;
 }
 
 .runner-pills {
@@ -2198,7 +2085,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border: 1px solid var(--border-strong);
   background: var(--bg-canvas);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 500;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
@@ -2220,40 +2107,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   cursor: not-allowed;
 }
 
-.quick-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.quick-chip {
-  padding: 4px 9px;
-  border-radius: 99px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
-  font-size: 12px;
-  cursor: pointer;
-  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
-}
-
-.quick-chip:hover:not(:disabled) {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.quick-chip:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.rp-file-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
 .rp-next-actions {
   display: flex;
   gap: 8px;
@@ -2270,7 +2123,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .rp-details {
   margin-bottom: 12px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--text-secondary);
 }
 
@@ -2287,13 +2140,13 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .rp-empty {
   padding: 6px 2px;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .rp-empty-hint {
   margin: 0;
   padding: 2px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.55;
   color: var(--text-muted);
 }
@@ -2332,7 +2185,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   gap: 6px;
   min-height: 26px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-muted);
 }
 
@@ -2360,7 +2213,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   margin: 2px 0 8px;
   padding: 2px 0 2px 9px;
   border-left: 2px solid var(--border-strong);
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2386,7 +2239,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .hist-subject {
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.45;
   color: var(--text-primary);
   overflow-wrap: anywhere;
@@ -2407,13 +2260,13 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   flex-wrap: wrap;
   align-items: center;
   gap: 2px 8px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
 }
 
 .hist-meta code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 
 .hist-author {
@@ -2424,7 +2277,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .hist-row-note {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   overflow-wrap: anywhere;
 }
@@ -2434,7 +2287,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border-radius: 4px;
   background: var(--bg-active);
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--text-xs);
 }
 
 .hist-badge.is-unshared {
@@ -2444,7 +2297,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .hist-note {
   padding: 8px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.55;
   color: var(--text-muted);
 }
@@ -2473,14 +2326,14 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .hist-title {
   margin: 0 0 6px;
-  font-size: 14px;
+  font-size: var(--text-md);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
 .hist-body {
   margin: 0 0 8px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.55;
   color: var(--text-secondary);
   white-space: pre-wrap;
@@ -2494,7 +2347,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .hist-files-head {
   margin: 14px 0 4px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--text-secondary);
 }
@@ -2508,7 +2361,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-secondary);
   text-align: left;
   cursor: pointer;
@@ -2532,7 +2385,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .hist-file-dir {
   flex: 1 1 0;
   min-width: 0;
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2547,7 +2400,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--console-bg);
   overflow: hidden;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.55;
 }
 
@@ -2585,7 +2438,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: var(--text-sm);
   outline: none;
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
@@ -2635,7 +2488,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   text-align: left;
   padding: 4px 7px;
   border-radius: 5px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--text-secondary);
   cursor: pointer;
   overflow: hidden;
@@ -2650,7 +2503,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .outline-item.is-code-symbol {
   padding-top: 4px;
   padding-bottom: 4px;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .outline-item.is-active {
@@ -2669,7 +2522,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--code-bg);
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   line-height: 1;
   flex-shrink: 0;
@@ -2720,12 +2573,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .outline-item.is-code-symbol .outline-item-label {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 
 .outline-item-detail {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   color: var(--text-muted);
   flex-shrink: 0;
   max-width: 72px;
@@ -2736,7 +2589,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .outline-item-line {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
   flex-shrink: 0;
@@ -2750,7 +2603,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .document-scroll {
   overflow-y: auto;
-  padding: 36px 40px 80px;
+  padding: 24px 32px 64px;
   height: 100%;
 }
 
@@ -2893,7 +2746,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--code-bg);
   color: var(--text-primary);
   border: 1px solid var(--border-subtle);
-  font-size: 13px;
+  font-size: var(--text-sm);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
@@ -2903,7 +2756,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .cb-root[data-size="sm"] {
   border-radius: var(--radius-sm);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .cb-root[data-variant="destructive"] {
@@ -2944,14 +2797,14 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 7px;
   min-width: 0;
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   line-height: 1.3;
   color: var(--text-primary);
 }
 
 .cb-root[data-size="sm"] .cb-title {
-  font-size: 12px;
+  font-size: var(--text-sm);
   gap: 6px;
 }
 
@@ -2978,7 +2831,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .cb-lang-badge {
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 500;
   padding: 1px 6px;
   border-radius: 99px;
@@ -3016,15 +2869,15 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   inset-inline-end: 6px;
 }
 
-/* Hide floating actions only on hover-capable devices; always reveal on hover, focus-within, or active feedback */
+/* Hide actions only on hover-capable devices; always reveal on hover, focus-within, or active feedback */
 @media (hover: hover) and (pointer: fine) {
-  .cb-root > .cb-actions {
+  .cb-root .cb-actions {
     opacity: 0;
   }
 
-  .cb-root:hover > .cb-actions,
-  .cb-root:focus-within > .cb-actions,
-  .cb-root > .cb-actions:has([data-copied], [data-failed]) {
+  .cb-root:hover .cb-actions,
+  .cb-root:focus-within .cb-actions,
+  .cb-root .cb-actions:has([data-copied], [data-failed]) {
     opacity: 1;
   }
 }
@@ -3033,9 +2886,9 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-inline-size: 26px;
-  min-block-size: 26px;
-  padding: 3px;
+  min-inline-size: 22px;
+  min-block-size: 22px;
+  padding: 2px;
   border-radius: 5px;
   border: 1px solid transparent;
   background: transparent;
@@ -3084,7 +2937,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .cb-root[data-size="sm"] .cb-content {
   padding: 10px 16px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.55;
 }
 
@@ -3150,12 +3003,12 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 10px;
   flex-wrap: wrap;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .diff-compact-hint {
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 /* Two-pane layout: fixed file navigator on the left, diff on the right; each scrolls independently */
@@ -3185,7 +3038,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 8px;
   padding: 9px 12px;
   border-bottom: 1px solid var(--border-subtle);
-  font-size: 12px;
+  font-size: var(--text-xs);
   flex-shrink: 0;
 }
 
@@ -3199,7 +3052,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border-radius: 999px;
   background: var(--bg-hover);
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   line-height: 18px;
 }
@@ -3227,7 +3080,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   gap: 5px;
   padding: 4px 8px 2px;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
   min-width: 0;
 }
 
@@ -3254,7 +3107,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   text-align: left;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease;
@@ -3302,7 +3155,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 .diff-nav-stat .diff-stat {
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 500;
 }
 
@@ -3316,7 +3169,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .diff-file-select:focus {
@@ -3337,7 +3190,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .diff-toolbar-dir {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3355,7 +3208,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .diff-pager-pos {
   min-width: 44px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -3374,7 +3227,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   padding-inline: 3px;
   border-radius: 4px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   line-height: 1;
   flex-shrink: 0;
@@ -3440,7 +3293,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .diff-toolbar-title {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--text-primary);
   overflow: hidden;
@@ -3477,7 +3330,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: transparent;
   color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 500;
   line-height: 1.2;
   cursor: pointer;
@@ -3508,7 +3361,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .diff-stat {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
@@ -3529,7 +3382,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   overflow-x: hidden;
   outline: none;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.6;
   --diff-line-h: 22px;
 }
@@ -3543,7 +3396,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: var(--bg-sidebar);
   border-bottom: 1px solid var(--border-subtle);
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .diff-col-header {
@@ -3566,7 +3419,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .diff-col-branch {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3600,7 +3453,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   align-items: center;
   padding: 1px 6px;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 600;
   flex-shrink: 0;
 }
@@ -3627,7 +3480,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 
 .diff-file-path {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--text-primary);
   overflow: hidden;
@@ -3648,7 +3501,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 
 .diff-hunk-loc {
@@ -3668,7 +3521,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .diff-hunk-raw {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   flex-shrink: 0;
 }
@@ -3758,7 +3611,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   text-align: right;
   color: var(--text-muted);
   opacity: 0.68;
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   user-select: none;
   -webkit-user-select: none;
@@ -3844,7 +3697,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   padding: 28px 18px;
   text-align: center;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--text-muted);
 }
 
@@ -3890,10 +3743,6 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 }
 
 @container diff-viewer (max-width: 480px) {
-  .diff-mode-label {
-    display: none;
-  }
-
   .diff-toolbar-left .diff-stat-group,
   .diff-toolbar-dir,
   .diff-pager-pos {
@@ -4076,7 +3925,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 500;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
@@ -4181,7 +4030,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   display: block;
   padding-bottom: 1.1rem;
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.5;
   color: var(--text-muted);
 }
@@ -4240,7 +4089,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   padding: 0 5px;
   border-radius: 9px;
   background: var(--bg-hover);
-  font-size: 11px;
+  font-size: var(--text-xs);
   text-align: center;
 }
 
@@ -4249,7 +4098,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 
 .md-frontmatter[open] > .md-frontmatter-summary {
@@ -4267,7 +4116,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
   border-top: none;
   border-radius: 0 0 var(--radius-sm) var(--radius-sm);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .md-frontmatter-fields dt {
@@ -4284,7 +4133,7 @@ dialog[open]:where(:not([data-closing]))::backdrop {
 .cm-editor-host .cm-line.cm-lp-frontmatter,
 .cm-editor-host .cm-line.cm-lp-frontmatter * {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 400 !important;
   font-style: normal;
   text-decoration: none;
@@ -4381,7 +4230,7 @@ dialog.image-lightbox {
 .cm-editor-host {
   height: 100%;
   overflow-y: auto;
-  padding: 36px 40px 80px;
+  padding: 24px 32px 64px;
 }
 
 .cm-editor-host .cm-editor {
@@ -4535,7 +4384,7 @@ dialog.image-lightbox {
   align-items: center;
   gap: 6px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 500;
   color: var(--text-secondary);
   user-select: none;
@@ -4547,7 +4396,7 @@ dialog.image-lightbox {
 
 .cm-lp-codeblock-badge-lang {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   padding: 1px 6px;
   border-radius: 99px;
   background: var(--bg-hover);
@@ -4624,7 +4473,7 @@ dialog.image-lightbox {
 
 .welcome-title {
   margin: 0;
-  font-size: 28px;
+  font-size: 26px;
   font-weight: 700;
   letter-spacing: -0.025em;
 }
@@ -4632,7 +4481,7 @@ dialog.image-lightbox {
 .welcome-sub {
   margin: 8px 0 0;
   color: var(--text-secondary);
-  font-size: 15px;
+  font-size: var(--text-lg);
   line-height: 1.65;
 }
 
@@ -4677,7 +4526,7 @@ dialog.image-lightbox {
 
 .recent-path {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4739,7 +4588,7 @@ dialog.image-lightbox {
 }
 
 .search-section-label {
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--text-muted);
   letter-spacing: 0.02em;
@@ -4760,13 +4609,13 @@ dialog.image-lightbox {
   padding: 8px 4px 0;
   margin-top: 6px;
   border-top: 1px solid var(--border-subtle);
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
 }
 
 .search-key-hints kbd {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   padding: 0 5px;
   margin-right: 2px;
   border-radius: 4px;
@@ -4822,7 +4671,7 @@ dialog.image-lightbox {
 }
 
 .search-hit-name {
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   color: var(--text-primary);
   white-space: nowrap;
@@ -4834,7 +4683,7 @@ dialog.image-lightbox {
 
 .search-hit-line-badge {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--accent);
   background: var(--accent-soft);
@@ -4845,7 +4694,7 @@ dialog.image-lightbox {
 
 .search-hit-dir {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   min-width: 0;
   flex: 1;
@@ -4855,7 +4704,7 @@ dialog.image-lightbox {
 }
 
 .search-hit-snippet {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4866,13 +4715,13 @@ dialog.image-lightbox {
   width: 16px;
   height: 16px;
   margin-top: 1px;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   border-radius: 4px;
 }
 
 .search-hit-source {
   flex-shrink: 0;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--text-secondary);
@@ -4885,7 +4734,7 @@ dialog.image-lightbox {
 
 .search-hit-line-num {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
 }
 
@@ -4898,7 +4747,7 @@ dialog.image-lightbox {
 }
 
 .search-empty {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--text-muted);
   padding: 12px 4px;
 }
@@ -4906,7 +4755,7 @@ dialog.image-lightbox {
 .env-summary {
   border-top: 1px solid var(--border-subtle);
   padding-top: 12px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--text-secondary);
 }
 
@@ -4931,7 +4780,7 @@ dialog.image-lightbox {
 }
 
 .field label {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--text-secondary);
 }
@@ -4944,7 +4793,7 @@ dialog.image-lightbox {
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 13.5px;
+  font-size: var(--text-sm);
   transition: border-color 120ms ease;
 }
 
@@ -4960,7 +4809,7 @@ dialog.image-lightbox {
 
 .prompt-box {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.55;
   font-size-adjust: from-font;
   min-height: 160px;
@@ -4972,7 +4821,7 @@ dialog.image-lightbox {
 .notice-banner {
   padding: 9px 12px;
   border-radius: var(--radius-sm);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.6;
   margin-bottom: 12px;
   background: color-mix(in srgb, var(--accent) 6%, transparent);
@@ -5005,7 +4854,7 @@ dialog.image-lightbox {
 
 .toast-stack {
   position: fixed;
-  bottom: 20px;
+  bottom: 40px; /* above the status bar */
   left: 50%;
   translate: -50% 0;
   display: flex;
@@ -5036,7 +4885,7 @@ dialog.image-lightbox {
   background: var(--bg-elevated);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.5;
   box-shadow: 0 12px 32px rgba(18, 12, 34, 0.22);
   animation: fr-toast-in 180ms var(--ease-out);
@@ -5106,7 +4955,7 @@ dialog.image-lightbox {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   padding: 3px 8px;
   border-radius: 99px;
   border: 1px solid var(--border-subtle);
@@ -5131,8 +4980,8 @@ dialog.image-lightbox {
 }
 
 .viewer-toolbar {
-  height: 38px;
-  padding: 0 14px;
+  height: 32px;
+  padding: 0 10px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-sidebar);
   display: flex;
@@ -5154,7 +5003,7 @@ dialog.image-lightbox {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--accent);
   background: var(--accent-soft);
@@ -5164,7 +5013,7 @@ dialog.image-lightbox {
 }
 
 .viewer-meta {
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
   white-space: nowrap;
@@ -5173,7 +5022,7 @@ dialog.image-lightbox {
 .viewer-filter-input {
   width: 170px;
   padding: 4px 8px;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .segmented-control {
@@ -5195,7 +5044,7 @@ dialog.image-lightbox {
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -5356,7 +5205,7 @@ dialog.image-lightbox {
 .csv-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
 
@@ -5388,7 +5237,7 @@ dialog.image-lightbox {
   color: var(--text-muted);
   background: var(--bg-sidebar);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
 }
 
 /* Generic Binary File Card */
@@ -5417,7 +5266,7 @@ dialog.image-lightbox {
 }
 
 .agent-mini-tag {
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 600;
   padding: 1px 5px;
   border-radius: 4px;
@@ -5451,7 +5300,7 @@ dialog.image-lightbox {
   background: transparent;
   color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 500;
   text-align: left;
   cursor: pointer;
@@ -5470,7 +5319,7 @@ dialog.image-lightbox {
   align-items: center;
   gap: 4px;
   min-width: 0;
-  padding: 6px 8px;
+  padding: 3px 8px;
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   flex-shrink: 0;
@@ -5488,7 +5337,7 @@ dialog.image-lightbox {
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 500;
   text-align: left;
   cursor: pointer;
@@ -5522,7 +5371,7 @@ dialog.image-lightbox {
 
 .conv-current-count {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
@@ -5541,7 +5390,7 @@ dialog.image-lightbox {
 .conv-bar-action {
   flex-shrink: 0;
   padding: 2px 7px;
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .conv-new-btn {
@@ -5576,11 +5425,6 @@ dialog.image-lightbox {
   font-weight: 500;
 }
 
-.tree-context-item.conv-menu-item.is-current:hover,
-.tree-context-item.conv-menu-item.is-current:focus-visible {
-  background: var(--accent-soft);
-}
-
 .conv-menu-lead {
   flex-shrink: 0;
 }
@@ -5599,7 +5443,7 @@ dialog.image-lightbox {
 
 .conv-menu-time {
   flex-shrink: 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
@@ -5630,7 +5474,7 @@ dialog.image-lightbox {
   align-items: center;
   gap: 8px;
   text-align: center;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   color: var(--text-muted);
   line-height: 1.55;
 }
@@ -5641,7 +5485,7 @@ dialog.image-lightbox {
   gap: 4px;
   padding: 9px 11px;
   border-radius: var(--radius-md);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.6;
   max-width: 100%;
   min-width: 0;
@@ -5671,7 +5515,7 @@ dialog.image-lightbox {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--text-muted);
 }
@@ -5809,7 +5653,7 @@ dialog.image-lightbox {
 .chat-markdown pre code {
   background: transparent;
   padding: 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.55;
   white-space: pre;
   word-break: normal;
@@ -5847,7 +5691,7 @@ dialog.image-lightbox {
 .chat-markdown table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.45;
 }
 
@@ -5879,8 +5723,9 @@ dialog.image-lightbox {
   color: var(--text-secondary);
 }
 
-.session-composer {
-  padding: 10px 12px 12px;
+.composer {
+  position: relative;
+  padding: 8px 10px 10px;
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-sidebar);
   display: flex;
@@ -5889,27 +5734,95 @@ dialog.image-lightbox {
   flex-shrink: 0;
 }
 
-.session-composer-input {
-  min-height: 68px;
-  max-height: 160px;
-  resize: vertical;
-  font-size: 13px;
+.composer-box {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  transition: border-color 120ms ease;
 }
 
-.session-composer-actions {
+.composer-box:focus-within { border-color: var(--accent); }
+
+.composer-input {
+  field-sizing: content;
+  min-height: 62px;
+  max-height: 180px;
+  padding: 8px 10px 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  resize: none;
+}
+
+.composer-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 0 5px 5px;
 }
 
-.session-composer-hint {
+.composer-tools { display: flex; align-items: center; gap: 2px; min-width: 0; }
+
+.composer-menu {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.composer-menu > svg { flex-shrink: 0; }
+.composer-menu > span { overflow: hidden; text-overflow: ellipsis; }
+.composer-menu:is(:hover, .is-open):not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+.composer-menu:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.composer-hint {
+  padding-left: 5px;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.composer-target {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding-inline: 2px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.composer-target > svg { flex-shrink: 0; }
+.composer-target > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.icon-btn.composer-jump {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  translate: -50% 0;
+  border-color: var(--border-strong);
+  border-radius: 99px;
+  background: var(--bg-elevated);
 }
 
 /* ============================================================
@@ -6000,7 +5913,7 @@ dialog.image-lightbox {
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -6024,7 +5937,7 @@ dialog.image-lightbox {
 
 .wt-pill-count {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   opacity: 0.85;
 }
@@ -6057,7 +5970,7 @@ dialog.image-lightbox {
   border: none;
   background: transparent;
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: var(--text-sm);
   width: 100%;
   min-width: 0;
   outline: none;
@@ -6098,7 +6011,7 @@ dialog.image-lightbox {
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: var(--text-sm);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -6106,7 +6019,7 @@ dialog.image-lightbox {
 .wt-batch-btn {
   height: 28px;
   padding: 0 9px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   white-space: nowrap;
 }
 
@@ -6119,7 +6032,7 @@ dialog.image-lightbox {
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-secondary);
 }
 
@@ -6147,7 +6060,7 @@ dialog.image-lightbox {
   gap: 8px;
   padding: 44px 20px;
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .wt-empty-card {
@@ -6179,7 +6092,7 @@ dialog.image-lightbox {
 
 .wt-empty-card h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: var(--text-lg);
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -6187,7 +6100,7 @@ dialog.image-lightbox {
 .wt-empty-card p {
   margin: 0;
   max-width: 440px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.6;
   color: var(--text-secondary);
 }
@@ -6210,7 +6123,7 @@ dialog.image-lightbox {
   text-align: left;
   cursor: pointer;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .wt-entry:hover, .wt-entry:focus-visible { background: var(--bg-hover); }
@@ -6229,7 +6142,7 @@ dialog.image-lightbox {
 
 .wt-entry-body { flex: 1; }
 .wt-entry-body strong {
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 560;
   color: var(--text-primary);
   text-overflow: ellipsis;
@@ -6264,12 +6177,12 @@ dialog.image-lightbox {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
-.wt-detail-panel h2 { font-size: 17px; margin: 0; line-height: 1.4; }
+.wt-detail-panel h2 { font-size: 15px; margin: 0; line-height: 1.4; }
 .wt-branch-line {
   color: var(--text-secondary);
   font: 12px/1.6 var(--font-mono);
@@ -6330,7 +6243,7 @@ dialog.image-lightbox {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 500;
   color: var(--text-secondary);
   min-width: 0;
@@ -6422,7 +6335,7 @@ dialog.image-lightbox {
   border-radius: 5px;
   background: var(--warning-soft);
   color: var(--warning-text);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 500;
 }
 
@@ -6437,7 +6350,7 @@ dialog.image-lightbox {
 
 .wt-detail-key {
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--text-xs);
   padding-top: 2px;
 }
 
@@ -6455,7 +6368,7 @@ dialog.image-lightbox {
   align-items: center;
   padding: 1px 6px;
   border-radius: 999px;
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   font-weight: 500;
   background: var(--bg-sidebar);
   color: var(--text-secondary);
@@ -6486,7 +6399,7 @@ dialog.image-lightbox {
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  font-size: 12px;
+  font-size: var(--text-sm);
   cursor: pointer;
   max-width: 100%;
   min-width: 0;
@@ -6535,7 +6448,7 @@ dialog.image-lightbox {
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   cursor: pointer;
   max-width: 100%;
   min-width: 0;
@@ -6548,7 +6461,7 @@ dialog.image-lightbox {
 
 .wt-file-status {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-2xs);
   font-weight: 700;
   width: 14px;
   height: 14px;
@@ -6581,7 +6494,7 @@ dialog.image-lightbox {
 
 .wt-file-path {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -6589,7 +6502,7 @@ dialog.image-lightbox {
 }
 
 .wt-file-commit-tag {
-  font-size: 10px;
+  font-size: var(--text-2xs);
   color: var(--text-muted);
   white-space: nowrap;
   flex-shrink: 0;
@@ -6597,7 +6510,7 @@ dialog.image-lightbox {
 
 .wt-sha {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   padding: 1px 5px;
   border-radius: 4px;
   background: var(--code-bg);
@@ -6610,7 +6523,7 @@ dialog.image-lightbox {
 
 .wt-path-code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -6627,7 +6540,7 @@ dialog.image-lightbox {
 
 .wt-dialog-desc {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.6;
   color: var(--text-secondary);
 }
@@ -6635,7 +6548,7 @@ dialog.image-lightbox {
 .wt-dialog-path {
   margin-top: 6px;
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   word-break: break-all;
   color: var(--text-secondary);
 }
@@ -6644,7 +6557,7 @@ dialog.image-lightbox {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--text-primary);
   cursor: pointer;
 }
@@ -6665,7 +6578,7 @@ dialog.image-lightbox {
 }
 
 .wt-batch-group-title {
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--text-secondary);
 }
@@ -6698,18 +6611,18 @@ dialog.image-lightbox {
 }
 
 .wt-batch-item-info strong {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--text-primary);
 }
 
 .wt-batch-item-info span {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-secondary);
 }
 
 .wt-batch-item-info code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   word-break: break-all;
 }
@@ -6717,7 +6630,7 @@ dialog.image-lightbox {
 /* Narrow desktop window responsiveness (prevent center document squeeze) */
 @media (max-width: 1080px) {
   .app-shell {
-    --sidebar-width: 232px;
+    --sidebar-width: 220px;
   }
 
   .document-body {
@@ -6763,12 +6676,6 @@ dialog.image-lightbox {
     animation-iteration-count: 1;
   }
 
-  .top-loading-bar::after {
-    animation: none;
-    width: 100%;
-    opacity: 0.65;
-  }
-
   .btn:active:not(:disabled) {
     transform: none;
   }
@@ -6783,7 +6690,7 @@ dialog.image-lightbox {
   border-radius: var(--radius-sm);
   border: 1.5px dashed var(--border-strong);
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.65;
   cursor: text;
   transition: border-color 120ms ease, background-color 120ms ease;
@@ -6803,7 +6710,7 @@ dialog.image-lightbox {
 
 .inbox-paste-zone kbd {
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   padding: 0 5px;
   border-radius: 4px;
   border: 1px solid var(--border-strong);
@@ -6854,12 +6761,12 @@ dialog.image-lightbox {
 }
 
 .inbox-item-label {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--text-primary);
 }
 
 .inbox-item-detail {
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-muted);
 }
 
@@ -6911,7 +6818,7 @@ dialog.image-lightbox {
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -6930,7 +6837,7 @@ dialog.image-lightbox {
 
 .inbox-job-status {
   flex-shrink: 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
 }
 
@@ -6949,7 +6856,7 @@ dialog.image-lightbox {
   border-radius: var(--radius-sm);
   border: 1.5px dashed var(--border-strong);
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--text-sm);
   text-align: center;
   cursor: text;
   transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
@@ -7020,21 +6927,21 @@ dialog.image-lightbox {
 }
 
 .file-drop-card strong {
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text-primary);
 }
 
 .file-drop-card span {
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.65;
   color: var(--text-secondary);
 }
 
 .file-drop-card em {
   font-style: normal;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--warning-text);
 }
 
@@ -7046,7 +6953,7 @@ dialog.image-lightbox {
   margin-top: 6px;
   padding: 3px 10px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--text-muted);
   background: var(--bg-hover);
 }
@@ -7079,7 +6986,7 @@ dialog.image-lightbox {
   gap: 12px;
   padding: 32px;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--text-sm);
   text-align: center;
 }
 
@@ -7106,38 +7013,40 @@ dialog.image-lightbox {
   border-radius: 999px;
   background: var(--bg-hover);
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 500;
 }
 
 /* Keep the native dialog's shared backdrop, transitions and closed display state. */
 dialog:has(> .preferences) {
-  max-width: min(1040px, calc(100vw - 48px));
-  height: min(720px, calc(100vh - 48px));
+  max-width: min(860px, calc(100vw - 48px));
+  height: min(680px, calc(100vh - 48px));
 }
+dialog:has(> .preferences) > .dialog-header { padding: 12px 14px 12px 22px; }
 .dialog-body.preferences {
   display: grid;
-  grid-template-columns: clamp(176px, 20vw, 224px) minmax(0, 1fr);
+  grid-template-columns: 192px minmax(0, 1fr);
   padding: 0;
   overflow: hidden;
   background: var(--bg-canvas);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .preferences nav {
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border-subtle);
-  padding: 14px 12px;
+  padding: 16px 12px;
 }
 .preferences nav button {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 7px 10px;
-  margin-bottom: 2px;
+  height: 34px;
+  padding: 0 10px;
+  margin-bottom: 4px;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
   font: inherit;
   cursor: pointer;
@@ -7145,34 +7054,27 @@ dialog:has(> .preferences) {
 .preferences nav button:hover { background: var(--bg-hover); }
 .preferences nav button[aria-current] { color: var(--accent-ink); background: var(--bg-active); font-weight: 600; }
 .preferences nav button:focus-visible { border-color: var(--accent); background: var(--bg-active); }
-.preferences main { overflow: auto; padding: 18px 26px 24px; }
-.preferences-content { max-width: 760px; margin: 0 auto; }
-.preferences-content > h2 { font-size: 17px; letter-spacing: -0.025em; margin: 0; }
-.preferences-content > h2 + p { color: var(--text-muted); line-height: 1.5; margin: 4px 0 16px; }
-.preferences-content > section {
-  padding: 0;
-  margin-bottom: 14px;
-  border-radius: 0;
-  border: 0;
-  border-top: 1px solid var(--border-subtle);
-  background: transparent;
-}
-.preferences section > :is(.settings-row, .settings-switch-row) { padding: 13px 0; }
-.preferences section > :is(.settings-row, .settings-switch-row) + :is(.settings-row, .settings-switch-row) { border-top: 1px solid var(--border-subtle); }
+.preferences main { overflow: auto; padding: 24px 28px 32px; }
+.preferences-content > section + section { margin-top: 28px; }
+.preferences-content > section > h3 { margin: 0 0 8px 2px; font-size: var(--text-sm); font-weight: 600; color: var(--text-secondary); }
+.settings-group { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--bg-elevated); }
+.settings-group > * { min-height: 52px; padding: 10px 16px; justify-content: center; }
+.settings-group > * + * { border-top: 1px solid var(--border-subtle); }
 .preferences .settings-row:has(.settings-seg) { flex-direction: row; justify-content: space-between; align-items: center; flex-wrap: wrap; }
-.preferences .settings-label, .preferences strong { color: var(--text-primary); font-size: 13px; font-weight: 550; }
-.preferences .settings-seg .seg-btn { padding: 5px 13px; }
-.preferences .settings-stepper .seg-btn { padding: 6px 8px; }
+.preferences .settings-label, .preferences strong { color: var(--text-primary); font-size: var(--text-sm); font-weight: 550; }
+.preferences .settings-seg { align-self: center; }
+.preferences .settings-seg .seg-btn { min-height: 26px; padding: 2px 12px; }
+.preferences .settings-stepper .seg-btn { padding: 2px 8px; }
 .settings-stepper .seg-btn:focus-visible { border-color: var(--accent); background-color: var(--accent-soft); }
 .settings-stepper .seg-btn:disabled { opacity: 0.4; cursor: default; }
-.settings-stepper-value { min-width: 56px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-primary); }
-.preferences .settings-switch-text { flex: 1; gap: 5px; }
-.preferences .settings-hint { max-width: none; overflow-wrap: anywhere; font-size: 12px; }
+.settings-stepper-value { min-width: 56px; text-align: center; font-size: var(--text-sm); font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.preferences .settings-switch-text { flex: 1; gap: 3px; }
+.preferences .settings-hint { max-width: none; overflow-wrap: anywhere; }
 .preferences .src-dialog-body { gap: 0; }
 .settings-sources-stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
 }
 .settings-source-card {
   border: 1px solid var(--border-subtle);
@@ -7230,12 +7132,12 @@ dialog:has(> .preferences) {
   border-top: 1px solid var(--border-subtle);
 }
 .settings-source-body .src-connected > .notice-banner {
-  margin: 0 16px 12px;
+  margin: 0 16px 14px;
 }
 .src-provider-mark.is-sm {
   width: 28px;
   height: 28px;
-  font-size: 15px;
+  font-size: var(--text-lg);
 }
 .preferences .src-connected { gap: 0; }
 .preferences .settings-switch:not(.is-on) .settings-switch-thumb { background: var(--text-muted); border-color: transparent; }
@@ -7245,7 +7147,7 @@ dialog:has(> .preferences) {
   .dialog-body.preferences { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .preferences nav { display: flex; flex-wrap: wrap; padding: 6px 8px 4px; }
   .preferences nav button { width: auto; padding: 7px; gap: 5px; }
-  .preferences main { padding: 22px 16px; }
+  .preferences main { padding: 18px 16px; }
 }
 
 .settings-row {
@@ -7255,15 +7157,9 @@ dialog:has(> .preferences) {
 }
 
 .settings-label {
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
   color: var(--text-muted);
-}
-
-.settings-divider {
-  height: 1px;
-  background: var(--border-subtle);
-  margin: 2px 0;
 }
 
 .settings-switch-row {
@@ -7281,7 +7177,7 @@ dialog:has(> .preferences) {
 }
 
 .settings-hint {
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.4;
   color: var(--text-muted);
   max-width: 210px;
@@ -7290,8 +7186,8 @@ dialog:has(> .preferences) {
 .settings-switch {
   position: relative;
   flex-shrink: 0;
-  width: 34px;
-  height: 20px;
+  width: 30px;
+  height: 18px;
   padding: 0;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
@@ -7318,8 +7214,8 @@ dialog:has(> .preferences) {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   border-radius: 999px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
@@ -7327,7 +7223,7 @@ dialog:has(> .preferences) {
 }
 
 .settings-switch.is-on .settings-switch-thumb {
-  transform: translateX(14px);
+  transform: translateX(12px);
   border-color: transparent;
   background: var(--accent-text);
 }
@@ -7338,24 +7234,6 @@ dialog:has(> .preferences) {
 
 .settings-seg .seg-btn {
   padding: 2px 9px;
-}
-
-/*
- * Long code lines in the reader: the edge fade alone didn't say "scroll me", so code
- * blocks get a visible thin horizontal scrollbar.
- */
-.markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar {
-  height: 10px;
-}
-
-.markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--scrollbar-thumb) 70%, transparent);
-  border: 3px solid var(--code-bg);
-  border-radius: 999px;
-}
-
-.markdown-prose .cb-content:not([data-wrap])::-webkit-scrollbar-track {
-  background: transparent;
 }
 
 /* ==========================================================================
@@ -7450,7 +7328,7 @@ html.is-file-dragging * {
   border-radius: 8px;
   background: var(--bg-canvas);
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
   pointer-events: none;
 }
 
@@ -7496,14 +7374,14 @@ html.is-file-dragging * {
 }
 
 .pane-empty-card strong {
-  font-size: 14px;
+  font-size: var(--text-md);
   font-weight: 600;
   color: var(--text-primary);
 }
 
 .pane-empty-card p {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.6;
   color: var(--text-secondary);
 }
@@ -7518,7 +7396,7 @@ html.is-file-dragging * {
 
 /* Split Pane Header Bar (shown only in two-column mode) */
 .pane-header {
-  height: 34px;
+  height: 30px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -7546,7 +7424,7 @@ html.is-file-dragging * {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 
 .pane-header-name {
@@ -7562,7 +7440,7 @@ html.is-file-dragging * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
 }
 
@@ -7580,7 +7458,7 @@ html.is-file-dragging * {
 }
 
 .pane-save-label {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   padding: 0 4px;
   white-space: nowrap;
@@ -7590,7 +7468,7 @@ html.is-file-dragging * {
   border: 1px solid var(--border-strong);
   border-radius: 5px;
   padding: 2px 6px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   background: var(--bg-elevated);
   color: var(--text-primary);
   cursor: pointer;
@@ -7642,7 +7520,7 @@ html.is-file-dragging * {
 }
 
 /* A view above the documents keeps showing while a file is dragged over it. */
-.covered-drop-stage { position: absolute; inset: 44px 0 0; z-index: 35; pointer-events: none; }
+.covered-drop-stage { position: absolute; inset: var(--bar-height) 0 0; z-index: 35; pointer-events: none; }
 
 /* Split Drop Overlay (shown inside document stage while dragging a file or pane header) */
 .split-drop-overlay {
@@ -7697,13 +7575,13 @@ html.is-file-dragging * {
 }
 
 .split-drop-card strong {
-  font-size: 15px;
+  font-size: var(--text-lg);
   font-weight: 600;
   color: var(--text-primary);
 }
 
 .split-drop-card span {
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.55;
   color: var(--text-secondary);
   word-break: break-word;
@@ -7713,7 +7591,7 @@ html.is-file-dragging * {
   margin-top: 4px;
   padding: 2px 9px;
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   background: var(--bg-hover);
 }
@@ -7739,7 +7617,7 @@ html.is-file-dragging * {
   border: 1px solid var(--border-strong);
   background: var(--bg-elevated);
   color: var(--text-primary);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   font-weight: 550;
   box-shadow: 0 10px 26px rgba(18, 12, 34, 0.22);
 }
@@ -7760,7 +7638,7 @@ html.is-file-dragging * {
   flex-shrink: 0;
   padding: 1px 6px;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 600;
   background: var(--accent);
   color: var(--accent-text);
@@ -7789,7 +7667,7 @@ html.is-file-dragging * {
   min-height: 120px;
   padding: 24px;
   color: var(--text-muted);
-  font-size: 13px;
+  font-size: var(--text-sm);
   text-align: center;
 }
 
@@ -7804,7 +7682,7 @@ html.is-file-dragging * {
   border: 1px solid transparent;
   background: var(--bg-hover);
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 18px;
   white-space: nowrap;
 }
@@ -7826,7 +7704,7 @@ html.is-file-dragging * {
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: Georgia, "Times New Roman", serif;
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 700;
 }
 
@@ -7852,8 +7730,8 @@ html.is-file-dragging * {
 .src-connect-card > .notice-banner { margin: 0; align-self: stretch; }
 .src-connect-head { display: flex; gap: 12px; align-items: flex-start; }
 .src-connect-text { min-width: 0; }
-.src-connect-title { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
-.src-connect-copy { margin: 0; color: var(--text-secondary); font-size: 12.5px; line-height: 1.6; }
+.src-connect-title { margin: 0 0 4px; font-size: var(--text-lg); font-weight: 600; }
+.src-connect-copy { margin: 0; color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.6; }
 .src-waiting {
   display: flex;
   align-items: center;
@@ -7863,7 +7741,7 @@ html.is-file-dragging * {
   border-radius: var(--radius-sm);
   background: var(--accent-soft);
   color: var(--text-primary);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   line-height: 1.5;
 }
 .src-waiting > span { flex: 1; }
@@ -7881,7 +7759,7 @@ html.is-file-dragging * {
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   cursor: pointer;
   list-style: none;
 }
@@ -7890,9 +7768,9 @@ html.is-file-dragging * {
 .src-token[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .src-token-form { display: flex; flex-direction: column; gap: 8px; padding: 4px 14px 14px; }
 .src-token-row { display: flex; gap: 8px; }
-.src-token-row .input { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 12.5px; }
+.src-token-row .input { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: var(--text-sm); }
 .input[aria-invalid="true"] { border-color: var(--danger); }
-.src-field-error { margin: 0; color: var(--danger); font-size: 12px; }
+.src-field-error { margin: 0; color: var(--danger); font-size: var(--text-sm); }
 
 /* Connected */
 .src-connected { display: flex; flex-direction: column; gap: 12px; flex: 1; min-height: 0; }
@@ -7907,10 +7785,10 @@ html.is-file-dragging * {
   background: var(--bg-canvas);
 }
 .src-status-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.src-status-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13.5px; }
+.src-status-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: var(--text-sm); }
 .src-status-sub {
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -7923,7 +7801,7 @@ html.is-file-dragging * {
   padding: 0;
   list-style: none;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .src-feature-list li::before { content: "·"; margin-right: 6px; }
 .src-feature-list li:first-child::before { content: none; }
@@ -7939,7 +7817,7 @@ html.is-file-dragging * {
   background: var(--bg-canvas);
 }
 .src-sync-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.src-sync-time { color: var(--text-secondary); font-size: 12.5px; }
+.src-sync-time { color: var(--text-secondary); font-size: var(--text-sm); }
 .src-sync-actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; flex-shrink: 0; }
 .src-sync-actions .btn-sm { padding-inline: 12px; }
 
@@ -7954,7 +7832,7 @@ html.is-file-dragging * {
   border-radius: var(--radius-sm);
   background: var(--warning-soft);
   color: var(--warning-text);
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.45;
 }
 .notion-alert > span { flex: 1; min-width: 0; }
@@ -7971,7 +7849,7 @@ html.is-file-dragging * {
   background: var(--bg-canvas);
   color: var(--text-primary);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   transition: border-color 120ms ease, background-color 120ms ease;
 }
 .notion-filter-input::placeholder { color: var(--text-muted); }
@@ -8042,7 +7920,7 @@ html.is-file-dragging * {
   border-radius: var(--radius-sm);
   background: transparent;
   color: inherit;
-  font-size: 13px;
+  font-size: var(--text-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -8074,7 +7952,7 @@ html.is-file-dragging * {
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -8087,7 +7965,7 @@ html.is-file-dragging * {
   margin: 0;
   padding: 4px 8px 4px 26px;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.5;
 }
 .notion-tree-hint.is-error { color: var(--warning-text); }
@@ -8100,10 +7978,10 @@ html.is-file-dragging * {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 8px clamp(16px, 3vw, 40px);
+  padding: 4px clamp(16px, 3vw, 40px);
   border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 .notion-mark {
   display: inline-flex;
@@ -8117,7 +7995,7 @@ html.is-file-dragging * {
   background: var(--bg-elevated);
   color: var(--text-primary);
   font-family: Georgia, "Times New Roman", serif;
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 700;
 }
 .notion-view-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-width: 0; color: var(--text-muted); }
@@ -8125,9 +8003,8 @@ html.is-file-dragging * {
 .notion-view-spacer { flex: 1; }
 .notion-view-banner { margin: 10px clamp(16px, 3vw, 40px) 0; }
 .notion-view-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.notion-view-status { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; color: var(--text-muted); font-size: 13px; }
+.notion-view-status { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; color: var(--text-muted); font-size: var(--text-sm); }
 .notion-view-status[role="status"] { flex-direction: row; align-items: center; }
-.notion-view-back { margin-right: 2px; }
 
 /* A Notion page opened from search without a knowledge base around it. */
 .welcome-notion-reader {
@@ -8156,7 +8033,7 @@ html.is-file-dragging * {
   border-radius: 5px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   cursor: pointer;
 }
 .mp-kind:hover { color: var(--text-primary); background: var(--bg-hover); }
@@ -8178,8 +8055,8 @@ html.is-file-dragging * {
 .mp-results { padding: 4px; }
 .mp-results > .notice-banner { margin: 6px; }
 .mp-selected { padding: 10px; gap: 8px; }
-.mp-selected-title { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
-.mp-hint { display: flex; align-items: center; gap: 6px; margin: 0; padding: 14px 10px; color: var(--text-muted); font-size: 12.5px; line-height: 1.55; }
+.mp-selected-title { margin: 0; font-size: var(--text-sm); font-weight: 600; color: var(--text-secondary); }
+.mp-hint { display: flex; align-items: center; gap: 6px; margin: 0; padding: 14px 10px; color: var(--text-muted); font-size: var(--text-sm); line-height: 1.55; }
 .mp-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 1px; }
 .mp-row { display: flex; align-items: center; gap: 4px; border-radius: var(--radius-sm); }
 .mp-row:hover { background: var(--bg-hover); }
@@ -8195,7 +8072,7 @@ html.is-file-dragging * {
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
-  font-size: 13px;
+  font-size: var(--text-sm);
   text-align: left;
   cursor: pointer;
 }
@@ -8215,11 +8092,11 @@ html.is-file-dragging * {
 .mp-row-icon { flex-shrink: 0; color: var(--text-muted); }
 .mp-row-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
 .mp-row-title, .mp-row-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mp-row-path { color: var(--text-muted); font-size: 11.5px; }
+.mp-row-path { color: var(--text-muted); font-size: var(--text-xs); }
 .mp-drill { flex-shrink: 0; margin-right: 4px; }
 .mp-db { display: flex; flex-direction: column; gap: 8px; padding: 4px; }
 .mp-db-head { display: flex; align-items: center; gap: 8px; padding: 2px 2px 6px; border-bottom: 1px solid var(--border-subtle); }
-.mp-db-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.mp-db-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); }
 .mp-db-filter { flex: 0 0 auto; }
 .mp-selected-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .mp-chip {
@@ -8230,7 +8107,7 @@ html.is-file-dragging * {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 .mp-chip > svg { flex-shrink: 0; color: var(--text-muted); }
 .mp-chip-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -8251,7 +8128,7 @@ html.is-file-dragging * {
 }
 .mp-chip-remove:hover { color: var(--text-primary); background: var(--bg-hover); }
 .mp-foot { display: flex; align-items: center; gap: 6px; }
-.mp-foot-note { color: var(--text-muted); font-size: 12px; }
+.mp-foot-note { color: var(--text-muted); font-size: var(--text-sm); }
 .mp-foot-spacer { flex: 1; }
 
 /* Notion bookmarks: the "N" mark stands in for the bookmark icon. */
@@ -8260,7 +8137,7 @@ html.is-file-dragging * {
   width: 14px;
   height: 14px;
   border-radius: 4px;
-  font-size: 9.5px;
+  font-size: var(--text-2xs);
 }
 .bookmark-row .nav-item .notion-mark { color: var(--text-primary); }
 .bookmark-row.is-unavailable .nav-item { color: var(--text-muted); }
@@ -8300,7 +8177,7 @@ html.is-file-dragging * {
   border-radius: 999px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -8308,13 +8185,13 @@ html.is-file-dragging * {
 }
 .ni-pick:hover { background: var(--bg-hover); color: var(--text-primary); }
 .ni-pick.is-active { border-color: var(--accent); background: var(--accent-soft); color: var(--text-primary); }
-.ni-preview { margin-top: 6px; color: var(--text-muted); font-family: var(--font-mono); font-size: 11.5px; word-break: break-all; }
+.ni-preview { margin-top: 6px; color: var(--text-muted); font-family: var(--font-mono); font-size: var(--text-xs); word-break: break-all; }
 .ni-options { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; border: 0; min-width: 0; }
-.ni-options legend { margin-bottom: 8px; padding: 0; color: var(--text-secondary); font-size: 12px; font-weight: 600; }
-.ni-options .wt-checkbox-row small { display: block; margin-top: 1px; color: var(--text-muted); font-size: 12px; line-height: 1.4; }
-.ni-note { margin: 0; color: var(--text-muted); font-size: 12.5px; line-height: 1.5; }
+.ni-options legend { margin-bottom: 8px; padding: 0; color: var(--text-secondary); font-size: var(--text-sm); font-weight: 600; }
+.ni-options .wt-checkbox-row small { display: block; margin-top: 1px; color: var(--text-muted); font-size: var(--text-sm); line-height: 1.4; }
+.ni-note { margin: 0; color: var(--text-muted); font-size: var(--text-sm); line-height: 1.5; }
 .ni-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
-.ni-conflict-label { width: 100%; color: var(--text-secondary); font-size: 12.5px; }
+.ni-conflict-label { width: 100%; color: var(--text-secondary); font-size: var(--text-sm); }
 
 /* ---------------------------------------------------------------------------
  * Continuous reading (src/components/ContinuousReader.tsx): several files from
@@ -8337,7 +8214,7 @@ html.is-file-dragging * {
 .cr-doc-ordinal {
   flex-shrink: 0;
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: 0.08em;
   color: var(--accent);
@@ -8353,7 +8230,7 @@ html.is-file-dragging * {
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
-  font-size: 19px;
+  font-size: calc(1.36 * var(--prose-rem));
   font-weight: 600;
   line-height: 1.35;
   letter-spacing: -0.01em;
@@ -8366,7 +8243,7 @@ html.is-file-dragging * {
 }
 .cr-doc-title:hover { color: var(--accent); background: var(--accent-soft); }
 .cr-doc-path {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -8381,7 +8258,7 @@ html.is-file-dragging * {
   align-items: center;
   gap: 8px;
   padding: 8px 0 4px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--text-muted);
 }
 .cr-doc-status .notice-banner { flex: 1; }
@@ -8404,20 +8281,20 @@ html.is-file-dragging * {
 .cr-doc-card:hover,
 .cr-doc-card:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
 .cr-doc-card-icon { display: inline-flex; color: var(--accent); }
-.cr-doc-card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
-.cr-doc-card-text strong { color: var(--text-primary); font-size: 13.5px; font-weight: 600; }
+.cr-doc-card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--text-sm); }
+.cr-doc-card-text strong { color: var(--text-primary); font-size: var(--text-sm); font-weight: 600; }
 
 .cr-end {
   margin: 72px 0 8px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--text-sm);
   letter-spacing: 0.04em;
   color: var(--text-muted);
 }
 
 /* Top bar */
 .mode-badge.continuous { background: var(--accent-soft); color: var(--accent); }
-.continuous-count { flex-shrink: 0; font-size: 12.5px; color: var(--text-muted); }
+.continuous-count { flex-shrink: 0; font-size: var(--text-sm); color: var(--text-muted); }
 
 /* File tree multi-selection */
 .tree-row.is-multi-selected {
@@ -8436,13 +8313,13 @@ html.is-file-dragging * {
 .co-doc-ordinal {
   flex-shrink: 0;
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 11px;
+  font-size: var(--text-xs);
   font-weight: 600;
   color: var(--accent);
   opacity: 0.8;
 }
 .co-doc.is-current > .co-doc-item .co-doc-ordinal { opacity: 1; }
-.co-heading { font-size: 12.5px; }
+.co-heading { font-size: var(--text-sm); }
 
 /* AI focus hint */
 .focus-hint {
@@ -8450,7 +8327,7 @@ html.is-file-dragging * {
   border-radius: var(--radius-sm);
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .focus-hint-toggle {
   display: flex;
@@ -8473,11 +8350,11 @@ html.is-file-dragging * {
   overflow-y: auto;
   color: var(--text-secondary);
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.6;
 }
 .focus-hint-list li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.session-composer .focus-hint { margin: 0; }
+.composer .focus-hint { margin: 0; }
 
 /* ---------------------------------------------------------------------------
  * Embeds (src/components/Embeds.tsx): audio / video players and scroll-locked
@@ -8490,7 +8367,7 @@ html.is-file-dragging * {
   gap: 8px;
 }
 .cr-doc-body > .media-embed { margin: 0; }
-.media-embed.is-loading { flex-direction: row; align-items: center; color: var(--text-muted); font-size: 13px; }
+.media-embed.is-loading { flex-direction: row; align-items: center; color: var(--text-muted); font-size: var(--text-sm); }
 .media-embed-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .media-embed-name {
   flex: 1;
@@ -8499,7 +8376,7 @@ html.is-file-dragging * {
   align-items: center;
   gap: 6px;
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
 }
 .media-embed-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .media-embed-video {
@@ -8527,7 +8404,7 @@ html.is-file-dragging * {
   border-radius: var(--radius-md);
   background: var(--bg-canvas);
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .media-embed-fallback p { margin: 0; }
 .markdown-prose .md-media-link::before { content: "▶ "; font-size: 0.8em; }
@@ -8540,7 +8417,7 @@ html.is-file-dragging * {
   align-items: center;
   gap: 5px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-xs);
   font-weight: 600;
 }
 
@@ -8579,7 +8456,7 @@ html.is-file-dragging * {
   gap: 5px;
   padding: 3px 9px;
   border-radius: 99px;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   line-height: 1.5;
   background: color-mix(in srgb, var(--bg-elevated, var(--bg-canvas)) 92%, transparent);
   color: var(--text-secondary);
@@ -8628,7 +8505,7 @@ html.is-file-dragging * {
   min-height: 68px;
   resize: vertical;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 1.5;
 }
 .gdrive-client-actions {
@@ -8666,12 +8543,12 @@ html.is-file-dragging * {
 }
 .gdrive-unsupported-card h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--text-lg);
   color: var(--text-primary);
 }
 .gdrive-unsupported-card p {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.6;
 }
 
@@ -8790,7 +8667,7 @@ html.is-file-dragging * {
   background: transparent;
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.4;
   padding: 2px 0;
 }
@@ -8807,7 +8684,7 @@ html.is-file-dragging * {
 
 .doc-find-count {
   flex-shrink: 0;
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
   white-space: nowrap;
@@ -8878,7 +8755,7 @@ html.is-file-dragging * {
 
 .doc-find-case {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: -0.02em;
 }

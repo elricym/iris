@@ -20,6 +20,7 @@ import type { FileStat } from "../mygo";
 import type { DocumentScrollHandle, OutlineHeading } from "./MarkdownReader";
 import { CodeViewer } from "./OnDemand";
 import type { LineRange } from "../lib/history";
+import { IconButton } from "./IconButton";
 
 interface RichFileViewerProps {
   stat: FileStat;
@@ -187,19 +188,12 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
           </div>
           <div className="viewer-toolbar-right">
             {modeSwitch}
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={() => setReloadNonce((n) => n + 1)}
-              title={tr("重新加载网页预览")}
-            >
-              <RefreshCw size={13} />
-              {tr("刷新")}
-            </button>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenExternal}>
-              <ExternalLink size={13} />
-              {tr("在外部应用中打开")}
-            </button>
+            <IconButton label={tr("刷新")} tip={tr("重新加载网页预览")} onClick={() => setReloadNonce((n) => n + 1)}>
+              <RefreshCw size={14} aria-hidden="true" />
+            </IconButton>
+            <IconButton label={tr("在外部应用中打开")} onClick={onOpenExternal}>
+              <ExternalLink size={14} aria-hidden="true" />
+            </IconButton>
           </div>
         </div>
         <div className="web-preview-stage">
@@ -229,14 +223,12 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
             <span className="viewer-meta">{formatBytes(stat.size)}</span>
           </div>
           <div className="viewer-toolbar-right">
-            <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenExternal}>
-              <ExternalLink size={13} />
-              {tr("在「预览」中打开")}
-            </button>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={onRevealInFinder}>
-              <FolderOpen size={13} />
-              {tr("在 Finder 中显示")}
-            </button>
+            <IconButton label={tr("在「预览」中打开")} onClick={onOpenExternal}>
+              <ExternalLink size={14} aria-hidden="true" />
+            </IconButton>
+            <IconButton label={tr("在 Finder 中显示")} onClick={onRevealInFinder}>
+              <FolderOpen size={14} aria-hidden="true" />
+            </IconButton>
           </div>
         </div>
         {fileUrl ? (
@@ -354,10 +346,9 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
             >
               <ZoomIn size={13} />
             </button>
-            <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenExternal}>
-              <ExternalLink size={13} />
-              {tr("打开")}
-            </button>
+            <IconButton label={tr("使用默认应用打开")} onClick={onOpenExternal}>
+              <ExternalLink size={14} aria-hidden="true" />
+            </IconButton>
           </div>
         </div>
         <div className={`image-stage scroller ${checkerboard ? "checkerboard" : ""}`}>
@@ -390,10 +381,9 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
             <span className="viewer-meta">{formatBytes(stat.size)}</span>
           </div>
           <div className="viewer-toolbar-right">
-            <button type="button" className="btn btn-sm btn-ghost" onClick={onOpenExternal}>
-              <ExternalLink size={13} />
-              {tr("使用默认播放器打开")}
-            </button>
+            <IconButton label={tr("使用默认播放器打开")} onClick={onOpenExternal}>
+              <ExternalLink size={14} aria-hidden="true" />
+            </IconButton>
           </div>
         </div>
         <div className="binary-card-stage">
@@ -475,8 +465,8 @@ export const RichFileViewer = React.forwardRef<DocumentScrollHandle, RichFileVie
       <div className="binary-card-stage">
         <div className="binary-card">
           <File size={34} style={{ color: "var(--accent)" }} />
-          <h2 style={{ margin: "10px 0 4px", fontSize: 17 }}>{stat.name}</h2>
-          <p style={{ margin: "0 0 18px", color: "var(--text-secondary)", fontSize: 13 }}>
+          <h2 style={{ margin: "10px 0 4px", fontSize: 15 }}>{stat.name}</h2>
+          <p style={{ margin: "0 0 18px", color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
             {stat.ext ? tr("{0} 文件", stat.ext.replace(".", "").toUpperCase()) : tr("二进制文件")} · {formatBytes(stat.size)}
             <br />
             {tr("不支持预览此文件格式。请使用系统默认应用打开。")}

@@ -67,7 +67,7 @@ export function SourceActions({ name, state, addLabel, onAdd, onSync, syncHint, 
   };
   return (
     <>
-      <button type="button" className="icon-btn" aria-haspopup="dialog" aria-label={addLabel} title={addLabel} onClick={onAdd}>
+      <button type="button" className="icon-btn" aria-haspopup="dialog" aria-label={addLabel} data-tip={addLabel} onClick={onAdd}>
         <Plus size={14} aria-hidden="true" />
       </button>
       <button
@@ -76,7 +76,7 @@ export function SourceActions({ name, state, addLabel, onAdd, onSync, syncHint, 
         aria-haspopup="menu"
         aria-expanded={Boolean(menu)}
         aria-label={tr("{0} 的操作", name)}
-        title={tr("{0} 的操作", name)}
+        data-tip={tr("{0} 的操作", name)}
         onClick={(e) => {
           const trigger = e.currentTarget;
           setMenu((cur) => (cur ? null : anchorBelow(trigger)));

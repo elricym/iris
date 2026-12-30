@@ -18,6 +18,8 @@ import {
   X,
 } from "lucide-react";
 import { reading, trackPosition } from "../lib/reading";
+import { publishDocument, publishSelection } from "../lib/documentStats";
+import { fileTypeLabel } from "../lib/fileType";
 import { AppService, type FileStat } from "../mygo";
 import { SaveQueue } from "../lib/saveQueue";
 import { MAX_TEXT_BYTES, usePaneFile } from "../hooks/usePaneFile";
@@ -59,6 +61,9 @@ export type PaneSaveState = "saved" | "saving" | "dirty" | "error";
 export interface PaneSnapshot {
   filePath: string;
   fileStat: FileStat | null;
+  /** "Markdown", "Go", "PNG 图片"; empty until the file is on screen. */
+  /** Null while the file loads. */
+  fileType: string | null;
   loadedKey: string;
   markdownPath: string;
   saveState: PaneSaveState;
@@ -282,6 +287,15 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     };
   }, [readingKey]);
 
+  const fileType = pending ? null : readingKey && fileStat
+    ? fileTypeLabel(fileStat, needsCode ? code?.detectLanguageLabel(filePath) : undefined)
+    : "";
+
+  // Counted in the status bar; formats without text of their own have no length.
+  const countable = Boolean(readingKey && !tooLarge && fileStat && (!fileStat.isBinary || fileStat.ext === ".svg"));
+  useEffect(() => publishDocument(side, countable ? content : null), [side, countable, content]);
+  useEffect(() => () => publishDocument(side, null), [side]);
+
   const isEditableCurrent = !!editRoot && editRoot === rootDir;
   const isMarkdownFile = !fileStat || fileStat.kind === "markdown";
 
@@ -348,6 +362,9 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     docScrollRef,
     flushSave
   );
+
+  // A selection belongs to the view it was made in.
+  useEffect(() => () => publishSelection(null), [readingKey, markdownMode.active]);
 
   const { module: editor, error: editorError } = useMarkdownEditor(!!markdownMode.active);
   const MarkdownEditor = editor?.MarkdownEditor;
@@ -443,6 +460,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     onSnapshotChange(side, {
       filePath,
       fileStat,
+      fileType,
       loadedKey,
       markdownPath,
       saveState,
@@ -461,6 +479,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
     canEditMarkdown,
     filePath,
     fileStat,
+    fileType,
     loadedKey,
     markdownEditing,
     markdownPath,
@@ -570,7 +589,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
                 type="button"
                 className={`icon-btn pane-header-btn ${markdownMode.active ? "is-active" : ""}`}
                 onClick={() => (markdownMode.active ? void markdownMode.finish() : markdownMode.start?.())}
-                title={markdownMode.active ? tr("保存并返回阅读") : tr("编辑此文件")}
+                data-tip={markdownMode.active ? tr("保存并返回阅读") : tr("编辑此文件")}
                 aria-label={markdownMode.active ? tr("完成编辑") : tr("编辑此文件")}
               >
                 {markdownMode.active ? <BookOpen size={13} /> : <PencilLine size={13} />}
@@ -582,7 +601,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
                 type="button"
                 className="icon-btn pane-header-btn"
                 onClick={onSwapPanes}
-                title={tr("交换左右分栏")}
+                data-tip={tr("交换左右分栏")}
                 aria-label={tr("交换左右分栏")}
               >
                 <ArrowLeftRight size={13} />
@@ -594,7 +613,7 @@ export const DocumentPane = React.forwardRef<DocumentPaneHandle, DocumentPanePro
                 type="button"
                 className="icon-btn pane-header-btn"
                 onClick={() => onClosePane(side)}
-                title={tr("关闭此栏")}
+                data-tip={tr("关闭此栏")}
                 aria-label={tr("关闭此栏")}
               >
                 <X size={13} />

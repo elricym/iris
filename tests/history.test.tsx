@@ -206,9 +206,9 @@ describe("history panel", () => {
     await p.click("改第二行");
     await p.update({ scope: "line", onFlushSave, lines, refreshToken: 2 });
     expect(loads()).toBe(before + 1);
-    expect(p.host.textContent).toContain("返回历史列表");
+    expect(p.host.querySelector('[aria-label="返回历史列表"]')).toBeTruthy();
     await p.update({ scope: "line", onFlushSave, lines: { ...lines }, refreshToken: 2 });
-    expect(p.host.textContent).not.toContain("返回历史列表");
+    expect(p.host.querySelector('[aria-label="返回历史列表"]')).toBeNull();
     expect(p.host.textContent).toContain("第 7 行");
     await p.unmount();
   });

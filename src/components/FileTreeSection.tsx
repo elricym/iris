@@ -79,7 +79,7 @@ export function FileTreeSection({ detail, hint, open, onOpenChange, createNote, 
             aria-haspopup="menu"
             aria-expanded={Boolean(menu)}
             aria-label={tr("新建文件或文件夹")}
-            title={tr("新建文件或文件夹")}
+            data-tip={tr("新建文件或文件夹")}
             onClick={(e) => {
               const trigger = e.currentTarget;
               setMenu((cur) => (cur ? null : anchorBelow(trigger)));
@@ -92,7 +92,7 @@ export function FileTreeSection({ detail, hint, open, onOpenChange, createNote, 
             className="icon-btn"
             disabled={stale || !open || !allAction}
             aria-label={allLabel}
-            title={allLabel}
+            data-tip={allLabel}
             onClick={() => updateExpansion((cur) => toggleAllDirs(cur, nodes))}
           >
             {allAction === "restore" ? <ChevronsUpDown size={13} aria-hidden="true" /> : <ChevronsDownUp size={13} aria-hidden="true" />}

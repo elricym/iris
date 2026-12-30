@@ -10,6 +10,7 @@ import { AppService } from "./mygo";
 import { activeProviders, loadPlugins, parsePlugins } from "./lib/plugins";
 import { App } from "./App";
 import { installSingleMediaPlayback } from "./lib/singlePlayback";
+import { installScrollbars } from "./lib/scrollbars";
 
 async function bootstrap() {
   if (import.meta.env.DEV && !("mygo" in globalThis)) {
@@ -27,6 +28,7 @@ async function bootstrap() {
   }
   // Only one video or audio plays at a time, across the whole window.
   installSingleMediaPlayback(document);
+  installScrollbars(document);
   const recorder = timings;
   if (recorder) {
     Object.assign(window, { irisBench: { clear: () => recorder.clear(), jsonl: () => recorder.jsonl() } });

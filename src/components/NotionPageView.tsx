@@ -7,6 +7,7 @@ import { DocumentFindBar, useDocumentFind, type DocumentFindHandle } from "./Doc
 import type { Notify } from "../lib/notify";
 import { nodeTitle, notionPageId, syncedAgo } from "../lib/notionTree";
 import { LatestRequest, isSafeNotionURL, runLatest } from "../lib/sourceSearch";
+import { IconButton } from "./IconButton";
 
 export interface NotionPageViewProps {
   pageId: string;
@@ -159,10 +160,9 @@ export const NotionPageView = React.forwardRef<DocumentFindHandle, NotionPageVie
     <section className="notion-view" aria-label={tr("Notion 页面：{0}", title)}>
       <div className="notion-view-bar">
         {onClose ? (
-          <button type="button" className="btn btn-sm btn-ghost notion-view-back" onClick={onClose}>
-            <ArrowLeft size={13} aria-hidden="true" />
-            {tr("返回")}
-          </button>
+          <IconButton label={tr("返回")} onClick={onClose}>
+            <ArrowLeft size={14} aria-hidden="true" />
+          </IconButton>
         ) : null}
         <span className="notion-mark" aria-hidden="true">
           N
@@ -188,15 +188,18 @@ export const NotionPageView = React.forwardRef<DocumentFindHandle, NotionPageVie
             {tr("导入到仓库")}
           </button>
         ) : null}
-        <button type="button" className="btn btn-sm" onClick={() => void load(true)} disabled={refreshing || loading} title={tr("从 Notion 重新获取此页面")}>
-          <RefreshCw size={13} className={refreshing ? "icon-spin" : ""} aria-hidden="true" />
-          {refreshing ? tr("正在刷新…") : tr("刷新页面")}
-        </button>
+        <IconButton
+          label={refreshing ? tr("正在刷新…") : tr("刷新页面")}
+          tip={tr("从 Notion 重新获取此页面")}
+          onClick={() => void load(true)}
+          disabled={refreshing || loading}
+        >
+          <RefreshCw size={14} className={refreshing ? "icon-spin" : ""} aria-hidden="true" />
+        </IconButton>
         {isSafeNotionURL(url) ? (
-          <button type="button" className="btn btn-sm" onClick={() => void AppService.openExternalURL(url!.trim()).catch(() => {})}>
-            <ExternalLink size={13} aria-hidden="true" />
-            {tr("在 Notion 中打开")}
-          </button>
+          <IconButton label={tr("在 Notion 中打开")} onClick={() => void AppService.openExternalURL(url!.trim()).catch(() => {})}>
+            <ExternalLink size={14} aria-hidden="true" />
+          </IconButton>
         ) : null}
       </div>
 

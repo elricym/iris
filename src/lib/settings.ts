@@ -24,8 +24,8 @@ export const DEFAULT_SETTINGS: Settings = {
   language: "auto",
   theme: "auto",
   themeStyle: "default",
-  proseSize: 15.5,
-  codeSize: 13,
+  proseSize: 14.5,
+  codeSize: 12,
   proseWidth: "standard",
 };
 
@@ -38,6 +38,14 @@ export interface SizeRange {
 
 export const PROSE_SIZE_RANGE: SizeRange = { min: 12, max: 24 };
 export const CODE_SIZE_RANGE: SizeRange = { min: 10, max: 22 };
+
+/**
+ * Settings are saved whole, so an untouched size sits in storage as the default
+ * of its day. Files without this version held the ones below, which follow the
+ * new defaults; any other size was chosen and stays.
+ */
+const SETTINGS_VERSION = 2;
+const V1_DEFAULT_SIZES = { proseSize: 15.5, codeSize: 13 };
 
 /** What the three body text sizes offered before were, for settings saved back then. */
 const LEGACY_PROSE_SIZE: Record<string, number> = { small: 14.5, standard: 15.5, large: 17 };
@@ -77,15 +85,16 @@ export function parseSettings(raw: string | null): Settings {
   } catch {
     // Corrupt value: use the defaults.
   }
+  if (typeof data.proseSize === "string") data.proseSize = LEGACY_PROSE_SIZE[data.proseSize];
+  if (data.version !== SETTINGS_VERSION) {
+    if (data.proseSize === V1_DEFAULT_SIZES.proseSize) delete data.proseSize;
+    if (data.codeSize === V1_DEFAULT_SIZES.codeSize) delete data.codeSize;
+  }
   return {
     language: pick(data.language, ["auto", "zh-CN", "en"], "auto"),
     theme: pick(data.theme, ["auto", "light", "dark"], DEFAULT_SETTINGS.theme),
     themeStyle: pick(data.themeStyle, ["default", "minimal"], DEFAULT_SETTINGS.themeStyle),
-    proseSize: pickSize(
-      typeof data.proseSize === "string" ? LEGACY_PROSE_SIZE[data.proseSize] : data.proseSize,
-      PROSE_SIZE_RANGE,
-      DEFAULT_SETTINGS.proseSize,
-    ),
+    proseSize: pickSize(data.proseSize, PROSE_SIZE_RANGE, DEFAULT_SETTINGS.proseSize),
     codeSize: pickSize(data.codeSize, CODE_SIZE_RANGE, DEFAULT_SETTINGS.codeSize),
     proseWidth: pick(data.proseWidth, ["narrow", "standard", "wide"], DEFAULT_SETTINGS.proseWidth),
   };
@@ -101,7 +110,7 @@ export function loadSettings(): Settings {
 
 export function saveSettings(settings: Settings): void {
   try {
-    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ ...settings, version: SETTINGS_VERSION }));
   } catch {
     // Storage unavailable: the choice just won't survive a restart.
   }

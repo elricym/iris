@@ -124,7 +124,7 @@ func BuildMergePrompt(in PromptInput) string {
 
 	fmt.Fprintf(&b, i18n.T("将文档草稿「%s」squash 合并到 `%s`。直接执行合并，无需额外审阅文档内容。\n"), in.TaskTitle, in.BaseBranch)
 	fmt.Fprintf(&b, i18n.T("- 草稿分支：`%s`（目录 `%s`）\n"), in.BranchName, in.WorktreePath)
-	fmt.Fprintf(&b, i18n.T("- 正式版目录：`%s`\n"), in.RepoPath)
+	fmt.Fprintf(&b, i18n.T("- 主分支目录：`%s`\n"), in.RepoPath)
 	if note := strings.TrimSpace(in.UserNote); note != "" {
 		fmt.Fprintf(&b, i18n.T("- 作者说明：%s\n"), note)
 	}
@@ -137,7 +137,7 @@ func BuildMergePrompt(in PromptInput) string {
 		fmt.Fprintf(&b, i18n.T("2. 若因冲突失败：`git -C %s fetch origin`，`git -C %s merge origin/%s`，解决冲突后提交并 `git -C %s push`，再重试第 1 步。\n"),
 			in.WorktreePath, in.WorktreePath, in.BaseBranch, in.WorktreePath)
 	} else {
-		fmt.Fprintf(&b, i18n.T("1. 使用 `git -C %s status` 确认正式版目录位于分支 `%s` 且无未提交变更。否则停止操作并说明原因，禁止切换分支或丢弃变更。\n"), in.RepoPath, in.BaseBranch)
+		fmt.Fprintf(&b, i18n.T("1. 使用 `git -C %s status` 确认主分支目录位于分支 `%s` 且无未提交变更。否则停止操作并说明原因，禁止切换分支或丢弃变更。\n"), in.RepoPath, in.BaseBranch)
 		fmt.Fprintf(&b, i18n.T("2. 执行 `git -C %s merge --squash %s`，再执行 `git -C %s commit -m \"docs: %s\"`。\n"), in.RepoPath, in.BranchName, in.RepoPath, in.TaskTitle)
 	}
 

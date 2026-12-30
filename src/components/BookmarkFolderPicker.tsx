@@ -8,11 +8,18 @@ export interface MenuAnchor {
   x: number;
   y: number;
   trigger: HTMLElement;
+  /** Opens upward from `y`, for buttons at the bottom of the window. */
+  up?: boolean;
 }
 
 export function anchorBelow(trigger: HTMLElement): MenuAnchor {
   const rect = trigger.getBoundingClientRect();
   return { x: rect.left, y: rect.bottom + 4, trigger };
+}
+
+export function anchorAbove(trigger: HTMLElement): MenuAnchor {
+  const rect = trigger.getBoundingClientRect();
+  return { x: rect.left, y: rect.top - 4, trigger, up: true };
 }
 
 export function FolderNameInput({ initial = "", commitOnBlur = false, onSubmit, onCancel }: {
@@ -94,11 +101,12 @@ export function BookmarkMenu({ anchor, label, onClose, children }: {
     const el = menuRef.current;
     if (!el) return;
     el.style.left = `${Math.max(8, Math.min(anchor.x, window.innerWidth - el.offsetWidth - 8))}px`;
-    el.style.top = `${Math.max(8, Math.min(anchor.y, window.innerHeight - el.offsetHeight - 8))}px`;
+    el.style.top = `${Math.max(8, Math.min(anchor.up ? anchor.y - el.offsetHeight : anchor.y, window.innerHeight - el.offsetHeight - 8))}px`;
   });
 
   useEffect(() => {
-    menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+    (items.find((el) => el.ariaChecked === "true") ?? items[0])?.focus({ preventScroll: true });
     const close = () => closeRef.current();
     const closeOutside = (e: Event) => {
       const target = e.target as Node;

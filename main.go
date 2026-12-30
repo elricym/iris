@@ -1450,7 +1450,7 @@ func main() {
 			MinHeight:            540,
 			BackgroundColor:      "light-dark(#faf8fc, #14121a)",
 			TitleBarStyle:        mygo.TitleBarHiddenInset,
-			TrafficLightPosition: &mygo.Point{X: 16, Y: 16},
+			TrafficLightPosition: &mygo.Point{X: 16, Y: 12},
 			StateKey:             "main",
 			URL:                  "/",
 		})

@@ -39,7 +39,7 @@ export function AnnotationPanel({ notes, onAI }: NoteProps) {
           </button>
           <button
             className="icon-btn"
-            title={tr("删除标注")}
+            data-tip={tr("删除标注")}
             aria-label={tr("删除标注")}
             onClick={() => notes.remove(n.id)}
           >

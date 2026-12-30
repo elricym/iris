@@ -26,6 +26,7 @@ type Tone = "neutral" | "ok" | "warn" | "danger";
 /**
  * The one and only "sync / refresh" control. It doubles as the status readout,
  * so users never have to guess which of several refresh icons does what.
+ * While all is well it is only an icon; a failure is spelled out.
  */
 export function SyncStatusButton({ repo, syncing, onSync }: SyncStatusButtonProps) {
   const [now, setNow] = useState(() => Date.now());
@@ -67,22 +68,21 @@ export function SyncStatusButton({ repo, syncing, onSync }: SyncStatusButtonProp
   } else {
     Icon = RefreshCw;
     label = tr("等待同步");
-    hint = tr("从远程仓库同步最新正式版");
+    hint = tr("从远程仓库同步最新的主分支");
   }
 
   return (
     <button
       type="button"
-      className={`sync-status tone-${tone}`}
+      className={`status-item sync-status tone-${tone}`}
       onClick={onSync}
       disabled={syncing}
       aria-busy={syncing}
-      title={hint}
+      data-tip={`${label}\n${hint}`}
       aria-label={`${label} · ${hint.replace(/\n/g, " · ")}`}
     >
       <Icon size={13} className={syncing ? "icon-spin" : undefined} aria-hidden="true" />
-      <span className="sync-status-label">{label}</span>
-      {!syncing ? <RefreshCw size={11} className="sync-status-action" aria-hidden="true" /> : null}
+      {tone === "danger" ? <span>{label}</span> : null}
     </button>
   );
 }

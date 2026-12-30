@@ -32,6 +32,7 @@ import { SelectionToolbar } from "./SelectionToolbar";
 import { MediaPlayer, ScrollTrapFrame } from "./Embeds";
 import { DocumentFindBar, useDocumentFind, type DocumentFindHandle } from "./DocumentFindBar";
 import { mediaKindOf } from "../lib/localMedia";
+import { IconButton } from "./IconButton";
 
 /** Text larger than this is not inlined in the stream (it opens on its own instead). */
 export const CONTINUOUS_MAX_TEXT_BYTES = 1024 * 1024;
@@ -153,10 +154,9 @@ function HtmlEmbed({ rootDir, path, url, stat, onOpenFile }: { rootDir: string; 
           </button>
         </div>
         <span className="cr-embed-spacer" />
-        <button type="button" className="btn btn-sm btn-ghost" onClick={() => onOpenFile(path)}>
-          <PanelTop size={13} aria-hidden="true" />
-          {tr("单独打开")}
-        </button>
+        <IconButton label={tr("单独打开")} onClick={() => onOpenFile(path)}>
+          <PanelTop size={14} aria-hidden="true" />
+        </IconButton>
       </div>
       {mode === "preview" ? (
         <ScrollTrapFrame variant="html" src={url} title={docTitle(path)} sandbox="allow-scripts allow-forms allow-popups" />
@@ -190,14 +190,12 @@ function PdfEmbed({ rootDir, path, url, onOpenFile, onNotify }: { rootDir: strin
           PDF
         </span>
         <span className="cr-embed-spacer" />
-        <button type="button" className="btn btn-sm btn-ghost" onClick={() => onOpenFile(path)}>
-          <PanelTop size={13} aria-hidden="true" />
-          {tr("单独打开")}
-        </button>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={() => openExternal(rootDir, path, onNotify)}>
-          <ExternalLink size={13} aria-hidden="true" />
-          {tr("默认应用打开")}
-        </button>
+        <IconButton label={tr("单独打开")} onClick={() => onOpenFile(path)}>
+          <PanelTop size={14} aria-hidden="true" />
+        </IconButton>
+        <IconButton label={tr("默认应用打开")} onClick={() => openExternal(rootDir, path, onNotify)}>
+          <ExternalLink size={14} aria-hidden="true" />
+        </IconButton>
       </div>
       <ScrollTrapFrame variant="pdf" src={url} title={docTitle(path)} />
     </div>
@@ -252,7 +250,7 @@ function SectionHead({ index, path, onOpenFile, onRemove }: Pick<SectionProps, "
         type="button"
         className="icon-btn cr-doc-remove"
         onClick={() => onRemove(path)}
-        title={tr("从连贯阅读中移除")}
+        data-tip={tr("从连贯阅读中移除")}
         aria-label={tr("从连贯阅读中移除「{0}」", title)}
       >
         <X size={14} aria-hidden="true" />

@@ -238,10 +238,10 @@ test("files and Notion pages share one top-bar bookmark button", () => {
   expect(off).toContain('class="icon-btn no-drag bookmark-toggle "');
   expect(off).toContain('aria-pressed="false"');
   expect(off).toContain('aria-haspopup="menu"');
-  expect(off).toContain('title="添加书签"');
+  expect(off).toContain('data-tip="添加书签"');
   const on = renderToStaticMarkup(<BookmarkToggle active onToggle={noop} />);
   expect(on).toContain("bookmark-toggle is-active");
-  expect(on).toContain('title="取消书签"');
+  expect(on).toContain('data-tip="取消书签"');
 });
 
 test("the top bar bookmarks a Notion page only in a knowledge base, never a database, with the freshest title", () => {

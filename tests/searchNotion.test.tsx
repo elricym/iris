@@ -127,8 +127,8 @@ describe("SearchModal with Notion pages", () => {
       intervalMinutes: 15,
     };
     const props = { pageId, sidebar, onOpenPage: () => {}, onOpenExternalURL: () => {}, onNotify: () => {} };
-    expect(renderToStaticMarkup(<NotionPageView {...props} onClose={() => {}} />)).toContain("notion-view-back");
-    expect(renderToStaticMarkup(<NotionPageView {...props} jump={{ line: 4, seq: 1 }} />)).not.toContain("notion-view-back");
+    expect(renderToStaticMarkup(<NotionPageView {...props} onClose={() => {}} />)).toContain('aria-label="返回"');
+    expect(renderToStaticMarkup(<NotionPageView {...props} jump={{ line: 4, seq: 1 }} />)).not.toContain('aria-label="返回"');
   });
 });
 

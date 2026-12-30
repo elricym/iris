@@ -5,6 +5,7 @@ import { AppService, type Commit, type CommitFile, type CommitPage, type LineHis
 import { parseUnifiedDiff } from "../lib/diffParser";
 import { formatCommitDate, type HistoryScope, type LineTarget } from "../lib/history";
 import { FileDiffSection, STATUS_META } from "./DiffModal";
+import { IconButton } from "./IconButton";
 
 const PAGE_SIZE = 50;
 /** Files listed for one commit, e.g. a first import with thousands of them. */
@@ -159,17 +160,16 @@ function EntryDetail({ rootDir, entry, onBack }: { rootDir: string; entry: OpenE
   useEffect(() => backRef.current?.focus({ preventScroll: true }), []);
   return (
     <div className="hist-scroll scroller">
-      <button ref={backRef} type="button" className="btn btn-ghost btn-sm hist-back" onClick={onBack}>
-        <ArrowLeft size={13} aria-hidden="true" />
-        {tr("返回历史列表")}
-      </button>
+      <IconButton label={tr("返回历史列表")} className="hist-back" ref={backRef} onClick={onBack}>
+        <ArrowLeft size={14} aria-hidden="true" />
+      </IconButton>
       {commit ? (
         <>
           <h3 className="hist-title">{commit.subject || tr("（无提交说明）")}</h3>
           {commit.body ? <p className="hist-body">{commit.body}</p> : null}
           <div className="hist-meta">
             <CommitMeta commit={commit} />
-            <button type="button" className="icon-btn hist-copy" title={tr("复制提交编号")} aria-label={tr("复制提交编号")} onClick={() => void AppService.copyText(commit.sha)}>
+            <button type="button" className="icon-btn hist-copy" data-tip={tr("复制提交编号")} aria-label={tr("复制提交编号")} onClick={() => void AppService.copyText(commit.sha)}>
               <Copy size={12} aria-hidden="true" />
             </button>
           </div>
@@ -257,7 +257,7 @@ function CommitList({ rootDir, baseBranch, versionLabel, filePath, refreshToken 
       <div className="hist-target">
         {filePath ? null : <GitBranch size={12} aria-hidden="true" />}
         <span title={filePath || versionLabel}>{filePath ? baseName(filePath) : versionLabel}</span>
-        <button type="button" className="icon-btn" disabled={loading} title={tr("刷新")} aria-label={tr("刷新")} onClick={() => setReload((n) => n + 1)}>
+        <button type="button" className="icon-btn" disabled={loading} data-tip={tr("刷新")} aria-label={tr("刷新")} onClick={() => setReload((n) => n + 1)}>
           <RefreshCw size={12} className={loading ? "icon-spin" : ""} aria-hidden="true" />
         </button>
       </div>

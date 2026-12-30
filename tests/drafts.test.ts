@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { AgentSession, TaskInfo } from "../src/mygo";
+import type { AgentSession, TaskInfo, WorktreeStatus } from "../src/mygo";
 import {
   MAIN_CONTEXT_KEY,
   draftContextKey,
@@ -10,6 +10,7 @@ import {
   summarizeDraftActivity,
   busyDraftKeys,
   recentDrafts,
+  taskTone,
   visibleDrafts,
 } from "../src/lib/drafts";
 
@@ -169,5 +170,18 @@ describe("draft overview and sidebar", () => {
     const shown = recentDrafts(tasks, statuses, new Set(["/c"]), "a", 2);
     expect(shown.map((t) => t.id)).toEqual(["c", "b", "a"]);
     expect(tasks.map((t) => t.id)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  test("a draft has one colour, from its status once that is loaded", () => {
+    const task = { ...draft("a"), worktreePath: "/a" };
+    const tone = (status: object) => taskTone(task, [{ worktreePath: "/a", owner: "user", stage: "edited", ...status } as WorktreeStatus]);
+    expect(taskTone(task, [])).toBe("accent");
+    expect(taskTone({ ...task, status: "merged" }, [])).toBe("success");
+    expect(taskTone({ ...task, owner: "external" }, [])).toBe("agent");
+    expect(tone({})).toBe("accent");
+    expect(tone({ owner: "external" })).toBe("agent");
+    expect(tone({ canCleanSafely: true, stage: "merged" })).toBe("success");
+    expect(tone({ stage: "merged" })).toBe("warning");
+    expect(tone({ owner: "external", pr: { mergeable: "CONFLICTING" } })).toBe("warning");
   });
 });

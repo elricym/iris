@@ -29,10 +29,12 @@ import {
   type WorktreeStatus,
   type WorktreeStatusReport,
 } from "../mygo";
-import { WorktreeProgressBar, type ProgressTone } from "./WorktreeProgressBar";
+import { WorktreeProgressBar } from "./WorktreeProgressBar";
 import { NativeDialog } from "./NativeDialog";
+import { draftTone } from "../lib/drafts";
 import { prStateLabel } from "../lib/labels";
 import type { Notify } from "../lib/notify";
+import { IconButton } from "./IconButton";
 
 type StageFilter = "all" | "in_progress" | "pr_open" | "merged" | "cleanable";
 type OwnerFilter = "all" | "user" | "external";
@@ -121,18 +123,6 @@ function compactStageLabel(item: WorktreeStatus): string {
     default:
       return tr("已创建 · 无变更");
   }
-}
-
-function resolveTone(item: WorktreeStatus): ProgressTone {
-  if (item.canCleanSafely) return "success";
-  const hasConflictOrBlocked =
-    item.stage === "merged" ||
-    item.pr?.mergeable?.toUpperCase() === "CONFLICTING" ||
-    item.pr?.reviewDecision?.toUpperCase() === "CHANGES_REQUESTED" ||
-    item.isLocked;
-  if (hasConflictOrBlocked) return "warning";
-  if (item.owner === "external") return "agent";
-  return "accent";
 }
 
 function isItemMerged(item: WorktreeStatus): boolean {
@@ -310,7 +300,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
       if (res.failedCount > 0) {
         await onCleanupDone(tr("已清理 {0} 份草稿，另有 {1} 份已跳过或清理失败", res.cleanedCount, res.failedCount));
       } else {
-        await onCleanupDone(tr("已清理 {0} 份草稿并同步正式版", res.cleanedCount));
+        await onCleanupDone(tr("已清理 {0} 份草稿并同步主分支", res.cleanedCount));
       }
     } catch (err) {
       onNotify(tr("批量清理失败：{0}", err instanceof Error ? err.message : String(err)), "error");
@@ -491,7 +481,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
               const running = isRunningAgent(entry);
               const session = sessionByWorktree.get(entry.worktreePath) ?? sessionByWorktree.get(entry.id);
               const owner = entry.owner === "user" ? tr("我") : session ? agentDisplayName(session.agent) : "Agent";
-              const tone = resolveTone(entry);
+              const tone = draftTone(entry);
               return (
                 <button
                   type="button"
@@ -530,9 +520,9 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
       {item && (
         <aside key={item.worktreePath} className="wt-inspector scroller" aria-label={tr("草稿详情")}>
           <div className="wt-detail-panel">
-            <button type="button" className="btn btn-ghost btn-sm wt-back" onClick={() => setSelectedPath("")}>
-              <ArrowLeft size={14} /> {tr("返回列表")}
-            </button>
+            <IconButton label={tr("返回列表")} className="wt-back" onClick={() => setSelectedPath("")}>
+              <ArrowLeft size={14} aria-hidden="true" />
+            </IconButton>
             <h2>{item.title}</h2>
             <div className="wt-branch-line">
               <GitBranch size={13} /> {item.branch || tr("未关联分支")} → {item.baseBranch}
@@ -561,7 +551,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
               percent={item.progressPercent}
               stageLabel={compactStageLabel(item)}
               statusSummary={item.statusSummary}
-              tone={resolveTone(item)}
+              tone={draftTone(item)}
               isAgentRunning={isRunningAgent(item)}
             />
             <div className="wt-detail-top-summary">
@@ -661,7 +651,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                     type="button"
                     className="icon-btn"
                     onClick={() => void AppService.revealInFinder(item.worktreePath)}
-                    title={tr("在 Finder 中显示")}
+                    data-tip={tr("在 Finder 中显示")}
                     aria-label={tr("在 Finder 中显示")}
                   >
                     <FolderOpen size={12} aria-hidden="true" />
@@ -674,7 +664,7 @@ export const WorktreeStatusPage = React.memo(function WorktreeStatusPage({
                     void AppService.copyText(item.worktreePath);
                     onNotify(tr("草稿路径已复制"));
                   }}
-                  title={tr("复制路径")}
+                  data-tip={tr("复制路径")}
                   aria-label={tr("复制路径")}
                 >
                   <Copy size={12} aria-hidden="true" />

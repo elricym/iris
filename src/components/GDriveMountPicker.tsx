@@ -251,7 +251,7 @@ export function GDriveMountPicker({
                 className="icon-btn"
                 onClick={() => setTrail((cur) => cur.slice(0, -1))}
                 aria-label={tr("返回上级文件夹")}
-                title={tr("返回上级文件夹")}
+                data-tip={tr("返回上级文件夹")}
               >
                 <ArrowLeft size={14} />
               </button>

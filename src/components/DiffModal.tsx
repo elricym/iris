@@ -440,7 +440,7 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
           <span className="diff-dialog-title-text">{tr("变更对比 ·")} {task.title}</span>
         </>
       }
-      subtitle={tr("正式版 → 草稿「{0}」", task.title)}
+      subtitle={tr("主分支 → 草稿「{0}」", task.title)}
       footer={
         <div className="diff-dialog-footer">
           <div className="diff-footer-meta">
@@ -611,24 +611,24 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
                   className={`diff-mode-btn ${preferredMode === "split" ? "is-active" : ""}`}
                   aria-pressed={preferredMode === "split"}
                   onClick={() => setPreferredMode("split")}
-                  title={
+                  aria-label={tr("双栏对比")}
+                  data-tip={
                     autoCollapsed
                       ? tr("双栏对比（窗口宽度足够时自动恢复）")
                       : tr("双栏对比")
                   }
                 >
                   <Columns2 size={13} aria-hidden="true" />
-                  <span className="diff-mode-label">{tr("双栏")}</span>
                 </button>
                 <button
                   type="button"
                   className={`diff-mode-btn ${preferredMode === "unified" ? "is-active" : ""}`}
                   aria-pressed={preferredMode === "unified"}
                   onClick={() => setPreferredMode("unified")}
-                  title={tr("单栏对比")}
+                  aria-label={tr("单栏对比")}
+                  data-tip={tr("单栏对比")}
                 >
                   <Rows3 size={13} aria-hidden="true" />
-                  <span className="diff-mode-label">{tr("单栏")}</span>
                 </button>
               </div>
 
@@ -659,7 +659,7 @@ export function DiffModal({ open, onClose, task }: DiffModalProps) {
                 {effectiveMode === "split" ? (
                   <div className="diff-col-headers" aria-hidden="true">
                     <div className="diff-col-header diff-col-header--left">
-                      <span className="diff-col-label">{tr("正式版")}</span>
+                      <span className="diff-col-label">{tr("主分支")}</span>
                       <span className="diff-col-branch">{baseLabel}</span>
                     </div>
                     <div className="diff-col-header diff-col-header--right">
