@@ -117,20 +117,21 @@ func CleanDocsMarkdown(title, raw string, extractImage func(ext string, data []b
 	return prependTitleHeading(title, s)
 }
 
-// prependTitleHeading ensures a Markdown document starts with "# <title>" when
-// it doesn't already begin with the same H1 heading.
+// Docs exports headings as ATX Markdown. The author's title can be formatted
+// or differ from the filename shown in the Drive breadcrumb.
+func startsWithH1(body string) bool {
+	return strings.HasPrefix(body, "# ") || strings.HasPrefix(body, "#\t")
+}
+
 func prependTitleHeading(title, body string) string {
 	title = strings.TrimSpace(title)
-	if title == "" {
+	if title == "" || startsWithH1(body) {
 		if body == "" {
 			return ""
 		}
 		return body + "\n"
 	}
 	head := "# " + strings.ReplaceAll(title, "\n", " ")
-	if first, _, _ := strings.Cut(body, "\n"); strings.TrimSpace(first) == head {
-		return body + "\n"
-	}
 	if body == "" {
 		return head + "\n"
 	}

@@ -40,6 +40,8 @@ type cacheNode struct {
 	datasource.GDriveNode
 	// RenderMode records the cached rendering mode ("markdown"|"csv"|"code"|"pdf"|...).
 	RenderMode string `json:"renderMode,omitempty"`
+	// Older Docs exports may have an extra filename heading before the author's H1.
+	DocsTitleNormalized bool `json:"docsTitleNormalized,omitempty"`
 	// BlobFile is the relative filename inside blobs/ (e.g. "<id>.pdf").
 	BlobFile string `json:"blobFile,omitempty"`
 	// BlobAssets lists extracted inline image filenames inside blobs/.
@@ -232,7 +234,14 @@ func (c *diskCache) pagePath(scope, id string) (string, error) {
 	return filepath.Join(dir, "pages", id+".md"), nil
 }
 
-func (c *diskCache) readPage(scope, id string) (string, string, error) {
+func (n *cacheNode) legacyDocsTitle() string {
+	if n.Kind == KindDoc && n.RenderMode == "markdown" && !n.DocsTitleNormalized {
+		return strings.TrimSpace(n.Title)
+	}
+	return ""
+}
+
+func (c *diskCache) readPage(scope, id, legacyTitle string) (string, string, error) {
 	p, err := c.pagePath(scope, id)
 	if err != nil {
 		return "", "", err
@@ -241,7 +250,16 @@ func (c *diskCache) readPage(scope, id string) (string, string, error) {
 	if err != nil {
 		return "", p, err
 	}
-	return string(data), p, nil
+	// Apply the same correction for search and preview so line numbers agree.
+	// Leave the disk copy alone until a normal refresh replaces it.
+	text := string(data)
+	if legacyTitle != "" {
+		prefix := "# " + strings.ReplaceAll(legacyTitle, "\n", " ") + "\n\n"
+		if body, ok := strings.CutPrefix(text, prefix); ok && startsWithH1(body) {
+			text = body
+		}
+	}
+	return text, p, nil
 }
 
 func (c *diskCache) writePage(scope, id, content string) (string, error) {

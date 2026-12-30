@@ -998,6 +998,7 @@ func (l *Library) Read(ctx context.Context, rawID string, forceRefresh bool) (da
 	}
 	applyDriveMeta(n, meta, resolved, isSc, tid)
 	n.RenderMode = mode
+	n.DocsTitleNormalized = kind == KindDoc && mode == "markdown"
 	n.BlobFile = blobFile
 	n.BlobAssets = blobAssets
 	n.HasSearchText = searchText != ""
@@ -1056,7 +1057,7 @@ func (l *Library) buildCachedFile(scope string, n *cacheNode, fromCache bool) (d
 	}
 	switch n.RenderMode {
 	case "markdown", "csv", "code":
-		txt, p, err := l.cache.readPage(scope, n.ID)
+		txt, p, err := l.cache.readPage(scope, n.ID, n.legacyDocsTitle())
 		if err != nil {
 			return datasource.GDriveFile{}, false
 		}

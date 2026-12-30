@@ -64,7 +64,7 @@ func (l *Library) SearchDocs(ctx context.Context) (docs []SearchDoc, current fun
 		if n.Kind != KindFolder {
 			doc := SearchDoc{ID: id, Title: title, Path: path}
 			if n.Cached && (n.RenderMode == "markdown" || n.RenderMode == "csv" || n.RenderMode == "code") {
-				doc.Load = l.searchPageLoader(gen, scope, id)
+				doc.Load = l.searchPageLoader(gen, scope, id, n.legacyDocsTitle())
 			} else if n.HasSearchText {
 				doc.Load = l.searchTextLoader(gen, scope, id)
 			}
@@ -87,7 +87,7 @@ func (l *Library) SearchDocs(ctx context.Context) (docs []SearchDoc, current fun
 	return docs, current
 }
 
-func (l *Library) searchPageLoader(gen uint64, scope, id string) func() (string, bool) {
+func (l *Library) searchPageLoader(gen uint64, scope, id, legacyTitle string) func() (string, bool) {
 	return func() (string, bool) {
 		l.mu.Lock()
 		ok := gen == l.gen && scope == l.scope
@@ -95,7 +95,7 @@ func (l *Library) searchPageLoader(gen uint64, scope, id string) func() (string,
 		if !ok {
 			return "", false
 		}
-		txt, _, err := l.cache.readPage(scope, id)
+		txt, _, err := l.cache.readPage(scope, id, legacyTitle)
 		if err != nil {
 			return "", false
 		}
